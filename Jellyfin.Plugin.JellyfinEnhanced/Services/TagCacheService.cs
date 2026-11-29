@@ -405,6 +405,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly ConcurrentDictionary<string, UserAccess> _userAccessCache = new();
         private static readonly TimeSpan UserAccessCacheTtl = TimeSpan.FromSeconds(60);
 
+        /// <summary>How long a computed access set is served (<see cref="UserAccessCacheTtl"/>; tests shorten it).</summary>
+        internal TimeSpan AccessSetTtl { get; set; } = UserAccessCacheTtl;
+
+        // The access queries running now, by user key, the access generation they were started under and the
+        // access fingerprint of the user record they query with (see ResolveUserAccess, AccessFingerprint): a
+        // request that misses while one for the same user, generation and access columns runs waits for its
+        // answer instead of sending the same query again.
+        private readonly ConcurrentDictionary<(string User, long Generation, string Access), AccessFlight> _accessFlights = new();
+
+        /// <summary>
+        /// One running access query. Its leader runs the query on its own thread and completes it with the
+        /// result, or with null when the query failed: a failure reaches only the leader's caller, and each
+        /// waiter then runs a query of its own, all of them at once, as every request did before queries
+        /// were shared.
+        /// </summary>
+        private sealed class AccessFlight
+        {
+            private readonly TaskCompletionSource<UserAccess?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            /// <summary>Hand the leader's result (null after a failure) to every waiter.</summary>
+            public void Complete(UserAccess? access) => _done.TrySetResult(access);
+
+            /// <summary>Block until the leader completes; its set, or null when its query failed.</summary>
+            public UserAccess? Wait() => _done.Task.GetAwaiter().GetResult();
+        }
+
+        // Users who have read their own tag cache (GET tag-cache) since startup: 1 while they have read it since
+        // /bootstrap last warmed their access set (see WarmUserAccess), 0 after a warm no read has followed yet,
+        // so a user who stopped reading it costs at most one warm. One small entry per user; lost on restart.
+        private readonly ConcurrentDictionary<Guid, int> _tagCacheReaders = new();
+
+        // The bootstrap warms running now, by user: a second page load meanwhile starts no other.
+        private readonly ConcurrentDictionary<Guid, Task> _accessWarms = new();
+
+        // How many walks of the cache computed an access digest (tests; diagnostics).
+        private long _accessDigestWalks;
+
         /// <summary>
         /// One user's cached access set (see <see cref="_userAccessCache"/>) and,
         /// once a request has walked the cache with it, the excluded-key digest
@@ -412,16 +449,52 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         private sealed class UserAccess
         {
-            public UserAccess(HashSet<string> ids, DateTime cachedAt, long generation)
+            // The newest RowVersion this set is known to serve: the record its query ran with, or a later save
+            // of it that left every fingerprinted column as it was. A copy of that version is served without
+            // computing its fingerprint.
+            private volatile uint _userVersion;
+
+            public UserAccess(HashSet<string> ids, DateTime cachedAt, long generation, uint userVersion, string userFingerprint)
             {
                 Ids = ids;
                 CachedAt = cachedAt;
                 Generation = generation;
+                _userVersion = userVersion;
+                UserFingerprint = userFingerprint;
             }
 
             public HashSet<string> Ids { get; }
             public DateTime CachedAt { get; }
             public long Generation { get; }
+
+            /// <summary>
+            /// The <see cref="AccessFingerprint"/> of the user record the query ran with. Every save of a user
+            /// moves its <c>RowVersion</c>: a policy save, which Jellyfin 10.11 publishes no event for, and also
+            /// the activity save Jellyfin makes at most once a minute per user. So a set is served to a request
+            /// whose copy of the user has the same access columns, whatever its version (see <see cref="Serves"/>).
+            /// </summary>
+            public string UserFingerprint { get; }
+
+            /// <summary>The newest <c>RowVersion</c> of the user record this set is known to serve.</summary>
+            public uint UserVersion => _userVersion;
+
+            /// <summary>
+            /// Whether this set is the access query's answer for <paramref name="user"/>'s copy of the record:
+            /// the same version, or one with the same <see cref="UserFingerprint"/>.
+            /// </summary>
+            /// <param name="user">The request's copy of the user.</param>
+            /// <param name="fingerprint">That copy's <see cref="AccessFingerprint"/>, when the caller has it.</param>
+            public bool Serves(JUser user, string? fingerprint)
+            {
+                var version = user.RowVersion;
+                var known = _userVersion;
+                if (version == known) return true;
+                if (!string.Equals(UserFingerprint, fingerprint ?? AccessFingerprint(user), StringComparison.Ordinal)) return false;
+                // A newer save that left the access columns alone (Jellyfin's activity save): its copies take the
+                // fast path from now on. An older copy a caller kept compares its fingerprint each time.
+                if ((int)(version - known) > 0) _userVersion = version;
+                return true;
+            }
 
             /// <summary>
             /// Memo of the <c>accessRevision</c> this set yields for one cache
@@ -525,6 +598,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Drop every cached per-user access set, so the next request filters
         /// with the user's current access. Called when a user's policy changes
+        /// (Jellyfin 12 publishes a policy save; 10.11 does not, and the user-record
+        /// version each set keeps covers that, see UserAccess.UserVersion)
         /// and when library changes are applied to the cache: tag-cache deltas
         /// are filtered by this set and clients keep their copy across page
         /// loads, so a stale set would either skip a newly added item for good
@@ -2323,6 +2398,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // 64-bit hash per key, plus the count), so no sort or list is needed.
             ulong excludedSum = 0;
             var excludedCount = 0;
+            Interlocked.Increment(ref _accessDigestWalks);
             foreach (var kvp in generation.Cache)
             {
                 if (!accessibleSet.Contains(kvp.Key))
@@ -2759,6 +2835,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             ulong excludedSum = 0;
             var excludedCount = 0;
+            Interlocked.Increment(ref _accessDigestWalks);
             foreach (var kvp in generation.Cache)
             {
                 if (!access.Ids.Contains(kvp.Key))
@@ -2838,31 +2915,110 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// The user's accessible-id set, from <see cref="_userAccessCache"/> while
-        /// its entry is current (same access generation, within the TTL), else
-        /// computed with one GetItemIds query and cached.
+        /// its entry is current (same access generation, within the TTL, a user
+        /// record with the same access columns, see <see cref="AccessFingerprint"/>),
+        /// else computed with one GetItemIds query and cached. Requests that miss
+        /// together for the same user, under the same access generation and with
+        /// the same access columns, share one query (see <see cref="_accessFlights"/>):
+        /// each of them observed that generation and holds a record the query reads
+        /// the same way, so the set is one it could have computed itself. When that
+        /// query fails, each of them runs its own, unshared.
         /// </summary>
-        private UserAccess ResolveUserAccess(JUser user)
+        /// <param name="user">The user, as the caller looked them up.</param>
+        /// <param name="observedGeneration">The access generation the caller read before it looked the user up
+        /// (the bootstrap warm); null reads it now, as every request did before queries were shared.</param>
+        private UserAccess ResolveUserAccess(JUser user, long? observedGeneration = null)
         {
             var userKey = user.Id.ToString("N");
-
-            // Check user access cache
-            if (_userAccessCache.TryGetValue(userKey, out var cached)
-                && cached.Generation == Interlocked.Read(ref _userAccessGeneration)
-                && DateTime.UtcNow - cached.CachedAt < UserAccessCacheTtl)
+            // Computed only when the cached set is not for this exact version of the record.
+            string? fingerprint = null;
+            // Read once, before any wait: a request that waited on a shared query and then queries for itself
+            // stores its set only while the generation it first observed is still current. A user record read
+            // before an access change (a snapshot the change did not touch) then never lands in the cache under
+            // the generation that change started, however long the wait.
+            var accessGeneration = observedGeneration ?? Interlocked.Read(ref _userAccessGeneration);
+            var sharedQueryFailed = false;
+            while (true)
             {
-                return cached;
+                if (TryGetCurrentAccess(userKey, user, fingerprint, out var cached)) return cached;
+                fingerprint ??= AccessFingerprint(user);
+
+                // After a failed shared query, every waiter queries at once instead of lining up behind a new
+                // leader: a query that keeps failing then fails them all in about one more query's time, not
+                // one query's time for each request ahead of them.
+                if (sharedQueryFailed) return QueryUserAccess(user, userKey, accessGeneration, fingerprint);
+
+                var flightKey = (userKey, accessGeneration, fingerprint);
+                var mine = new AccessFlight();
+                var flight = _accessFlights.GetOrAdd(flightKey, mine);
+                if (!ReferenceEquals(flight, mine))
+                {
+                    // The same query is running on another thread (registered by the thread running it,
+                    // never by queued work): wait for its answer. A failed one is not shared: look once
+                    // more, then run this request's own query.
+                    if (flight.Wait() is { } shared) return shared;
+                    sharedQueryFailed = true;
+                    continue;
+                }
+
+                UserAccess? access = null;
+                try
+                {
+                    // A query that finished between the check above and this flight already stored its set.
+                    access = TryGetCurrentAccess(userKey, user, fingerprint, out var stored) ? stored : QueryUserAccess(user, userKey, accessGeneration, fingerprint);
+                    return access;
+                }
+                finally
+                {
+                    // Removed before completing, so a waiter that looks again never finds this flight.
+                    _accessFlights.TryRemove(new KeyValuePair<(string User, long Generation, string Access), AccessFlight>(flightKey, mine));
+                    mine.Complete(access);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The user's cached access set while it is current: same access generation, within the TTL, and computed
+        /// from a user record with the same access columns as <paramref name="user"/>'s copy (any record when null;
+        /// see <see cref="UserAccess.Serves"/>).
+        /// </summary>
+        private bool TryGetCurrentAccess(string userKey, JUser? user, string? fingerprint, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out UserAccess? access)
+        {
+            if (_userAccessCache.TryGetValue(userKey, out access)
+                && access.Generation == Interlocked.Read(ref _userAccessGeneration)
+                && DateTime.UtcNow - access.CachedAt < AccessSetTtl
+                && (user == null || access.Serves(user, fingerprint)))
+            {
+                return true;
             }
 
-            var accessGeneration = Interlocked.Read(ref _userAccessGeneration);
+            access = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Run the user's access query and cache its set (see <see cref="ResolveUserAccess"/>, the only caller).
+        /// When the user's previous set (expired, or from an older generation) holds exactly the same ids and
+        /// has a digest for the current cache state, that set and digest are kept: the digest depends only on
+        /// which cache keys the set excludes, so the next delta needs no walk of the cache to know it.
+        /// </summary>
+        private UserAccess QueryUserAccess(JUser user, string userKey, long accessGeneration, string fingerprint)
+        {
             var accessibleIds = _libraryManager.GetItemIds(new InternalItemsQuery(user)
             {
                 IncludeItemTypes = TaggableTypes.ToArray(),
                 Recursive = true
             });
-            var access = new UserAccess(
-                new HashSet<string>(accessibleIds.Select(id => id.ToString("N").ToLowerInvariant())),
-                DateTime.UtcNow,
-                accessGeneration);
+            var ids = AccessSet(accessibleIds, _cache);
+            var access = new UserAccess(ids, DateTime.UtcNow, accessGeneration, user.RowVersion, fingerprint);
+            if (_userAccessCache.TryGetValue(userKey, out var previous)
+                && previous.Digest is { } digest
+                && digest.Epoch == Interlocked.Read(ref _mutationEpoch)
+                && previous.Ids.Count == ids.Count
+                && ids.SetEquals(previous.Ids))
+            {
+                access = new UserAccess(previous.Ids, access.CachedAt, accessGeneration, access.UserVersion, fingerprint) { Digest = digest };
+            }
 
             // Store under _publishLock with the released flag re-checked:
             // the live check in CaptureGeneration is check-then-act, and a
@@ -2881,6 +3037,202 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             return access;
         }
+
+        /// <summary>
+        /// The access set of <paramref name="ids"/>: each id in N format, sized for the query's answer up front,
+        /// and for every id <paramref name="cache"/> has a key for, that key's own string, so a user's set adds
+        /// no second copy of the library's keys. An id the cache lacks (an excluded library, a virtual item)
+        /// gets a string of its own. Its members are exactly the ids, whatever the cache holds.
+        /// </summary>
+        /// <param name="ids">The ids the access query returned.</param>
+        /// <param name="cache">The published dictionary whose key strings are reused.</param>
+        /// <returns>The set of the ids' N-format strings.</returns>
+        internal static HashSet<string> AccessSet(IReadOnlyList<Guid> ids, ConcurrentDictionary<string, TagCacheEntry> cache)
+        {
+            var set = new HashSet<string>(ids.Count);
+            if (!cache.TryGetAlternateLookup<ReadOnlySpan<char>>(out var keys))
+            {
+                for (var i = 0; i < ids.Count; i++) set.Add(ids[i].ToString("N"));
+                return set;
+            }
+
+            Span<char> text = stackalloc char[32];
+            for (var i = 0; i < ids.Count; i++)
+            {
+                ids[i].TryFormat(text, out _, "N");
+                set.Add(keys.TryGetValue(text, out var key, out _) && text.SequenceEqual(key.AsSpan()) ? key : new string(text));
+            }
+
+            return set;
+        }
+
+        /// <summary>
+        /// The columns of <paramref name="user"/>'s record the access query can read, as one string: every column
+        /// of the user except the ones Jellyfin writes when it records activity or a sign-in (<c>LastActivityDate</c>,
+        /// <c>LastLoginDate</c>, <c>InvalidLoginAttemptCount</c>, <c>RowVersion</c>) and the password hash, which
+        /// no access rule reads, then every permission and preference (kind and value) and access schedule, sorted.
+        /// Copies with the same fingerprint get the same answer from the access query for one library state, so a
+        /// set outlives Jellyfin's activity save (at most once a minute per user) but not a save that changes any
+        /// other column, such as a policy save Jellyfin 10.11 publishes no event for. Every value is
+        /// length-prefixed, so no value can run into the next.
+        /// </summary>
+        /// <param name="user">A copy of the user record.</param>
+        /// <returns>The fingerprint.</returns>
+        internal static string AccessFingerprint(JUser user)
+        {
+            var text = new System.Text.StringBuilder(512);
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            void Add(string? value)
+            {
+                if (value == null) text.Append('-');
+                else text.Append(value.Length).Append(':').Append(value);
+                text.Append(';');
+            }
+
+            void Flag(bool value) => text.Append(value ? "1;" : "0;");
+
+            Add(user.Id.ToString("N"));
+            Add(user.InternalId.ToString(invariant));
+            Add(user.Username); // NormalizedUsername (Jellyfin 12 only) is derived from it
+            Add(user.AuthenticationProviderId);
+            Add(user.PasswordResetProviderId);
+            Flag(user.MustUpdatePassword);
+            Flag(user.EnableLocalPassword);
+            Add(user.LoginAttemptsBeforeLockout?.ToString(invariant));
+            Add(user.MaxActiveSessions.ToString(invariant));
+            Add(user.MaxParentalRatingScore?.ToString(invariant));
+            Add(user.MaxParentalRatingSubScore?.ToString(invariant));
+            Add(user.RemoteClientBitrateLimit?.ToString(invariant));
+            Add(user.SyncPlayAccess.ToString());
+            Add(user.AudioLanguagePreference);
+            Add(user.SubtitleLanguagePreference);
+            Add(user.SubtitleMode.ToString());
+            Flag(user.PlayDefaultAudioTrack);
+            Flag(user.DisplayMissingEpisodes);
+            Flag(user.DisplayCollectionsView);
+            Flag(user.HidePlayedInLatest);
+            Flag(user.RememberAudioSelections);
+            Flag(user.RememberSubtitleSelections);
+            Flag(user.EnableNextEpisodeAutoPlay);
+            Flag(user.EnableAutoLogin);
+            Flag(user.EnableUserPreferenceAccess);
+            Add(user.CastReceiverId);
+
+            Add(user.Permissions.Count.ToString(invariant));
+            foreach (var permission in user.Permissions.OrderBy(p => p.Kind).ThenBy(p => p.Value))
+            {
+                Add(permission.Kind.ToString());
+                Flag(permission.Value);
+            }
+
+            Add(user.Preferences.Count.ToString(invariant));
+            foreach (var preference in user.Preferences.OrderBy(p => p.Kind).ThenBy(p => p.Value, StringComparer.Ordinal))
+            {
+                Add(preference.Kind.ToString());
+                Add(preference.Value);
+            }
+
+            Add(user.AccessSchedules.Count.ToString(invariant));
+            foreach (var schedule in user.AccessSchedules.OrderBy(a => a.DayOfWeek).ThenBy(a => a.StartHour).ThenBy(a => a.EndHour))
+            {
+                Add(schedule.DayOfWeek.ToString());
+                Add(schedule.StartHour.ToString("R", invariant));
+                Add(schedule.EndHour.ToString("R", invariant));
+            }
+
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Record that <paramref name="userId"/> read their own tag cache (GET tag-cache), so their next page
+        /// load's /bootstrap may warm their access set (see <see cref="WarmUserAccess"/>).
+        /// </summary>
+        /// <param name="userId">The reader, who is also the user whose cache was read.</param>
+        public void NoteTagCacheReader(Guid userId) => _tagCacheReaders[userId] = 1;
+
+        /// <summary>
+        /// Called by /bootstrap, which a web page load sends before its tag pipeline asks for a tag-cache delta.
+        /// When <paramref name="userId"/> has read their tag cache since the last warm and that delta would have
+        /// to compute their access set, or its digest for the current cache state, both are computed now in the
+        /// background, so the delta finds them ready or joins the query already running
+        /// (see <see cref="ResolveUserAccess"/>). It computes exactly what the delta would, only earlier, and
+        /// returns nothing; the access TTL, generation and user-record rules apply to it unchanged.
+        /// </summary>
+        /// <param name="userId">The token user of the bootstrap request.</param>
+        /// <param name="lookupUser">Resolves that user (called on the background thread, only when warming).</param>
+        /// <returns>The warm, or a completed task when none was started.</returns>
+        public Task WarmUserAccess(Guid userId, Func<JUser?> lookupUser)
+        {
+            if (_disposed || !ServerModeEnabled || _cacheReleased) return Task.CompletedTask;
+            if (!_tagCacheReaders.TryGetValue(userId, out var read) || read != 1) return Task.CompletedTask;
+            if (HasWarmAccess(userId.ToString("N"))) return Task.CompletedTask;
+            // The warm slot first: while a warm for this user runs, a read that came after it started leaves the
+            // flag set for the next page load instead of being consumed by one that starts no warm.
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_accessWarms.TryAdd(userId, done.Task)) return Task.CompletedTask;
+            // One warm per read: a user whose page loads no longer read the tag cache is warmed at most once more.
+            if (!_tagCacheReaders.TryUpdate(userId, 0, 1))
+            {
+                _accessWarms.TryRemove(new KeyValuePair<Guid, Task>(userId, done.Task));
+                done.TrySetResult();
+                return Task.CompletedTask;
+            }
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    WarmUserAccessNow(userId, lookupUser);
+                }
+                catch (Exception ex)
+                {
+                    // The delta computes the set itself, as it would have without the warm.
+                    _logger.Warning($"[TagCache] Could not prepare a user's access set ahead of their page load: {ex.Message}");
+                }
+                finally
+                {
+                    _accessWarms.TryRemove(new KeyValuePair<Guid, Task>(userId, done.Task));
+                    done.TrySetResult();
+                }
+            });
+            return done.Task;
+        }
+
+        /// <summary>The warm's work (see <see cref="WarmUserAccess"/>): the set through the shared query path, then its digest.</summary>
+        private void WarmUserAccessNow(Guid userId, Func<JUser?> lookupUser)
+        {
+            if (_disposed) return;
+            CaptureGeneration(out var live);
+            if (!live) return;
+            // Read before the lookup, and bound to it: a user record read before an access change (Jellyfin 12
+            // publishes a policy save once it is saved) never lands in the cache under the generation that
+            // change started. A change during the lookup leaves the set to the page's own request.
+            var accessGeneration = Interlocked.Read(ref _userAccessGeneration);
+            var user = lookupUser();
+            if (user == null || user.Id != userId || Interlocked.Read(ref _userAccessGeneration) != accessGeneration) return;
+            var access = ResolveUserAccess(user, accessGeneration);
+            // As TryGetSerializedItems: captured after the query, and only a stable state gets a digest.
+            var generation = CaptureGeneration(out live);
+            if (!live || !generation.Quiescent) return;
+            ResolveAccessDigest(access, generation);
+        }
+
+        /// <summary>
+        /// Whether the user's cached access set is current and has a digest for the current cache state. The user
+        /// is not looked up here, so a set from an older version of their record counts too. Their request uses it
+        /// when that record has the same access columns (after Jellyfin's activity save), and otherwise computes
+        /// its own, as it would have without the warm.
+        /// </summary>
+        private bool HasWarmAccess(string userKey)
+            => TryGetCurrentAccess(userKey, null, null, out var access)
+                && access.Digest is { } digest
+                && digest.Epoch == Interlocked.Read(ref _mutationEpoch);
+
+        /// <summary>Every bootstrap warm running now (tests wait on them).</summary>
+        internal Task AccessWarmsIdle() => Task.WhenAll(_accessWarms.Values);
+
+        /// <summary>How many walks of the cache computed an access digest (see <see cref="_accessDigestWalks"/>).</summary>
+        internal long AccessDigestWalks => Interlocked.Read(ref _accessDigestWalks);
 
         /// <summary>
         /// The memoized accessRevision of <paramref name="access"/> for exactly

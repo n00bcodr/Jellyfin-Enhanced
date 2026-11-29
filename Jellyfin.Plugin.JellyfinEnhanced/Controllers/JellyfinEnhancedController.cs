@@ -4499,6 +4499,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // matching AuthorizeUserConfigAccess.
             var authorizedUserId = userId.Value.ToString("N");
 
+            // This page load's tag pipeline is about to ask for a tag-cache delta: if the caller reads the
+            // tag cache and their access set has expired, start computing it now (in the background; the
+            // response neither waits for it nor carries anything from it).
+            if (config.TagCacheServerMode)
+            {
+                var tokenUserId = userId.Value;
+                var users = _userManager;
+                _tagCacheService?.WarmUserAccess(tokenUserId, () => users.GetUserById(tokenUserId));
+            }
+
             IReadOnlyList<string>? componentScripts = null;
             try
             {
@@ -9796,6 +9806,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (authorizationResult != null)
             {
                 return authorizationResult;
+            }
+
+            // The caller's own page loads read the tag cache: their /bootstrap may prepare their access set.
+            if (UserHelper.GetCurrentUserId(User) == user.Id)
+            {
+                _tagCacheService.NoteTagCacheReader(user.Id);
             }
 
             // An idle cache (nothing showed poster tags) comes back for this
