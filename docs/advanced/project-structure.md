@@ -699,7 +699,7 @@ Missing or wrong-length keys are recreated; old URLs can serve original artwork 
 | File | Responsibility |
 |---|---|
 | `ActivityPlaybackConsumer.cs` | Qualifying playback-stop activity recording. |
-| `ContinueWatchingPlaybackEvents.cs` | `ContinueWatchingPlaybackConsumer` clears Continue Watching-only hides on playback start and demotes combined Continue Watching/Next Up hides to Next Up-only. Global/Next Up-only hides remain. `ContinueWatchingLibraryHook` prunes removed item IDs from personal hidden-content documents. |
+| `ContinueWatchingPlaybackEvents.cs` | `ContinueWatchingPlaybackConsumer` clears Continue Watching-only hides on playback start and demotes combined Continue Watching/Next Up hides to Next Up-only. Global/Next Up-only hides remain. `ContinueWatchingLibraryHook` prunes removed item IDs from personal hidden-content documents, taking every removal queued since the last pass with one read-modify-write per user; a step that fails is redone one removal at a time. |
 | `MaintenancePlaybackReminder.cs` | `MaintenancePlaybackReminderConsumer` re-sends active-maintenance notifications on playback start, throttled per session. |
 | `SpoilerAutoEnableEvents.cs` | `SpoilerAutoEnableOnFirstPlayConsumer` arms a series on qualifying first-episode playback. |
 | `UserTopologyEvents.cs` | User creation/deletion invalidates identity caches (deletion also clears `UserIdentityCache`); updates/deletions invalidate tag-access caches; updates/deletions/lockout invalidate review-author caches. |

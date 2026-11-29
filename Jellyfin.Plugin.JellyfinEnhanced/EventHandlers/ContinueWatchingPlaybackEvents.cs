@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -19,12 +20,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
         public static bool IdMatches(string entryId, string targetId)
         {
             if (string.IsNullOrEmpty(entryId) || string.IsNullOrEmpty(targetId)) return false;
-            if ((Guid.TryParse(entryId, out var a) || Guid.TryParseExact(entryId, "N", out a))
-                && (Guid.TryParse(targetId, out var b) || Guid.TryParseExact(targetId, "N", out b)))
+            if (TryParseId(entryId, out var a) && TryParseId(targetId, out var b))
             {
                 return a == b;
             }
             return string.Equals(entryId, targetId, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Parses a stored hidden-content item id the way <see cref="IdMatches"/> parses each side. Against a
+        /// real item id, <c>IdMatches(entryId, id.ToString())</c> is true exactly when this returns true with
+        /// <paramref name="id"/>: IdMatches' string fallback can only equal a hyphenated hex id, which this
+        /// parse already accepts.
+        /// </summary>
+        public static bool TryParseId(string? entryId, out Guid id)
+        {
+            id = Guid.Empty;
+            return !string.IsNullOrEmpty(entryId)
+                && (Guid.TryParse(entryId, out id) || Guid.TryParseExact(entryId, "N", out id));
         }
     }
 
@@ -152,6 +165,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
         private readonly IUserManager _userManager;
         private readonly Logger _logger;
 
+        // Removed ids waiting for a prune pass. Jellyfin 12 raises ItemRemoved once per recursive child of a
+        // deleted folder (and once per person or studio it cleans up), so a series delete queues hundreds of ids
+        // at once; a pass prunes all of them with one read-modify-write per user.
+        private readonly ConcurrentQueue<Guid> _pending = new();
+        // Serialises passes (the drain task and the StopAsync drain), so each id is pruned by exactly one pass.
+        private readonly object _passLock = new();
+        private int _drainScheduled; // 0 = idle, 1 = a drain task is queued or running
+
         public ContinueWatchingLibraryHook(
             ILibraryManager libraryManager,
             UserConfigurationManager configManager,
@@ -170,10 +191,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
             return Task.CompletedTask;
         }
 
-        public Task StopAsync(CancellationToken cancellationToken)
+        public async Task StopAsync(CancellationToken cancellationToken)
         {
             _libraryManager.ItemRemoved -= OnItemRemoved;
-            return Task.CompletedTask;
+            // Prune whatever is still queued before the host goes down: ItemRemoved never re-fires for these
+            // items. The pass waits for one already running (the pass lock), then takes the rest. It runs off
+            // the host's thread so a pass stuck on I/O or a file lock cannot hold shutdown past the host's token.
+            var finalPass = Task.Run(RunPass);
+            try
+            {
+                await finalPass.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The host gave up waiting; the pass finishes on its own.
+            }
         }
 
         private void OnItemRemoved(object? sender, ItemChangeEventArgs e)
@@ -184,25 +216,88 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
             // the worker.
             var id = e?.Item?.Id ?? Guid.Empty;
             if (id == Guid.Empty) return;
-            var idStr = id.ToString();
 
-            _ = Task.Run(() =>
+            _pending.Enqueue(id);
+            if (Interlocked.CompareExchange(ref _drainScheduled, 1, 0) == 0)
+            {
+                _ = Task.Run(Drain);
+            }
+        }
+
+        /// <summary>
+        /// Runs passes until the queue is empty. Ids queued while a pass runs are taken together by the next
+        /// pass, so a burst of removals costs a few passes instead of one per item.
+        /// </summary>
+        private void Drain()
+        {
+            do
             {
                 try
                 {
-                    foreach (var userId in _userManager.GetAllUsers().Select(u => u.Id))
-                    {
-                        PruneOrphan(userId, idStr);
-                    }
+                    RunPass();
                 }
-                catch (Exception ex)
+                finally
                 {
-                    _logger.Warning($"CW: orphan-prune background task failed: {ex.Message}");
+                    // Cleared after the pass so an event arriving mid-pass doesn't start a second drain; the
+                    // loop condition then picks up anything queued between the pass's dequeue and this reset.
+                    Interlocked.Exchange(ref _drainScheduled, 0);
                 }
-            });
+            }
+            while (!_pending.IsEmpty && Interlocked.CompareExchange(ref _drainScheduled, 1, 0) == 0);
         }
 
-        private void PruneOrphan(Guid userId, string targetId)
+        /// <summary>
+        /// Takes every queued id and prunes them for every user, with one read-modify-write of each user's
+        /// hidden-content.json. Never throws.
+        /// </summary>
+        private void RunPass()
+        {
+            lock (_passLock)
+            {
+                HashSet<Guid>? removed = null;
+                while (_pending.TryDequeue(out var id))
+                {
+                    (removed ??= new HashSet<Guid>()).Add(id);
+                }
+                if (removed != null) Prune(removed);
+            }
+        }
+
+        /// <summary>
+        /// Prunes the removed ids for every user. A step that fails for several ids at once (the user listing,
+        /// or one user's read-modify-write) is redone one id at a time, as each removal was pruned on its own
+        /// before batching, so a failure loses no more removals than it did then.
+        /// </summary>
+        private void Prune(HashSet<Guid> removed)
+        {
+            List<Guid>? failedUsers = null;
+            try
+            {
+                foreach (var userId in _userManager.GetAllUsers().Select(u => u.Id))
+                {
+                    if (!PruneOrphans(userId, removed)) (failedUsers ??= new List<Guid>()).Add(userId);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"CW: orphan-prune background task failed: {ex.Message}");
+                if (removed.Count > 1)
+                {
+                    foreach (var id in removed) Prune(new HashSet<Guid> { id });
+                }
+                return;
+            }
+
+            if (failedUsers == null || removed.Count == 1) return;
+            foreach (var userId in failedUsers)
+            {
+                foreach (var id in removed) PruneOrphans(userId, new HashSet<Guid> { id });
+            }
+        }
+
+        /// <summary>Drops every entry for a removed id from one user's hidden-content.json.</summary>
+        /// <returns>False when the read-modify-write failed, as on a failed save; true when it ran or the file was set aside as empty or null.</returns>
+        private bool PruneOrphans(Guid userId, HashSet<Guid> removedIds)
         {
             try
             {
@@ -215,19 +310,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
                     {
                         var entry = kvp.Value;
                         if (entry == null) continue;
-                        if (CwEventHelpers.IdMatches(entry.ItemId, targetId)) keysToDrop.Add(kvp.Key);
+                        if (CwEventHelpers.TryParseId(entry.ItemId, out var entryId) && removedIds.Contains(entryId))
+                        {
+                            keysToDrop.Add(kvp.Key);
+                        }
                     }
                     foreach (var k in keysToDrop) hidden.Items.Remove(k);
                     return keysToDrop.Count;
                 });
+                return true;
             }
             catch (InvalidDataException ex)
             {
+                // The file was set aside, so nothing is left to prune.
                 _logger.Warning($"CW: skipping orphan-prune for user {userId} due to corrupt hidden-content.json: {ex.Message}");
+                return true;
             }
             catch (Exception ex)
             {
                 _logger.Warning($"CW: orphan-prune failed for user {userId}: {ex.Message}");
+                return false;
             }
         }
     }
