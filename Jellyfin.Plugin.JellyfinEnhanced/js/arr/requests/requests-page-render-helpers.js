@@ -198,14 +198,85 @@
     return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   }
 
+  const BARE_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+  // TMDB lists air dates as US-Eastern calendar dates, and a show airing
+  // Sunday 9PM ET is listed as that Sunday. Viewers east of US Eastern
+  // (e.g. NZ, UTC+12) see the episode on the Monday, so a bare date has to be
+  // resolved through the US-Eastern evening before it is compared to "today".
+  const TMDB_SOURCE_TIME_ZONE = 'America/New_York';
+  const TMDB_SOURCE_AIR_HOUR = 21;
+
+  /**
+   * Resolve a bare TMDB date to the viewer's local calendar day.
+   * Returns null when the value is not a bare date or cannot be resolved.
+   * @param {string} dateStr
+   * @param {string} [viewerTimeZone] - IANA zone of the viewer; defaults to the local zone.
+   * @returns {{y: number, m: number, d: number}|null}
+   */
+  function resolveBareTmdbDate(dateStr, viewerTimeZone) {
+    if (typeof dateStr !== 'string') return null;
+    const match = BARE_DATE_PATTERN.exec(dateStr.trim());
+    if (!match) return null;
+
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+
+    // Offset of `timeZone` at the given instant, in ms east of UTC.
+    const zoneOffsetMs = (instant, timeZone) => {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      }).formatToParts(instant);
+      const get = (type) => Number(parts.find(p => p.type === type).value);
+      const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'),
+        get('hour') % 24, get('minute'), get('second'));
+      return asUtc - instant.getTime();
+    };
+
+    let instant;
+    try {
+      // The bare date is the US-Eastern calendar day on which the show airs.
+      // Anchor it at the source evening, then convert to the real instant.
+      const guess = Date.UTC(y, m - 1, d, TMDB_SOURCE_AIR_HOUR);
+      const sourceOffset = zoneOffsetMs(new Date(guess), TMDB_SOURCE_TIME_ZONE);
+      instant = new Date(guess - sourceOffset);
+    } catch {
+      return null;
+    }
+
+    // Read the instant back in the viewer's zone to get the day they see.
+    let viewerParts;
+    try {
+      viewerParts = new Intl.DateTimeFormat('en-CA', viewerTimeZone
+        ? { timeZone: viewerTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' }
+        : { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant);
+    } catch {
+      return null;
+    }
+    const viewer = (type) => Number(viewerParts.find(p => p.type === type).value);
+    const vy = viewer('year');
+    const vm = viewer('month');
+    const vd = viewer('day');
+    if ([vy, vm, vd].some(v => Number.isNaN(v))) return null;
+    return { y: vy, m: vm, d: vd };
+  }
+
   /**
    * Format future release date as relative time
    * Examples: "today", "tomorrow", "in 7 days", "on 14th February"
+   * @param {string} dateStr
+   * @param {string} [viewerTimeZone] - IANA zone of the viewer; defaults to the local zone.
    */
-  function formatFutureReleaseDate(dateStr) {
+  function formatFutureReleaseDate(dateStr, viewerTimeZone) {
     if (!dateStr) return null;
 
-    const date = new Date(dateStr);
+    // Bare TMDB dates need source-timezone resolution before they can be
+    // compared to the viewer's "today"; everything else parses as-is.
+    const bare = resolveBareTmdbDate(dateStr, viewerTimeZone);
+    const date = bare
+      ? new Date(bare.y, bare.m - 1, bare.d)
+      : new Date(dateStr);
     if (isNaN(date.getTime())) return null;
 
     const now = new Date();
@@ -412,6 +483,8 @@
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;
   P.formatRelativeDate = formatRelativeDate;
+  P.formatFutureReleaseDate = formatFutureReleaseDate;
+  P.resolveBareTmdbDate = resolveBareTmdbDate;
   P.getReleaseDateLabel = getReleaseDateLabel;
   P.formatDownloadStats = formatDownloadStats;
   P.resolveRequestStatus = resolveRequestStatus;
