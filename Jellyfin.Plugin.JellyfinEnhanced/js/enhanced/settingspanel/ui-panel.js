@@ -18,6 +18,30 @@
     let closeOpenPanel = null;
 
     /**
+     * The component group holding the Media Tags section (hub, group editor,
+     * rules, preview, presets) and, through its "after", every tag group.
+     * The panel opens without it and builds the section once it has loaded.
+     */
+    const MEDIA_TAGS_GROUP = 'settings-media-tags';
+    /** The viewport width at or below which the panel opens on its section list (the panel stylesheet's phone layout). */
+    const PHONE_QUERY = '(max-width: 760px)';
+
+    /** @returns {boolean} Whether the Media Tags section's code has run. */
+    const mediaTagsLoaded = () => typeof internal.buildMediaTagsHubHtml === 'function' && typeof internal.wireMediaTagsHub === 'function';
+
+    /** @returns {boolean} Whether the component-group loader can load the Media Tags section on demand. */
+    const canLoadMediaTags = () => typeof JE.loader?.ensure === 'function';
+
+    /**
+     * Whether the panel would show the Media Tags section as it opens: on a
+     * wide viewport it restores the last-open section; a phone-sized one
+     * starts on the section list (buildSectionNav's initial view).
+     * @returns {boolean}
+     */
+    const mediaTagsShownAtOpen = () => JE.currentSettings?.lastOpenedTab === 'media-tags'
+        && !(typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches);
+
+    /**
      * Toggles the main settings and help panel for the plugin.
      */
     JE.showEnhancedPanel = async () => {
@@ -30,6 +54,15 @@
         /** Reject replies from an earlier session, even after an A → B → A switch. */
         const sameOpeningIdentity = () => ApiClient.getCurrentUserId() === currentUserId
             && serverId() === openingServerId && JE.session?.getEpoch() === openingEpoch;
+        const panelId = 'jellyfin-enhanced-panel';
+        // The Media Tags section loads on its own (MEDIA_TAGS_GROUP). A panel
+        // that opens on it waits for it; any other opens at once and builds
+        // the section in when it arrives. Closing never waits.
+        /** @returns {boolean} Whether this open shows Media Tags first and its code has not loaded. */
+        const waitsForMediaTags = () => !mediaTagsLoaded() && canLoadMediaTags() && !document.getElementById(panelId) && mediaTagsShownAtOpen();
+        // Asked for now, alongside the settings refresh below, so the wait is
+        // not one more request after it.
+        const earlyMediaTags = waitsForMediaTags() ? JE.loader.ensure([MEDIA_TAGS_GROUP]) : null;
         if (currentUserId) {
             try {
                 // Fetch fresh settings for the current user
@@ -63,7 +96,12 @@
             JE.initializeShortcuts();
         }
 
-        const panelId = 'jellyfin-enhanced-panel';
+        // Read again: the refreshed settings may name another section.
+        if (waitsForMediaTags()) {
+            await (earlyMediaTags || JE.loader.ensure([MEDIA_TAGS_GROUP]));
+            if (!sameOpeningIdentity()) return;
+        }
+        const mediaTagsPending = !mediaTagsLoaded() && canLoadMediaTags();
         const existing = document.getElementById(panelId);
         if (existing) {
             if (closeOpenPanel) closeOpenPanel();
@@ -315,6 +353,10 @@
             },
             /** Show a pane by its data-pane slug (set by the section nav below). */
             openPane: (slug) => {},
+            /** Filter the section nav and list the matching controls again for the current search (set by the section nav below). */
+            refreshSearch: () => {},
+            /** The Media Tags section is a placeholder until its code loads (attachMediaTags). */
+            mediaTagsPending,
             panelBgColor,
             headerFooterBg,
             detailsBackground,
@@ -387,7 +429,7 @@
             // desktop shows both columns side by side, so neither is inert there.
             const navColumn = help.querySelector('.je-panel-nav');
             const mainColumn = help.querySelector('.je-panel-main');
-            const phoneMedia = window.matchMedia('(max-width: 760px)');
+            const phoneMedia = window.matchMedia(PHONE_QUERY);
             const dock = help.querySelector('.je-panel-dock');
             const sectionSelect = help.querySelector('#jePanelSection');
             const searchInput = help.querySelector('#jePanelSearch');
@@ -523,17 +565,33 @@
                 }));
                 results.hidden = shown.length === 0;
             };
+            /** Filter the section list by the search text and list the matching controls. */
+            const applySearch = () => {
+                const query = search.value.trim().toLowerCase();
+                items.forEach((button) => {
+                    const pane = panes.find(p => p.dataset.pane === button.dataset.tab);
+                    const hit = !query || (!!pane && (pane.textContent || '').toLowerCase().includes(query));
+                    button.style.display = hit ? '' : 'none';
+                });
+                renderResults(query);
+            };
             if (search) {
                 search.addEventListener('input', () => {
-                    const query = search.value.trim().toLowerCase();
-                    items.forEach((button) => {
-                        const pane = panes.find(p => p.dataset.pane === button.dataset.tab);
-                        const hit = !query || (!!pane && (pane.textContent || '').toLowerCase().includes(query));
-                        button.style.display = hit ? '' : 'none';
-                    });
-                    renderResults(query);
+                    applySearch();
                     resetAutoCloseTimer();
                 });
+                // A section that arrives later (Media Tags) is searched as soon as it is there.
+                ctx.refreshSearch = () => {
+                    if (!search.value.trim()) return;
+                    const hadResultFocus = !!results && results.contains(document.activeElement);
+                    const at = hadResultFocus ? Array.from(results.querySelectorAll('button')).indexOf(document.activeElement) : -1;
+                    applySearch();
+                    if (!hadResultFocus) return;
+                    // The same result: the providers list in the same order, and
+                    // the late section's provider is the last one.
+                    const buttons = results.querySelectorAll('button');
+                    (buttons[Math.min(Math.max(at, 0), buttons.length - 1)] || search).focus();
+                };
                 // Enter runs the first match; Down moves into the list.
                 search.addEventListener('keydown', (e) => {
                     const first = results?.querySelector('button');
@@ -602,13 +660,105 @@
         ctx.createToast = createToast;
 
         internal.wireSettingsListeners(ctx);
-        internal.wireTagLooks?.(ctx);
+        if (!mediaTagsPending) internal.wireTagLooks?.(ctx);
         internal.wireHiddenContentListeners(ctx);
         JE.internals.spoilerGuard?.wireSettings?.(ctx);
         internal.wireMiscSettingsControls(ctx);
-        internal.wireTagGroupEditor(ctx);
+        if (!mediaTagsPending) internal.wireTagGroupEditor(ctx);
         internal.wireLanguageControls(ctx);
         // Last: the hub drives the tag sections wired above (tab switches, search).
-        internal.wireMediaTagsHub?.(ctx);
+        if (!mediaTagsPending) {
+            internal.wireMediaTagsHub?.(ctx);
+            return;
+        }
+
+        /**
+         * Build the Media Tags section into its placeholder once its code has
+         * loaded, and wire it exactly as an open with the code loaded would
+         * (the same element, so the section nav and its pointers still find it;
+         * the Media Tags wiring in the same order, after the rest of the panel).
+         */
+        const attachMediaTags = () => {
+            if (closed || !help.isConnected || !sameOpeningIdentity()) return;
+            const section = help.querySelector('.je-pane[data-pane="media-tags"]');
+            if (!section) return;
+            let built = null;
+            if (mediaTagsLoaded()) {
+                // A build that throws (a tag module it reads did not arrive) fails like a load that did not.
+                try {
+                    const template = document.createElement('template');
+                    template.innerHTML = internal.buildMediaTagsHubHtml(ctx);
+                    built = template.content.querySelector('.je-pane[data-pane="media-tags"]');
+                } catch (err) {
+                    console.error('🪼 Jellyfin Enhanced: Could not build the Media Tags settings:', err);
+                }
+            }
+            if (!built) {
+                console.warn('🪼 Jellyfin Enhanced: The Media Tags settings did not load.');
+                showMediaTagsLoadFailed(section);
+                return;
+            }
+            ctx.mediaTagsPending = false;
+            const hadFocus = section.contains(document.activeElement);
+            section.removeAttribute('aria-busy');
+            section.replaceChildren(...built.childNodes);
+            internal.wireMediaTagsSettings?.(ctx);
+            internal.wireTagLooks?.(ctx);
+            internal.wireTagGroupEditor?.(ctx);
+            internal.wireMediaTagsHub(ctx);
+            ctx.refreshSearch();
+            if (hadFocus) {
+                // Where a pointer to the section puts focus (buildSectionNav).
+                const heading = section.querySelector('[role="tab"][aria-selected="true"]') || section.querySelector('.je-pane-title');
+                if (heading) {
+                    if (!heading.matches('button')) heading.tabIndex = -1;
+                    heading.focus({ preventScroll: true });
+                }
+            }
+        };
+        /**
+         * The section's code did not load: the placeholder says so instead of
+         * "Loading". When nothing of it arrived, the loader asks again for it,
+         * so a button does that; when part of it ran, the loader counts the
+         * group as loaded and only a page reload brings the rest.
+         * @param {HTMLElement} section The placeholder section.
+         */
+        const showMediaTagsLoadFailed = (section) => {
+            const status = section.querySelector('.je-pane-loading');
+            if (!status) return;
+            const hadFocus = section.contains(document.activeElement);
+            const loadingText = status.textContent;
+            const retryable = JE.loader.state?.()?.[MEDIA_TAGS_GROUP] !== 'ready';
+            section.removeAttribute('aria-busy');
+            status.textContent = JE.t(retryable ? 'panel_media_tags_load_failed' : 'panel_media_tags_load_failed_reload');
+            if (!retryable) return;
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'je-pane-loading-retry';
+            retry.style.cssText = 'margin-top:12px; font-family:inherit; font-size:13px; font-weight:600; color:#fff; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.22); border-radius:6px; min-height:36px; padding:0 12px; cursor:pointer;';
+            retry.textContent = JE.t('panel_media_tags_retry');
+            retry.addEventListener('click', () => {
+                // Focus stays in the section as the button goes, so it moves on to the hub when that arrives.
+                const heading = section.querySelector('.je-pane-title');
+                if (heading && section.contains(document.activeElement)) {
+                    heading.tabIndex = -1;
+                    heading.focus({ preventScroll: true });
+                }
+                retry.remove();
+                status.textContent = loadingText;
+                section.setAttribute('aria-busy', 'true');
+                resetAutoCloseTimer();
+                loadMediaTags();
+            });
+            section.appendChild(retry);
+            if (hadFocus) retry.focus({ preventScroll: true });
+        };
+        /** Load the section's code (even if the panel has closed meanwhile, as opening it always has), then build it in. */
+        const loadMediaTags = () => Promise.resolve(JE.loader.ensure([MEDIA_TAGS_GROUP])).then(attachMediaTags)
+            .catch((err) => console.error('🪼 Jellyfin Enhanced: Could not show the Media Tags settings:', err));
+        // Asked for after the panel's first paint, so that paint neither waits
+        // for the tag code nor shares the main thread with its arrival.
+        if (typeof JE.core?.dom?.afterNextPaint === 'function') JE.core.dom.afterNextPaint(loadMediaTags);
+        else loadMediaTags();
     };
 })(window.JellyfinEnhanced);

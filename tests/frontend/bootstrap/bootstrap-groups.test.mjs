@@ -86,7 +86,7 @@ test('each stage-6 initializer and lazy export is defined by a module of its own
 const KNOWN_DIFFERENCES = new Map([
   // The tag preview builds its stylesheet from the awards chips' CSS when that module has run.
   // In the single bundle it had not (awardstags.js is later in the manifest), so the preview
-  // sheet lacked those rules; the settings group loads after the tags, so now it has them.
+  // sheet lacked those rules; its group (settings-media-tags) loads after the tags, so now it has them.
   ['enhanced/settingspanel/ui-panel-tag-preview.js', new Set(['awardsTags', 'awardsTags.CSS'])]
 ]);
 

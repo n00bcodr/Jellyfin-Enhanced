@@ -1,7 +1,9 @@
 /**
  * @file Settings-tab wiring: feature toggles, quality-tag categories, subtitle
  * styling/position controls and subtitle presets (the poster tag group
- * editor is ui-panel-tag-editor.js).
+ * editor is ui-panel-tag-editor.js). The Media Tags section's settings
+ * controls are wired apart (wireMediaTagsSettings), because that section
+ * can arrive after the panel has opened (ui-panel.js).
  * Split from ui.js (code motion; bodies verbatim).
  */
 (function(JE) {
@@ -87,12 +89,144 @@
     const TAG_GROUP_TOGGLES = ['qualityTagsToggle', 'genreTagsToggle', 'languageTagsToggle', 'ratingTagsToggle', 'ageRatingTagsToggle', 'statusTagsToggle', 'awardsTagsToggle', 'logoTagsToggle', 'customTagsToggle'];
 
     /**
+     * Binds one panel switch to its personal setting: save it, show the toast,
+     * and start or remove a poster tag group the switch turns on or off.
+     * Used by the panel's own sections and by its Media Tags section.
+     * @param {object} ctx Shared panel context assembled in ui-panel.js.
+     * @param {string} id - The switch's element id.
+     * @param {string} settingKey - The JE.currentSettings key it writes.
+     * @param {string} featureKey - Translation key of the feature's name, for the toast.
+     * @param {boolean} [requiresRefresh] - Whether the toast asks for a page refresh.
+     */
+    const bindSettingToggle = (ctx, id, settingKey, featureKey, requiresRefresh = false) => {
+        const { createToast, resetAutoCloseTimer } = ctx;
+        document.getElementById(id).addEventListener('change', (e) => {
+            JE.currentSettings[settingKey] = e.target.checked;
+            // The layout settings depend on which tag types are on (caption
+            // space is reserved only while a group can fill it).
+            JE.core?.tagLayout?.invalidateSettings();
+            JE.saveUserSettings('settings.json', JE.currentSettings);
+            let toastMessage = createToast(featureKey, e.target.checked);
+
+            // Handle tag features with dynamic re-initialization
+            if (id === 'qualityTagsToggle') {
+                if (e.target.checked) {
+                    // Initialize for the first time if enabling
+                    if (typeof JE.initializeQualityTags === 'function') {
+                        JE.initializeQualityTags();
+                    }
+                } else {
+                    // Remove all tags if disabling
+                    removeTagGroup('quality', 'quality-overlay-container');
+                }
+                requiresRefresh = false; // No longer needs refresh
+            } else if (id === 'genreTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeGenreTags === 'function') {
+                        JE.initializeGenreTags();
+                    }
+                } else {
+                    removeTagGroup('genre', 'genre-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'languageTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeLanguageTags === 'function') {
+                        JE.initializeLanguageTags();
+                    }
+                } else {
+                    removeTagGroup('language', 'language-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'ratingTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeRatingTags === 'function') {
+                        JE.initializeRatingTags();
+                    }
+                } else {
+                    removeTagGroup('rating', 'rating-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'ageRatingTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeAgeRatingTags === 'function') {
+                        JE.initializeAgeRatingTags();
+                    }
+                } else {
+                    removeTagGroup('ageRating', 'age-rating-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'logoTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeLogoTags === 'function') {
+                        JE.initializeLogoTags();
+                    }
+                    redrawLogosWhenServerHasThem();
+                } else {
+                    JE.tagPipeline?.stopWaitingForServerCache?.();
+                    removeTagGroup('logos', 'logo-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'statusTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeStatusTags === 'function') {
+                        JE.initializeStatusTags();
+                    }
+                } else {
+                    removeTagGroup('status', 'status-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'awardsTagsToggle') {
+                if (e.target.checked) JE.initializeAwardsTags?.();
+                else removeTagGroup('awards', 'awards-overlay-container');
+                requiresRefresh = false;
+            } else if (id === 'customTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializeCustomTags === 'function') {
+                        JE.initializeCustomTags();
+                    }
+                } else {
+                    removeTagGroup('custom', 'custom-overlay-container');
+                }
+                requiresRefresh = false;
+            } else if (id === 'peopleTagsToggle') {
+                if (e.target.checked) {
+                    if (typeof JE.initializePeopleTags === 'function') {
+                        JE.initializePeopleTags();
+                    }
+                } else {
+                    document.querySelectorAll('.je-people-place-banner').forEach(el => el.remove());
+                    document.querySelectorAll('.je-people-age-container').forEach(el => el.remove());
+                    document.querySelectorAll('.je-deceased-poster').forEach(el => el.classList.remove('je-deceased-poster'));
+                }
+                requiresRefresh = false;
+            }
+            // Re-present every card for the new set of groups: caption space
+            // is reserved on every card when a group that can fill it comes
+            // on, and given back once none is left.
+            if (TAG_GROUP_TOGGLES.includes(id)) JE.reinitializeTagLayout?.();
+
+            if (requiresRefresh) {
+                toastMessage += ".<br> Refresh page to apply.";
+            }
+            JE.toast(toastMessage);
+            if (id === 'randomButtonToggle') JE.addRandomButton();
+            if (id === 'showWatchProgressToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-watchProgress').forEach(el => el.remove());
+            if (id === 'showFileSizesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-fileSize').forEach(el => el.remove());
+            if (id === 'showAudioLanguagesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-audioLanguage').forEach(el => el.remove());
+            resetAutoCloseTimer();
+        });
+    };
+
+    /**
      * Wires the feature toggles, quality-tag category controls and subtitle
-     * styling/position controls of the Settings tab.
+     * styling/position controls of the Settings tab. The Media Tags section's
+     * controls (wireMediaTagsSettings) are wired with them unless that
+     * section's code is still loading (ctx.mediaTagsPending).
      * @param {object} ctx Shared panel context assembled in ui-panel.js.
      */
     internal.wireSettingsListeners = function(ctx) {
-        const { createToast, resetAutoCloseTimer } = ctx;
+        const { resetAutoCloseTimer } = ctx;
 
         // Detail-page languages belong to UI Settings, including search results.
         const unregisterAudioSearch = ctx.registerSearch?.({
@@ -107,124 +241,7 @@
         });
         if (unregisterAudioSearch) ctx.onClose?.(unregisterAudioSearch);
 
-        const addSettingToggleListener = (id, settingKey, featureKey, requiresRefresh = false) => {
-            document.getElementById(id).addEventListener('change', (e) => {
-                JE.currentSettings[settingKey] = e.target.checked;
-                // The layout settings depend on which tag types are on (caption
-                // space is reserved only while a group can fill it).
-                JE.core?.tagLayout?.invalidateSettings();
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                let toastMessage = createToast(featureKey, e.target.checked);
-
-                // Handle tag features with dynamic re-initialization
-                if (id === 'qualityTagsToggle') {
-                    if (e.target.checked) {
-                        // Initialize for the first time if enabling
-                        if (typeof JE.initializeQualityTags === 'function') {
-                            JE.initializeQualityTags();
-                        }
-                    } else {
-                        // Remove all tags if disabling
-                        removeTagGroup('quality', 'quality-overlay-container');
-                    }
-                    requiresRefresh = false; // No longer needs refresh
-                } else if (id === 'genreTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeGenreTags === 'function') {
-                            JE.initializeGenreTags();
-                        }
-                    } else {
-                        removeTagGroup('genre', 'genre-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'languageTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeLanguageTags === 'function') {
-                            JE.initializeLanguageTags();
-                        }
-                    } else {
-                        removeTagGroup('language', 'language-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'ratingTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeRatingTags === 'function') {
-                            JE.initializeRatingTags();
-                        }
-                    } else {
-                        removeTagGroup('rating', 'rating-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'ageRatingTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeAgeRatingTags === 'function') {
-                            JE.initializeAgeRatingTags();
-                        }
-                    } else {
-                        removeTagGroup('ageRating', 'age-rating-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'logoTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeLogoTags === 'function') {
-                            JE.initializeLogoTags();
-                        }
-                        redrawLogosWhenServerHasThem();
-                    } else {
-                        JE.tagPipeline?.stopWaitingForServerCache?.();
-                        removeTagGroup('logos', 'logo-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'statusTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeStatusTags === 'function') {
-                            JE.initializeStatusTags();
-                        }
-                    } else {
-                        removeTagGroup('status', 'status-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'awardsTagsToggle') {
-                    if (e.target.checked) JE.initializeAwardsTags?.();
-                    else removeTagGroup('awards', 'awards-overlay-container');
-                    requiresRefresh = false;
-                } else if (id === 'customTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializeCustomTags === 'function') {
-                            JE.initializeCustomTags();
-                        }
-                    } else {
-                        removeTagGroup('custom', 'custom-overlay-container');
-                    }
-                    requiresRefresh = false;
-                } else if (id === 'peopleTagsToggle') {
-                    if (e.target.checked) {
-                        if (typeof JE.initializePeopleTags === 'function') {
-                            JE.initializePeopleTags();
-                        }
-                    } else {
-                        document.querySelectorAll('.je-people-place-banner').forEach(el => el.remove());
-                        document.querySelectorAll('.je-people-age-container').forEach(el => el.remove());
-                        document.querySelectorAll('.je-deceased-poster').forEach(el => el.classList.remove('je-deceased-poster'));
-                    }
-                    requiresRefresh = false;
-                }
-                // Re-present every card for the new set of groups: caption space
-                // is reserved on every card when a group that can fill it comes
-                // on, and given back once none is left.
-                if (TAG_GROUP_TOGGLES.includes(id)) JE.reinitializeTagLayout?.();
-
-                if (requiresRefresh) {
-                    toastMessage += ".<br> Refresh page to apply.";
-                }
-                JE.toast(toastMessage);
-                if (id === 'randomButtonToggle') JE.addRandomButton();
-                if (id === 'showWatchProgressToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-watchProgress').forEach(el => el.remove());
-                if (id === 'showFileSizesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-fileSize').forEach(el => el.remove());
-                if (id === 'showAudioLanguagesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-audioLanguage').forEach(el => el.remove());
-                resetAutoCloseTimer();
-            });
-        };
+        const addSettingToggleListener = (id, settingKey, featureKey, requiresRefresh) => bindSettingToggle(ctx, id, settingKey, featureKey, requiresRefresh);
 
         addSettingToggleListener('autoPauseToggle', 'autoPauseEnabled', 'feature_auto_pause');
         addSettingToggleListener('autoResumeToggle', 'autoResumeEnabled', 'feature_auto_resume');
@@ -258,6 +275,257 @@
         addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
         addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
+        // The Media Tags section's controls (the hub, ui-panel-media-tags.js). While
+        // its code is still loading the panel shows a placeholder, and ui-panel.js
+        // wires them once the hub is built.
+        if (!ctx.mediaTagsPending) internal.wireMediaTagsSettings(ctx);
+        addSettingToggleListener('pauseScreenToggle', 'pauseScreenEnabled', 'feature_custom_pause_screen', true);
+
+        const pauseScreenDelayInput = document.getElementById('pauseScreenDelayInput');
+        if (pauseScreenDelayInput) {
+            // Without this, digit keydowns bubble to the document and Jellyfin's
+            // native player intercepts them as percent-seek shortcuts (0-9)
+            // instead of letting them reach the input.
+            pauseScreenDelayInput.addEventListener('keydown', (e) => e.stopPropagation());
+            pauseScreenDelayInput.addEventListener('change', () => {
+                const val = Math.max(1, Math.min(60, parseInt(pauseScreenDelayInput.value, 10) || 5));
+                pauseScreenDelayInput.value = val;
+                JE.currentSettings.pauseScreenDelaySeconds = val;
+                JE.saveUserSettings('settings.json', JE.currentSettings);
+                // Push the new delay into the already-running pause-screen
+                // instance so it takes effect immediately, without a page reload.
+                if (JE.pauseScreenInstance) {
+                    JE.pauseScreenInstance.pauseScreenDelayMs = val * 1000;
+                }
+            });
+        }
+        addSettingToggleListener('disableCustomSubtitleStyles', 'disableCustomSubtitleStyles', 'feature_disable_custom_subtitle_styles', true);
+        addSettingToggleListener('longPress2xEnabled', 'longPress2xEnabled', 'feature_long_press_2x_speed');
+        addSettingToggleListener('subtitleSyncButtonEnabled', 'subtitleSyncButtonEnabled', 'feature_subtitle_sync_button');
+        // Shows or removes the player button at once when the panel is opened from the player.
+        document.getElementById('subtitleSyncButtonEnabled')?.addEventListener('change', () => JE.addSubtitleSyncButton?.());
+
+        // --- Dynamic subtitle-styling warnings ---
+        // Both warnings only matter when JE's custom subtitle styling is actually
+        // in play (disableCustomSubtitleStyles off) -- otherwise nothing is being
+        // applied and flagging why it "wouldn't work" is just noise.
+        // Position only takes effect when Jellyfin's own subtitle appearance is set
+        // to "Custom" (native player settings write that choice to localStorage
+        // per-user) -- non-Custom mode renders native browser ::cue captions instead
+        // of the repositionable .videoSubtitles container. Color/font/size still
+        // apply either way (JE styles both .videoSubtitlesInner and ::cue), so only
+        // the position note needs to flag the missing setting.
+        (function wireSubtitleStylingWarnings() {
+            const positionNote = document.getElementById('je-subtitle-position-note');
+            const formatWarning = document.getElementById('je-subtitle-format-warning');
+            if (!positionNote && !formatWarning) return;
+
+            const disableStylesCheckbox = document.getElementById('disableCustomSubtitleStyles');
+            const stylesEnabled = () => !JE.currentSettings.disableCustomSubtitleStyles;
+
+            // Read once, when the panel opens -- this setting doesn't change while
+            // the panel is up, so there's no need to re-read localStorage on every
+            // DOM mutation.
+            if (positionNote) {
+                let appearance = null;
+                try {
+                    const userId = ApiClient.getCurrentUserId?.();
+                    const raw = userId && localStorage.getItem(`${userId}-localplayersubtitleappearance3`);
+                    appearance = raw ? JSON.parse(raw) : null;
+                } catch (e) { /* ignore, treat as not-custom */ }
+                const isCustom = appearance?.subtitleStyling === 'Custom';
+
+                const applyPositionNoteState = () => {
+                    positionNote.style.display = (stylesEnabled() && !isCustom) ? 'flex' : 'none';
+                };
+                applyPositionNoteState();
+                if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyPositionNoteState);
+            }
+
+            // Bitmap/graphical subtitle formats (ASS/SSA, PGS, VobSub, DVB) never
+            // pass through the styled .videoSubtitlesInner text node -- they either
+            // render to their own canvas client-side, or get burned directly into
+            // the video pixels by a server-side transcode when the client can't
+            // render them (confirmed live: a PGS track here shows up as
+            // TranscodeReasons: ["SubtitleCodecNotSupported", ...] with no DOM
+            // element at all). Checked once against the live playback session
+            // rather than polled, since it's a network call, not a cheap read.
+            if (formatWarning) {
+                const NON_TEXT_CODECS = new Set(['ass', 'ssa', 'pgssub', 'pgs', 'dvdsub', 'dvbsub', 'vobsub']);
+                (async () => {
+                    let isUnsupportedFormat = false;
+                    try {
+                        const userId = ApiClient.getCurrentUserId?.();
+                        const sessions = userId ? await ApiClient.getSessions({ ControllableByUserId: userId }) : [];
+                        const session = sessions.find(s => s.NowPlayingItem);
+                        const streams = session?.NowPlayingItem?.MediaStreams || [];
+                        const activeIndex = session?.PlayState?.SubtitleStreamIndex;
+                        const activeStream = activeIndex != null
+                            ? streams.find(s => s.Type === 'Subtitle' && s.Index === activeIndex)
+                            : null;
+                        isUnsupportedFormat = !!activeStream && NON_TEXT_CODECS.has((activeStream.Codec || '').toLowerCase());
+                    } catch (e) { /* leave hidden on failure */ }
+
+                    const applyFormatWarningState = () => {
+                        formatWarning.style.display = (stylesEnabled() && isUnsupportedFormat) ? 'flex' : 'none';
+                    };
+                    applyFormatWarningState();
+                    if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyFormatWarningState);
+                })();
+            }
+        })();
+
+        // Keeps the two panel previews showing the same text effect as the video.
+        const syncPreviewTextShadow = (bgColor) => {
+            const shadow = JE.getSubtitleTextShadow(bgColor);
+            ['subtitleColorPreview', 'subtitlePositionPreview'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.textShadow = shadow;
+            });
+        };
+        internal.syncSubtitlePreviewTextShadow = syncPreviewTextShadow;
+
+        // Inline custom subtitle color pickers
+        const customTextColorPicker = document.getElementById('customSubtitleTextColorPicker');
+        const customTextAlpha = document.getElementById('customSubtitleTextAlpha');
+        const customBgColorPicker = document.getElementById('customSubtitleBgColorPicker');
+        const customBgAlpha = document.getElementById('customSubtitleBgAlpha');
+
+        const updateCustomSubtitleColors = () => {
+            const textColor = customTextColorPicker.value + parseInt(customTextAlpha.value).toString(16).padStart(2, '0').toUpperCase();
+            const bgColor = customBgColorPicker.value + parseInt(customBgAlpha.value).toString(16).padStart(2, '0').toUpperCase();
+
+            JE.currentSettings.customSubtitleTextColor = textColor;
+            JE.currentSettings.customSubtitleBgColor = bgColor;
+            JE.currentSettings.usingCustomColors = true;
+
+            // Remove border from all style presets
+            const styleContainer = document.getElementById('subtitle-style-presets-container');
+            if (styleContainer) {
+                styleContainer.querySelectorAll('.preset-box').forEach(box => {
+                    box.style.setProperty('border', '2px solid transparent', 'important');
+                });
+            }
+
+            // Update live preview
+            const preview = document.getElementById('subtitleColorPreview');
+            if (preview) {
+                preview.style.color = textColor;
+                preview.style.backgroundColor = bgColor;
+            }
+            const posPreviewEl = document.getElementById('subtitlePositionPreview');
+            if (posPreviewEl) {
+                posPreviewEl.style.color = textColor;
+                posPreviewEl.style.backgroundColor = bgColor;
+            }
+            syncPreviewTextShadow(bgColor);
+
+            JE.saveUserSettings('settings.json', JE.currentSettings);
+            JE.applySavedStylesWhenReady();
+            resetAutoCloseTimer();
+        };
+
+        if (customTextColorPicker) customTextColorPicker.addEventListener('input', updateCustomSubtitleColors);
+        if (customTextAlpha) customTextAlpha.addEventListener('input', updateCustomSubtitleColors);
+        if (customBgColorPicker) customBgColorPicker.addEventListener('input', updateCustomSubtitleColors);
+        if (customBgAlpha) customBgAlpha.addEventListener('input', updateCustomSubtitleColors);
+
+        // --- Subtitle position drag grid ---
+        const posGrid = document.getElementById('subtitlePositionGrid');
+        const posPreview = document.getElementById('subtitlePositionPreview');
+        const posResetBtn = document.getElementById('subtitlePositionReset');
+
+        if (posGrid) {
+            const updatePosition = (xPct, yPct) => {
+                xPct = Math.max(2, Math.min(98, xPct));
+                yPct = Math.max(2, Math.min(98, yPct));
+                if (posPreview) {
+                    posPreview.style.left = `${xPct}%`;
+                    posPreview.style.top = 'auto';
+                    posPreview.style.bottom = `${100 - yPct}%`;
+                }
+                JE.currentSettings.subtitleHorizontalPosition = Math.round(xPct);
+                JE.currentSettings.subtitleVerticalPosition = Math.round(yPct);
+                if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
+            };
+
+            const getPctFromEvent = (e) => {
+                const rect = posGrid.getBoundingClientRect();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                return {
+                    x: ((clientX - rect.left) / rect.width) * 100,
+                    y: ((clientY - rect.top) / rect.height) * 100
+                };
+            };
+
+            let dragging = false;
+
+            posGrid.addEventListener('mousedown', (e) => {
+                const { x, y } = getPctFromEvent(e);
+                updatePosition(x, y);
+                dragging = true;
+                e.preventDefault();
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (!dragging) return;
+                const { x, y } = getPctFromEvent(e);
+                updatePosition(x, y);
+                resetAutoCloseTimer();
+            });
+
+            document.addEventListener('mouseup', () => {
+                if (!dragging) return;
+                dragging = false;
+                JE.saveUserSettings('settings.json', JE.currentSettings);
+            });
+
+            posGrid.addEventListener('touchstart', (e) => {
+                const { x, y } = getPctFromEvent(e);
+                updatePosition(x, y);
+                dragging = true;
+                e.preventDefault();
+            }, { passive: false });
+
+            document.addEventListener('touchmove', (e) => {
+                if (!dragging) return;
+                const { x, y } = getPctFromEvent(e);
+                updatePosition(x, y);
+                resetAutoCloseTimer();
+            }, { passive: true });
+
+            document.addEventListener('touchend', () => {
+                if (!dragging) return;
+                dragging = false;
+                JE.saveUserSettings('settings.json', JE.currentSettings);
+            });
+        }
+
+        if (posResetBtn) {
+            posResetBtn.addEventListener('click', () => {
+                JE.currentSettings.subtitleHorizontalPosition = 50;
+                JE.currentSettings.subtitleVerticalPosition = 95;
+                if (posPreview) { posPreview.style.left = '50%'; posPreview.style.top = 'auto'; posPreview.style.bottom = '5%'; }
+                if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
+                JE.saveUserSettings('settings.json', JE.currentSettings);
+                resetAutoCloseTimer();
+            });
+        }
+    };
+
+    /**
+     * Wires the Media Tags section's settings controls: the tag type switches,
+     * the Quality, Rating and Status sub-settings, layout, density, size, gap and
+     * edge choices, the colour preset and hide-on-hover. Runs from
+     * wireSettingsListeners when the section is built with the panel, or from
+     * ui-panel.js once the section's code has loaded and been built into it.
+     * @param {object} ctx Shared panel context assembled in ui-panel.js.
+     */
+    internal.wireMediaTagsSettings = function(ctx) {
+        const { resetAutoCloseTimer } = ctx;
+        const addSettingToggleListener = (id, settingKey, featureKey, requiresRefresh) => bindSettingToggle(ctx, id, settingKey, featureKey, requiresRefresh);
+
         document.getElementById('nativePosterTagsToggle')?.addEventListener('change', (event) => {
             if (JE.pluginConfig?.NativePosterTagsEnabled !== true) return;
             const enabled = event.target.checked;
@@ -504,26 +772,6 @@
             });
         }
         addSettingToggleListener('genreTagsToggle', 'genreTagsEnabled', 'feature_genre_tags', true);
-        addSettingToggleListener('pauseScreenToggle', 'pauseScreenEnabled', 'feature_custom_pause_screen', true);
-
-        const pauseScreenDelayInput = document.getElementById('pauseScreenDelayInput');
-        if (pauseScreenDelayInput) {
-            // Without this, digit keydowns bubble to the document and Jellyfin's
-            // native player intercepts them as percent-seek shortcuts (0-9)
-            // instead of letting them reach the input.
-            pauseScreenDelayInput.addEventListener('keydown', (e) => e.stopPropagation());
-            pauseScreenDelayInput.addEventListener('change', () => {
-                const val = Math.max(1, Math.min(60, parseInt(pauseScreenDelayInput.value, 10) || 5));
-                pauseScreenDelayInput.value = val;
-                JE.currentSettings.pauseScreenDelaySeconds = val;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-                // Push the new delay into the already-running pause-screen
-                // instance so it takes effect immediately, without a page reload.
-                if (JE.pauseScreenInstance) {
-                    JE.pauseScreenInstance.pauseScreenDelayMs = val * 1000;
-                }
-            });
-        }
         addSettingToggleListener('languageTagsToggle', 'languageTagsEnabled', 'feature_language_tags', true);
         addSettingToggleListener('ratingTagsToggle', 'ratingTagsEnabled', 'feature_rating_tags', true);
         addSettingToggleListener('ageRatingTagsToggle', 'ageRatingTagsEnabled', 'feature_age_rating_tags', true);
@@ -642,219 +890,6 @@
                 if (typeof JE.reinitializeStatusTags === 'function' && JE.currentSettings.statusTagsEnabled) {
                     JE.reinitializeStatusTags();
                 }
-                resetAutoCloseTimer();
-            });
-        }
-        addSettingToggleListener('disableCustomSubtitleStyles', 'disableCustomSubtitleStyles', 'feature_disable_custom_subtitle_styles', true);
-        addSettingToggleListener('longPress2xEnabled', 'longPress2xEnabled', 'feature_long_press_2x_speed');
-        addSettingToggleListener('subtitleSyncButtonEnabled', 'subtitleSyncButtonEnabled', 'feature_subtitle_sync_button');
-        // Shows or removes the player button at once when the panel is opened from the player.
-        document.getElementById('subtitleSyncButtonEnabled')?.addEventListener('change', () => JE.addSubtitleSyncButton?.());
-
-        // --- Dynamic subtitle-styling warnings ---
-        // Both warnings only matter when JE's custom subtitle styling is actually
-        // in play (disableCustomSubtitleStyles off) -- otherwise nothing is being
-        // applied and flagging why it "wouldn't work" is just noise.
-        // Position only takes effect when Jellyfin's own subtitle appearance is set
-        // to "Custom" (native player settings write that choice to localStorage
-        // per-user) -- non-Custom mode renders native browser ::cue captions instead
-        // of the repositionable .videoSubtitles container. Color/font/size still
-        // apply either way (JE styles both .videoSubtitlesInner and ::cue), so only
-        // the position note needs to flag the missing setting.
-        (function wireSubtitleStylingWarnings() {
-            const positionNote = document.getElementById('je-subtitle-position-note');
-            const formatWarning = document.getElementById('je-subtitle-format-warning');
-            if (!positionNote && !formatWarning) return;
-
-            const disableStylesCheckbox = document.getElementById('disableCustomSubtitleStyles');
-            const stylesEnabled = () => !JE.currentSettings.disableCustomSubtitleStyles;
-
-            // Read once, when the panel opens -- this setting doesn't change while
-            // the panel is up, so there's no need to re-read localStorage on every
-            // DOM mutation.
-            if (positionNote) {
-                let appearance = null;
-                try {
-                    const userId = ApiClient.getCurrentUserId?.();
-                    const raw = userId && localStorage.getItem(`${userId}-localplayersubtitleappearance3`);
-                    appearance = raw ? JSON.parse(raw) : null;
-                } catch (e) { /* ignore, treat as not-custom */ }
-                const isCustom = appearance?.subtitleStyling === 'Custom';
-
-                const applyPositionNoteState = () => {
-                    positionNote.style.display = (stylesEnabled() && !isCustom) ? 'flex' : 'none';
-                };
-                applyPositionNoteState();
-                if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyPositionNoteState);
-            }
-
-            // Bitmap/graphical subtitle formats (ASS/SSA, PGS, VobSub, DVB) never
-            // pass through the styled .videoSubtitlesInner text node -- they either
-            // render to their own canvas client-side, or get burned directly into
-            // the video pixels by a server-side transcode when the client can't
-            // render them (confirmed live: a PGS track here shows up as
-            // TranscodeReasons: ["SubtitleCodecNotSupported", ...] with no DOM
-            // element at all). Checked once against the live playback session
-            // rather than polled, since it's a network call, not a cheap read.
-            if (formatWarning) {
-                const NON_TEXT_CODECS = new Set(['ass', 'ssa', 'pgssub', 'pgs', 'dvdsub', 'dvbsub', 'vobsub']);
-                (async () => {
-                    let isUnsupportedFormat = false;
-                    try {
-                        const userId = ApiClient.getCurrentUserId?.();
-                        const sessions = userId ? await ApiClient.getSessions({ ControllableByUserId: userId }) : [];
-                        const session = sessions.find(s => s.NowPlayingItem);
-                        const streams = session?.NowPlayingItem?.MediaStreams || [];
-                        const activeIndex = session?.PlayState?.SubtitleStreamIndex;
-                        const activeStream = activeIndex != null
-                            ? streams.find(s => s.Type === 'Subtitle' && s.Index === activeIndex)
-                            : null;
-                        isUnsupportedFormat = !!activeStream && NON_TEXT_CODECS.has((activeStream.Codec || '').toLowerCase());
-                    } catch (e) { /* leave hidden on failure */ }
-
-                    const applyFormatWarningState = () => {
-                        formatWarning.style.display = (stylesEnabled() && isUnsupportedFormat) ? 'flex' : 'none';
-                    };
-                    applyFormatWarningState();
-                    if (disableStylesCheckbox) disableStylesCheckbox.addEventListener('change', applyFormatWarningState);
-                })();
-            }
-        })();
-
-        // Keeps the two panel previews showing the same text effect as the video.
-        const syncPreviewTextShadow = (bgColor) => {
-            const shadow = JE.getSubtitleTextShadow(bgColor);
-            ['subtitleColorPreview', 'subtitlePositionPreview'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.style.textShadow = shadow;
-            });
-        };
-        internal.syncSubtitlePreviewTextShadow = syncPreviewTextShadow;
-
-        // Inline custom subtitle color pickers
-        const customTextColorPicker = document.getElementById('customSubtitleTextColorPicker');
-        const customTextAlpha = document.getElementById('customSubtitleTextAlpha');
-        const customBgColorPicker = document.getElementById('customSubtitleBgColorPicker');
-        const customBgAlpha = document.getElementById('customSubtitleBgAlpha');
-
-        const updateCustomSubtitleColors = () => {
-            const textColor = customTextColorPicker.value + parseInt(customTextAlpha.value).toString(16).padStart(2, '0').toUpperCase();
-            const bgColor = customBgColorPicker.value + parseInt(customBgAlpha.value).toString(16).padStart(2, '0').toUpperCase();
-
-            JE.currentSettings.customSubtitleTextColor = textColor;
-            JE.currentSettings.customSubtitleBgColor = bgColor;
-            JE.currentSettings.usingCustomColors = true;
-
-            // Remove border from all style presets
-            const styleContainer = document.getElementById('subtitle-style-presets-container');
-            if (styleContainer) {
-                styleContainer.querySelectorAll('.preset-box').forEach(box => {
-                    box.style.setProperty('border', '2px solid transparent', 'important');
-                });
-            }
-
-            // Update live preview
-            const preview = document.getElementById('subtitleColorPreview');
-            if (preview) {
-                preview.style.color = textColor;
-                preview.style.backgroundColor = bgColor;
-            }
-            const posPreviewEl = document.getElementById('subtitlePositionPreview');
-            if (posPreviewEl) {
-                posPreviewEl.style.color = textColor;
-                posPreviewEl.style.backgroundColor = bgColor;
-            }
-            syncPreviewTextShadow(bgColor);
-
-            JE.saveUserSettings('settings.json', JE.currentSettings);
-            JE.applySavedStylesWhenReady();
-            resetAutoCloseTimer();
-        };
-
-        if (customTextColorPicker) customTextColorPicker.addEventListener('input', updateCustomSubtitleColors);
-        if (customTextAlpha) customTextAlpha.addEventListener('input', updateCustomSubtitleColors);
-        if (customBgColorPicker) customBgColorPicker.addEventListener('input', updateCustomSubtitleColors);
-        if (customBgAlpha) customBgAlpha.addEventListener('input', updateCustomSubtitleColors);
-
-        // --- Subtitle position drag grid ---
-        const posGrid = document.getElementById('subtitlePositionGrid');
-        const posPreview = document.getElementById('subtitlePositionPreview');
-        const posResetBtn = document.getElementById('subtitlePositionReset');
-
-        if (posGrid) {
-            const updatePosition = (xPct, yPct) => {
-                xPct = Math.max(2, Math.min(98, xPct));
-                yPct = Math.max(2, Math.min(98, yPct));
-                if (posPreview) {
-                    posPreview.style.left = `${xPct}%`;
-                    posPreview.style.top = 'auto';
-                    posPreview.style.bottom = `${100 - yPct}%`;
-                }
-                JE.currentSettings.subtitleHorizontalPosition = Math.round(xPct);
-                JE.currentSettings.subtitleVerticalPosition = Math.round(yPct);
-                if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
-            };
-
-            const getPctFromEvent = (e) => {
-                const rect = posGrid.getBoundingClientRect();
-                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-                return {
-                    x: ((clientX - rect.left) / rect.width) * 100,
-                    y: ((clientY - rect.top) / rect.height) * 100
-                };
-            };
-
-            let dragging = false;
-
-            posGrid.addEventListener('mousedown', (e) => {
-                const { x, y } = getPctFromEvent(e);
-                updatePosition(x, y);
-                dragging = true;
-                e.preventDefault();
-            });
-
-            document.addEventListener('mousemove', (e) => {
-                if (!dragging) return;
-                const { x, y } = getPctFromEvent(e);
-                updatePosition(x, y);
-                resetAutoCloseTimer();
-            });
-
-            document.addEventListener('mouseup', () => {
-                if (!dragging) return;
-                dragging = false;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-            });
-
-            posGrid.addEventListener('touchstart', (e) => {
-                const { x, y } = getPctFromEvent(e);
-                updatePosition(x, y);
-                dragging = true;
-                e.preventDefault();
-            }, { passive: false });
-
-            document.addEventListener('touchmove', (e) => {
-                if (!dragging) return;
-                const { x, y } = getPctFromEvent(e);
-                updatePosition(x, y);
-                resetAutoCloseTimer();
-            }, { passive: true });
-
-            document.addEventListener('touchend', () => {
-                if (!dragging) return;
-                dragging = false;
-                JE.saveUserSettings('settings.json', JE.currentSettings);
-            });
-        }
-
-        if (posResetBtn) {
-            posResetBtn.addEventListener('click', () => {
-                JE.currentSettings.subtitleHorizontalPosition = 50;
-                JE.currentSettings.subtitleVerticalPosition = 95;
-                if (posPreview) { posPreview.style.left = '50%'; posPreview.style.top = 'auto'; posPreview.style.bottom = '5%'; }
-                if (typeof JE.applySubtitlePosition === 'function') JE.applySubtitlePosition();
-                JE.saveUserSettings('settings.json', JE.currentSettings);
                 resetAutoCloseTimer();
             });
         }

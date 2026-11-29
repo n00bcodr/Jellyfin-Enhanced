@@ -34,6 +34,20 @@
     }
 
     /**
+     * The Media Tags section while its code (component group
+     * "settings-media-tags") is still loading: the hub's own pane id and
+     * heading, so the section nav and the phone's section list show it as
+     * usual. ui-panel.js builds the hub into this element when it arrives.
+     * @returns {string}
+     */
+    function buildMediaTagsPlaceholderHtml() {
+        return `<section class="je-pane" data-pane="media-tags" aria-busy="true">
+                        <h3 class="je-pane-title">${JE.icon(JE.IconName.TAG)} ${escapeHtml(JE.t('common_media_tags'))}</h3>
+                        <p class="je-pane-loading" role="status" style="margin: 0; font-size: 13px; color: rgba(255,255,255,0.68);">${escapeHtml(tWithFallback('panel_media_tags_loading', 'Loading Media Tags…'))}</p>
+                    </section>`;
+    }
+
+    /**
      * Builds the panel's inner HTML.
      * @param {object} ctx Shared panel context (theme constants) assembled in ui-panel.js.
      * @returns {string} HTML string assigned to the panel element's innerHTML.
@@ -408,7 +422,7 @@
                         </div>
                     </section>
                     ${/* Media Tags hub: layout, groups, status badges, rules and locks, colours, server pointers (ui-panel-media-tags.js) */ ''}
-                    ${internal.buildMediaTagsHubHtml ? internal.buildMediaTagsHubHtml(ctx) : ''}
+                    ${ctx.mediaTagsPending ? buildMediaTagsPlaceholderHtml() : internal.buildMediaTagsHubHtml ? internal.buildMediaTagsHubHtml(ctx) : ''}
                     ${/* Hidden Content settings — only rendered when the module is initialized (controlled by HiddenContentEnabled config) */ ''}
                     ${JE.hiddenContent ? `<section class="je-pane" data-pane="hidden-content">
                         <h3 class="je-pane-title">${JE.icon(JE.IconName.EYE)} ${JE.t('hidden_content_settings_title')}</h3>

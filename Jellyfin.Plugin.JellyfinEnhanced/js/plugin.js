@@ -1462,8 +1462,9 @@
      */
     const FEATURE_GROUPS = {
         // Poster tags are on every card surface, so they load at boot — but
-        // only when the user has a tag type on. The settings panel is "after"
-        // every tag group, so switching a type on there finds its code loaded.
+        // only when the user has a tag type on. The settings panel's Media Tags
+        // section ("settings-media-tags") is "after" every tag group, so
+        // switching a type on there finds its code loaded.
         'tags': { needed: () => posterTagsOn() },
         'tag-direct-play': { needed: () => posterTagsOn() && userSetting('statusTagsEnabled') && userSetting('statusTagsDirectPlay') },
         'tag-poster-colours': { needed: () => posterTagsOn() && !!(JE.pluginConfig || {}).TagStyleWebActive },
@@ -1493,12 +1494,18 @@
         'hidden-content-page': { needed: pageRule('hidden-content-page') },
         'catchup': { needed: pageRule('catchup') },
         'settings': {
-            // The admin page's Media Tags tab draws with the panel's preview and editors.
+            // The admin page loads the whole panel: its Media Tags tab draws with
+            // the panel's preview and editors ("settings-media-tags" below).
             needed: isOwnConfigPage,
             // The panel's "Manage hidden content" asks the page, synchronously, whether it can show itself.
             with: () => ((JE.pluginConfig || {}).HiddenContentEnabled ? ['hidden-content-page'] : []),
             exports: ['showEnhancedPanel']
         },
+        // The panel's Media Tags section and the tag code it drives. The open
+        // panel asks for it itself (ui-panel.js), so the panel shows without
+        // waiting for the tags unless it opens on that section; the item tag
+        // editor asks for it for its preview.
+        'settings-media-tags': { needed: isOwnConfigPage },
         'elsewhere': { needed: onDetails('elsewhere') },
         'reviews': { needed: onDetails('reviews') },
         'awards': { needed: onDetails('awards') },

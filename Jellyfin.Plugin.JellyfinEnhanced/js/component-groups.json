@@ -179,27 +179,34 @@
         },
         {
             "id": "settings",
-            "after": [
-                "tags",
-                "tag-direct-play",
-                "tag-poster-colours",
-                "tag-people"
-            ],
-            "note": "The settings panel. Loaded when it is opened, and on the plugin's admin configuration page (whose Media Tags tab uses its previews).",
+            "note": "The settings panel without its Media Tags section. Loaded when it is opened (the panel then asks for settings-media-tags), and on the plugin's admin configuration page.",
             "modules": [
                 "enhanced/settingspanel/ui-release-notes.js",
                 "enhanced/settingspanel/ui-panel-template.js",
                 "enhanced/settingspanel/ui-panel-shortcut-editor.js",
                 "enhanced/settingspanel/ui-panel-settings.js",
-                "enhanced/settingspanel/ui-panel-tag-editor.js",
                 "enhanced/settingspanel/ui-panel-hidden-content.js",
                 "enhanced/settingspanel/ui-panel-language.js",
+                "enhanced/settingspanel/ui-panel-resize.js",
+                "enhanced/settingspanel/ui-panel.js"
+            ]
+        },
+        {
+            "id": "settings-media-tags",
+            "after": [
+                "tags",
+                "tag-direct-play",
+                "tag-poster-colours",
+                "tag-people",
+                "settings"
+            ],
+            "note": "The settings panel's Media Tags section: the hub, group editor, rules and locks, live preview and presets. After every tag group, so switching a type on there finds its code loaded. The open panel asks for it; also loaded on the plugin's admin configuration page (whose Media Tags tab uses its preview and editors) and by the item tag editor (its preview).",
+            "modules": [
+                "enhanced/settingspanel/ui-panel-tag-editor.js",
                 "enhanced/settingspanel/ui-panel-tag-looks.js",
                 "enhanced/settingspanel/ui-panel-tag-preview.js",
                 "enhanced/settingspanel/ui-panel-tag-portable.js",
-                "enhanced/settingspanel/ui-panel-media-tags.js",
-                "enhanced/settingspanel/ui-panel-resize.js",
-                "enhanced/settingspanel/ui-panel.js"
+                "enhanced/settingspanel/ui-panel-media-tags.js"
             ]
         },
         {
