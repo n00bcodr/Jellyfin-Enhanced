@@ -9785,7 +9785,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null, [FromQuery] bool projected = false)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9846,6 +9846,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // item leaving the guard set, or the strip policy changing, so the
             // client replaces its copy instead (tags/tag-pipeline.js).
             var stripFingerprint = "none";
+            // Every id the user can see, from the access set an access reconcile chose its entries under (below);
+            // sent only with a reconcile.
+            string[]? reconcileVisible = null;
 
             // Server clock at capture (taken before reading the cache, so it never
             // post-dates the data): clients order stored snapshots by it. Unlike
@@ -9937,15 +9940,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             byte[]? facetsJson = null;
             long facetFloor = 0;
             // A caller whose filter differs only in access reconciles its copy from this delta (`visible` drops
-            // what it can no longer see). The entries it still sees whose projection depends on access (a
-            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact) kept their
-            // LastUpdated, so they ride along freshly projected; the walk runs again only on that mismatch.
+            // what it can no longer see). The entries it still sees whose projection may differ from its copy (a
+            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact, anything drawn
+            // from an entry this delta carries) kept their LastUpdated, so they ride along freshly projected
+            // (see GetReconcileForUser). With `projected` (a client whose copy still lacked a visible id after the
+            // first reconcile) every visible entry whose facts depend on access rides along. The walk runs again
+            // only on that mismatch.
             if (since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal))
             {
-                Func<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheEntry, bool> reconcileRider = guardedRider == null
-                    ? (_, e) => Services.TagCacheService.ProjectsAccess(e)
-                    : (key, e) => Services.TagCacheService.ProjectsAccess(e) || guardedRider(key, e);
-                items = _tagCacheService.GetCacheForUser(user, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, since, reconcileRider);
+                items = _tagCacheService.GetReconcileForUser(user, since.Value, guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
                 if (spPolicy != null)
                 {
                     stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
@@ -10006,8 +10009,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // dropping what is no longer `visible`; any other change still needs a full download.
                 var filterBase = Convert.ToHexString(
                     SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
+                // From the reconcile's own access set: one resolved again here, after an access change during the
+                // request, could name an id the entries were chosen without, and the client would keep a copy no
+                // later reconcile repairs.
                 var visible = since.HasValue && known != null && !string.Equals(known, filterRevision, StringComparison.Ordinal)
-                    ? _tagCacheService.VisibleKeys(user, version)
+                    ? reconcileVisible
                     : null;
 
                 // Body { version, timestamp, servedAt, filterRevision, [removed,] count, items,

@@ -1125,12 +1125,13 @@
     /**
      * Apply a delta whose only filter change is access, when it can correct the copy: the response
      * carries the same filter base and every id the user can see (`visible`), and the copy already
-     * holds each of them (a newly visible item needs a full download). Entries the user can no
-     * longer see are dropped from memory and the stored copy; the cursor and filter move on.
+     * holds each of them or the delta carries it (otherwise fetchDeltaCore asks once more for every
+     * access-dependent entry, then downloads in full). Entries the user can no longer see are dropped
+     * from memory and the stored copy; the cursor and filter move on.
      * @param {object} resp - The delta response.
      * @param {{timestamp: number, version: number, filterRevision: string}} base - What the delta was requested against.
      * @param {number} generation - cacheGeneration when the delta was requested.
-     * @returns {Promise<boolean>} whether the copy was reconciled (false: the caller replaces it)
+     * @returns {Promise<boolean>} whether the copy was reconciled (false: memory was not reconciled)
      */
     async function reconcileAccess(resp, base, generation) {
         const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
@@ -1300,6 +1301,32 @@
         return merged;
     }
 
+    /**
+     * A delta's facet patches (`facets`), or null when it carries none.
+     * @param {object} resp - The delta response.
+     * @returns {object|null}
+     */
+    function facetsOf(resp) {
+        return resp.facets && typeof resp.facets === 'object' && Object.keys(resp.facets).length > 0 ? resp.facets : null;
+    }
+
+    /**
+     * Ask the server for what changed since the copy's cursor, naming the filter the copy was made under.
+     * @param {string} userId - The signed-in user.
+     * @param {{timestamp: number, filterRevision: string}} base - The copy's cursor and filter revision.
+     * @param {{projected?: boolean, facets?: boolean}} [options] - `projected`: ask an access reconcile to carry every
+     *   visible entry whose facts depend on access, not only those the copy may hold differently; `facets`: accept facet
+     *   patches (see mergeFacetPatches).
+     * @returns {Promise<object>} The delta response.
+     */
+    function requestDelta(userId, base, { projected = false, facets = false } = {}) {
+        return ApiClient.ajax({
+            type: 'GET',
+            url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${facets ? '&facets=1' : ''}${projected ? '&projected=true' : ''}`),
+            dataType: 'json'
+        });
+    }
+
     async function fetchDeltaCore() {
         const gate = storeGate;
         const confirming = !!gate;
@@ -1323,37 +1350,54 @@
             let resp;
             let patched = [];
             for (;;) {
-                const requestedAt = performance.now();
-                resp = await ApiClient.ajax({
-                    type: 'GET',
-                    url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${askFacets ? '&facets=1' : ''}`),
-                    dataType: 'json'
-                });
+                let requestedAt = performance.now();
+                resp = await requestDelta(userId, base, { facets: askFacets });
                 if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
                 // Memory was replaced while this was in flight (full download,
                 // invalidation): the answer is relative to a cursor that's gone.
                 if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
 
                 applyReviewRatings(resp, requestedAt);
-                const facets = resp.facets && typeof resp.facets === 'object' && Object.keys(resp.facets).length > 0 ? resp.facets : null;
+                let facets = facetsOf(resp);
 
                 // Full rebuild (a new generation, or more removals than the server
                 // keeps for deltas), or this user's filter changed since memory was made
                 // (library access revoked, Spoiler Guard list or policy changed,
                 // possibly on another device): the copy can't be patched — replace it.
-                const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
+                let revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
                 // A cursor older than the one asked about means the server's cache
                 // went back (restored from an older save or backup): entries this
                 // copy got since may disagree with it, and a delta can't say which.
-                const rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                let rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
                 // Only access changed (an item this user cannot see was added, or one they could see was
                 // hidden): drop what they can no longer see instead of downloading everything again.
                 // (Never with facet patches: the server sends them only to a copy current under its filter.)
-                if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
-                    && await reconcileAccess(resp, base, generation)) {
-                    settled = true;
-                    if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
-                    return;
+                if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision) {
+                    if (await reconcileAccess(resp, base, generation)) {
+                        settled = true;
+                        if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
+                        return;
+                    }
+                    // The copy lacks an item the user can see now (access granted to an existing item), and the
+                    // delta carried only entries the copy may hold differently. Ask once more for every visible entry
+                    // whose facts depend on access, so a granted episode, season, series or collection is still
+                    // reconciled in place; only what that leaves out (a movie) needs the full download below.
+                    if (Array.isArray(resp.visible) && serverFilterBase && resp.filterBase === serverFilterBase) {
+                        requestedAt = performance.now();
+                        resp = await requestDelta(userId, base, { projected: true, facets: askFacets });
+                        if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                        if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
+                        applyReviewRatings(resp, requestedAt);
+                        facets = facetsOf(resp);
+                        revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
+                        rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                        if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
+                            && await reconcileAccess(resp, base, generation)) {
+                            settled = true;
+                            if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
+                            return;
+                        }
+                    }
                 }
                 if (resp.version !== serverCacheVersion || revision !== serverFilterRevision || rolledBack) {
                     const why = resp.version !== serverCacheVersion ? 'Cache version changed'

@@ -119,7 +119,7 @@ public class PerfRound2TagCacheResponseTests
             HttpContext = new DefaultHttpContext { RequestServices = _provider, User = global::JellyfinEnhanced.Tests.PrivacyPolicyTests.Principal(caller.Id, admin) }
         };
 
-        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false, int? facets = null)
+        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false, int? facets = null, bool projected = false)
         {
             SignIn(caller, admin);
             var http = Controller.HttpContext;
@@ -128,7 +128,7 @@ public class PerfRound2TagCacheResponseTests
             if (validator != null) http.Request.Headers.IfNoneMatch = validator;
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean, facets);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean, facets, projected);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), System.Text.Encoding.UTF8.GetString(stream.ToArray()));
         }
@@ -436,14 +436,720 @@ public class PerfRound2TagCacheResponseTests
         Assert.Null(Item(revoked.Body, endpoint.First));
         Assert.DoesNotContain(endpoint.Episode.ToString("N"), revoked.Body);
 
-        // Under the new filter nothing rides along; granting them back re-sends both with their facts.
+        // Under the new filter nothing rides along. Granting the episode back: the delta names it in `visible`
+        // without carrying it (nothing about it changed), so a copy made while it was hidden lacks a visible id.
+        // Asked again with `projected`, the delta carries every visible entry whose facts depend on access, with
+        // both facts again, as every reconcile did before; this episode has no status facts, so it is not one of
+        // them, and the copy is replaced by a full load, which has both facts too.
         AssertEmptyDelta((await endpoint.Read(endpoint.Alice, since: 200, known: FilterRevision(revoked.Body))).Body);
         endpoint.AliceAccess = [endpoint.First, seriesKey, endpoint.Episode, seasonKey];
         endpoint.Cache.InvalidateUserAccess();
         var granted = await endpoint.Read(endpoint.Alice, since: 200, known: FilterRevision(revoked.Body));
-        Assert.Equal(5000, Item(granted.Body, seriesKey)!.Value.GetProperty("LatestEpisodeAdded").GetInt64());
-        Assert.Equal("ja", Item(granted.Body, seasonKey)!.Value.GetProperty("AudioLanguages")[0].GetString());
         Assert.Equal(FilterRevision(full.Body), FilterRevision(granted.Body));
+        Assert.Contains(endpoint.Episode.ToString("N"), Visible(granted.Body)!);
+        Assert.Null(Item(granted.Body, endpoint.Episode));
+        var projected = await endpoint.Read(endpoint.Alice, since: 200, known: FilterRevision(revoked.Body), projected: true);
+        Assert.Equal(FilterRevision(full.Body), FilterRevision(projected.Body));
+        Assert.Equal(5000, Item(projected.Body, seriesKey)!.Value.GetProperty("LatestEpisodeAdded").GetInt64());
+        Assert.Equal("ja", Item(projected.Body, seasonKey)!.Value.GetProperty("AudioLanguages")[0].GetString());
+        Assert.Null(Item(projected.Body, endpoint.Episode));
+        Assert.Null(Item(projected.Body, endpoint.First));
+        var reloaded = await endpoint.Read(endpoint.Alice);
+        Assert.Equal(5000, Item(reloaded.Body, seriesKey)!.Value.GetProperty("LatestEpisodeAdded").GetInt64());
+        Assert.Equal("ja", Item(reloaded.Body, seasonKey)!.Value.GetProperty("AudioLanguages")[0].GetString());
+    }
+
+    /// <summary>
+    /// A web client's copy of Alice's tag cache, kept as tags/tag-pipeline.js keeps it: a full load, then deltas
+    /// sent with the copy's filter revision as <c>known</c>. A delta whose filter changed only in access is applied
+    /// as <c>reconcileAccess</c> applies it (same filter base, and the copy plus the delta's items hold every
+    /// <c>visible</c> id). A copy that still lacks a visible id asks once more with <c>projected</c> and applies that
+    /// delta the same way (fetchDeltaCore); any other filter or version change, or a copy still short of a visible
+    /// id, is replaced with a full load.
+    /// </summary>
+    private sealed class ClientCopy
+    {
+        public Dictionary<string, string> Items = new(StringComparer.Ordinal);
+        public long Version, Cursor;
+        public string Revision = "", Base = "";
+        public int Reconciled, Replaced;
+
+        /// <summary>The last refresh's second (<c>projected</c>) delta body, or null when it asked once.</summary>
+        public string? Retry;
+
+        public static async Task<ClientCopy> Load(Endpoint endpoint)
+        {
+            var copy = new ClientCopy();
+            await copy.Replace(endpoint);
+            return copy;
+        }
+
+        public async Task Replace(Endpoint endpoint)
+        {
+            var full = await endpoint.Read(endpoint.Alice);
+            Assert.Equal(200, full.Status);
+            using var json = JsonDocument.Parse(full.Body);
+            var root = json.RootElement;
+            Items = Entries(root);
+            Version = root.GetProperty("version").GetInt64();
+            Cursor = root.GetProperty("timestamp").GetInt64();
+            Revision = root.GetProperty("filterRevision").GetString()!;
+            Base = root.GetProperty("filterBase").GetString()!;
+        }
+
+        /// <summary>One delta (and the <c>projected</c> one when the first leaves the copy short), applied; returns the first body.</summary>
+        public async Task<string> Refresh(Endpoint endpoint)
+        {
+            Retry = null;
+            var first = await Delta.Read(endpoint, Cursor, Revision, projected: false);
+            var delta = first;
+            if (delta.Version == Version && delta.Timestamp >= Cursor && delta.Revision != Revision)
+            {
+                if (TryReconcile(delta))
+                {
+                    Reconciled++;
+                    return first.Body;
+                }
+
+                if (delta.Visible != null && Base.Length > 0 && delta.Base == Base)
+                {
+                    delta = await Delta.Read(endpoint, Cursor, Revision, projected: true);
+                    Retry = delta.Body;
+                    if (delta.Version == Version && delta.Timestamp >= Cursor && delta.Revision != Revision && TryReconcile(delta))
+                    {
+                        Reconciled++;
+                        return first.Body;
+                    }
+                }
+            }
+
+            if (delta.Version != Version || delta.Revision != Revision || delta.Timestamp < Cursor)
+            {
+                Replaced++;
+                await Replace(endpoint);
+                return first.Body;
+            }
+
+            if (delta.Items.Count == 0 && delta.Removed.Length == 0) return first.Body;
+            foreach (var (id, entry) in delta.Items) Items[id] = entry;
+            foreach (var id in delta.Removed) Items.Remove(id);
+            Cursor = delta.Timestamp;
+            return first.Body;
+        }
+
+        private bool TryReconcile(Delta delta)
+        {
+            if (delta.Visible is not { } visible || Base.Length == 0 || delta.Base != Base || delta.Revision.Length == 0) return false;
+            if (visible.Any(id => !Items.ContainsKey(id) && !delta.Items.ContainsKey(id))) return false;
+            foreach (var id in Items.Keys.Where(id => !visible.Contains(id)).ToList()) Items.Remove(id);
+            foreach (var (id, entry) in delta.Items) Items[id] = entry;
+            foreach (var id in delta.Removed) Items.Remove(id);
+            Cursor = delta.Timestamp;
+            Revision = delta.Revision;
+            return true;
+        }
+
+        /// <summary>One delta response, parsed.</summary>
+        private sealed record Delta(string Body, Dictionary<string, string> Items, string[] Removed, long Version, long Timestamp, string Revision, string? Base, HashSet<string>? Visible)
+        {
+            public static async Task<Delta> Read(Endpoint endpoint, long since, string known, bool projected)
+            {
+                var response = await endpoint.Read(endpoint.Alice, since: since, known: known, projected: projected);
+                Assert.Equal(200, response.Status);
+                using var json = JsonDocument.Parse(response.Body);
+                var root = json.RootElement;
+                var items = Entries(root);
+                var removed = root.TryGetProperty("removed", out var gone) ? gone.EnumerateArray().Select(v => v.GetString()!).Where(id => !items.ContainsKey(id)).ToArray() : [];
+                var visible = root.TryGetProperty("visible", out var visibleIds) ? visibleIds.EnumerateArray().Select(v => v.GetString()!).ToHashSet(StringComparer.Ordinal) : null;
+                return new Delta(response.Body, items, removed, root.GetProperty("version").GetInt64(), root.GetProperty("timestamp").GetInt64(),
+                    root.GetProperty("filterRevision").GetString()!, root.TryGetProperty("filterBase", out var filterBase) ? filterBase.GetString() : null, visible);
+            }
+        }
+
+        private static Dictionary<string, string> Entries(JsonElement root) =>
+            root.GetProperty("items").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText(), StringComparer.Ordinal);
+    }
+
+    /// <summary>The copy holds exactly what a full load gives Alice now, entry for entry.</summary>
+    private static async Task AssertSameAsAFullLoad(Endpoint endpoint, ClientCopy copy, string because)
+    {
+        var fresh = await ClientCopy.Load(endpoint);
+        Assert.True(fresh.Items.Keys.Order(StringComparer.Ordinal).SequenceEqual(copy.Items.Keys.Order(StringComparer.Ordinal)), $"{because}: keys differ");
+        foreach (var (id, entry) in fresh.Items) Assert.True(entry == copy.Items[id], $"{because}: {id} differs\n copy: {copy.Items[id]}\n full: {entry}");
+        Assert.Equal(fresh.Revision, copy.Revision);
+    }
+
+    /// <summary>One season: its episodes share one StatusEpisodeIds list, and the season and series draw quality, languages and the latest episode from them.</summary>
+    private static Dictionary<string, TagCacheEntry> Show(Guid series, Guid season, Guid[] episodes, long stamp = 120)
+    {
+        var ids = episodes.Select(id => id.ToString("N")).Order(StringComparer.Ordinal).ToArray();
+        var entries = episodes.Select((id, i) => (id, i)).ToDictionary(e => e.id.ToString("N"), e => new TagCacheEntry
+        {
+            Type = "Episode", SeriesId = series.ToString("N"), SeasonNumber = 1, EpisodeNumber = e.i + 1, AudioLanguages = [e.i % 2 == 0 ? "en" : "fr"],
+            EpisodeIndex = new TagEpisodeIndex { Season = 1, Episode = e.i + 1, IsLast = e.i == episodes.Length - 1 }, StatusEpisodeIds = ids, LastUpdated = stamp,
+        });
+        entries[season.ToString("N")] = new() { Type = "Season", SeriesId = series.ToString("N"), AudioLanguages = ["ja"], QualityEpisodeIds = ids, LatestEpisodeAdded = 5000, LatestEpisodeId = ids[^1], LatestEpisodeAired = 4000, StatusEpisodeIds = ids, LastUpdated = stamp };
+        entries[series.ToString("N")] = new() { Type = "Series", AudioLanguages = ["ja"], QualityEpisodeIds = ids, LatestEpisodeAdded = 5000, LatestEpisodeId = ids[^1], LatestEpisodeAired = 4000, StatusEpisodeIds = ids, LastUpdated = stamp };
+        return entries;
+    }
+
+    [Fact]
+    public async Task AGrantedEpisodeIsReconciledFromASecondDeltaAndAGrantedMovieIsLoadedInFull()
+    {
+        // Alice's copy was made while she could not see the second episode, which is cached and unchanged since.
+        // Granting it moves her revision, but the delta carries nothing (no entry changed, and none draws facts
+        // from an item she cannot see or that has no entry now), so her copy lacks a visible id. Asked again with
+        // `projected`, the delta carries every visible entry whose facts depend on access, as every reconcile did
+        // before: the episode, its sibling, its season and series. Her copy is reconciled in place, with no full
+        // load (which, on a page, would clear the tags on screen until it finished). A granted movie draws no
+        // facts through access, so neither delta carries it, and the copy is replaced by a full load, as before.
+        var seasonId = Guid.NewGuid();
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(e => Show(e.SeriesId, seasonId, [first, second]));
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first];
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.DoesNotContain("LatestEpisodeAired", copy.Items[seasonId.ToString("N")]);
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first, second];
+        endpoint.Cache.InvalidateUserAccess();
+        var body = await copy.Refresh(endpoint);
+        AssertEmptyDelta(body);
+        Assert.Contains(second.ToString("N"), Visible(body)!);
+        Assert.NotNull(copy.Retry);
+        foreach (var id in new[] { second, first, seasonId, endpoint.SeriesId }) Assert.NotNull(Item(copy.Retry!, id));
+        Assert.Null(Item(copy.Retry!, endpoint.First));
+        Assert.Equal((1, 0), (copy.Reconciled, copy.Replaced));
+        await AssertSameAsAFullLoad(endpoint, copy, "after granting an existing episode");
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.Second, endpoint.SeriesId, seasonId, first, second];
+        endpoint.Cache.InvalidateUserAccess();
+        await copy.Refresh(endpoint);
+        Assert.NotNull(copy.Retry);
+        Assert.Null(Item(copy.Retry!, endpoint.Second));
+        Assert.Equal((1, 1), (copy.Reconciled, copy.Replaced));
+        await AssertSameAsAFullLoad(endpoint, copy, "after granting an existing movie");
+    }
+
+    [Fact]
+    public async Task AnItemTheUserCannotSeeLeavingReconcilesWithoutResendingTheirShows()
+    {
+        // Alice sees a whole show; Bob's movie, which she cannot see, is deleted. Her filter revision changes (the
+        // entries her access excludes changed), so her client reconciles: nothing she sees changed or draws facts
+        // from anything hidden, so the delta carries no entries, only `visible` and the removed id.
+        var seasonId = Guid.NewGuid();
+        var episodes = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        using var endpoint = new Endpoint(e => Show(e.SeriesId, seasonId, episodes));
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, endpoint.Episode, .. episodes];
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.Equal(7, copy.Items.Count);
+
+        Assert.True(endpoint.Cache.RemoveEntry(endpoint.Second));
+        var body = await copy.Refresh(endpoint);
+
+        Assert.Equal(1, copy.Reconciled);
+        Assert.Equal(0, copy.Replaced);
+        AssertEmptyDelta(body);
+        Assert.Equal(copy.Items.Keys.Order(StringComparer.Ordinal), Visible(body)!);
+        await AssertSameAsAFullLoad(endpoint, copy, "after an invisible removal");
+    }
+
+    [Fact]
+    public async Task AReconcileResendsTheEntriesDrawingFactsFromOneItCarries()
+    {
+        // Alice could not see the second episode when her copy was made, so the season, the series and the first
+        // episode hold facts without it. Access now admits it, and it also changed after her cursor, so the delta
+        // carries it: her copy then holds every visible id and is reconciled, so everything drawing facts from it
+        // must ride along too, or the copy keeps facts computed without it.
+        var seasonId = Guid.NewGuid();
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(e =>
+        {
+            var show = Show(e.SeriesId, seasonId, [first, second]);
+            show[second.ToString("N")].LastUpdated = 180;
+            return show;
+        });
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first];
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.DoesNotContain(second.ToString("N"), copy.Items.Keys);
+        Assert.DoesNotContain("LatestEpisodeAired", copy.Items[seasonId.ToString("N")]);
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first, second];
+        endpoint.Cache.InvalidateUserAccess();
+        copy.Cursor = 150;
+        var body = await copy.Refresh(endpoint);
+
+        Assert.Equal(1, copy.Reconciled);
+        foreach (var id in new[] { second, seasonId, endpoint.SeriesId, first }) Assert.NotNull(Item(body, id));
+        Assert.Equal(4000, Item(body, seasonId)!.Value.GetProperty("LatestEpisodeAired").GetInt64());
+        // The movie draws facts from nothing: it stays at the cursor.
+        Assert.Null(Item(body, endpoint.First));
+        await AssertSameAsAFullLoad(endpoint, copy, "after a carried grant");
+    }
+
+    [Fact]
+    public async Task AReconcileResendsTheEntriesDrawingFactsFromAnIdWithoutAnEntry()
+    {
+        // The season counts an episode that has no cache entry, so access to it is in no filter revision. Alice
+        // gains it while an unrelated change moves her revision: the season's projection changed (its facts no
+        // longer leave that episode out), so the reconcile must carry it.
+        var seasonId = Guid.NewGuid();
+        var episode = Guid.NewGuid();
+        var unindexed = Guid.NewGuid().ToString("N");
+        using var endpoint = new Endpoint(e =>
+        {
+            var show = Show(e.SeriesId, seasonId, [episode]);
+            show[seasonId.ToString("N")].QualityEpisodeIds = [episode.ToString("N"), unindexed];
+            return show;
+        });
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode];
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.DoesNotContain("\"ja\"", copy.Items[seasonId.ToString("N")]);
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode, Guid.ParseExact(unindexed, "N")];
+        endpoint.Cache.InvalidateUserAccess();
+        Assert.True(endpoint.Cache.RemoveEntry(endpoint.Second));
+        var body = await copy.Refresh(endpoint);
+
+        Assert.Equal(1, copy.Reconciled);
+        Assert.Equal("ja", Item(body, seasonId)!.Value.GetProperty("AudioLanguages")[0].GetString());
+        Assert.Null(Item(body, endpoint.SeriesId));
+        await AssertSameAsAFullLoad(endpoint, copy, "after access to an id without an entry");
+    }
+
+    [Fact]
+    public async Task AReconcileUnderAnAccessSetFromBeforeAFlushIsRepairedByTheNextDelta()
+    {
+        // An import adds a third episode Alice may see to her show. A request that lands after the flush stored the
+        // entries but before it dropped the access sets reads her cached set, which predates the episode: the new
+        // entry counts as excluded, her revision moves, and she reconciles a copy whose season, series and siblings
+        // leave that episode out. The flush stamped them after the cursor that request returns (it moves the
+        // timestamp only after dropping the access sets, as the daily reconcile and the due-status refresh do), so
+        // the next delta, under a fresh set, carries them again with the episode, and the copy ends as a full load
+        // gives it without one. (In the other order the copy would still end right, through a full load.)
+        var seasonId = Guid.NewGuid();
+        var (first, second, third) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(e => Show(e.SeriesId, seasonId, [first, second]));
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first, second];
+        var copy = await ClientCopy.Load(endpoint);
+
+        // The flush stores the episode and rebuilds its season, its series and its siblings (one new sibling list).
+        foreach (var (key, entry) in Show(endpoint.SeriesId, seasonId, [first, second, third]))
+        {
+            entry.LastUpdated = endpoint.Cache.NextStamp();
+            endpoint.Cache.PutEntry(Guid.ParseExact(key, "N"), entry);
+        }
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, first, second, third];
+        var stale = await copy.Refresh(endpoint);
+        Assert.Equal(1, copy.Reconciled);
+        Assert.DoesNotContain(third.ToString("N"), Visible(stale)!);
+        Assert.DoesNotContain(third.ToString("N"), copy.Items.Keys);
+        Assert.DoesNotContain("LatestEpisodeAired", copy.Items[seasonId.ToString("N")]);
+        Assert.Equal(200, copy.Cursor);
+
+        // The flush drops the access sets, then moves the timestamp.
+        endpoint.Cache.InvalidateUserAccess();
+        endpoint.Cache.TouchLastModified();
+        var body = await copy.Refresh(endpoint);
+        Assert.Equal(2, copy.Reconciled);
+        Assert.Equal(0, copy.Replaced);
+        foreach (var id in new[] { third, first, second, seasonId, endpoint.SeriesId }) Assert.NotNull(Item(body, id));
+        Assert.Equal(4000, Item(body, seasonId)!.Value.GetProperty("LatestEpisodeAired").GetInt64());
+        await AssertSameAsAFullLoad(endpoint, copy, "after a reconcile under an access set from before the flush");
+    }
+
+    [Fact]
+    public async Task AGrantedIdWithoutAnEntryBringsTheEntriesCountingItAlongWithItsFirstEntry()
+    {
+        // The season counts an episode that has no cache entry and that Alice cannot see, so her copy of the season
+        // leaves it out (languages from the episode she sees, no latest episode). She gains it while it still has no
+        // entry, which moves no revision, so plain deltas run. It then gets an entry. A rebuild of the season with the
+        // same content would keep its stamp, so the flush restamps the entries counting it
+        // (RestampEntriesCountingNewEntries): the plain delta that carries the episode carries the season too, and a
+        // later reconcile has nothing left to repair. (Without the restamp the season stayed as projected before
+        // until it changed, since the reconcile finds every source of it visible and cached.)
+        var seasonId = Guid.NewGuid();
+        var (episode, late) = (Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(e =>
+        {
+            var show = Show(e.SeriesId, seasonId, [episode]);
+            var season = show[seasonId.ToString("N")];
+            season.QualityEpisodeIds = [episode.ToString("N"), late.ToString("N")];
+            season.LatestEpisodeId = late.ToString("N");
+            return show;
+        });
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode];
+        var copy = await ClientCopy.Load(endpoint);
+        var projectedBefore = copy.Items[seasonId.ToString("N")];
+        Assert.DoesNotContain("\"ja\"", projectedBefore);
+        Assert.DoesNotContain("LatestEpisodeAdded", projectedBefore);
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode, late];
+        endpoint.Cache.InvalidateUserAccess();
+        AssertEmptyDelta(await copy.Refresh(endpoint));
+
+        // The flush stores the episode, restamps what counts it, drops the access sets and moves the timestamp.
+        endpoint.Cache.PutEntry(late, new TagCacheEntry { Type = "Episode", SeriesId = endpoint.SeriesId.ToString("N"), AudioLanguages = ["de"], LastUpdated = endpoint.Cache.NextStamp() });
+        Assert.True(endpoint.Cache.RestampEntriesCountingNewEntries());
+        endpoint.Cache.InvalidateUserAccess();
+        endpoint.Cache.TouchLastModified();
+        var plain = await copy.Refresh(endpoint);
+        Assert.Null(Visible(plain));
+        Assert.NotNull(Item(plain, late));
+        Assert.Contains("\"ja\"", Item(plain, seasonId)!.Value.GetRawText());
+        Assert.Contains("LatestEpisodeAdded", Item(plain, seasonId)!.Value.GetRawText());
+        // The series does not count the episode: it keeps its stamp.
+        Assert.Null(Item(plain, endpoint.SeriesId));
+        await AssertSameAsAFullLoad(endpoint, copy, "after the episode's first entry");
+        Assert.False(endpoint.Cache.RestampEntriesCountingNewEntries());
+
+        // Something she cannot see is deleted: her revision moves and she reconciles with nothing to repair.
+        Assert.True(endpoint.Cache.RemoveEntry(endpoint.Second));
+        var reconcile = await copy.Refresh(endpoint);
+        Assert.Equal(1, copy.Reconciled);
+        Assert.Equal(0, copy.Replaced);
+        Assert.Null(Item(reconcile, seasonId));
+        await AssertSameAsAFullLoad(endpoint, copy, "after a reconcile");
+    }
+
+    /// <summary>Items whose media sources answer without a probe.</summary>
+    private static class Streamed
+    {
+        /// <summary>An episode with one 1080p video stream. Named <c>Episode</c>: Jellyfin reads an item's kind from its type name.</summary>
+        public sealed class Episode : MediaBrowser.Controller.Entities.TV.Episode
+        {
+            public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) =>
+                [new() { MediaStreams = [new() { Type = MediaBrowser.Model.Entities.MediaStreamType.Video, Height = 1080 }] }];
+        }
+    }
+
+    [Theory]
+    [InlineData("flush")]
+    [InlineData("reconcile")]
+    public void ThePassThatStoresAnEpisodesFirstEntryRestampsTheEntriesAlreadyCountingIt(string pass)
+    {
+        // The season, the series and the sibling count the second episode, which has no entry (its own build failed
+        // after the season's). When the change flush (or the daily reconcile) stores its entry, their rebuilds have
+        // the same content and keep their stamps, so the pass restamps them: the next delta, of whatever kind,
+        // carries them with the episode.
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var series = new Series { Id = Guid.NewGuid() };
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1 };
+        Streamed.Episode Make(int number) => new() { Id = Guid.NewGuid(), SeriesId = series.Id, SeasonId = season.Id,
+            ParentId = season.Id, ParentIndexNumber = 1, IndexNumber = number, DateCreated = DateTime.UtcNow.AddDays(-1) };
+        var (first, second) = (Make(1), Make(2));
+        BaseItem[] all = [series, season, first, second];
+        IEnumerable<BaseItem> Select(InternalItemsQuery q)
+        {
+            IEnumerable<BaseItem> selected = all;
+            if (q.ItemIds?.Length > 0) selected = selected.Where(i => q.ItemIds.Contains(i.Id));
+            else if (q.IncludeItemTypes?.Length > 0) selected = selected.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind()));
+            if (q.ParentId != Guid.Empty) selected = selected.OfType<Streamed.Episode>().Where(e => q.ParentId == series.Id || q.ParentId == e.SeasonId);
+            return selected.Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue);
+        }
+
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToArray());
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToArray());
+        library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => all.SingleOrDefault(i => i.Id == id));
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        cache.BuildFullCache(null, CancellationToken.None);
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        Assert.True(cache.TryGetEntry(season.Id, out var built));
+        Assert.Contains(second.Id.ToString("N"), built.QualityEpisodeIds!);
+        Assert.True(cache.RemoveEntry(second.Id));
+        cache.TouchLastModified();
+        cache.GetCacheForUser(viewer, out _, out var cursor, out _);
+
+        if (pass == "flush")
+        {
+            // As the library monitor queues an episode change: the episode, its series and its season.
+            cache.EnqueueUpdate(second.Id);
+            cache.EnqueueUpdate(series.Id);
+            cache.EnqueueUpdate(season.Id);
+            typeof(TagCacheService).GetMethod("FlushPending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(cache, null);
+        }
+        else
+        {
+            // The library mock reports every item as saved since the last reconcile, so all four are rebuilt.
+            cache.ReconcileCache(null, CancellationToken.None);
+        }
+
+        var delta = cache.GetCacheForUser(viewer, out _, out var after, out _, cursor);
+        Assert.True(after > cursor);
+        Assert.Equal(new[] { series.Id, season.Id, first.Id, second.Id }.Select(id => id.ToString("N")).Order(StringComparer.Ordinal), delta.Keys.Order(StringComparer.Ordinal));
+        // Restamped, not rebuilt with new content.
+        Assert.True(cache.TryGetEntry(season.Id, out var restamped));
+        Assert.True(TagCacheEntry.ContentEquals(built, restamped));
+        Assert.True(restamped.LastUpdated > cursor);
+    }
+
+    [Fact]
+    public async Task AnAccessChangeWhileAReconcileIsAnsweredLeavesNoCopyALaterReconcileCannotRepair()
+    {
+        // A reconcile's entries and its `visible` list describe one access set. Alice loses the second episode and
+        // gets it back while her next delta is being answered, after its entries were chosen and stripped (the strip
+        // reads her played items while Spoiler Guard is on). A `visible` list read under the newer set would name the
+        // episode that delta was chosen without: her client would keep its old copy of it and accept a season and a
+        // sibling projected without it, and the next reconcile, which finds them settled, would leave them so.
+        var seriesId = Guid.NewGuid();
+        var seasonId = Guid.NewGuid();
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(_ => Show(seriesId, seasonId, [first, second]));
+        // Spoiler Guard on for the endpoint's own series (not this show), so every response is stripped.
+        endpoint.GuardSeries();
+        Guid[] all = [endpoint.First, endpoint.Episode, seriesId, seasonId, first, second];
+        endpoint.AliceAccess = all;
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.Contains("LatestEpisodeAired", copy.Items[seasonId.ToString("N")]);
+
+        endpoint.AliceAccess = [.. all.Where(id => id != second)];
+        endpoint.Cache.InvalidateUserAccess();
+        // Her played items are read once for the plain walk's strip, then once for the reconcile's: access comes back
+        // right after that second read.
+        var playedReads = 0;
+        endpoint.Library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
+        {
+            if (q.IsPlayed != true) return q.User == endpoint.Alice ? endpoint.AliceAccess : [endpoint.Second];
+            if (q.User == endpoint.Alice && ++playedReads == 2)
+            {
+                endpoint.AliceAccess = all;
+                endpoint.Cache.InvalidateUserAccess();
+            }
+
+            return q.User == endpoint.Alice ? [.. q.ItemIds.Where(endpoint.AlicePlayed.Contains)] : [];
+        });
+        var body = await copy.Refresh(endpoint);
+        Assert.Equal(2, playedReads);
+        Assert.DoesNotContain(second.ToString("N"), Visible(body)!);
+        Assert.DoesNotContain("LatestEpisodeAired", Item(body, seasonId)!.Value.GetRawText());
+        Assert.DoesNotContain(second.ToString("N"), copy.Items.Keys);
+
+        await copy.Refresh(endpoint);
+        await AssertSameAsAFullLoad(endpoint, copy, "after access came back while a reconcile was answered");
+    }
+
+    [Fact]
+    public async Task ARevokedIdWithoutAnEntryIsLeftOutOfItsSeasonByTheNextReconcile()
+    {
+        // The other direction is still repaired: the season counts an episode with no cache entry that Alice can
+        // see, so her copy holds the season's facts including it. She loses it while it has no entry; that moves no
+        // revision (plain deltas cannot correct it, before and after this change alike), but the next reconcile
+        // finds a source she cannot see and re-sends the season without it.
+        var seasonId = Guid.NewGuid();
+        var (episode, uncached) = (Guid.NewGuid(), Guid.NewGuid());
+        using var endpoint = new Endpoint(e =>
+        {
+            var show = Show(e.SeriesId, seasonId, [episode]);
+            var season = show[seasonId.ToString("N")];
+            season.QualityEpisodeIds = [episode.ToString("N"), uncached.ToString("N")];
+            season.LatestEpisodeId = uncached.ToString("N");
+            return show;
+        });
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode, uncached];
+        var copy = await ClientCopy.Load(endpoint);
+        Assert.Contains("\"ja\"", copy.Items[seasonId.ToString("N")]);
+        Assert.Contains("LatestEpisodeAdded", copy.Items[seasonId.ToString("N")]);
+
+        endpoint.AliceAccess = [endpoint.First, endpoint.SeriesId, seasonId, episode];
+        endpoint.Cache.InvalidateUserAccess();
+        AssertEmptyDelta(await copy.Refresh(endpoint));
+
+        Assert.True(endpoint.Cache.RemoveEntry(endpoint.Second));
+        var reconcile = await copy.Refresh(endpoint);
+        Assert.Equal(1, copy.Reconciled);
+        var season = Item(reconcile, seasonId);
+        Assert.NotNull(season);
+        Assert.False(season!.Value.TryGetProperty("LatestEpisodeAdded", out _));
+        Assert.DoesNotContain("\"ja\"", season.Value.GetRawText());
+        await AssertSameAsAFullLoad(endpoint, copy, "after losing an id without an entry");
+    }
+
+    /// <summary>
+    /// Randomised equivalence over the real route: a library of shows (shared season lists, ids without entries),
+    /// collections, movies and a Leaving collection fact, and a client copy kept through a series of access changes,
+    /// deletions, imports and lagging cursors. After every delta the copy equals a full load, a reconcile always
+    /// carries the entries with a collection-made fact, and it never carries an entry the previous rule (everything
+    /// changed since the cursor, guarded, or projected through access) would not have carried; the second delta a
+    /// copy short of a visible id asks for (<c>projected</c>) carries exactly what that rule carries. Without Spoiler
+    /// Guard the run's first reconciling deltas carry fewer entries in all than that rule would have.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(6, false)]
+    [InlineData(7, true)]
+    [InlineData(8, true)]
+    [InlineData(9, true)]
+    public async Task ARandomisedSeriesOfAccessChangesLeavesTheCopyAFullLoadWouldGive(int seed, bool guard)
+    {
+        var random = new Random(seed);
+        var unindexed = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var leaving = Guid.NewGuid();
+        var cached = new List<Guid>();
+        var shows = new List<Guid>();
+        using var endpoint = new Endpoint(e =>
+        {
+            var entries = new Dictionary<string, TagCacheEntry>();
+            for (var s = 0; s < 4; s++)
+            {
+                var series = s == 0 ? e.SeriesId : Guid.NewGuid();
+                shows.Add(series);
+                var seasons = Enumerable.Range(0, random.Next(1, 3)).Select(_ => Guid.NewGuid()).ToArray();
+                var allEpisodes = new List<string>();
+                foreach (var season in seasons)
+                {
+                    var episodes = Enumerable.Range(0, random.Next(2, 6)).Select(_ => Guid.NewGuid()).ToArray();
+                    foreach (var (key, entry) in Show(series, season, episodes, random.Next(100, 201)))
+                    {
+                        if (key == series.ToString("N")) continue;
+                        entry.LastUpdated = random.Next(100, 201);
+                        if (entry.Type == "Season" && random.Next(3) == 0) entry.QualityEpisodeIds = [.. entry.QualityEpisodeIds!, unindexed[random.Next(unindexed.Length)].ToString("N")];
+                        entries[key] = entry;
+                    }
+
+                    allEpisodes.AddRange(episodes.Select(id => id.ToString("N")));
+                }
+
+                var sources = allEpisodes.Order(StringComparer.Ordinal).ToArray();
+                entries[series.ToString("N")] = new()
+                {
+                    Type = "Series", AudioLanguages = ["ja"], QualityEpisodeIds = random.Next(4) == 0 ? sources.Append(unindexed[0].ToString("N")).ToArray() : sources,
+                    LatestEpisodeAdded = 5000, LatestEpisodeId = random.Next(5) == 0 ? unindexed[1].ToString("N") : sources[^1], LatestEpisodeAired = 4000, StatusEpisodeIds = sources, LastUpdated = random.Next(100, 201),
+                };
+            }
+
+            for (var m = 0; m < 5; m++) entries[Guid.NewGuid().ToString("N")] = new() { Type = "Movie", Genres = ["Drama"], LastUpdated = random.Next(100, 201) };
+            // Collections whose newest member is a show, a movie or something without an entry.
+            var movies = entries.Where(p => p.Value.Type == "Movie").Select(p => p.Key).ToArray();
+            // A movie leaving through a collection (a collection-made fact).
+            entries[leaving.ToString("N")] = new() { Type = "Movie", Genres = ["Drama"], Leaving = new TagLeaving { Collections = unindexed[0].ToString("N") }, LastUpdated = random.Next(100, 201) };
+            for (var b = 0; b < 3; b++)
+            {
+                var member = b == 0 ? shows[random.Next(shows.Count)].ToString("N") : b == 1 ? movies[random.Next(movies.Length)] : unindexed[2].ToString("N");
+                entries[Guid.NewGuid().ToString("N")] = new() { Type = "BoxSet", LatestEpisodeAdded = 6000, LatestEpisodeId = member, LastUpdated = random.Next(100, 201) };
+            }
+
+            cached.AddRange(entries.Keys.Select(key => Guid.ParseExact(key, "N")));
+            return entries;
+        });
+        cached.AddRange([endpoint.First, endpoint.Second, endpoint.Episode]);
+        if (guard) endpoint.GuardSeries();
+        var access = cached.Concat(unindexed).Where(_ => random.Next(10) < 7).ToHashSet();
+        endpoint.AliceAccess = [.. access];
+        var copy = await ClientCopy.Load(endpoint);
+        await AssertSameAsAFullLoad(endpoint, copy, "first load");
+
+        var (carried, previousRule) = (0, 0);
+        var notImported = unindexed.ToList();
+        for (var step = 0; step < 10; step++)
+        {
+            var live = cached.Where(id => endpoint.Cache.TryGetEntry(id, out _)).ToList();
+            var inside = live.Where(access.Contains).ToList();
+            var outside = live.Where(id => !access.Contains(id)).ToList();
+            var flushed = false;
+            // Every step changes which cached entries Alice's access excludes, so her filter revision moves and the
+            // delta is a reconcile (ids without an entry are in no revision: changing only those would leave a
+            // plain delta, which never re-sends unchanged entries, before and after this change alike).
+            switch (step % 5)
+            {
+                case 4 when notImported.Count > 0: // an import: an id other entries count gets its own entry, plus one in, one out
+                    var imported = notImported[random.Next(notImported.Count)];
+                    notImported.Remove(imported);
+                    var importedKey = imported.ToString("N");
+                    endpoint.Cache.PutEntry(imported, new TagCacheEntry { Type = "Episode", AudioLanguages = ["de"], LastUpdated = endpoint.Cache.NextStamp() });
+                    // Some of the entries counting it are rebuilt by the same flush; the flush restamps the others.
+                    foreach (var id in live)
+                    {
+                        if (!endpoint.Cache.TryGetEntry(id, out var counting) || random.Next(2) == 0) continue;
+                        if (counting.LatestEpisodeId != importedKey && counting.QualityEpisodeIds?.Contains(importedKey) != true) continue;
+                        var rebuilt = counting.Clone();
+                        rebuilt.LastUpdated = endpoint.Cache.NextStamp();
+                        endpoint.Cache.PutEntry(id, rebuilt);
+                    }
+
+                    endpoint.Cache.RestampEntriesCountingNewEntries();
+
+                    cached.Add(imported);
+                    flushed = true;
+                    if (inside.Count > 0) access.Remove(inside[random.Next(inside.Count)]);
+                    if (outside.Count > 0) access.Add(outside[random.Next(outside.Count)]);
+                    break;
+                case 0 when inside.Count > 0: // revoke some
+                    foreach (var id in inside.OrderBy(_ => random.Next()).Take(random.Next(1, 4))) access.Remove(id);
+                    break;
+                case 1 when outside.Count > 0: // grant some
+                    foreach (var id in outside.OrderBy(_ => random.Next()).Take(random.Next(1, 3))) access.Add(id);
+                    break;
+                case 2 when outside.Count > 0: // an item she cannot see is deleted
+                    Assert.True(endpoint.Cache.RemoveEntry(outside[random.Next(outside.Count)]));
+                    break;
+                default: // one in, one out
+                    if (inside.Count > 0) access.Remove(inside[random.Next(inside.Count)]);
+                    if (outside.Count > 0) access.Add(outside[random.Next(outside.Count)]);
+                    break;
+            }
+
+            // Alongside, access to an id without an entry may flip too.
+            if (random.Next(2) == 0)
+            {
+                var id = unindexed[random.Next(unindexed.Length)];
+                if (!access.Remove(id)) access.Add(id);
+            }
+
+            endpoint.AliceAccess = [.. access];
+            endpoint.Cache.InvalidateUserAccess();
+            // As the change flush does: access sets dropped first, then the timestamp moves past the new stamps.
+            if (flushed) endpoint.Cache.TouchLastModified();
+            // A cursor behind some entries (as if they changed after the copy was made): they ride along anyway.
+            var since = copy.Cursor - random.Next(0, 80);
+            copy.Cursor = since;
+            var before = copy.Items.Keys.ToHashSet(StringComparer.Ordinal);
+            var body = await copy.Refresh(endpoint);
+
+            if (Visible(body) is { } visible)
+            {
+                using var json = JsonDocument.Parse(body);
+                var items = json.RootElement.GetProperty("items");
+                if (visible.Contains(leaving.ToString("N"))) Assert.True(items.TryGetProperty(leaving.ToString("N"), out _), $"step {step}: the collection-made fact must ride along");
+
+                if (!guard)
+                {
+                    // TryGetEntry serves the Leaving fact as a viewer gets it (dropped while no Leaving source is
+                    // configured), so the Leaving movie is named here as the rule saw its stored entry.
+                    bool OldRuleCarries(string id) => endpoint.Cache.TryGetEntry(Guid.ParseExact(id, "N"), out var entry)
+                        && (entry.LastUpdated > since || TagCacheService.ProjectsAccess(entry) || id == leaving.ToString("N"));
+                    foreach (var item in items.EnumerateObject())
+                    {
+                        Assert.True(OldRuleCarries(item.Name), $"step {step}: {item.Name} would not have ridden along before");
+                        carried++;
+                    }
+
+                    previousRule += visible.Count(OldRuleCarries);
+                    if (copy.Retry is { } retry)
+                    {
+                        using var again = JsonDocument.Parse(retry);
+                        Assert.Equal(Visible(retry)!.Where(OldRuleCarries).Order(StringComparer.Ordinal), again.RootElement.GetProperty("items").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+                    }
+                }
+            }
+
+            await AssertSameAsAFullLoad(endpoint, copy, $"seed {seed} step {step} (held {before.Count})");
+        }
+
+        Assert.Equal(10, copy.Reconciled + copy.Replaced);
+        if (!guard)
+        {
+            Assert.True(copy.Reconciled > 0, "some steps reconcile");
+            // The point of the rule: over the run, the first reconciling deltas carry fewer entries than the previous
+            // rule would (a second, `projected` delta follows only a grant the first one leaves the copy short of).
+            Assert.True(carried < previousRule, $"carried {carried} entries; the previous rule would have carried {previousRule}");
+        }
     }
 
     [Fact]

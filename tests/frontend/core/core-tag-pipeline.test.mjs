@@ -506,14 +506,35 @@ test('an access-only change drops what the user can no longer see without a full
   assert.ok(urls.at(-1).includes('known=r2'), 'later deltas are asked under the new filter');
 });
 
-test('an access change that makes an item the copy lacks visible downloads in full', async t => {
+test('an access change that makes an item the copy lacks visible asks once for every access-dependent entry, then downloads in full', async t => {
   const { urls, reconciled, pipeline } = await accessHarness(t, [
     { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', visible: ['a', 'b', 'c', 'new'], servedAt: 80 },
   ]);
   await pipeline.waitForServerCache(() => false, { delays: [0] });
   for (let i = 0; i < 40 && !urls.some(url => !url.includes('since=')); i++) await new Promise(resolve => setTimeout(resolve, 25));
-  assert.ok(urls.some(url => !url.includes('since=')), 'a full download brings the newly visible item');
+  const full = urls.findIndex(url => !url.includes('since='));
+  assert.ok(full > 0, 'a full download brings the newly visible item');
+  assert.ok(!urls[0].includes('projected='), 'the first delta asks only for what the copy may hold differently');
+  assert.equal(urls.slice(0, full).filter(url => url.includes('projected=true')).length, 1, 'one more delta, for every access-dependent entry, before the full download');
   assert.deepEqual(reconciled, []);
+});
+
+test('a grant the first delta leaves the copy short of is reconciled from the projected delta, without a full download', async t => {
+  const { urls, reconciled, refreshed, pipeline } = await accessHarness(t, [
+    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', visible: ['a', 'b', 'c', 'new'], servedAt: 80 },
+    { items: { new: { Type: 'Episode' }, a: { Type: 'Movie', CommunityRating: 8 } }, count: 2, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', visible: ['a', 'b', 'c', 'new'], servedAt: 81 },
+    { items: {}, count: 0, version: 4, timestamp: 70, filterRevision: 'r2', filterBase: 'b1', servedAt: 90 },
+  ]);
+  assert.equal(await pipeline.waitForServerCache(entries => [...entries].length === 4, { delays: [0] }), true);
+  assert.equal(pipeline.peekServerEntry('new')?.Type, 'Episode');
+  assert.equal(pipeline.peekServerEntry('a')?.CommunityRating, 8);
+  assert.ok(urls[1].includes('projected=true') && urls[1].includes('known=r1') && urls[1].includes('since=50'), 'asked again against the same copy');
+  assert.ok(refreshed.some(({ ids, info }) => ids?.includes('new') && !info?.replaced), 'renderers hear about the carried ids; nothing is replaced');
+  for (let i = 0; i < 60 && reconciled.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(JSON.parse(JSON.stringify(reconciled)), [{ base: { timestamp: 50, version: 4, filterRevision: 'r1' }, next: { timestamp: 70, servedAt: 81, filterRevision: 'r2', filterBase: 'b1' }, visible: ['a', 'b', 'c', 'new'] }]);
+  await pipeline.waitForServerCache(() => false, { delays: [0] });
+  assert.ok(urls.every(url => url.includes('since=')), 'deltas only, never a full download');
+  assert.ok(urls.slice(2).every(url => url.includes('known=r2') && !url.includes('projected=')), 'later deltas are asked under the new filter');
 });
 
 test('a Spoiler Guard or ratings filter change still replaces the copy, whatever is visible', async t => {
