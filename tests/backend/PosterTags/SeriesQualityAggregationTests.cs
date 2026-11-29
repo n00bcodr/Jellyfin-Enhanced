@@ -314,7 +314,7 @@ public class SeriesQualityAggregationTests
         }
         Assert.Equal(1, low.Reads); Assert.Equal(2, high.Reads);
         var snapshot = JsonDocument.Parse(File.ReadAllText(Path.Combine(f.Core.ConfigRoot, "tag-cache.json")));
-        Assert.Equal(TagCacheService.CurrentCacheSchemaVersion, snapshot.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.Equal(TagCacheService.SnapshotSchemaVersion, snapshot.RootElement.GetProperty("SchemaVersion").GetInt32());
     }
 
     [Theory]

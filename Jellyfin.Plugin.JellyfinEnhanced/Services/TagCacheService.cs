@@ -140,7 +140,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>One season scan, sorted contributor list and boundary reused by every sibling.</summary>
         private sealed record StatusSiblingFacts(MediaBrowser.Controller.Entities.TV.Episode[] Episodes, string[] Sources, int Last);
 
-        /// <summary>Value comparer used only while restoring shared immutable contributor arrays from JSON.</summary>
+        /// <summary>Value comparer used only while saving and restoring shared immutable contributor arrays (see <see cref="ShareStatusLists"/>).</summary>
         private sealed class StatusSourceComparer : IEqualityComparer<string[]>
         {
             public bool Equals(string[]? a, string[]? b) => ReferenceEquals(a, b)
@@ -333,10 +333,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // null, so LoadFromDisk (default options) is unaffected and the file is
         // roughly a third smaller. One shared instance: System.Text.Json caches
         // its type metadata per options object.
+        // Entries leave out StatusEpisodeIds: every episode of a season holds its
+        // season's whole contributor list, so writing it with each entry costs
+        // (episodes in the season)² ids per season, about a fifth of the file on a
+        // real TV library and tens of MB for a 1,000-episode season. The snapshot
+        // stores each distinct list once instead (TagCacheDiskFormat.StatusLists,
+        // see ShareStatusLists and RestoreStatusLists).
         private static readonly JsonSerializerOptions DiskJsonOptions = new()
         {
             WriteIndented = false,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            TypeInfoResolver = System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.WithAddedModifier(
+                new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+                static typeInfo =>
+                {
+                    if (typeInfo.Type != typeof(TagCacheEntry)) return;
+                    foreach (var property in typeInfo.Properties)
+                    {
+                        if (property.AttributeProvider is System.Reflection.PropertyInfo clrProperty
+                            && clrProperty.Name == nameof(TagCacheEntry.StatusEpisodeIds))
+                        {
+                            property.ShouldSerialize = static (_, _) => false;
+                        }
+                    }
+                }),
         };
 
         // Incremental cache maintenance. Library-scan events are recorded here (O(1),
@@ -376,6 +396,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // (It skips 11-51: development builds of the redesign wrote snapshots with those numbers.)
         // A schema mismatch discards the stale cache so it can be rebuilt.
         internal const int CurrentCacheSchemaVersion = 52;
+
+        // The snapshot's SchemaVersion now that it stores each distinct StatusEpisodeIds
+        // list once (TagCacheDiskFormat.StatusLists) instead of inside every entry: the
+        // entry schema plus 1000. The entries themselves (and the browsers' stored copies,
+        // which follow CurrentCacheSchemaVersion) are unchanged. A build from before this
+        // layout compares SchemaVersion with its own entry schema, so it discards such a
+        // snapshot and rebuilds instead of loading its entries without their lists, which
+        // would show users Status facts from episodes they cannot see. Derived, so a bump
+        // of CurrentCacheSchemaVersion also discards snapshots of this layout. A snapshot
+        // at CurrentCacheSchemaVersion itself (lists inside the entries, as written before)
+        // still loads, so an upgrade needs no rebuild.
+        internal const int SnapshotSchemaVersion = CurrentCacheSchemaVersion + 1000;
+
+        // A StatusListRefs value for an entry without a contributor list (see ShareStatusLists).
+        private const int NoStatusList = -1;
 
         // Page size for hydrating library items during full builds and
         // reconciliation. Fetching the whole library with one GetItemList call
@@ -3651,7 +3686,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // Discard a cache written by an older schema (e.g. predating
                     // SeriesId) rather than serving entries the strip paths can't
                     // process. Starting empty is safe — the refresh task rebuilds it.
-                    if (data.SchemaVersion != CurrentCacheSchemaVersion)
+                    // Both layouts of the current entry schema load (see SnapshotSchemaVersion).
+                    if (data.SchemaVersion != CurrentCacheSchemaVersion && data.SchemaVersion != SnapshotSchemaVersion)
                     {
                         _logger.Info($"[TagCache] On-disk cache schema v{data.SchemaVersion} != current v{CurrentCacheSchemaVersion}; discarding {data.Items.Count} entries and rebuilding on next scan.");
                         return;
@@ -3668,14 +3704,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         return;
                     }
 
-                    // JSON duplicates each sibling's array. Intern once while loading
-                    // that payload, so later refreshes compare one list per season.
-                    var contributorLists = new Dictionary<string[], string[]>(new StatusSourceComparer());
-                    foreach (var entry in data.Items.Values)
+                    // Entries without their contributor lists would skip the per-user
+                    // Status filter, so a snapshot that can't restore them is discarded.
+                    if (!RestoreStatusLists(data))
                     {
-                        if (entry.StatusEpisodeIds is not { } sources) continue;
-                        if (contributorLists.TryGetValue(sources, out var shared)) entry.StatusEpisodeIds = shared;
-                        else contributorLists.Add(sources, sources);
+                        _logger.Warning($"[TagCache] On-disk cache is missing contributor lists its entries name; discarding {data.Items.Count} entries and rebuilding on next scan.");
+                        return;
                     }
                     var loaded = new ConcurrentDictionary<string, TagCacheEntry>(data.Items);
                     var loadedMaxLastUpdated = MaxLastUpdated(loaded);
@@ -3788,6 +3822,92 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
+        /// <summary>
+        /// The snapshot's contributor lists: each distinct <see cref="TagCacheEntry.StatusEpisodeIds"/>
+        /// list of <paramref name="items"/> once (by content, in first-seen order), and for every entry
+        /// the index of its list (an empty one included), or <see cref="NoStatusList"/> when it has none,
+        /// so a ref missing from the file is told apart from an entry without a list. Each entry's list
+        /// is read once, here, so the ref names the list that entry instance holds.
+        /// </summary>
+        private static (string[][] Lists, Dictionary<string, int> Refs) ShareStatusLists(Dictionary<string, TagCacheEntry> items)
+        {
+            var lists = new List<string[]>();
+            var refs = new Dictionary<string, int>(StringComparer.Ordinal);
+            // Episodes of a season share one instance in memory: look each instance up
+            // once, and compare content only for an instance not seen yet (a season's
+            // own list usually has the same episodes as its episodes' list).
+            var byInstance = new Dictionary<string[], int>(ReferenceEqualityComparer.Instance);
+            var byContent = new Dictionary<string[], int>(new StatusSourceComparer());
+            foreach (var (key, entry) in items)
+            {
+                if (entry.StatusEpisodeIds is not { } list)
+                {
+                    refs[key] = NoStatusList;
+                    continue;
+                }
+                if (!byInstance.TryGetValue(list, out var index))
+                {
+                    if (!byContent.TryGetValue(list, out index))
+                    {
+                        index = lists.Count;
+                        lists.Add(list);
+                        byContent.Add(list, index);
+                    }
+                    byInstance.Add(list, index);
+                }
+                refs[key] = index;
+            }
+
+            return (lists.ToArray(), refs);
+        }
+
+        /// <summary>
+        /// Give the loaded entries their contributor lists, one shared instance per distinct
+        /// content (as in memory, where sibling refreshes compare lists by instance): the lists
+        /// inside the entries of a snapshot written before <see cref="SnapshotSchemaVersion"/>,
+        /// or the snapshot's <c>StatusLists</c> through its <c>StatusListRefs</c>. False when a
+        /// snapshot of that layout lacks either field, holds a null list, has a ref to a list or
+        /// an entry it does not hold, or lacks the ref of one of its entries: its entries can't be
+        /// trusted to have their lists (one without would skip the per-user Status filter).
+        /// </summary>
+        private static bool RestoreStatusLists(TagCacheDiskFormat data)
+        {
+            var shared = new Dictionary<string[], string[]>(new StatusSourceComparer());
+            string[] Intern(string[] list)
+            {
+                if (shared.TryGetValue(list, out var known)) return known;
+                shared.Add(list, list);
+                return list;
+            }
+
+            // A snapshot with the lists inside its entries repeats each sibling's
+            // array. Intern once while loading that payload, so later refreshes
+            // compare one list per season.
+            foreach (var entry in data.Items.Values)
+            {
+                if (entry.StatusEpisodeIds is { } sources) entry.StatusEpisodeIds = Intern(sources);
+            }
+
+            if (data.SchemaVersion != SnapshotSchemaVersion) return true;
+            // Every entry has a ref (see ShareStatusLists): with each ref naming an entry,
+            // equal counts mean none is missing.
+            if (data.StatusLists is not { } lists || data.StatusListRefs is not { } refs || refs.Count != data.Items.Count) return false;
+            var restored = new string[lists.Length][];
+            for (var i = 0; i < lists.Length; i++)
+            {
+                if (lists[i] is not { } list) return false;
+                restored[i] = Intern(list);
+            }
+
+            foreach (var (key, index) in refs)
+            {
+                if (index < NoStatusList || index >= restored.Length || !data.Items.TryGetValue(key, out var entry)) return false;
+                entry.StatusEpisodeIds = index == NoStatusList ? null : restored[index];
+            }
+
+            return true;
+        }
+
         /// <summary>Find only containers whose next relevant air date has passed.</summary>
         private Guid[] DueStatusContainers() => _cache
             .Where(pair => pair.Value.NextEpisodePremiere is { } boundary && boundary <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
@@ -3847,7 +3967,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     Interlocked.Exchange(ref _collectionMembersDirty, 0);
                     var data = new TagCacheDiskFormat
                     {
-                        SchemaVersion = CurrentCacheSchemaVersion,
+                        SchemaVersion = SnapshotSchemaVersion,
                         Version = Interlocked.Read(ref _version),
                         LastModified = Interlocked.Read(ref _lastModified),
                         LastReconciledUtcTicks = Interlocked.Read(ref _lastReconciledUtcTicks),
@@ -3861,6 +3981,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                             .ToDictionary(pair => pair.Key, pair => pair.Value.Select(id => id.ToString("N")).ToArray(), StringComparer.Ordinal),
                         CollectionMemberChanges = _collectionMemberChanges.IsEmpty ? null : new Dictionary<string, bool>(_collectionMemberChanges, StringComparer.Ordinal)
                     };
+                    // The lists come from the same copy the entries are written from, so each
+                    // entry is saved with the list it holds. Taken after that copy, which keeps
+                    // the fields above (the Custom tag fingerprint first) read before the entries.
+                    (data.StatusLists, data.StatusListRefs) = ShareStatusLists(data.Items);
 
                     // Serialize straight to the temp file: building the whole
                     // payload as one string first would transiently hold tens of
@@ -5397,6 +5521,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // The Custom tag rules (match fingerprint) the entries' CustomTags follow.
             public string? CustomTagsFingerprint { get; set; }
             public Dictionary<string, TagCacheEntry> Items { get; set; } = new();
+            // Snapshots at SnapshotSchemaVersion: each distinct StatusEpisodeIds list once (the
+            // entries leave it out), and for every entry the index of its list, or NoStatusList.
+            // Absent in older snapshots, whose entries hold their lists themselves.
+            public string[][]? StatusLists { get; set; }
+            public Dictionary<string, int>? StatusListRefs { get; set; }
             // Removed keys and their removal stamps (see _tombstones); absent in older snapshots.
             public Dictionary<string, long>? Tombstones { get; set; }
             // Each collection's members (see _collectionMembers); absent in older snapshots,
