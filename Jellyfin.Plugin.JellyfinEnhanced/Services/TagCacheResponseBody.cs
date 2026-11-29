@@ -49,7 +49,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// earlier servedAt — the same data, captured then). Two users at the
         /// same cache version can legitimately receive different stripped or
         /// filtered bodies, so it is a hash of the final bytes, never of the
-        /// version alone.
+        /// version alone. A route variant's scope (see Compose) is hashed after the body.
         /// </summary>
         public string ETag { get; }
 
@@ -61,6 +61,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <paramref name="reviewRatingsJson"/> (null when the chips are off,
         /// which omits the property) and compute its ETag in the same pass.
         /// <c>removed</c> (the ids a delta removes) is written only when there are any.
+        /// <paramref name="etagScope"/> names a variant of the route (the lean form) whose validator must
+        /// differ from the default form's even where both write the same bytes (an empty delta); null for the
+        /// default form, whose ETag stays the hash of the body alone.
         /// </summary>
         public static TagCacheResponseBody Compose(
             JsonSerializerOptions options,
@@ -74,7 +77,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             IReadOnlyList<string>? removed = null,
             string? filterBase = null,
             IReadOnlyList<string>? visible = null,
-            string? next = null)
+            string? next = null,
+            string? etagScope = null)
         {
             var prefix = new ArrayBufferWriter<byte>(256);
             int servedAtStart;
@@ -138,6 +142,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             hash.AppendData(prefixBytes[servedAtEnd..]);
             hash.AppendData(itemsJson);
             hash.AppendData(suffix);
+            // After the closing brace, where no default body has bytes, so no default ETag can equal it.
+            if (etagScope != null) hash.AppendData(Encoding.UTF8.GetBytes("#" + etagScope));
             var etag = "\"" + Convert.ToHexString(hash.GetHashAndReset()) + "\"";
 
             return new TagCacheResponseBody(prefixBytes.ToArray(), itemsJson, suffix, etag);

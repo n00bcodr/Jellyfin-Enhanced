@@ -9775,7 +9775,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9846,7 +9846,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // The body is serialized here, once, into the bytes that are sent AND
             // hashed for the ETag (see Respond below) — with the options MVC's
             // formatter would have applied to Ok(payload), so it is the same body.
-            var jsonOptions = TagCacheJsonOptions();
+            // `lean=true` (the web client) writes the entries without the stream
+            // facts no web reader uses (Services/TagCacheLeanWire.cs); the body is
+            // otherwise the same, and its ETag differs from the default form's.
+            var jsonOptions = lean ? TagCacheLeanJsonOptions() : TagCacheJsonOptions();
 
             // A full load for a user without a Spoiler Guard strip is exactly the
             // generation's entries their access set admits, so its serialized
@@ -9880,7 +9883,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             if (!since.HasValue && spPolicy == null)
             {
-                if (_tagCacheService.TryGetSerializedItems(user, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
+                // The shared copy is kept per form (default or lean).
+                if (_tagCacheService.TryGetSerializedItems(user, lean, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
                 {
                     return Respond(sharedVersion, sharedTimestamp, sharedAccessRevision, sharedItemsJson, sharedCount);
                 }
@@ -9890,9 +9894,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     _tagCacheSerializationGate.Wait();
                     try
                     {
-                        if (!_tagCacheService.TryGetSerializedItems(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
+                        if (!_tagCacheService.TryGetSerializedItems(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
                         {
-                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
+                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
                             sharedItemsJson = JsonSerializer.SerializeToUtf8Bytes(sharedItems, jsonOptions);
                             sharedCount = sharedItems.Count;
                             if (shareKey != null)
@@ -9993,7 +9997,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     removedIds,
                     filterBase,
                     visible,
-                    next);
+                    next,
+                    // Each form has its own validator, also where their bytes agree (an empty delta).
+                    lean ? "lean" : null);
 
                 // no-cache (not no-store): the client may keep a copy to revalidate against,
                 // but must always revalidate. Freshness is unchanged, this only avoids
@@ -10071,6 +10077,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             _tagCacheJsonOptions = options;
             return options;
         }
+
+        // TagCacheJsonOptions plus the lean projection (Services/TagCacheLeanWire.cs), built once.
+        private static JsonSerializerOptions? _tagCacheLeanJsonOptions;
+
+        private JsonSerializerOptions TagCacheLeanJsonOptions() =>
+            _tagCacheLeanJsonOptions ??= Services.TagCacheLeanWire.Options(TagCacheJsonOptions());
 
         // ─── Activity Feed (recently watched / favorited / reviewed) ─────────────
 

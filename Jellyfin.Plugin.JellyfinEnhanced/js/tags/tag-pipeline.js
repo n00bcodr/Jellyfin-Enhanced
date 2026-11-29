@@ -819,7 +819,9 @@
             const resp = await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}`, params), dataType: 'json' });
             return JE.session && !JE.session.isCurrent(requestEpoch) ? null : resp;
         };
-        const base = fresh ? { fresh } : {};
+        // lean=true: entries without the stream facts no renderer reads (see leanWireForm). The server binds a
+        // bool, so it must be "true", never 1.
+        const base = { lean: true, ...(fresh ? { fresh } : {}) };
         for (let attempt = 0; attempt <= FULL_LOAD_RESTARTS; attempt++) {
             if (FULL_LOAD_RESTART_DELAYS[attempt]) await new Promise((resolve) => setTimeout(resolve, FULL_LOAD_RESTART_DELAYS[attempt]));
             let entries = [];
@@ -1221,7 +1223,7 @@
             const requestedAt = performance.now();
             const resp = await ApiClient.ajax({
                 type: 'GET',
-                url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}`),
+                url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true`),
                 dataType: 'json'
             });
             if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
@@ -2185,13 +2187,46 @@
      * Spoiler Guard every guarded entry rides along with each delta, mostly
      * unchanged; their cards must not be torn down and redrawn every time.
      * An entry memory does not hold (a restored copy not yet read) counts as changed.
+     * A held entry read from a copy stored from a full-form response, against the
+     * lean form the delta brings with the same LastUpdated, is compared in the lean
+     * form: that difference is one of form only, and nothing drawn reads it.
      * @param {object|undefined} held - The entry in memory before the delta.
      * @param {object} entry - The entry the delta brought.
      * @returns {boolean}
      */
     function entryChanged(held, entry) {
         if (!held) return true;
-        try { return JSON.stringify(held) !== JSON.stringify(entry); } catch { return true; }
+        try {
+            if (JSON.stringify(held) === JSON.stringify(entry)) return false;
+            if (held.LastUpdated !== entry.LastUpdated) return true;
+            return JSON.stringify(leanWireForm(held)) !== JSON.stringify(leanWireForm(entry));
+        } catch { return true; }
+    }
+
+    /**
+     * An entry as GET tag-cache with lean=true writes it (Services/TagCacheLeanWire.cs):
+     * no subtitle streams (the subtitle chips read SubtitleLanguages), and inside a
+     * stream no IsHearingImpaired, IsInterlaced only when true, Language only on audio
+     * and CodecTag only on video. Key order is kept, so equal entries stringify equally.
+     * @param {object} entry - A server tag-cache entry, full or lean.
+     * @returns {object} The entry itself when it has no streams, else a lean copy.
+     */
+    function leanWireForm(entry) {
+        const streams = entry?.StreamData?.Streams;
+        if (!Array.isArray(streams)) return entry;
+        const leanStream = (stream) => {
+            if (!stream || typeof stream !== 'object') return stream;
+            const lean = {};
+            for (const key of Object.keys(stream)) {
+                if (key === 'IsHearingImpaired'
+                    || (key === 'IsInterlaced' && stream[key] !== true)
+                    || (key === 'Language' && stream.Type !== 'Audio')
+                    || (key === 'CodecTag' && stream.Type !== 'Video')) continue;
+                lean[key] = stream[key];
+            }
+            return lean;
+        };
+        return { ...entry, StreamData: { ...entry.StreamData, Streams: streams.filter(stream => stream?.Type !== 'Subtitle').map(leanStream) } };
     }
 
     /**

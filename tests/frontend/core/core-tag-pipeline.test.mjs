@@ -525,3 +525,70 @@ test('a Spoiler Guard or ratings filter change still replaces the copy, whatever
   assert.ok(urls.some(url => !url.includes('since=')), 'a full download replaces the copy');
   assert.deepEqual(reconciled, []);
 });
+
+test('a delta bringing the lean form of an entry memory holds in full redraws only the cards whose entry really changed', async t => {
+  // tests/fixtures/tag-cache-lean-wire.json: the same entries as the server writes them by default and with
+  // lean=true. Memory holds the full form (as a copy stored by the previous client does); Spoiler Guard and
+  // access riders then arrive in the lean form with their LastUpdated unchanged.
+  const fixture = JSON.parse(readFileSync(new URL('../../fixtures/tag-cache-lean-wire.json', import.meta.url), 'utf8'));
+  const ids = Object.keys(fixture.entries);
+  const [rider, restamped, reprojected, unchanged] = [ids[0], ids[2], ids[5], ids[3]];
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const cleared = [];
+  const urls = [];
+  const h = createHarness({
+    html: ids.map(id => `<div class="card" data-id="${id}"><div class="cardScalable"><div class="cardImageContainer"></div></div></div>`).join(''),
+    globals: { requestIdleCallback: cb => setTimeout(() => cb({ timeRemaining: () => 50, didTimeout: false }), 0) },
+    apiClient: {
+      getCurrentUserId: () => 'user-a',
+      ajax: async ({ url }) => {
+        urls.push(url);
+        if (!url.includes('since=')) return { items: copy(fixture.entries), count: ids.length, version: 4, timestamp: 200, filterRevision: 'r1', filterBase: 'b1', servedAt: 210 };
+        return { items: {
+          // The same entry in the other form: no redraw.
+          [rider]: copy(fixture.lean[rider]),
+          // A real change moves LastUpdated: redrawn.
+          [restamped]: { ...copy(fixture.lean[restamped]), LastUpdated: 300 },
+          // Facts a renderer reads changed under the same stamp (an access reprojection): redrawn.
+          [reprojected]: { ...copy(fixture.lean[reprojected]), Genres: ['Animation', 'Comedy'] },
+          // Unchanged and in the full form, as before: no redraw.
+          [unchanged]: copy(fixture.entries[unchanged]),
+        }, count: 4, version: 4, timestamp: 300, filterRevision: 'r1', filterBase: 'b1', servedAt: 310 };
+      },
+    },
+    JE: {
+      pluginConfig: { TagCacheServerMode: true }, currentSettings: { qualityTagsEnabled: true },
+      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
+      core: {
+        tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} },
+        tagLayout: { clearCard(el) { cleared.push(el.closest('[data-id]')?.dataset.id); }, prepareCard() {} },
+      },
+      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
+      tagCacheStore: {
+        available: () => true,
+        getMeta: async () => null,
+        getMany: async () => ({ entries: new Map(), meta: null }),
+        clearScope: async () => {}, clearOtherScopes: async () => {},
+        beginFullWrite: async () => true, putManyIfOwner: async () => true, commitFullWrite: async () => true,
+        applyDelta: async () => true,
+      },
+    },
+  });
+  t.after(() => h.close());
+  h.load('tags/tag-pipeline.js');
+  const refreshed = [];
+  h.JE.tagPipeline.registerRenderer('probe', { render() {}, isEnabled: () => false, onServerCacheRefresh: changed => refreshed.push(changed) });
+  h.JE.tagPipeline.initialize();
+  await h.JE.tagPipeline.invalidateServerCache();
+  await settle();
+  const pipeline = h.JE.tagPipeline;
+  assert.deepEqual(JSON.parse(JSON.stringify(pipeline.peekServerEntry(rider))), fixture.entries[rider]);
+  cleared.length = 0;
+  urls.length = 0;
+  await pipeline.waitForServerCache(() => false, { delays: [0] });
+  assert.equal(urls.filter(url => url.includes('since=')).length, 1);
+  assert.deepEqual(cleared.sort(), [restamped, reprojected].sort());
+  // Memory takes the delta's form either way, and renderers drop what they derived from every delta entry.
+  assert.deepEqual(JSON.parse(JSON.stringify(pipeline.peekServerEntry(rider))), fixture.lean[rider]);
+  assert.ok(refreshed.some(changed => Array.isArray(changed) && [rider, restamped, reprojected, unchanged].every(id => changed.includes(id))));
+});

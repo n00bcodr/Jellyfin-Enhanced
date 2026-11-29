@@ -907,6 +907,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheLeanWire.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheLeaving.cs",
       "category": "Services"
     },
@@ -11076,7 +11080,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 510,
+    "files": 511,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

@@ -450,20 +450,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Identifies the content of a shareable serialized <c>items</c> object:
         /// the generation (version/timestamp) and mutation epoch of the cache
-        /// state it was serialized from, and the access digest of the entries
-        /// that state's filter excluded. Only for responses without a Spoiler
+        /// state it was serialized from, the access digest of the entries
+        /// that state's filter excluded, and the form it was written in (default
+        /// or lean, see TagCacheLeanWire). Only for responses without a Spoiler
         /// Guard strip (strip state "none"), the only ones that are shared.
         /// Issued by the service only for a walk that saw its state unchanged
         /// throughout (see GetShareableCacheForUser), so callers can't forge one.
         /// </summary>
         public sealed class SerializedItemsKey
         {
-            internal SerializedItemsKey(long version, long timestamp, long epoch, string accessRevision)
+            internal SerializedItemsKey(long version, long timestamp, long epoch, string accessRevision, bool lean)
             {
                 Version = version;
                 Timestamp = timestamp;
                 Epoch = epoch;
                 AccessRevision = accessRevision;
+                Lean = lean;
             }
 
             public long Version { get; }
@@ -471,8 +473,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             public long Epoch { get; }
             public string AccessRevision { get; }
 
-            internal bool Matches(long version, long timestamp, long epoch, string accessRevision) =>
-                Version == version && Timestamp == timestamp && Epoch == epoch
+            /// <summary>Gets a value indicating whether the bytes are the lean form (TagCacheLeanWire), not the default one.</summary>
+            public bool Lean { get; }
+
+            internal bool Matches(long version, long timestamp, long epoch, string accessRevision, bool lean) =>
+                Version == version && Timestamp == timestamp && Epoch == epoch && Lean == lean
                 && string.Equals(AccessRevision, accessRevision, StringComparison.Ordinal);
         }
 
@@ -2139,9 +2144,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// so it must not be shared.
         /// </summary>
         public Dictionary<string, TagCacheEntry> GetShareableCacheForUser(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey)
-            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out shareKey, out _, null, null);
+            => GetShareableCacheForUser(user, false, out version, out timestamp, out accessRevision, out shareKey);
 
-        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude)
+        /// <summary>
+        /// <see cref="GetShareableCacheForUser(JUser, out long, out long, out string, out SerializedItemsKey?)"/>
+        /// whose <paramref name="shareKey"/> files the bytes as the given form:
+        /// the caller serializes the result as the lean form (TagCacheLeanWire)
+        /// when <paramref name="lean"/> is set.
+        /// </summary>
+        public Dictionary<string, TagCacheEntry> GetShareableCacheForUser(JUser user, bool lean, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey)
+            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out shareKey, out _, null, null, lean);
+
+        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, bool lean = false)
         {
             accessRevision = "none";
             shareKey = null;
@@ -2203,7 +2217,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // result as shareable.
             if (StoreAccessDigest(access, generation, keyRevision) && !since.HasValue && alsoInclude == null)
             {
-                shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision);
+                shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean);
             }
 
             return result;
@@ -2612,6 +2626,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// request on its own, nothing to share).
         /// </summary>
         public bool TryGetSerializedItems(JUser user, out long version, out long timestamp, out string accessRevision, out byte[] itemsJson, out int count, out bool shareable)
+            => TryGetSerializedItems(user, false, out version, out timestamp, out accessRevision, out itemsJson, out count, out shareable);
+
+        /// <summary>
+        /// <see cref="TryGetSerializedItems(JUser, out long, out long, out string, out byte[], out int, out bool)"/>
+        /// for the bytes of one form: the lean form (TagCacheLeanWire) when
+        /// <paramref name="lean"/> is set, else the default one. The two are
+        /// kept apart, so neither is ever answered with the other.
+        /// </summary>
+        public bool TryGetSerializedItems(JUser user, bool lean, out long version, out long timestamp, out string accessRevision, out byte[] itemsJson, out int count, out bool shareable)
         {
             itemsJson = Array.Empty<byte>();
             count = 0;
@@ -2638,7 +2661,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             {
                 foreach (var entry in _serializedItems)
                 {
-                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, accessRevision))
+                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean))
                     {
                         entry.LastUsedTicks = DateTime.UtcNow.Ticks;
                         itemsJson = entry.Json;
@@ -2670,7 +2693,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // Older states can never be served again; a same-key entry is
                 // replaced (identical bytes, the newer copy just keeps the usage stamp).
                 _serializedItems.RemoveAll(entry => entry.Key.Epoch != key.Epoch
-                    || entry.Key.Matches(key.Version, key.Timestamp, key.Epoch, key.AccessRevision));
+                    || entry.Key.Matches(key.Version, key.Timestamp, key.Epoch, key.AccessRevision, key.Lean));
                 _serializedItems.Add(new SerializedItems(key, itemsJson, count));
 
                 // Bound by count and bytes, evicting the least recently used; the

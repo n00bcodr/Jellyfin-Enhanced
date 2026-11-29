@@ -1,5 +1,6 @@
 using Jellyfin.Data.Enums;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
@@ -118,7 +119,7 @@ public class PerfRound2TagCacheResponseTests
             HttpContext = new DefaultHttpContext { RequestServices = _provider, User = global::JellyfinEnhanced.Tests.PrivacyPolicyTests.Principal(caller.Id, admin) }
         };
 
-        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null)
+        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false)
         {
             SignIn(caller, admin);
             var http = Controller.HttpContext;
@@ -127,7 +128,7 @@ public class PerfRound2TagCacheResponseTests
             if (validator != null) http.Request.Headers.IfNoneMatch = validator;
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), System.Text.Encoding.UTF8.GetString(stream.ToArray()));
         }
@@ -1339,5 +1340,210 @@ public class PerfRound2TagCacheResponseTests
         Assert.Equal(20, item.GetProperty("SeasonPremiere").GetProperty("Season").GetInt32());
         // 500 episodes in the series; the facts read one capped page and a few sorted ones.
         Assert.InRange(fake.Materialised, 1, StatusTagsEpisodeLookup.SmallContainer + 40);
+    }
+
+    // ─── The lean form (lean=true, Services/TagCacheLeanWire.cs) ─────────────
+
+    /// <summary>
+    /// tests/fixtures/tag-cache-lean-wire.json: production-shaped entries (as the default form writes them) and
+    /// the lean form of each; the frontend renders both and requires identical output.
+    /// </summary>
+    private static (Dictionary<string, TagCacheEntry> Entries, JsonObject Default, JsonObject Lean) LeanWireFixture()
+    {
+        using var resource = typeof(PerfRound2TagCacheResponseTests).Assembly.GetManifestResourceStream("TagCacheLeanWire.json")!;
+        var root = JsonNode.Parse(resource)!.AsObject();
+        var defaults = root["entries"]!.AsObject();
+        return (JsonSerializer.Deserialize<Dictionary<string, TagCacheEntry>>(defaults.ToJsonString())!, defaults, root["lean"]!.AsObject());
+    }
+
+    /// <summary>The endpoint with the fixture entries, all of them visible to Alice (with her First movie).</summary>
+    private static Endpoint LeanWireEndpoint(out JsonObject defaults, out JsonObject lean)
+    {
+        var fixture = LeanWireFixture();
+        var endpoint = new Endpoint(_ => fixture.Entries);
+        endpoint.AliceAccess = [endpoint.First, .. fixture.Entries.Keys.Select(Guid.Parse)];
+        (defaults, lean) = (fixture.Default, fixture.Lean);
+        return endpoint;
+    }
+
+    private static JsonObject ItemsOf(string body) => JsonNode.Parse(body)!["items"]!.AsObject();
+
+    /// <summary>The body around `items`, without the per-request servedAt.</summary>
+    private static string EnvelopeOf(string body)
+    {
+        var root = JsonNode.Parse(body)!.AsObject();
+        root.Remove("items");
+        root.Remove("servedAt");
+        return root.ToJsonString();
+    }
+
+    /// <summary>
+    /// The lean form as docs/advanced/api.md states it, applied to a default-form entry (the oracle for
+    /// entries outside the fixture): no subtitle streams; in a stream no IsHearingImpaired, IsInterlaced only
+    /// when true, Language only on audio, CodecTag only on video.
+    /// </summary>
+    private static JsonNode LeanOf(JsonNode entry)
+    {
+        var copy = entry.DeepClone();
+        if (copy["StreamData"]?["Streams"] is JsonArray streams)
+        {
+            for (var i = streams.Count - 1; i >= 0; i--)
+            {
+                if (streams[i] is not JsonObject stream) continue;
+                var type = (string?)stream["Type"];
+                if (type == "Subtitle")
+                {
+                    streams.RemoveAt(i);
+                    continue;
+                }
+
+                stream.Remove("IsHearingImpaired");
+                if (stream["IsInterlaced"]?.GetValue<bool>() != true) stream.Remove("IsInterlaced");
+                if (type != "Audio") stream.Remove("Language");
+                if (type != "Video") stream.Remove("CodecTag");
+            }
+        }
+
+        return copy;
+    }
+
+    [Theory]
+    [InlineData("full")]
+    [InlineData("paged")]
+    [InlineData("delta")]
+    [InlineData("reconcile")]
+    public async Task LeanResponsesLeaveOutOnlyTheStreamFactsNoWebReaderUses(string path)
+    {
+        using var endpoint = LeanWireEndpoint(out var defaults, out var leanForms);
+        Task<(int Status, string ETag, string Body)> Read(bool lean) => path switch
+        {
+            "full" => endpoint.Read(endpoint.Alice, lean: lean),
+            "paged" => endpoint.Read(endpoint.Alice, limit: 100, lean: lean),
+            "delta" => endpoint.Read(endpoint.Alice, since: 100, lean: lean),
+            _ => endpoint.Read(endpoint.Alice, since: 100, known: "stale", lean: lean),
+        };
+        var full = await Read(false);
+        var lean = await Read(true);
+        Assert.Equal(200, full.Status);
+        Assert.Equal(200, lean.Status);
+        var fullItems = ItemsOf(full.Body);
+        var leanItems = ItemsOf(lean.Body);
+        Assert.Equal(fullItems.Select(p => p.Key).Order(StringComparer.Ordinal), leanItems.Select(p => p.Key).Order(StringComparer.Ordinal));
+        foreach (var (key, expected) in defaults)
+        {
+            // The default form is the stored entry, field for field and in order; the lean form is the
+            // fixture's (which the renderers are held to), and no field gained a null.
+            Assert.Equal(expected!.ToJsonString(), fullItems[key]!.ToJsonString());
+            Assert.Equal(leanForms[key]!.ToJsonString(), leanItems[key]!.ToJsonString());
+        }
+
+        foreach (var (key, entry) in fullItems) Assert.Equal(LeanOf(entry!).ToJsonString(), leanItems[key]!.ToJsonString());
+        Assert.Contains("\"Type\":\"Subtitle\"", full.Body);
+        Assert.DoesNotContain("\"Type\":\"Subtitle\"", lean.Body);
+        Assert.DoesNotContain("IsHearingImpaired", lean.Body);
+        Assert.DoesNotContain(":null", lean.Body);
+        // A stream list that held only subtitles stays a list.
+        Assert.Equal("[]", leanItems["a1000000000000000000000000000002"]!["StreamData"]!["Streams"]!.ToJsonString());
+        // The version, cursor, filter revisions, count and visible ids are the same; only the items differ.
+        Assert.Equal(EnvelopeOf(full.Body), EnvelopeOf(lean.Body));
+        Assert.True(lean.Body.Length < full.Body.Length);
+    }
+
+    [Fact]
+    public async Task TheSharedCopyIsKeptPerFormAndEachFormRevalidatesOnItsOwn()
+    {
+        using var endpoint = LeanWireEndpoint(out _, out _);
+        static string Text(byte[] bytes) => System.Text.Encoding.UTF8.GetString(bytes);
+
+        var full = await endpoint.Read(endpoint.Alice);
+        Assert.True(endpoint.Cache.TryGetSerializedItems(endpoint.Alice, false, out _, out _, out _, out var fullBytes, out _, out _));
+        Assert.Contains("\"Type\":\"Subtitle\"", Text(fullBytes));
+        Assert.False(endpoint.Cache.TryGetSerializedItems(endpoint.Alice, true, out _, out _, out _, out _, out _, out var shareable));
+        Assert.True(shareable, "a miss for the lean form, not an unstable state");
+
+        var lean = await endpoint.Read(endpoint.Alice, lean: true);
+        Assert.True(endpoint.Cache.TryGetSerializedItems(endpoint.Alice, true, out _, out _, out _, out var leanBytes, out _, out _));
+        Assert.DoesNotContain("\"Type\":\"Subtitle\"", Text(leanBytes));
+        // Storing the lean copy kept the default one, and neither form is answered with the other.
+        Assert.True(endpoint.Cache.TryGetSerializedItems(endpoint.Alice, out _, out _, out _, out fullBytes, out _, out _));
+        Assert.Contains("\"Type\":\"Subtitle\"", Text(fullBytes));
+        var fullAgain = await endpoint.Read(endpoint.Alice);
+        var leanAgain = await endpoint.Read(endpoint.Alice, lean: true);
+        Assert.Equal(ItemsOf(full.Body).ToJsonString(), ItemsOf(fullAgain.Body).ToJsonString());
+        Assert.Equal(ItemsOf(lean.Body).ToJsonString(), ItemsOf(leanAgain.Body).ToJsonString());
+        Assert.Contains("\"Type\":\"Subtitle\"", fullAgain.Body);
+        Assert.DoesNotContain("\"Type\":\"Subtitle\"", leanAgain.Body);
+
+        // Each form has its own validator: a 304 only for the form it came from.
+        Assert.NotEqual(full.ETag, lean.ETag);
+        Assert.Equal(full.ETag, fullAgain.ETag);
+        Assert.Equal(lean.ETag, leanAgain.ETag);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, validator: full.ETag)).Status);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, validator: lean.ETag, lean: true)).Status);
+        var crossed = await endpoint.Read(endpoint.Alice, validator: lean.ETag);
+        Assert.Equal(200, crossed.Status);
+        Assert.Contains("\"Type\":\"Subtitle\"", crossed.Body);
+        Assert.Equal(200, (await endpoint.Read(endpoint.Alice, validator: full.ETag, lean: true)).Status);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, since: 100, validator: (await endpoint.Read(endpoint.Alice, since: 100, lean: true)).ETag, lean: true)).Status);
+    }
+
+    [Fact]
+    public async Task EachFormKeepsItsOwnValidatorWhereBothFormsWriteTheSameBytes()
+    {
+        // Nothing changed since 200: both forms answer the same empty delta byte for byte (servedAt aside),
+        // yet a validator revalidates only the form it came from.
+        using var endpoint = LeanWireEndpoint(out _, out _);
+        var full = await endpoint.Read(endpoint.Alice, since: 200);
+        var lean = await endpoint.Read(endpoint.Alice, since: 200, lean: true);
+        AssertEmptyDelta(full.Body);
+        AssertEmptyDelta(lean.Body);
+        static string WithoutServedAt(string body) => System.Text.RegularExpressions.Regex.Replace(body, ",\"servedAt\":[0-9]+", "");
+        Assert.Equal(WithoutServedAt(full.Body), WithoutServedAt(lean.Body));
+
+        // The default form's validator is still the hash of its body alone (what clients already hold).
+        Assert.Equal("\"" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(WithoutServedAt(full.Body)))) + "\"", full.ETag);
+        Assert.NotEqual(full.ETag, lean.ETag);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, since: 200, validator: full.ETag)).Status);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, since: 200, validator: lean.ETag, lean: true)).Status);
+        Assert.Equal(200, (await endpoint.Read(endpoint.Alice, since: 200, validator: full.ETag, lean: true)).Status);
+        Assert.Equal(200, (await endpoint.Read(endpoint.Alice, since: 200, validator: lean.ETag)).Status);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(100L)]
+    public async Task TheLeanFormOfASpoilerSanitisedEntryKeepsItsRoleAndRevision(long? since)
+    {
+        // Title replacement sanitises a guarded episode's streams (no titles, the commentary marked
+        // secondary); the lean form of that is the sanitised entry minus exactly the lean omissions.
+        var guarded = Guid.NewGuid();
+        var movie = LeanWireFixture().Entries["a1000000000000000000000000000001"];
+        using var endpoint = new Endpoint(e => new()
+        {
+            [guarded.ToString("N")] = new() { Type = "Episode", SeriesId = e.SeriesId.ToString("N"), Genres = ["Drama"], StreamData = movie.StreamData, LastUpdated = 120 },
+        });
+        endpoint.AliceAccess = [endpoint.First, guarded];
+        var config = endpoint.Fixture.Plugin.Configuration;
+        config.SpoilerBlurEnabled = true;
+        config.SpoilerReplaceTitle = true;
+        config.SpoilerStripTags = false;
+        config.SpoilerStripRatings = false;
+        config.SpoilerStripOverview = false;
+        var state = new UserSpoilerBlur();
+        state.Series[endpoint.SeriesId.ToString("N")] = new();
+        endpoint.Fixture.Core.Manager.SaveUserConfiguration(endpoint.Alice.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, state);
+
+        var full = await endpoint.Read(endpoint.Alice, since: since);
+        var lean = await endpoint.Read(endpoint.Alice, since: since, lean: true);
+        var fullEntry = ItemsOf(full.Body)[guarded.ToString("N")]!;
+        var leanEntry = ItemsOf(lean.Body)[guarded.ToString("N")]!;
+        var streams = fullEntry["StreamData"]!["Streams"]!.AsArray();
+        Assert.Contains(streams, s => (string?)s!["Role"] == "secondary");
+        Assert.Contains(streams, s => (string?)s!["Type"] == "Subtitle");
+        Assert.DoesNotContain("DisplayTitle", fullEntry.ToJsonString());
+        Assert.Equal(LeanOf(fullEntry).ToJsonString(), leanEntry.ToJsonString());
+        Assert.Contains("\"Role\":\"secondary\"", leanEntry.ToJsonString());
+        Assert.Contains("\"Revision\":\"0f1e2d3c4b5a\"", leanEntry.ToJsonString());
+        Assert.Equal(EnvelopeOf(full.Body), EnvelopeOf(lean.Body));
     }
 }

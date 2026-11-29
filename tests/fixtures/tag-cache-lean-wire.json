@@ -1,0 +1,432 @@
+{
+  "_comment": "Tag-cache entries as GET tag-cache serializes them by default (entries) and with lean=true (lean): no subtitle streams; inside a stream no IsHearingImpaired, IsInterlaced only when true, Language only on audio, CodecTag only on video (Services/TagCacheLeanWire.cs). PerfRound2TagCacheResponseTests holds the server's output to both; features-tag-cache-lean-wire.test.mjs renders both forms and requires identical output.",
+  "entries": {
+    "a1000000000000000000000000000001": {
+      "Type": "Movie",
+      "TmdbId": "603",
+      "Genres": ["Action", "Science Fiction"],
+      "CommunityRating": 8.2,
+      "OfficialRating": "R",
+      "AudioLanguages": ["eng", "fre"],
+      "SubtitleLanguages": ["eng", "fre"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "HEVC", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "dynamicRange", "Label": "Dolby Vision", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "dynamicRange", "Label": "HDR10", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "audioInfo", "Label": "TRUEHD ATMOS 7.1", "Language": "eng", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000002"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000002"},
+          {"Category": "audioInfo", "Label": "Dolby Digital 5.1", "Language": "fre", "SourceId": "b1000000000000000000000000000002"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "hevc", "CodecTag": "hvc1", "Profile": "Main 10", "Height": 2160, "Width": 3840, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "IsInterlaced": false, "IsHearingImpaired": false, "Title": "IMAX Enhanced", "VideoRangeType": "DOVIWithHDR10", "DisplayTitle": "4K HEVC Dolby Vision"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "truehd", "CodecTag": "[0][0][0][0]", "IsInterlaced": false, "IsHearingImpaired": false, "Title": "TrueHD Atmos 7.1", "Channels": 8, "ChannelLayout": "7.1", "DisplayTitle": "English - TRUEHD - 7.1 - Default"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "aac", "CodecTag": "mp4a", "Profile": "LC", "IsInterlaced": false, "IsHearingImpaired": false, "Title": "Commentary with the director", "Channels": 2, "ChannelLayout": "stereo", "DisplayTitle": "Commentary with the director - English - AAC - Stereo"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": false, "Title": "English", "DisplayTitle": "English - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": true, "Title": "English SDH", "DisplayTitle": "English SDH - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000001", "Language": "fre", "Codec": "PGSSUB", "IsInterlaced": false, "IsHearingImpaired": false, "DisplayTitle": "French - PGSSUB"},
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000002", "Language": "eng", "Codec": "h264", "CodecTag": "avc1", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 29.97, "AverageFrameRate": 29.97, "IsInterlaced": true, "IsHearingImpaired": false, "VideoRangeType": "SDR", "DisplayTitle": "1080i H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000002", "Language": "fre", "Codec": "ac3", "CodecTag": "ac-3", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "French - Dolby Digital - 5.1 - Default"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000002", "Language": "eng", "Codec": "dvb_subtitle", "IsInterlaced": false, "IsHearingImpaired": true, "DisplayTitle": "English (SDH) - DVB_SUBTITLE"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000001", "Source": "REMUX", "RunTimeTicks": 81600000000, "Path": "The Film (1999) [Remux-2160p][DV HDR10][TrueHD Atmos 7.1].mkv", "Revision": "0f1e2d3c4b5a"},
+          {"Id": "b1000000000000000000000000000002", "Source": "HDTV", "RunTimeTicks": 81600000000, "Path": "The Film (1999) [HDTV-1080i].ts", "Name": "Broadcast", "Revision": "a9b8c7d6e5f4"}
+        ],
+        "ItemName": "The Film",
+        "RunTimeTicks": 81600000000
+      },
+      "Source": "REMUX",
+      "DateCreated": 1725440000000,
+      "PremiereDate": 982400000000,
+      "LastUpdated": 110,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000002": {
+      "Type": "Episode",
+      "SeriesTmdbId": "1399",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 3,
+      "Genres": ["Drama"],
+      "SubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000003", "Language": "eng", "Codec": "srt", "IsInterlaced": false, "IsHearingImpaired": false, "DisplayTitle": "English - SRT - External"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000003", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E03.mkv", "Revision": "11aa22bb33cc"}
+        ],
+        "ItemName": "Episode Three"
+      },
+      "DateCreated": 1757408000000,
+      "PremiereDate": 1328000000000,
+      "LastUpdated": 120,
+      "SeriesId": "c1000000000000000000000000000001",
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000003": {
+      "Type": "Episode",
+      "SeriesTmdbId": "1399",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 4,
+      "Genres": ["Drama"],
+      "OfficialRating": "TV-MA",
+      "AudioLanguages": ["eng"],
+      "SubtitleLanguages": ["eng", "spa"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "audioInfo", "Label": "Dolby Digital+ 5.1", "Language": "eng", "SourceId": "b1000000000000000000000000000004"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000004", "Language": "und", "Codec": "h264", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "IsInterlaced": false, "IsHearingImpaired": false, "VideoRangeType": "SDR", "DisplayTitle": "1080p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "eac3", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "English - Dolby Digital+ - 5.1 - Default"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": false, "DisplayTitle": "English - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": true, "Title": "SDH", "DisplayTitle": "English - SDH - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "spa", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": false, "Title": "Latin American", "DisplayTitle": "Spanish - Latin American - SUBRIP"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000004", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E04 - Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv", "Revision": "44dd55ee66ff"}
+        ],
+        "ItemName": "Episode Four"
+      },
+      "Source": "WEB",
+      "DateCreated": 1759827200000,
+      "PremiereDate": 1759740800000,
+      "LastUpdated": 130,
+      "SeriesId": "c1000000000000000000000000000001",
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000004": {
+      "Type": "Movie",
+      "TmdbId": "550",
+      "Genres": ["Drama"],
+      "AudioLanguages": ["eng"],
+      "SubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000005", "Language": "eng", "Codec": "h264", "CodecTag": "avc1", "Profile": "Main", "Height": 720, "Width": 1280, "AspectRatio": "16:9", "RealFrameRate": 25, "AverageFrameRate": 25, "IsInterlaced": false, "IsHearingImpaired": false, "VideoRangeType": "SDR", "DisplayTitle": "720p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000005", "Language": "eng", "Codec": "aac", "CodecTag": "mp4a", "Profile": "LC", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 2, "ChannelLayout": "stereo", "DisplayTitle": "English - AAC - Stereo"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000005", "Language": "eng", "Codec": "webvtt", "IsInterlaced": false, "IsHearingImpaired": false, "DisplayTitle": "English - WEBVTT"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000005", "RunTimeTicks": 72000000000, "Path": "master.m3u8", "Revision": "77aa88bb99cc"}
+        ],
+        "ItemName": "Streamed Film",
+        "ItemPath": "Streamed Film (2020).strm",
+        "RunTimeTicks": 72000000000
+      },
+      "DateCreated": 1755680000000,
+      "PremiereDate": 1587200000000,
+      "LastUpdated": 140,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000005": {
+      "Type": "Series",
+      "TmdbId": "1399",
+      "Genres": ["Drama"],
+      "OfficialRating": "TV-MA",
+      "AudioLanguages": ["eng", "jpn"],
+      "PartialAudioLanguages": ["jpn"],
+      "SubtitleLanguages": ["eng", "spa"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "audioInfo", "Label": "Dolby Digital+ 5.1", "Language": "eng", "SourceId": "b1000000000000000000000000000004"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000004", "Language": "und", "Codec": "h264", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "IsInterlaced": false, "IsHearingImpaired": false, "VideoRangeType": "SDR", "DisplayTitle": "1080p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "eac3", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "English - Dolby Digital+ - 5.1 - Default"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": false, "DisplayTitle": "English - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": true, "Title": "SDH", "DisplayTitle": "English - SDH - SUBRIP"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000004", "Language": "spa", "Codec": "subrip", "IsInterlaced": false, "IsHearingImpaired": false, "Title": "Latin American", "DisplayTitle": "Spanish - Latin American - SUBRIP"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000004", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E04 - Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv", "Revision": "44dd55ee66ff"}
+        ],
+        "ItemName": "Episode Four"
+      },
+      "Source": "WEB",
+      "DateCreated": 1682240000000,
+      "PremiereDate": 1328000000000,
+      "Status": "Continuing",
+      "LastUpdated": 150,
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000006": {
+      "Type": "Episode",
+      "SeriesTmdbId": "37854",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 5,
+      "Genres": ["Animation"],
+      "AudioLanguages": ["jpn"],
+      "SubtitleLanguages": ["eng"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000006", "Language": "jpn", "Codec": "hevc", "Profile": "Main 10", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "IsInterlaced": false, "IsHearingImpaired": false, "VideoRangeType": "SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000006", "Language": "jpn", "Codec": "flac", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 2, "ChannelLayout": "stereo"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000006", "Language": "eng", "Codec": "aac", "CodecTag": "mp4a", "Profile": "LC", "IsInterlaced": false, "IsHearingImpaired": false, "Channels": 2, "ChannelLayout": "stereo", "Role": "secondary"},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000006", "Language": "eng", "Codec": "ass", "IsInterlaced": false, "IsHearingImpaired": false},
+          {"Type": "Subtitle", "SourceId": "b1000000000000000000000000000006", "Language": "eng", "Codec": "ass", "IsInterlaced": false, "IsHearingImpaired": true}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000006", "RunTimeTicks": 14400000000, "Revision": "cc11dd22ee33"}
+        ],
+        "RunTimeTicks": 14400000000
+      },
+      "DateCreated": 1759136000000,
+      "LastUpdated": 160,
+      "SeriesId": "c1000000000000000000000000000002",
+      "LibraryId": "d1000000000000000000000000000003"
+    },
+    "a1000000000000000000000000000007": {
+      "Type": "Movie",
+      "TmdbId": "999",
+      "Genres": ["Documentary"],
+      "StreamData": {
+        "Streams": [],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000007", "Path": "Unprobed (2021).mkv", "Revision": "ff00ee11dd22"}
+        ],
+        "ItemName": "Unprobed"
+      },
+      "DateCreated": 1759568000000,
+      "LastUpdated": 170,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000008": {
+      "Type": "BoxSet",
+      "Genres": [],
+      "DateCreated": 1751360000000,
+      "LastUpdated": 180
+    },
+    "a1000000000000000000000000000009": {
+      "Type": "Movie",
+      "TmdbId": "998",
+      "Genres": ["Documentary"],
+      "StreamData": {
+        "Sources": [
+          {"Id": "b1000000000000000000000000000008", "Path": "No Streams (2022).mkv", "Revision": "ab12cd34ef56"}
+        ],
+        "ItemName": "No Streams"
+      },
+      "DateCreated": 1754816000000,
+      "LastUpdated": 175,
+      "LibraryId": "d1000000000000000000000000000001"
+    }
+  },
+  "lean": {
+    "a1000000000000000000000000000001": {
+      "Type": "Movie",
+      "TmdbId": "603",
+      "Genres": ["Action", "Science Fiction"],
+      "CommunityRating": 8.2,
+      "OfficialRating": "R",
+      "AudioLanguages": ["eng", "fre"],
+      "SubtitleLanguages": ["eng", "fre"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "HEVC", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "dynamicRange", "Label": "Dolby Vision", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "dynamicRange", "Label": "HDR10", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "audioInfo", "Label": "TRUEHD ATMOS 7.1", "Language": "eng", "SourceId": "b1000000000000000000000000000001"},
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000002"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000002"},
+          {"Category": "audioInfo", "Label": "Dolby Digital 5.1", "Language": "fre", "SourceId": "b1000000000000000000000000000002"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000001", "Codec": "hevc", "CodecTag": "hvc1", "Profile": "Main 10", "Height": 2160, "Width": 3840, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "Title": "IMAX Enhanced", "VideoRangeType": "DOVIWithHDR10", "DisplayTitle": "4K HEVC Dolby Vision"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "truehd", "Title": "TrueHD Atmos 7.1", "Channels": 8, "ChannelLayout": "7.1", "DisplayTitle": "English - TRUEHD - 7.1 - Default"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000001", "Language": "eng", "Codec": "aac", "Profile": "LC", "Title": "Commentary with the director", "Channels": 2, "ChannelLayout": "stereo", "DisplayTitle": "Commentary with the director - English - AAC - Stereo"},
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000002", "Codec": "h264", "CodecTag": "avc1", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 29.97, "AverageFrameRate": 29.97, "IsInterlaced": true, "VideoRangeType": "SDR", "DisplayTitle": "1080i H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000002", "Language": "fre", "Codec": "ac3", "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "French - Dolby Digital - 5.1 - Default"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000001", "Source": "REMUX", "RunTimeTicks": 81600000000, "Path": "The Film (1999) [Remux-2160p][DV HDR10][TrueHD Atmos 7.1].mkv", "Revision": "0f1e2d3c4b5a"},
+          {"Id": "b1000000000000000000000000000002", "Source": "HDTV", "RunTimeTicks": 81600000000, "Path": "The Film (1999) [HDTV-1080i].ts", "Name": "Broadcast", "Revision": "a9b8c7d6e5f4"}
+        ],
+        "ItemName": "The Film",
+        "RunTimeTicks": 81600000000
+      },
+      "Source": "REMUX",
+      "DateCreated": 1725440000000,
+      "PremiereDate": 982400000000,
+      "LastUpdated": 110,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000002": {
+      "Type": "Episode",
+      "SeriesTmdbId": "1399",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 3,
+      "Genres": ["Drama"],
+      "SubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000003", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E03.mkv", "Revision": "11aa22bb33cc"}
+        ],
+        "ItemName": "Episode Three"
+      },
+      "DateCreated": 1757408000000,
+      "PremiereDate": 1328000000000,
+      "LastUpdated": 120,
+      "SeriesId": "c1000000000000000000000000000001",
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000003": {
+      "Type": "Episode",
+      "SeriesTmdbId": "1399",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 4,
+      "Genres": ["Drama"],
+      "OfficialRating": "TV-MA",
+      "AudioLanguages": ["eng"],
+      "SubtitleLanguages": ["eng", "spa"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "audioInfo", "Label": "Dolby Digital+ 5.1", "Language": "eng", "SourceId": "b1000000000000000000000000000004"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000004", "Codec": "h264", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "VideoRangeType": "SDR", "DisplayTitle": "1080p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "eac3", "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "English - Dolby Digital+ - 5.1 - Default"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000004", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E04 - Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv", "Revision": "44dd55ee66ff"}
+        ],
+        "ItemName": "Episode Four"
+      },
+      "Source": "WEB",
+      "DateCreated": 1759827200000,
+      "PremiereDate": 1759740800000,
+      "LastUpdated": 130,
+      "SeriesId": "c1000000000000000000000000000001",
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000004": {
+      "Type": "Movie",
+      "TmdbId": "550",
+      "Genres": ["Drama"],
+      "AudioLanguages": ["eng"],
+      "SubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000005", "Codec": "h264", "CodecTag": "avc1", "Profile": "Main", "Height": 720, "Width": 1280, "AspectRatio": "16:9", "RealFrameRate": 25, "AverageFrameRate": 25, "VideoRangeType": "SDR", "DisplayTitle": "720p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000005", "Language": "eng", "Codec": "aac", "Profile": "LC", "Channels": 2, "ChannelLayout": "stereo", "DisplayTitle": "English - AAC - Stereo"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000005", "RunTimeTicks": 72000000000, "Path": "master.m3u8", "Revision": "77aa88bb99cc"}
+        ],
+        "ItemName": "Streamed Film",
+        "ItemPath": "Streamed Film (2020).strm",
+        "RunTimeTicks": 72000000000
+      },
+      "DateCreated": 1755680000000,
+      "PremiereDate": 1587200000000,
+      "LastUpdated": 140,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000005": {
+      "Type": "Series",
+      "TmdbId": "1399",
+      "Genres": ["Drama"],
+      "OfficialRating": "TV-MA",
+      "AudioLanguages": ["eng", "jpn"],
+      "PartialAudioLanguages": ["jpn"],
+      "SubtitleLanguages": ["eng", "spa"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "DistinctQualities": [
+          {"Category": "videoCodec", "Label": "H264", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "dynamicRange", "Label": "SDR", "SourceId": "b1000000000000000000000000000004"},
+          {"Category": "audioInfo", "Label": "Dolby Digital+ 5.1", "Language": "eng", "SourceId": "b1000000000000000000000000000004"}
+        ],
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000004", "Codec": "h264", "Profile": "High", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "VideoRangeType": "SDR", "DisplayTitle": "1080p H264 SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000004", "Language": "eng", "Codec": "eac3", "Channels": 6, "ChannelLayout": "5.1", "DisplayTitle": "English - Dolby Digital+ - 5.1 - Default"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000004", "RunTimeTicks": 33000000000, "Path": "Show (2011) - S01E04 - Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv", "Revision": "44dd55ee66ff"}
+        ],
+        "ItemName": "Episode Four"
+      },
+      "Source": "WEB",
+      "DateCreated": 1682240000000,
+      "PremiereDate": 1328000000000,
+      "Status": "Continuing",
+      "LastUpdated": 150,
+      "LibraryId": "d1000000000000000000000000000002"
+    },
+    "a1000000000000000000000000000006": {
+      "Type": "Episode",
+      "SeriesTmdbId": "37854",
+      "SeasonNumber": 1,
+      "EpisodeNumber": 5,
+      "Genres": ["Animation"],
+      "AudioLanguages": ["jpn"],
+      "SubtitleLanguages": ["eng"],
+      "SdhSubtitleLanguages": ["eng"],
+      "StreamData": {
+        "Streams": [
+          {"Type": "Video", "SourceId": "b1000000000000000000000000000006", "Codec": "hevc", "Profile": "Main 10", "Height": 1080, "Width": 1920, "AspectRatio": "16:9", "RealFrameRate": 23.976, "AverageFrameRate": 23.976, "VideoRangeType": "SDR"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000006", "Language": "jpn", "Codec": "flac", "Channels": 2, "ChannelLayout": "stereo"},
+          {"Type": "Audio", "SourceId": "b1000000000000000000000000000006", "Language": "eng", "Codec": "aac", "Profile": "LC", "Channels": 2, "ChannelLayout": "stereo", "Role": "secondary"}
+        ],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000006", "RunTimeTicks": 14400000000, "Revision": "cc11dd22ee33"}
+        ],
+        "RunTimeTicks": 14400000000
+      },
+      "DateCreated": 1759136000000,
+      "LastUpdated": 160,
+      "SeriesId": "c1000000000000000000000000000002",
+      "LibraryId": "d1000000000000000000000000000003"
+    },
+    "a1000000000000000000000000000007": {
+      "Type": "Movie",
+      "TmdbId": "999",
+      "Genres": ["Documentary"],
+      "StreamData": {
+        "Streams": [],
+        "Sources": [
+          {"Id": "b1000000000000000000000000000007", "Path": "Unprobed (2021).mkv", "Revision": "ff00ee11dd22"}
+        ],
+        "ItemName": "Unprobed"
+      },
+      "DateCreated": 1759568000000,
+      "LastUpdated": 170,
+      "LibraryId": "d1000000000000000000000000000001"
+    },
+    "a1000000000000000000000000000008": {
+      "Type": "BoxSet",
+      "Genres": [],
+      "DateCreated": 1751360000000,
+      "LastUpdated": 180
+    },
+    "a1000000000000000000000000000009": {
+      "Type": "Movie",
+      "TmdbId": "998",
+      "Genres": ["Documentary"],
+      "StreamData": {
+        "Sources": [
+          {"Id": "b1000000000000000000000000000008", "Path": "No Streams (2022).mkv", "Revision": "ab12cd34ef56"}
+        ],
+        "ItemName": "No Streams"
+      },
+      "DateCreated": 1754816000000,
+      "LastUpdated": 175,
+      "LibraryId": "d1000000000000000000000000000001"
+    }
+  }
+}
