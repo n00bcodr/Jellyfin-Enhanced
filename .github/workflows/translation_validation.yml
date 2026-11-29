@@ -2,6 +2,8 @@ name: "Translation Checks"
 
 on:
   pull_request:
+    paths:
+      - 'Jellyfin.Plugin.JellyfinEnhanced/js/locales/**.json'
 
 permissions:
   contents: read
@@ -10,18 +12,13 @@ jobs:
   validate-changed-translations:
     runs-on: ubuntu-latest
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: '20'
 
@@ -41,7 +38,7 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
           # Count number of changed files
-          count=$(echo "$changed_files" | grep -c . || true)
+          count=$(echo "$changed_files" | grep -c . || echo "0")
           echo "count=$count" >> $GITHUB_OUTPUT
 
           echo "Changed files:"

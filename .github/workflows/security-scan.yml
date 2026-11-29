@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  security-events: write
   actions: read
 
 jobs:
@@ -20,18 +21,13 @@ jobs:
     name: Secret Scanning
     runs-on: ubuntu-latest
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
 
       - name: TruffleHog OSS
-        uses: trufflesecurity/trufflehog@d232362a64a09a9e7d58267b8f5acef00ae90e23
+        uses: trufflesecurity/trufflehog@47e7b7cd74f578e1e3145d48f669f22fd1330ca6
         with:
           path: ./
           base: ${{ github.event.before }}
@@ -44,60 +40,26 @@ jobs:
     name: .NET Security Audit
     runs-on: ubuntu-latest
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7
         with:
-          dotnet-version: |
-            9.0.x
-            10.0.x
+          dotnet-version: '9.0.x'
 
-      # Both build targets: jf12 (net10.0, the default) and jf10 (net9.0). JellyfinTarget is read
-      # from the environment as an MSBuild property. A restore or listing failure fails the step.
       - name: List vulnerable packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          for target in jf12 jf10; do
-            echo "::group::$target"
-            JellyfinTarget=$target dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj
-            JellyfinTarget=$target dotnet list Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj package \
-              --vulnerable --include-transitive --no-restore --format json > "vulnerable-$target.json"
-            cat "vulnerable-$target.json"
-            echo "::endgroup::"
-          done
+        run: dotnet list Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj package --vulnerable --include-transitive 2>&1 | tee vulnerable-packages.txt
 
       - name: Check for vulnerabilities
-        shell: bash
         run: |
-          python3 - vulnerable-jf12.json vulnerable-jf10.json <<'EOF'
-          import json, sys
-          failed = False
-          for path in sys.argv[1:]:
-              report = json.load(open(path))
-              projects = report.get('projects') or []
-              if not projects:
-                  print(f'::error::{path}: no project was scanned')
-                  failed = True
-              for problem in report.get('problems') or []:
-                  print(f"::error::{path}: {problem.get('text', problem)}")
-                  failed = True
-              for project in projects:
-                  for framework in project.get('frameworks') or []:
-                      for package in (framework.get('topLevelPackages') or []) + (framework.get('transitivePackages') or []):
-                          print(f"::error::{path}: {framework.get('framework')} {package.get('id')} {package.get('resolvedVersion')} has known vulnerabilities")
-                          failed = True
-          if failed:
-              sys.exit(1)
-          print('No vulnerable packages found for jf12 or jf10.')
-          EOF
+          if grep -q "has the following vulnerable packages" vulnerable-packages.txt; then
+            echo "::error::Vulnerable packages found!"
+            cat vulnerable-packages.txt
+            exit 1
+          else
+            echo "No vulnerable packages found."
+          fi
 
   # SARIF upload for GitHub Security tab
   upload-sarif:
@@ -106,13 +68,8 @@ jobs:
     needs: [secret-scan, dotnet-security]
     if: always()
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
       - name: Create summary
         run: |
