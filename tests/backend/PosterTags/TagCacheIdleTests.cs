@@ -353,6 +353,17 @@ public class TagCacheIdleTests
 
     private static string SnapshotPath(Server server) => Path.Combine(server.Fixture.Core.ConfigRoot, "tag-cache.json");
 
+    /// <summary>
+    /// The snapshot's entries as a load reads them. Call it before starting the cache under test: the service it
+    /// loads them with becomes the plugin's instance until the next one is made.
+    /// </summary>
+    private static Dictionary<string, TagCacheEntry> SnapshotEntries(Server server)
+    {
+        var loaded = server.NewCache();
+        loaded.LoadFromDisk();
+        return Entries(loaded);
+    }
+
     /// <summary>The snapshot's version, cursor and reconcile marker, as the next load reads them.</summary>
     private static (long Version, long LastModified, long Marker) SnapshotHeader(Server server)
     {
@@ -389,10 +400,12 @@ public class TagCacheIdleTests
         // cache follows changes without moving the marker, and an idle one has no nightly reconcile), and the
         // library grew while the cache was idle: most of it was saved since the marker. The wake builds the
         // cache once, in pages and in parallel, instead of reading every saved item again one by one, and
-        // ends where a fresh build ends.
+        // ends where a fresh build ends. It publishes that build the way the delta would have: browsers
+        // holding the snapshot get only what changed.
         using var server = new Server(filler: 40);
         var library = server.Library;
         var snapshot = SnapshotHeader(server);
+        var stored = SnapshotEntries(server);
         SetSnapshotMarker(server, Long.AddDays(-1));
         var now = DateTime.UtcNow;
         var added = Enumerable.Range(0, 20).Select(i => new Movie { Id = Guid.NewGuid(), Name = $"Added {i}", Genres = ["Horror"], Sources = Tracks("jpn"), DateLastSaved = now }).ToList();
@@ -412,20 +425,27 @@ public class TagCacheIdleTests
         Assert.False(cache.IsIdle);
         Assert.False(cache.IsRebuilding);
 
-        // One new generation: a client holding the snapshot's version loads the cache again in full.
-        Assert.Equal(snapshot.Version + 1, cache.Version);
+        // The snapshot's generation stays: a client holding it gets the new and changed entries and the
+        // removal as a delta, and every entry the wake left as it was keeps its stamp.
+        Assert.Equal(snapshot.Version, cache.Version);
         var caughtUp = Entries(cache);
         AssertSameEntries(server.FreshBuild(), caughtUp);
         Assert.Equal(65, caughtUp.Count);
         Assert.Contains("spa", caughtUp[library.Show.Id.ToString("N")].AudioLanguages!);
         Assert.False(caughtUp.ContainsKey(library.Second.Id.ToString("N")));
+        var changed = added.Select(movie => movie.Id).Concat([library.Pilot.Id, library.Season.Id, library.Show.Id]).Select(id => id.ToString("N")).ToHashSet();
+        Assert.All(caughtUp.Where(pair => !changed.Contains(pair.Key)), pair => Assert.Equal(stored[pair.Key].LastUpdated, pair.Value.LastUpdated));
         var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
         Assert.Equal(65, cache.GetCacheForUser(viewer, out var version, out _).Count);
-        Assert.Equal(cache.Version, version);
+        Assert.Equal(snapshot.Version, version);
+        var delta = cache.GetCacheForUser(viewer, out version, out _, out _, out var removed, snapshot.LastModified, null);
+        Assert.Equal(snapshot.Version, version);
+        Assert.Equal(changed.Order(StringComparer.Ordinal), delta.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { library.Second.Id.ToString("N") }, removed);
 
         // The snapshot on disk is that generation, its marker at the wake.
         var saved = SnapshotHeader(server);
-        Assert.Equal(cache.Version, saved.Version);
+        Assert.Equal(snapshot.Version, saved.Version);
         Assert.True(saved.Marker >= wake.Ticks, "the marker moved to the wake");
         var reloaded = server.NewCache();
         reloaded.LoadFromDisk();
@@ -461,7 +481,7 @@ public class TagCacheIdleTests
             server.Fixture.Plugin.UpdateConfiguration(config);
             await cache.EnsureLiveForReadAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(gate.Task.IsCompleted);
-            Assert.Equal(snapshot.Version + 1, cache.Version);
+            Assert.Equal(snapshot.Version, cache.Version);
             Assert.True(cache.TryGetEntry(added.Id, out _), "caught up before the lookups");
             Assert.True(cache.TryGetEntry(library.First.Id, out var before));
             Assert.DoesNotContain(before.Logos ?? [], logo => logo.Name == "Netflix");
@@ -559,7 +579,9 @@ public class TagCacheIdleTests
     public async Task TheSeriesAndSeasonsASmallShareOfSavedItemsBringAlongCanMakeTheWakeBuildInFull(int seasons, bool fullBuild)
     {
         // A series added while idle with one episode in each of many seasons: few saved items for the cache's
-        // size, but every season and the series is a container rebuild with its own episode queries.
+        // size, but every season and the series is a container rebuild with its own episode queries. Either
+        // way a client holding the snapshot gets the new series as a delta of the same version, not the
+        // whole library again.
         using var server = new Server(filler: 1000);
         var library = server.Library;
         var snapshot = SnapshotHeader(server);
@@ -568,18 +590,66 @@ public class TagCacheIdleTests
         var now = DateTime.UtcNow;
         var show = new MediaBrowser.Controller.Entities.TV.Series { Id = Guid.NewGuid(), Name = "Long Show", Genres = ["Drama"], DateLastSaved = now };
         library.Items.Add(show);
+        var seasonIds = new List<Guid>();
+        var added = new List<Guid> { show.Id };
         for (var number = 1; number <= seasons; number++)
         {
             var season = new MediaBrowser.Controller.Entities.TV.Season { Id = Guid.NewGuid(), Name = $"Season {number}", ParentId = show.Id, SeriesId = show.Id, IndexNumber = number, DateLastSaved = now };
             library.Items.Add(season);
-            library.Items.Add(new Episode { Id = Guid.NewGuid(), Name = $"S{number}E1", ParentId = season.Id, SeasonId = season.Id, SeriesId = show.Id, IndexNumber = 1, ParentIndexNumber = number, Sources = Tracks("eng"), DateLastSaved = now });
+            var episode = new Episode { Id = Guid.NewGuid(), Name = $"S{number}E1", ParentId = season.Id, SeasonId = season.Id, SeriesId = show.Id, IndexNumber = 1, ParentIndexNumber = number, Sources = Tracks("eng"), DateLastSaved = now };
+            library.Items.Add(episode);
+            seasonIds.Add(season.Id);
+            added.AddRange([season.Id, episode.Id]);
         }
+
+        library.Mock.Invocations.Clear();
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        // The delta reads each season again by id; the full build reads them in pages.
+        Assert.Equal(fullBuild ? 0 : seasons, ReadOneByOne(library, seasonIds).Length);
+        Assert.Equal(snapshot.Version, cache.Version);
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var delta = cache.GetCacheForUser(viewer, out var version, out _, out _, out var removed, snapshot.LastModified, null);
+        Assert.Equal(snapshot.Version, version);
+        Assert.Equal(added.Select(id => id.ToString("N")).Order(StringComparer.Ordinal), delta.Keys.Order(StringComparer.Ordinal));
+        Assert.Empty(removed);
+    }
+
+    [Fact]
+    public async Task AWakeWhoseFullBuildFindsTheSnapshotCurrentSendsBrowsersNothing()
+    {
+        // A library scan re-saved the whole library while the cache was live and following it, without moving
+        // the reconcile marker, and the cache then went idle: every item counts as saved since the marker,
+        // so the wake runs the full build, which finds every entry as the snapshot has it. Nothing is
+        // published: a client holding the snapshot keeps it, with no delta to fetch and no reload.
+        using var server = new Server(filler: 100);
+        var library = server.Library;
+        var snapshot = SnapshotHeader(server);
+        var stored = SnapshotEntries(server);
+        SetSnapshotMarker(server, Long.AddDays(-1));
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        library.Mock.Invocations.Clear();
 
         await cache.EnsureLiveForReadAsync(CancellationToken.None);
         await TransitionsDone(cache);
         await cache.LogoWorkQueue;
-        Assert.Equal(fullBuild ? snapshot.Version + 1 : snapshot.Version, cache.Version);
-        AssertSameEntries(server.FreshBuild(), Entries(cache));
+        // The delta would read every saved item again by id. (Either pass reads an episode's series by id for its library.)
+        Assert.Empty(ReadOneByOne(library, library.Items.Where(item => item is not MediaBrowser.Controller.Entities.TV.Series).Select(item => item.Id)));
+        Assert.Equal(snapshot.Version, cache.Version);
+        Assert.Equal(snapshot.LastModified, cache.LastModified);
+        var caughtUp = Entries(cache);
+        AssertSameEntries(server.FreshBuild(), caughtUp);
+        Assert.All(stored, pair => Assert.Equal(pair.Value.LastUpdated, caughtUp[pair.Key].LastUpdated));
+        var delta = cache.GetCacheForUser(viewer, out var version, out var timestamp, out _, out var removed, snapshot.LastModified, null);
+        Assert.Equal(snapshot.Version, version);
+        Assert.Equal(snapshot.LastModified, timestamp);
+        Assert.Empty(delta);
+        Assert.Empty(removed);
+        Assert.Equal(snapshot.Version, SnapshotHeader(server).Version);
     }
 
     [Fact]

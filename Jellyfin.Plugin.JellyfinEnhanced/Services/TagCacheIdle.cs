@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Model;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
@@ -336,9 +337,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// build. The delta rebuilds one entry at a time on one thread, each read again by id, and every
         /// series and season with its own episode and sibling queries. The full build reads in pages, builds
         /// each page on several workers and files every container's episodes from one ordered query (see
-        /// <see cref="BuildContainerEpisodeIndex"/>), and ends with the entries the delta would. Never with
-        /// the audio language sync on: the delta also writes the audio language tags of each movie and
-        /// series it rebuilds (see <see cref="SyncAudioLanguageTags"/>), a full build writes none.
+        /// <see cref="BuildContainerEpisodeIndex"/>), and ends with the entries the delta would. It publishes
+        /// them in place, as the delta does (see <see cref="PublishBuildInPlace"/>), so browsers get the same
+        /// delta either way and only the server's time is weighed here. Never with the audio language sync
+        /// on: the delta also writes the audio language tags of each movie and series it rebuilds (see
+        /// <see cref="SyncAudioLanguageTags"/>), a full build writes none. The setting is read when this
+        /// decides: a sync turned on while that build runs does not tag the titles saved while idle, as a
+        /// live cache does not tag titles saved while the sync was off; the Sync Audio Language Tags task,
+        /// which the docs give for tagging existing titles, does.
         /// </summary>
         /// <param name="items">Movies, episodes and collections the delta would rebuild.</param>
         /// <param name="containers">Series and seasons it would rebuild (those saved, those of saved episodes, those due).</param>
@@ -358,6 +364,58 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <returns>True when the delta would cost about a full build or more.</returns>
         internal static bool DeltaCostsAFullBuild(long items, long containers, long cached) =>
             (items * WakeFullBuildItemShare * WakeFullBuildContainers) + (containers * cached) >= cached * WakeFullBuildContainers;
+
+        /// <summary>
+        /// Publish the full build a wake runs in place of its catch-up (see <see cref="WakeBuildsInFull"/>) into
+        /// the loaded snapshot, the way that delta reconcile publishes (rebuild lock held), so the snapshot's
+        /// generation stays: an entry the build made differently, or that is new, is stored with the build's
+        /// stamp; one it made the same keeps the snapshot's entry and stamp (the no-op guard of
+        /// <see cref="RebuildEntry"/>); a key it does not have is removed and leaves a tombstone. A browser
+        /// holding the snapshot's version then gets only what changed, as a delta, instead of downloading the
+        /// whole cache again because the version moved. The cache ends with the build's keys and contents, as
+        /// after the swap.
+        /// </summary>
+        /// <param name="built">The full build's entries.</param>
+        /// <param name="customTagsFingerprint">The custom tag rules the build used.</param>
+        private void PublishBuildInPlace(ConcurrentDictionary<string, TagCacheEntry> built, string customTagsFingerprint)
+        {
+            var stored = 0;
+            var removed = 0;
+            using (BeginInPlaceWrites())
+            {
+                foreach (var (key, entry) in built)
+                {
+                    if (_cache.TryGetValue(key, out var existing) && TagCacheEntry.ContentEquals(existing, entry)) continue;
+                    // Raised before the store so no reader can see the entry under a lower maximum (see _maxLastUpdated).
+                    RaiseMaxLastUpdated(entry.LastUpdated);
+                    StoreEntry(key, entry);
+                    stored++;
+                }
+
+                foreach (var key in _cache.Keys.Where(key => !built.ContainsKey(key)).ToList())
+                {
+                    if (TryRemoveEntry(key, out _)) removed++;
+                }
+
+                _customTagsFingerprint = customTagsFingerprint;
+                _collectionMatchesUnreconciled = false;
+                // Entries counting an item stored here for the first time ride along with it (as in the delta).
+                if (RestampEntriesCountingNewEntries() || stored > 0 || removed > 0)
+                {
+                    // Access sets first, then the timestamp, as the delta does.
+                    InvalidateUserAccess();
+                    lock (_saveLock)
+                    {
+                        lock (_publishLock)
+                        {
+                            TouchLastModified();
+                        }
+                    }
+                }
+            }
+
+            _logger.Info($"[TagCache] Full build published in place at version {Version}: {stored} entries changed or added, {removed} removed");
+        }
 
         /// <summary>
         /// The upstream lookups a wake's catch-up deferred, run the way a settings change on a live

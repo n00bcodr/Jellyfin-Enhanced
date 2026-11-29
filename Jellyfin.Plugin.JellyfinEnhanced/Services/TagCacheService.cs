@@ -811,12 +811,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             return true;
         }
 
-        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups = false)
+        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups = false, bool inPlace = false)
         {
             Interlocked.Increment(ref _fullBuildsRunning);
             try
             {
-                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
+                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace);
             }
             finally
             {
@@ -829,9 +829,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <param name="cancellationToken">Stops the build.</param>
         /// <param name="reconciliationStartedUtc">Recorded as the reconcile marker once published.</param>
         /// <param name="deferLookups">Build from what the MDBList, TMDB logo and scene stores already hold
-        /// and leave their lookups to the caller (the wake from idle without a usable snapshot; see
-        /// <see cref="ReconcileCacheCore"/>).</param>
-        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups)
+        /// and leave their lookups to the caller (the wake from idle, without a usable snapshot or in place
+        /// of a large catch-up; see <see cref="ReconcileCacheCore"/>).</param>
+        /// <param name="inPlace">Publish into the loaded cache and keep its generation (the wake's large
+        /// catch-up, see <see cref="PublishBuildInPlace"/>) instead of swapping in a new one.</param>
+        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups, bool inPlace)
         {
             if (!deferLookups) WarmSourceRatings(cancellationToken);
             NoteLogoBaseline();
@@ -1016,28 +1018,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // pass above) publishes and saves nothing, like one cancelled mid-build.
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Atomic reference swap — readers see old or new cache, never partial.
-            // Flag, swap AND version/timestamp under _saveLock: a stale-armed save
-            // timer can't observe the cleared flag with the placeholder still in
-            // _cache, and a snapshot read (GetCacheForUser) can't pair the new
-            // dictionary with the previous generation's version/timestamp — a
-            // request stamped with a pre-first-publish timestamp of 0 would
-            // permanently disable that client's delta refresh.
-            var newMaxLastUpdated = MaxLastUpdated(newCache);
-            lock (_saveLock)
+            if (inPlace && !_cacheReleased)
             {
-                lock (_publishLock)
+                // The wake's large catch-up: what changed reaches browsers as the delta it replaces would send.
+                PublishBuildInPlace(newCache, customTagsFingerprint);
+            }
+            else
+            {
+                // Atomic reference swap — readers see old or new cache, never partial.
+                // Flag, swap AND version/timestamp under _saveLock: a stale-armed save
+                // timer can't observe the cleared flag with the placeholder still in
+                // _cache, and a snapshot read (GetCacheForUser) can't pair the new
+                // dictionary with the previous generation's version/timestamp — a
+                // request stamped with a pre-first-publish timestamp of 0 would
+                // permanently disable that client's delta refresh.
+                var newMaxLastUpdated = MaxLastUpdated(newCache);
+                lock (_saveLock)
                 {
-                    _cacheReleased = false;
-                    _cache = newCache;
-                    _customTagsFingerprint = customTagsFingerprint;
-                    _collectionMatchesUnreconciled = false;
-                    Interlocked.Increment(ref _version);
-                    Interlocked.Exchange(ref _lastModified, Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), newMaxLastUpdated));
-                    Interlocked.Exchange(ref _maxLastUpdated, newMaxLastUpdated);
-                    ClearTombstones();
-                    Interlocked.Increment(ref _mutationEpoch);
-                    ClearSerializedItems();
+                    lock (_publishLock)
+                    {
+                        _cacheReleased = false;
+                        _cache = newCache;
+                        _customTagsFingerprint = customTagsFingerprint;
+                        _collectionMatchesUnreconciled = false;
+                        Interlocked.Increment(ref _version);
+                        Interlocked.Exchange(ref _lastModified, Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), newMaxLastUpdated));
+                        Interlocked.Exchange(ref _maxLastUpdated, newMaxLastUpdated);
+                        ClearTombstones();
+                        Interlocked.Increment(ref _mutationEpoch);
+                        ClearSerializedItems();
+                    }
                 }
             }
 
@@ -1126,7 +1136,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// catch-up is done, outside the rebuild lock (the wake from idle, so its first reader, library
         /// changes and configuration saves do not wait on TMDB or MDBList).</param>
         /// <param name="fromIdle">The wake from idle's catch-up (see <see cref="CatchUpAfterIdle"/>): with many items
-        /// saved since the snapshot's marker it runs the full build instead (see <see cref="WakeBuildsInFull"/>), and a
+        /// saved since the snapshot's marker it runs the full build instead and publishes it in place, keeping the
+        /// snapshot's generation (see <see cref="WakeBuildsInFull"/> and <see cref="PublishBuildInPlace"/>), and a
         /// pass that found nothing saved and changed nothing leaves the snapshot on disk as it is.</param>
         private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, bool deferLookups = false, bool fromIdle = false)
         {
@@ -1176,7 +1187,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (fromIdle && WakeBuildsInFull(changedIds.Count, 0))
             {
                 _logger.Info($"[TagCache] {changedIds.Count} items saved since then, of {_cache.Count} cached entries; running a full build instead");
-                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace: true);
                 return;
             }
 
@@ -1224,7 +1235,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (fromIdle && WakeBuildsInFull(itemsToRebuild.Count, containersToRebuild.Count))
             {
                 _logger.Info($"[TagCache] {itemsToRebuild.Count} items and {containersToRebuild.Count} series and seasons to rebuild of {_cache.Count} cached entries; running a full build instead");
-                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace: true);
                 return;
             }
 
