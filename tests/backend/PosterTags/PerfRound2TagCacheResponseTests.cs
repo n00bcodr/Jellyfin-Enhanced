@@ -46,7 +46,8 @@ public class PerfRound2TagCacheResponseTests
         /// <param name="idle">Start as StartupService does with nothing showing poster tags: the cache stays idle
         /// (not loaded) until the first read. The library then lists every snapshot id as live, with none saved since.</param>
         /// <param name="sameIdsAs">Use another endpoint's item and user ids, so the two answer byte for byte alike.</param>
-        public Endpoint(Func<Endpoint, Dictionary<string, TagCacheEntry>>? extraItems = null, bool idle = false, Endpoint? sameIdsAs = null)
+        /// <param name="tombstones">The snapshot's removal stamps.</param>
+        public Endpoint(Func<Endpoint, Dictionary<string, TagCacheEntry>>? extraItems = null, bool idle = false, Endpoint? sameIdsAs = null, Dictionary<string, long>? tombstones = null)
         {
             if (sameIdsAs != null)
             {
@@ -74,7 +75,8 @@ public class PerfRound2TagCacheResponseTests
                     [First.ToString("N")] = new() { Type = "Movie", Genres = ["First secret"], LastUpdated = 100 },
                     [Second.ToString("N")] = new() { Type = "Movie", Genres = ["Second secret"], LastUpdated = 200 },
                     [Episode.ToString("N")] = new() { Type = "Episode", SeriesId = SeriesId.ToString("N"), Genres = ["Episode secret"], LastUpdated = 150 }
-                }.Concat(extraItems?.Invoke(this) ?? []).ToDictionary()
+                }.Concat(extraItems?.Invoke(this) ?? []).ToDictionary(),
+                Tombstones = tombstones,
             }));
             Cache = new TagCacheService(Library.Object, Fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), Fixture.Core.Logger, new MatroskaLanguageCache(Fixture.Core.Paths.Object, Fixture.Core.Logger));
             if (idle)
@@ -119,7 +121,7 @@ public class PerfRound2TagCacheResponseTests
             HttpContext = new DefaultHttpContext { RequestServices = _provider, User = global::JellyfinEnhanced.Tests.PrivacyPolicyTests.Principal(caller.Id, admin) }
         };
 
-        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false, int? facets = null, bool projected = false)
+        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false, int? facets = null, bool projected = false, string? knownStrip = null)
         {
             SignIn(caller, admin);
             var http = Controller.HttpContext;
@@ -128,7 +130,7 @@ public class PerfRound2TagCacheResponseTests
             if (validator != null) http.Request.Headers.IfNoneMatch = validator;
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean, facets, projected);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean, facets, projected, knownStrip);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), System.Text.Encoding.UTF8.GetString(stream.ToArray()));
         }
@@ -2045,6 +2047,270 @@ public class PerfRound2TagCacheResponseTests
         // Without the flag nothing is queried for the facts.
         var plain = Assert.IsType<OkObjectResult>(endpoint.Controller.GetTagData(Guid.Empty, [season.Id.ToString()]));
         Assert.DoesNotContain("SeasonAddedSpan\":{", JsonSerializer.Serialize(plain.Value));
+    }
+
+    private static string? StripState(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        return json.RootElement.TryGetProperty("stripState", out var state) ? state.GetString() : null;
+    }
+
+    private static string[] Removed(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        return json.RootElement.TryGetProperty("removed", out var removed) ? [.. removed.EnumerateArray().Select(id => id.GetString()!)] : [];
+    }
+
+    private static Dictionary<string, string> Items(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        Assert.Equal(json.RootElement.GetProperty("items").EnumerateObject().Count(), json.RootElement.GetProperty("count").GetInt32());
+        return json.RootElement.GetProperty("items").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText());
+    }
+
+    /// <summary>
+    /// Alice guards the series of <see cref="Endpoint.Episode"/> (LastUpdated 150) and of a second episode
+    /// (<paramref name="rider"/>, 130, watched: sent unstripped, with stream data), and sees an open movie
+    /// (<paramref name="open"/>) changed at 145 and <see cref="Endpoint.First"/> (100). In a delta since 140 the
+    /// first episode and the movie changed since the cursor; the second episode only rides along.
+    /// <paramref name="riderTombstone"/>, when given, is a removal stamp the snapshot records for the second episode.
+    /// </summary>
+    private static Endpoint RiderEndpoint(out Guid rider, out Guid open, long? riderTombstone = null)
+    {
+        var riderId = Guid.NewGuid();
+        var openId = Guid.NewGuid();
+        var tombstones = riderTombstone is { } stamp ? new Dictionary<string, long> { [riderId.ToString("N")] = stamp } : null;
+        var endpoint = new Endpoint(e => new()
+        {
+            [riderId.ToString("N")] = new()
+            {
+                Type = "Episode", SeriesId = e.SeriesId.ToString("N"), Genres = ["Rider secret"], CommunityRating = 8.5f, LastUpdated = 130,
+                StreamData = new TagStreamData { RunTimeTicks = 42, ItemName = "Rider title", Streams = [new TagMediaStream { Type = "Video", Codec = "hevc", Height = 2160, Width = 3840 }] },
+            },
+            [openId.ToString("N")] = new() { Type = "Movie", Genres = ["Open"], LastUpdated = 145 },
+        }, tombstones: tombstones);
+        endpoint.AliceAccess = [endpoint.First, endpoint.Episode, riderId, openId];
+        endpoint.GuardSeries();
+        endpoint.AlicePlayed.Add(riderId);
+        (rider, open) = (riderId, openId);
+        return endpoint;
+    }
+
+    [Fact]
+    public async Task ADeltaCarriesEveryGuardedEntryExactlyAsTheFullLoadDoes()
+    {
+        // Preservation: without a rider digest from the client, a Spoiler Guard delta carries every guarded
+        // entry whatever its LastUpdated (watched ones unstripped, unwatched ones stripped), each byte for byte
+        // as the full load serializes it, plus every entry changed since the cursor, under the same filter.
+        using var endpoint = RiderEndpoint(out var rider, out var open);
+        var fullBody = (await endpoint.Read(endpoint.Alice)).Body;
+        var known = FilterRevision(fullBody);
+        var expected = Items(fullBody);
+        var delta = await endpoint.Read(endpoint.Alice, since: 140, known: known);
+        Assert.Equal(200, delta.Status);
+        var items = Items(delta.Body);
+        Assert.Equal(new[] { endpoint.Episode, rider, open }.Select(id => id.ToString("N")).Order(StringComparer.Ordinal), items.Keys.Order(StringComparer.Ordinal));
+        foreach (var (key, raw) in items) Assert.Equal(expected[key], raw);
+        Assert.Contains("Rider secret", delta.Body); Assert.DoesNotContain("Episode secret", delta.Body);
+        Assert.Equal(known, FilterRevision(delta.Body));
+        Assert.Equal(FilterBase(fullBody), FilterBase(delta.Body));
+    }
+
+    [Fact]
+    public async Task AClientHoldingTheGuardedEntriesGetsOnlyTheOnesThatChanged()
+    {
+        using var endpoint = RiderEndpoint(out var rider, out var open);
+        var known = FilterRevision((await endpoint.Read(endpoint.Alice)).Body);
+        var first = await endpoint.Read(endpoint.Alice, since: 140, known: known);
+        var state = StripState(first.Body);
+        Assert.NotNull(state);
+        Assert.StartsWith(TagCacheResponseBody.StripStatePrefix, state);
+        Assert.Equal(state, StripState((await endpoint.Read(endpoint.Alice, since: 140, known: known)).Body));
+
+        // Named back: the rider (unchanged since the cursor) stays out; the guarded episode and the movie
+        // changed since it are sent as before. The filter and the digest are those of the whole guarded set.
+        var held = await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: state);
+        Assert.Equal(200, held.Status);
+        var expected = Items(first.Body);
+        var items = Items(held.Body);
+        Assert.Equal(new[] { endpoint.Episode, open }.Select(id => id.ToString("N")).Order(StringComparer.Ordinal), items.Keys.Order(StringComparer.Ordinal));
+        foreach (var (key, raw) in items) Assert.Equal(expected[key], raw);
+        Assert.DoesNotContain(rider.ToString("N"), held.Body);
+        Assert.Equal(known, FilterRevision(held.Body));
+        Assert.Equal(FilterBase(first.Body), FilterBase(held.Body));
+        Assert.Equal(state, StripState(held.Body));
+        Assert.NotEqual(first.ETag, held.ETag);
+        Assert.Equal(304, (await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: state, validator: held.ETag)).Status);
+        // At a cursor past every change, nothing at all.
+        AssertEmptyDelta((await endpoint.Read(endpoint.Alice, since: 200, known: known, knownStrip: state)).Body);
+
+        // Marked unwatched: the rider's stripped bytes change without its LastUpdated, so the digest moves and
+        // every guarded entry comes again (the old validator gets the new body), under the same filter.
+        endpoint.AlicePlayed.Remove(rider);
+        var unwatched = await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: state, validator: held.ETag);
+        Assert.Equal(200, unwatched.Status);
+        Assert.Contains(rider.ToString("N"), unwatched.Body);
+        Assert.DoesNotContain("Rider secret", unwatched.Body);
+        Assert.DoesNotContain("Rider title", unwatched.Body);
+        Assert.Contains(endpoint.Episode.ToString("N"), unwatched.Body);
+        var moved = StripState(unwatched.Body);
+        Assert.NotNull(moved);
+        Assert.NotEqual(state, moved);
+        Assert.Equal(known, FilterRevision(unwatched.Body));
+        // Under the new digest the rider stays out again.
+        Assert.DoesNotContain(rider.ToString("N"), (await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: moved)).Body);
+        // Watched again: back to the first digest, and the rider comes unstripped.
+        endpoint.AlicePlayed.Add(rider);
+        var watched = await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: moved);
+        Assert.Contains("Rider secret", watched.Body);
+        Assert.Equal(state, StripState(watched.Body));
+    }
+
+    [Fact]
+    public async Task GuardedEntriesAlwaysGoOnAReconcileWithoutAKnownFilterOrAMatchingDigest()
+    {
+        using var endpoint = RiderEndpoint(out var rider, out _);
+        var fullBody = (await endpoint.Read(endpoint.Alice)).Body;
+        var known = FilterRevision(fullBody);
+        var state = StripState((await endpoint.Read(endpoint.Alice, since: 140, known: known)).Body)!;
+        var riderKey = rider.ToString("N");
+
+        // A reconcile (the client's filter is not the current one) re-sends every guarded entry.
+        var reconcile = await endpoint.Read(endpoint.Alice, since: 140, known: "stale", knownStrip: state);
+        Assert.NotNull(Visible(reconcile.Body));
+        Assert.Contains(riderKey, Items(reconcile.Body).Keys);
+        Assert.Equal(state, StripState(reconcile.Body));
+        // No filter named, or a digest that is not the current one.
+        Assert.Contains(riderKey, Items((await endpoint.Read(endpoint.Alice, since: 140, knownStrip: state)).Body).Keys);
+        Assert.Contains(riderKey, Items((await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: "s1:00000000000000000000000000000000")).Body).Keys);
+        Assert.Contains(riderKey, Items((await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: state.ToUpperInvariant())).Body).Keys);
+
+        // Full and paged loads ignore it and state no digest: the same body (and validator) as without it.
+        var full = await endpoint.Read(endpoint.Alice, knownStrip: state);
+        Assert.Null(StripState(full.Body));
+        Assert.Equal(Items(fullBody), Items(full.Body));
+        Assert.Equal((await endpoint.Read(endpoint.Alice)).ETag, full.ETag);
+        var page = await endpoint.Read(endpoint.Alice, limit: 100, knownStrip: state);
+        Assert.Null(StripState(page.Body));
+        Assert.Contains(riderKey, Items(page.Body).Keys);
+        Assert.Equal((await endpoint.Read(endpoint.Alice, limit: 100)).ETag, page.ETag);
+    }
+
+    [Fact]
+    public async Task AGuardedEntryTheDeltaAlsoNamesAsRemovedIsAlwaysSent()
+    {
+        // A key whose entry is older than its own removal stamp (never written so today; a snapshot here) is
+        // named in `removed` while it is in the cache. The client keeps an id the items carry and drops one they
+        // do not, so a named digest never leaves such a rider out.
+        using var endpoint = RiderEndpoint(out var rider, out _, riderTombstone: 145);
+        var known = FilterRevision((await endpoint.Read(endpoint.Alice)).Body);
+        var first = await endpoint.Read(endpoint.Alice, since: 140, known: known);
+        var state = StripState(first.Body);
+        var riderKey = rider.ToString("N");
+        Assert.Contains(riderKey, Removed(first.Body));
+        var named = await endpoint.Read(endpoint.Alice, since: 140, known: known, knownStrip: state);
+        Assert.Contains(riderKey, Removed(named.Body));
+        Assert.Equal(Items(first.Body)[riderKey], Items(named.Body)[riderKey]);
+        Assert.Equal(state, StripState(named.Body));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UsersWithoutATagStripGetNoDigestAndTheSameDeltas(bool guardSomeoneElse)
+    {
+        using var endpoint = new Endpoint();
+        endpoint.AliceAccess = [endpoint.First, endpoint.Episode];
+        if (guardSomeoneElse)
+        {
+            // Spoiler Guard is on, but only Bob guards anything.
+            endpoint.GuardSeries();
+            endpoint.Fixture.Core.Manager.SaveUserConfiguration(endpoint.Alice.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, new UserSpoilerBlur());
+            var bobState = new UserSpoilerBlur();
+            bobState.Series[endpoint.SeriesId.ToString("N")] = new();
+            endpoint.Fixture.Core.Manager.SaveUserConfiguration(endpoint.Bob.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, bobState);
+        }
+
+        var known = FilterRevision((await endpoint.Read(endpoint.Alice)).Body);
+        var delta = await endpoint.Read(endpoint.Alice, since: 120, known: known);
+        Assert.Null(StripState(delta.Body));
+        Assert.Contains("Episode secret", delta.Body);
+        var named = await endpoint.Read(endpoint.Alice, since: 120, known: known, knownStrip: "s1:00000000000000000000000000000000");
+        Assert.Equal(delta.ETag, named.ETag);
+        Assert.Equal(Items(delta.Body), Items(named.Body));
+    }
+
+    public static TheoryData<string> SerializerOptions() => new() { "host", "jellyfin", "pascal", "camel", "keys" };
+
+    private static JsonSerializerOptions Options(string name) => name switch
+    {
+        "host" => new JsonSerializerOptions { PropertyNamingPolicy = null, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull },
+        "jellyfin" => Jellyfin.Extensions.Json.JsonDefaults.Options,
+        "pascal" => Jellyfin.Extensions.Json.JsonDefaults.PascalCaseOptions,
+        "camel" => Jellyfin.Extensions.Json.JsonDefaults.CamelCaseOptions,
+        _ => new JsonSerializerOptions(Jellyfin.Extensions.Json.JsonDefaults.CamelCaseOptions)
+        {
+            DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        },
+    };
+
+    private static Dictionary<string, TagCacheEntry> SerializerItems() => new()
+    {
+        ["Guarded"] = new() { Type = "Episode", SeriesId = "s", Genres = ["Drama", "Ünïcode <&>"], LastUpdated = 100 },
+        ["open"] = new() { Type = "Movie", CommunityRating = 7.25f, LastUpdated = 300, StreamData = new TagStreamData { Streams = [new TagMediaStream { Type = "Audio", Language = "jpn", Channels = 6 }] } },
+        ["late"] = new() { Type = "Episode", SeriesId = "s", OfficialRating = "TV-14", LastUpdated = 250 },
+        ["second"] = new() { Type = "Season", SeriesId = "s", SeasonNumber = 2, LastUpdated = 50 },
+    };
+
+    [Theory]
+    [MemberData(nameof(SerializerOptions))]
+    public void TheDeltaItemsAreWhatTheSerializerWritesUnlessTheClientHoldsTheRiders(string optionsName)
+    {
+        var options = Options(optionsName);
+        var items = SerializerItems();
+        string[] guarded = ["Guarded", "late", "second"];
+        var expected = JsonSerializer.SerializeToUtf8Bytes(items, options);
+        Assert.Equal(expected, TagCacheResponseBody.SerializeDeltaItems(options, items, guarded, null, 200, out var state, out var count));
+        Assert.Equal(items.Count, count);
+        // A reconcile (no cursor to omit at) or a digest that is not the current one: everything, the same way.
+        Assert.Equal(expected, TagCacheResponseBody.SerializeDeltaItems(options, items, guarded, state, null, out var again, out count));
+        Assert.Equal((state, items.Count), (again, count));
+        Assert.Equal(expected, TagCacheResponseBody.SerializeDeltaItems(options, items, guarded, "s1:other", 200, out _, out _));
+
+        // The current digest at cursor 200: the guarded entries not updated since are left out, the rest is
+        // exactly the serializer's output for the remaining entries, in the same order.
+        var kept = new Dictionary<string, TagCacheEntry> { ["open"] = items["open"], ["late"] = items["late"] };
+        Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(kept, options), TagCacheResponseBody.SerializeDeltaItems(options, items, guarded, state, 200, out var held, out count));
+        Assert.Equal((state, 2), (held, count));
+    }
+
+    [Fact]
+    public void TheRiderDigestCoversEveryGuardedEntrysBytesAndNothingElse()
+    {
+        static string Digest(Dictionary<string, TagCacheEntry> items, string[] guarded, string options = "host")
+        {
+            TagCacheResponseBody.SerializeDeltaItems(Options(options), items, guarded, null, null, out var state, out _);
+            return state;
+        }
+
+        var items = SerializerItems();
+        string[] guarded = ["Guarded", "late", "second"];
+        var state = Digest(items, guarded);
+        Assert.Matches("^s1:[0-9a-f]{32}$", state);
+        // Not the order entries come in, nor unguarded entries.
+        Assert.Equal(state, Digest(items.Reverse().ToDictionary(), guarded));
+        items["open"].Genres = ["Changed"];
+        Assert.Equal(state, Digest(items, guarded));
+        // Any change to a guarded entry's bytes (a strip undone by a played change), or to the guarded set.
+        items["second"].Genres = ["Revealed"];
+        Assert.NotEqual(state, Digest(items, guarded));
+        items["second"].Genres = null;
+        Assert.Equal(state, Digest(items, guarded));
+        Assert.NotEqual(state, Digest(items, ["Guarded", "late"]));
+        Assert.NotEqual(state, Digest(items, ["Guarded", "late", "open", "second"]));
+        // The bytes as sent: other serializer options make other bytes.
+        Assert.NotEqual(state, Digest(items, guarded, "camel"));
     }
 
     /// <summary>The representative-episode scan (by sort name), which these tests leave empty.</summary>

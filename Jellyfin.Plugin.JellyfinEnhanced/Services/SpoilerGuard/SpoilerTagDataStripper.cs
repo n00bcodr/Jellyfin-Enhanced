@@ -215,6 +215,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// scope again, so a lookup failing now cannot leave a movie the response's revision names unstripped.</param>
         /// <returns>The fingerprint of the guarded entries of <paramref name="items"/>.</returns>
         public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items, IReadOnlySet<string>? knownGuarded = null)
+            => StripTagCache(policy, user, items, (List<string>?)null, knownGuarded);
+
+        /// <summary>
+        /// As <see cref="StripTagCache(SpoilerTagStripPolicy, JUser, Dictionary{string, TagCacheEntry}, IReadOnlySet{string})"/>, also
+        /// adding the guarded keys of <paramref name="items"/> (the set the fingerprint names, ordinally sorted) to
+        /// <paramref name="guardedKeys"/> when given (the delta's rider digest, see TagCacheResponseBody).
+        /// </summary>
+        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items, List<string>? guardedKeys, IReadOnlySet<string>? knownGuarded = null)
         {
             var spState = policy.State;
             var stripRatingsEnabled = policy.StripRatings;
@@ -294,6 +302,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var playedIds = LoadPlayedIdsForTagStrip(user, playedCandidates);
 
             var fingerprint = TagCacheFingerprint(policy, guardedKinds.Keys);
+            if (guardedKeys != null)
+            {
+                // The set the fingerprint names, ordinally sorted (the delta's rider digest).
+                var sortedKeys = guardedKinds.Keys.ToList();
+                sortedKeys.Sort(StringComparer.Ordinal);
+                guardedKeys.AddRange(sortedKeys);
+            }
 
             foreach (var kvp in items.ToList())
             {

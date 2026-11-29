@@ -56,6 +56,11 @@
     let storeGate = null;            // Promise while a restored copy awaits confirmation; lookups wait on it
     let openStoreGate = null;        // resolves storeGate
     const deltaIds = new Set();      // ids memory holds from a delta (newer than the stored copy until persisted)
+    // Spoiler Guard rider digest ({state, generation}): the `stripState` of the last delta memory applied, under
+    // which memory holds every guarded entry. Sent back as `knownStrip` only for that memory generation, so the
+    // server leaves out the guarded entries that did not change (their bytes follow played state, not LastUpdated).
+    // Never taken from the stored copy: another tab may have rewritten its entries.
+    let riderStrip = null;
     let deltaInFlight = null;        // { promise, epoch, generation } of the running fetchDelta(), shared by load and refresh
     let storeBaseServedAt = 0;       // capture time of the stored snapshot this page restored and confirmed
     let storeScope = null;           // `${serverId}:${userId}` while the stored copy backs lookups/writes
@@ -625,15 +630,18 @@
      * @param {{timestamp: number, version: number, filterRevision: string}} base - What the delta was requested against.
      * @param {number} timestamp - The delta response's timestamp.
      * @param {number} servedAt - When the server captured the delta (ms, server clock).
+     * @param {string[]} [removed] - Item ids the delta removes.
+     * @param {{state: string|null, omitted: boolean}|null} [strip] - The delta's Spoiler Guard rider digest and
+     *   whether the server may have left unchanged riders out (see tagCacheStore.applyDelta).
      */
-    function persistDelta(entries, base, timestamp, servedAt, removed = []) {
+    function persistDelta(entries, base, timestamp, servedAt, removed = [], strip = null) {
         const scope = storeScope;
         if (!scope || !JE.tagCacheStore?.available()) return;
         const store = JE.tagCacheStore;
         const generation = persistGeneration;
         queuePersist(async () => {
             if (generation !== persistGeneration) return;
-            await store.applyDelta(scope, base, entries, timestamp, servedAt, removed);
+            await store.applyDelta(scope, base, entries, timestamp, servedAt, removed, strip);
         });
     }
 
@@ -1316,13 +1324,13 @@
      * @param {{timestamp: number, filterRevision: string}} base - The copy's cursor and filter revision.
      * @param {{projected?: boolean, facets?: boolean}} [options] - `projected`: ask an access reconcile to carry every
      *   visible entry whose facts depend on access, not only those the copy may hold differently; `facets`: accept facet
-     *   patches (see mergeFacetPatches).
+     *   patches (see mergeFacetPatches); `knownStrip`: the Spoiler Guard rider digest memory holds its guarded entries under.
      * @returns {Promise<object>} The delta response.
      */
-    function requestDelta(userId, base, { projected = false, facets = false } = {}) {
+    function requestDelta(userId, base, { projected = false, facets = false, knownStrip = null } = {}) {
         return ApiClient.ajax({
             type: 'GET',
-            url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${facets ? '&facets=1' : ''}${projected ? '&projected=true' : ''}`),
+            url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${facets ? '&facets=1' : ''}${projected ? '&projected=true' : ''}${knownStrip ? `&knownStrip=${encodeURIComponent(knownStrip)}` : ''}`),
             dataType: 'json'
         });
     }
@@ -1344,14 +1352,19 @@
             const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
             const generation = cacheGeneration;
             const base = { timestamp: serverCacheTimestamp, version: serverCacheVersion, filterRevision: serverFilterRevision };
+            // Memory holds every guarded entry under this digest (a delta of this generation brought them):
+            // the server then sends only the guarded entries that changed.
+            const knownStrip = riderStrip && riderStrip.generation === generation ? riderStrip.state : null;
             // An entry whose only change is its facets may come as a patch (`facets`, see mergeFacetPatches);
             // when one finds nothing here to apply to, the same delta is asked again without patches.
             let askFacets = true;
             let resp;
             let patched = [];
+            // The final answer's rider digest (see below).
+            let stripState = null;
             for (;;) {
                 let requestedAt = performance.now();
-                resp = await requestDelta(userId, base, { facets: askFacets });
+                resp = await requestDelta(userId, base, { facets: askFacets, knownStrip });
                 if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
                 // Memory was replaced while this was in flight (full download,
                 // invalidation): the answer is relative to a cursor that's gone.
@@ -1369,11 +1382,15 @@
                 // went back (restored from an older save or backup): entries this
                 // copy got since may disagree with it, and a delta can't say which.
                 let rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                // The delta's rider digest: every guarded entry it describes is in memory once the delta is applied
+                // (a reconcile always carries them all; a plain delta leaves out only those memory holds unchanged).
+                stripState = typeof resp.stripState === 'string' && resp.stripState ? resp.stripState : null;
                 // Only access changed (an item this user cannot see was added, or one they could see was
                 // hidden): drop what they can no longer see instead of downloading everything again.
                 // (Never with facet patches: the server sends them only to a copy current under its filter.)
                 if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision) {
                     if (await reconcileAccess(resp, base, generation)) {
+                        riderStrip = stripState ? { state: stripState, generation } : null;
                         settled = true;
                         if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
                         return;
@@ -1384,15 +1401,17 @@
                     // reconciled in place; only what that leaves out (a movie) needs the full download below.
                     if (Array.isArray(resp.visible) && serverFilterBase && resp.filterBase === serverFilterBase) {
                         requestedAt = performance.now();
-                        resp = await requestDelta(userId, base, { projected: true, facets: askFacets });
+                        resp = await requestDelta(userId, base, { projected: true, facets: askFacets, knownStrip });
                         if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
                         if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
                         applyReviewRatings(resp, requestedAt);
                         facets = facetsOf(resp);
                         revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
                         rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                        stripState = typeof resp.stripState === 'string' && resp.stripState ? resp.stripState : null;
                         if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
                             && await reconcileAccess(resp, base, generation)) {
+                            riderStrip = stripState ? { state: stripState, generation } : null;
                             settled = true;
                             if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
                             return;
@@ -1475,7 +1494,8 @@
                     storeMisses.add(id);
                 }
                 serverCacheTimestamp = resp.timestamp;
-                persistDelta(newEntries, base, resp.timestamp, typeof resp.servedAt === 'number' ? resp.servedAt : 0, removed);
+                persistDelta(newEntries, base, resp.timestamp, typeof resp.servedAt === 'number' ? resp.servedAt : 0, removed,
+                    { state: stripState, omitted: !!knownStrip && stripState === knownStrip });
                 // Notify renderers to invalidate derived caches for updated and removed items
                 const changedIds = newEntries.map(e => e[0]).concat(removed);
                 for (const [, renderer] of renderers) {
@@ -1486,6 +1506,7 @@
                 refreshVisibleCards(redrawn.concat(removed));
                 console.log(`${logPrefix} Server cache updated: +${newEntries.length} items${patched.length ? ` (${patched.length} from facet patches)` : ''}, -${removed.length} removed`);
             }
+            riderStrip = stripState ? { state: stripState, generation } : null;
             settled = true;
             if (confirming) console.log(`${logPrefix} Stored copy confirmed current`);
         } catch (err) {

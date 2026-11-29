@@ -9795,7 +9795,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null, [FromQuery] bool projected = false)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null, [FromQuery] bool projected = false, [FromQuery] string? knownStrip = null)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9847,7 +9847,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // just added to their guard list now is. Clients keep the cache
             // across page loads (tag-cache-store.js), so every guarded entry
             // rides along with each delta: a guard list's worth of entries,
-            // stripped below exactly like a full load, instead of the whole cache.
+            // stripped below exactly like a full load, instead of the whole cache
+            // (and left out of the body when the client already holds them
+            // unchanged, see `stripState` below).
             Func<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheEntry, bool>? guardedRider =
                 since.HasValue && spPolicy != null
                     ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null
@@ -9948,9 +9950,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var facetCandidates = since.HasValue && known != null && facets == 1 ? new Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetCandidates() : null;
             var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider, facetCandidates);
 
+            // A delta under a strip: the guarded keys of `items` (every guarded entry rides along), for the
+            // digest of what was sent for them (`stripState`, below).
+            var guardedKeys = guardedRider != null ? new List<string>() : null;
             if (spPolicy != null)
             {
-                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys);
             }
 
             byte[]? facetsJson = null;
@@ -9962,12 +9967,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // (see GetReconcileForUser). With `projected` (a client whose copy still lacked a visible id after the
             // first reconcile) every visible entry whose facts depend on access rides along. The walk runs again
             // only on that mismatch.
-            if (since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal))
+            var reconcile = since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal);
+            if (reconcile)
             {
                 items = _tagCacheService.GetReconcileForUser(user, since.Value, guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
                 if (spPolicy != null)
                 {
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                    guardedKeys?.Clear();
+                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys);
                 }
             }
             else if (facetCandidates is { ContentStamps.Count: > 0 })
@@ -9990,6 +9997,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             }
 
             // `items` is final (post Spoiler Guard strip above); serialized once.
+            if (guardedKeys != null)
+            {
+                // The riders' stripped bytes change with the user's played state, not with LastUpdated, so the
+                // delta states their digest (`stripState`). A client that applied a delta with that digest holds
+                // exactly those bytes; when it names the current one (`knownStrip`) on the plain path (its `known`
+                // is the current filter: no reconcile, whose riders always go), the guarded entries not changed
+                // since its cursor are left out. filterRevision still covers every guarded entry.
+                // A guarded key the delta also names as removed (stored again under a stamp older than its removal)
+                // is never left out: the client drops a removed id the items do not carry.
+                var plain = known != null && !reconcile
+                    && !Array.Exists(removed, key => guardedKeys.BinarySearch(key, StringComparer.Ordinal) >= 0);
+                var deltaJson = Services.TagCacheResponseBody.SerializeDeltaItems(jsonOptions, items, guardedKeys, knownStrip, plain ? since : null, out var stripState, out var deltaCount);
+                // Facet patches (never guarded) travel beside the items as on the unguarded path.
+                return Respond(cacheVersion, cacheTimestamp, accessRevision, deltaJson, deltaCount, removed, facetsJson: facetsJson, facetFloor: facetFloor, stripState: stripState);
+            }
+
             var itemsJson = JsonSerializer.SerializeToUtf8Bytes(items, jsonOptions);
             return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed, facetsJson: facetsJson, facetFloor: facetFloor);
 
@@ -9998,7 +10021,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             // The rest of the response — review ratings, filterRevision, body,
             // ETag/304 — for either source of `items`.
-            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null, byte[]? facetsJson = null, long facetFloor = 0)
+            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null, byte[]? facetsJson = null, long facetFloor = 0, string? stripState = null)
             {
                 // The poster review chips resolve from this map instead of asking
                 // /reviews/ratings for every page of cards: it holds the average for
@@ -10056,7 +10079,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     // Each form has its own validator, also where their bytes agree (an empty delta).
                     lean ? "lean" : null,
                     facetsJson,
-                    facetFloor);
+                    facetFloor,
+                    stripState);
 
                 // no-cache (not no-store): the client may keep a copy to revalidate against,
                 // but must always revalidate. Freshness is unchanged, this only avoids

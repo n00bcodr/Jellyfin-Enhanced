@@ -42,8 +42,8 @@
     // 2 added the poster colour store, 3 the direct-play store (older databases upgrade in place).
     const DB_VERSION = 3;
     // One record per scope: { scope, version, timestamp, filterRevision, count,
-    // clearStamp, servedAt, savedAt } once complete, or { scope, pending,
-    // servedAt } while a full rewrite owns it (never restored).
+    // clearStamp, servedAt, savedAt, stripState?, stripSavedAt? } once complete, or { scope, pending,
+    // servedAt } while a full rewrite owns it (never restored). stripState: see applyDelta.
     const META_STORE = 'tagCacheMeta';
     // One record per entry, keyed `${scope}|${itemId}` so a scope is one key range.
     const ITEM_STORE = 'tagCacheItems';
@@ -316,15 +316,31 @@
      * when the complete stored copy is exactly the one the delta was fetched
      * against (same cursor, version and strip revision). Otherwise nothing is
      * written: another tab moved the copy on, or a rewrite is in progress.
+     *
+     * Under Spoiler Guard every guarded entry rides along with a delta, and
+     * `strip.state` is the server's digest of them as sent. The meta record
+     * keeps that digest (`stripState`, with `stripSavedAt`, the `savedAt` of
+     * the write that recorded it) only while the copy holds every guarded
+     * entry exactly as it describes: set when the delta carried them all,
+     * kept when the server left the unchanged ones out (`strip.omitted`) and
+     * the copy already had that digest, dropped otherwise. Any other write
+     * stamps a new `savedAt` and so unbinds it: a full rewrite, a reconcile,
+     * or a tab still running a client from before the digest, which writes
+     * riders and keeps meta fields it does not know. While the copy's digest
+     * is bound and equals the delta's, a rider (an entry not updated since
+     * the cursor, so present only because it is guarded) is the very value
+     * already stored and is not written again.
      * @param {string} scope
      * @param {{timestamp: number, version: number, filterRevision: string}} base - What the delta was requested against.
      * @param {Array<[string, object]>} entries - [itemId, entry] pairs
      * @param {number} timestamp - The delta response's timestamp (the new cursor).
      * @param {number} servedAt - When the server captured the delta (ms, server clock).
      * @param {string[]} [removed] - Item ids the delta removes.
+     * @param {{state: string|null, omitted: boolean}|null} [strip] - The delta's rider digest, and whether
+     *   unchanged riders may have been left out of it.
      * @returns {Promise<boolean>} whether the delta was applied
      */
-    async function applyDelta(scope, base, entries, timestamp, servedAt, removed = []) {
+    async function applyDelta(scope, base, entries, timestamp, servedAt, removed = [], strip = null) {
         const db = await openDb();
         const tx = db.transaction([META_STORE, ITEM_STORE], 'readwrite');
         const metaStore = tx.objectStore(META_STORE);
@@ -341,9 +357,22 @@
             applied = true;
             const items = tx.objectStore(ITEM_STORE);
             const prefix = scope + KEY_SEP;
-            for (const [id, entry] of entries) items.put(entry, prefix + id);
+            const stripState = typeof strip?.state === 'string' && strip.state ? strip.state : null;
+            const sameRiders = stripState !== null && meta.stripState === stripState && meta.stripSavedAt === meta.savedAt;
+            for (const [id, entry] of entries) {
+                if (sameRiders && typeof entry?.LastUpdated === 'number' && entry.LastUpdated <= base.timestamp) continue;
+                items.put(entry, prefix + id);
+            }
             for (const id of removed) items.delete(prefix + id);
-            metaStore.put({ ...meta, timestamp, servedAt: Math.max(meta.servedAt || 0, servedAt || 0), savedAt: Date.now() });
+            const next = { ...meta, timestamp, servedAt: Math.max(meta.servedAt || 0, servedAt || 0), savedAt: Date.now() };
+            if (stripState !== null && (!strip.omitted || sameRiders)) {
+                next.stripState = stripState;
+                next.stripSavedAt = next.savedAt;
+            } else {
+                delete next.stripState;
+                delete next.stripSavedAt;
+            }
+            metaStore.put(next);
         };
         await committed(tx);
         return applied;
@@ -387,8 +416,12 @@
                 }
                 for (const [id, entry] of entries) items.put(entry, prefix + id);
                 for (const id of removed) items.delete(prefix + id);
-                metaStore.put({ ...meta, timestamp: next.timestamp, servedAt: Math.max(meta.servedAt || 0, next.servedAt || 0),
-                    filterRevision: next.filterRevision, filterBase: next.filterBase, count: held.size - result.dropped.length, savedAt: Date.now() });
+                const reconciled = { ...meta, timestamp: next.timestamp, servedAt: Math.max(meta.servedAt || 0, next.servedAt || 0),
+                    filterRevision: next.filterRevision, filterBase: next.filterBase, count: held.size - result.dropped.length, savedAt: Date.now() };
+                // The guarded entries were rewritten from this delta: the rider digest no longer describes them.
+                delete reconciled.stripState;
+                delete reconciled.stripSavedAt;
+                metaStore.put(reconciled);
             }
         }
         await committed(tx);

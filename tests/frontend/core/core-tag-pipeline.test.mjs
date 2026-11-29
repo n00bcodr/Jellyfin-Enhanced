@@ -613,3 +613,125 @@ test('a delta bringing the lean form of an entry memory holds in full redraws on
   assert.deepEqual(JSON.parse(JSON.stringify(pipeline.peekServerEntry(rider))), fixture.lean[rider]);
   assert.ok(refreshed.some(changed => Array.isArray(changed) && [rider, restamped, reprojected, unchanged].every(id => changed.includes(id))));
 });
+
+/**
+ * The pipeline over a stub store holding a complete copy from an earlier page load (which recorded a rider digest
+ * of its own, `s1:stored`), restored at initialize; every delta answers the next of `answers` (filter `r1`).
+ * Records the requested URLs and what the store was asked to apply.
+ */
+async function riderHarness(t, answers) {
+  const urls = [];
+  const applied = [];
+  let deltas = 0;
+  const schema = Number(readFileSync(`${jsRoot}/../Services/TagCacheService.cs`, 'utf8').match(/CurrentCacheSchemaVersion = (\d+);/)[1]);
+  const filter = { version: 4, filterRevision: 'r1', filterBase: 'b1' };
+  const h = createHarness({
+    globals: { requestIdleCallback: cb => setTimeout(() => cb({ timeRemaining: () => 50, didTimeout: false }), 0) },
+    apiClient: {
+      getCurrentUserId: () => 'user-a',
+      ajax: async ({ url }) => {
+        urls.push(url);
+        if (!url.includes('since=')) return { items: { g1: rider(0), g2: rider(0), m: { Type: 'Movie', LastUpdated: 30 } }, count: 3, timestamp: 50, servedAt: 60, ...filter };
+        const answer = answers[Math.min(deltas++, answers.length - 1)];
+        return { count: Object.keys(answer.items).length, servedAt: 100 + deltas, ...filter, ...answer };
+      },
+    },
+    JE: {
+      pluginConfig: { TagCacheServerMode: true }, currentSettings: { qualityTagsEnabled: true },
+      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
+      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
+      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
+      tagCacheStore: {
+        available: () => true,
+        getMeta: async () => ({ scope: 'server-a:user-a', schema, version: 4, timestamp: 40, filterRevision: 'r1', filterBase: 'b1', count: 3, clearStamp: 0, servedAt: 45, savedAt: 1, stripState: 's1:stored' }),
+        getMany: async () => ({ entries: new Map(), meta: null }),
+        clearScope: async () => {}, clearOtherScopes: async () => {},
+        beginFullWrite: async () => true, putManyIfOwner: async () => true, commitFullWrite: async () => true,
+        applyDelta: async (scope, base, entries, timestamp, servedAt, removed, strip) => { applied.push({ ids: entries.map(([id]) => id), strip }); return true; },
+      },
+    },
+  });
+  t.after(() => h.close());
+  h.load('tags/tag-pipeline.js');
+  h.JE.tagPipeline.registerRenderer('probe', { render() {}, isEnabled: () => false });
+  h.JE.tagPipeline.initialize();
+  // The restore and its confirming delta.
+  await h.JE.tagPipeline.getReviewRatings();
+  const pipeline = h.JE.tagPipeline;
+  /** One navigation delta; resolves once it was applied (and handed to the store). */
+  const delta = async () => { await pipeline.waitForServerCache(() => false, { delays: [0] }); for (let i = 0; i < 5; i++) await settle(); };
+  for (let i = 0; i < 5; i++) await settle();
+  return { h, urls, applied, pipeline, delta };
+}
+
+/** A guarded episode as a Spoiler Guard delta carries it (not updated since any cursor here). */
+function rider(version, genres) {
+  return { Type: 'Episode', SeriesId: 's', LastUpdated: 10, v: version, ...(genres ? { Genres: genres } : {}) };
+}
+
+const namedDigest = url => new URL(url).searchParams.get('knownStrip');
+
+test('a Spoiler Guard rider digest goes back only while memory holds the guarded entries a delta of its generation brought', async t => {
+  const { h, urls, applied, pipeline, delta } = await riderHarness(t, [
+    // The restored copy's confirming delta: every guarded entry rides along.
+    { items: { g1: rider(1), g2: rider(1) }, timestamp: 50, stripState: 's1:a' },
+    // Named back: the server leaves the unchanged riders out.
+    { items: {}, timestamp: 50, stripState: 's1:a' },
+    // A changed movie only.
+    { items: { m: { Type: 'Movie', LastUpdated: 55 } }, timestamp: 55, stripState: 's1:a' },
+    // A played change: every rider again, under a new digest.
+    { items: { g1: rider(2, ['Revealed']), g2: rider(2) }, timestamp: 55, stripState: 's1:b' },
+    // A delta stating no digest (Spoiler Guard off now, or an older server).
+    { items: {}, timestamp: 55 },
+    { items: {}, timestamp: 55, stripState: 's1:b' },
+    { items: {}, timestamp: 55, stripState: 's1:b' },
+    // After the copy is restored again (a new memory generation), and every delta after that.
+    { items: { g1: rider(3), g2: rider(3) }, timestamp: 55, stripState: 's1:b' },
+  ]);
+  assert.equal(urls.length, 1);
+  assert.equal(namedDigest(urls[0]), null, 'the restored copy\'s own digest is never named: another tab may have rewritten it');
+  assert.equal(pipeline.peekServerEntry('g1').v, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(applied)), [{ ids: ['g1', 'g2'], strip: { state: 's1:a', omitted: false } }]);
+
+  await delta();
+  assert.equal(namedDigest(urls[1]), 's1:a', 'memory holds every rider under the digest its delta stated');
+  assert.ok(urls[1].includes('known=r1'));
+  assert.equal(pipeline.peekServerEntry('g1').v, 1, 'riders left out stay as memory holds them');
+  assert.equal(pipeline.peekServerEntry('g2').v, 1);
+  assert.equal(applied.length, 1, 'an empty delta writes nothing');
+
+  await delta();
+  assert.equal(namedDigest(urls[2]), 's1:a');
+  assert.deepEqual(JSON.parse(JSON.stringify(applied.at(-1))), { ids: ['m'], strip: { state: 's1:a', omitted: true } });
+
+  await delta();
+  assert.equal(namedDigest(urls[3]), 's1:a');
+  assert.deepEqual(pipeline.peekServerEntry('g1').Genres, ['Revealed'], 'a moved digest brings every rider again');
+  assert.deepEqual(JSON.parse(JSON.stringify(applied.at(-1))), { ids: ['g1', 'g2'], strip: { state: 's1:b', omitted: false } });
+
+  await delta();
+  assert.equal(namedDigest(urls[4]), 's1:b');
+  await delta();
+  assert.equal(namedDigest(urls[5]), null, 'a delta without a digest forgets it');
+  await delta();
+  assert.equal(namedDigest(urls[6]), 's1:b');
+
+  // A new memory generation (the copy restored again): its first delta names nothing.
+  await pipeline.invalidateServerCache({ reuseStored: true });
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(urls.length, 8);
+  assert.ok(urls[7].includes('since=40'));
+  assert.equal(namedDigest(urls[7]), null);
+  assert.equal(pipeline.peekServerEntry('g1').v, 3);
+  await delta();
+  assert.equal(namedDigest(urls[8]), 's1:b');
+  // A full download is a new generation too.
+  await pipeline.invalidateServerCache();
+  for (let i = 0; i < 5; i++) await settle();
+  const full = urls.length;
+  assert.ok(!urls[full - 1].includes('since='));
+  await delta();
+  assert.equal(urls.length, full + 1);
+  assert.equal(namedDigest(urls[full]), null);
+  h.JE.tagPipeline.stopWaitingForServerCache();
+});
