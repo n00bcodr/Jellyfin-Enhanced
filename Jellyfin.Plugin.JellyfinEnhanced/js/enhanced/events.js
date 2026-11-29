@@ -327,6 +327,13 @@
         JE.helpers.onBodyMutation(
             'action-sheets',
             (mutations) => {
+                // Remove is off by default, and runInjection then does nothing: skip the
+                // scan, which walks every added subtree before paint. Read on each batch, so
+                // turning it on in the panel or switching user applies from the next one.
+                // Only a known off skips: while a user switch has cleared the settings to {}
+                // and the incoming user's are still loading, scan and schedule as before, so
+                // settings that land before the frame still get the row (runInjection decides).
+                if (JE.currentSettings?.removeContinueWatchingEnabled === false) return;
                 if (scheduled || !touchesActionSheet(mutations)) return;
                 scheduled = true;
                 requestAnimationFrame(runInjection);
