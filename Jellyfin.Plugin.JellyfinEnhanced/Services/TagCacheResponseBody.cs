@@ -11,11 +11,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
     /// <summary>
     /// The body of a GET tag-cache response (see GetTagCache in the controller),
-    /// assembled from three segments — the small leading properties, the
-    /// serialized <c>items</c> object and the trailing <c>reviewRatings</c> — so
-    /// that a shared <c>items</c> copy (TagCacheService.TryGetSerializedItems)
-    /// is written straight to the response without being copied into a
-    /// per-request buffer, and so that the ETag hashes the bytes actually sent.
+    /// assembled from segments — the small leading properties, the serialized
+    /// <c>items</c> object and the trailing <c>reviewRatings</c>, plus, for a
+    /// delta with facet patches, the serialized <c>facets</c> map and the
+    /// <c>count</c> after it — so that a shared <c>items</c> copy
+    /// (TagCacheService.TryGetSerializedItems) and a library-wide patch map are
+    /// written straight to the response without being copied into a per-request
+    /// buffer, and so that the ETag hashes the bytes actually sent.
     /// Byte-for-byte what MVC's JSON formatter produced for the equivalent
     /// anonymous object: the leading properties are written by a Utf8JsonWriter
     /// with the same encoder, the two embedded objects by the serializer with
@@ -30,12 +32,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private static readonly byte[] NullReviewRatingsSuffix = Encoding.UTF8.GetBytes(",\"reviewRatings\":null}");
 
         private readonly byte[] _prefix;
+        // A delta's facet patches (empty without them) and what follows them up to `items` (`,"count":N,"items":`).
+        private readonly byte[] _facets;
+        private readonly byte[] _beforeItems;
         private readonly byte[] _items;
         private readonly byte[] _suffix;
 
-        private TagCacheResponseBody(byte[] prefix, byte[] items, byte[] suffix, string etag)
+        private TagCacheResponseBody(byte[] prefix, byte[] facets, byte[] beforeItems, byte[] items, byte[] suffix, string etag)
         {
             _prefix = prefix;
+            _facets = facets;
+            _beforeItems = beforeItems;
             _items = items;
             _suffix = suffix;
             ETag = etag;
@@ -53,10 +60,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         public string ETag { get; }
 
-        public long Length => (long)_prefix.Length + _items.Length + _suffix.Length;
+        public long Length => (long)_prefix.Length + _facets.Length + _beforeItems.Length + _items.Length + _suffix.Length;
 
         /// <summary>
-        /// Assemble the body <c>{"version":…,"timestamp":…,"servedAt":…,"filterRevision":"…","removed":[…],"count":…,"items":…,"reviewRatings":…}</c>
+        /// Assemble the body <c>{"version":…,"timestamp":…,"servedAt":…,"filterRevision":"…","removed":[…],"facetFloor":…,"facets":…,"count":…,"items":…,"reviewRatings":…}</c>
         /// from the already serialized <paramref name="itemsJson"/> and
         /// <paramref name="reviewRatingsJson"/> (null when the chips are off,
         /// which omits the property) and compute its ETag in the same pass.
@@ -64,6 +71,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <paramref name="etagScope"/> names a variant of the route (the lean form) whose validator must
         /// differ from the default form's even where both write the same bytes (an empty delta); null for the
         /// default form, whose ETag stays the hash of the body alone.
+        /// <c>facetFloor</c> and <c>facets</c> (a delta's facet patches, already serialized, see
+        /// Model/TagCacheFacetPatch.cs) are written only when <paramref name="facetsJson"/> is given, as their own
+        /// segment; they are hashed like every other property, so the ETag covers them.
         /// </summary>
         public static TagCacheResponseBody Compose(
             JsonSerializerOptions options,
@@ -78,7 +88,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             string? filterBase = null,
             IReadOnlyList<string>? visible = null,
             string? next = null,
-            string? etagScope = null)
+            string? etagScope = null,
+            byte[]? facetsJson = null,
+            long facetFloor = 0)
         {
             var prefix = new ArrayBufferWriter<byte>(256);
             int servedAtStart;
@@ -114,10 +126,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
                 // A page of a paged full load: the cursor of the following page (absent on the last one).
                 if (next != null) writer.WriteString("next", next);
-                writer.WriteNumber("count", count);
-                writer.WritePropertyName("items");
+                if (facetsJson != null)
+                {
+                    // The prefix ends with `"facets":`; the map follows as its own segment.
+                    writer.WriteNumber("facetFloor", facetFloor);
+                    writer.WritePropertyName("facets");
+                }
+                else
+                {
+                    writer.WriteNumber("count", count);
+                    writer.WritePropertyName("items");
+                }
                 writer.Flush();
             }
+
+            // After the patch map: what the writer would have written next (ASCII names, an invariant integer).
+            var beforeItems = facetsJson == null ? Array.Empty<byte>()
+                : Encoding.UTF8.GetBytes(",\"count\":" + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"items\":");
+            var facets = facetsJson ?? Array.Empty<byte>();
 
             byte[] suffix;
             if (reviewRatingsJson == null)
@@ -140,13 +166,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             hash.AppendData(prefixBytes[..servedAtStart]);
             hash.AppendData(prefixBytes[servedAtEnd..]);
+            hash.AppendData(facets);
+            hash.AppendData(beforeItems);
             hash.AppendData(itemsJson);
             hash.AppendData(suffix);
             // After the closing brace, where no default body has bytes, so no default ETag can equal it.
             if (etagScope != null) hash.AppendData(Encoding.UTF8.GetBytes("#" + etagScope));
             var etag = "\"" + Convert.ToHexString(hash.GetHashAndReset()) + "\"";
 
-            return new TagCacheResponseBody(prefixBytes.ToArray(), itemsJson, suffix, etag);
+            return new TagCacheResponseBody(prefixBytes.ToArray(), facets, beforeItems, itemsJson, suffix, etag);
         }
 
         /// <summary>
@@ -156,13 +184,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         public byte[] ToArray()
         {
             var body = new byte[Length];
-            _prefix.CopyTo(body, 0);
-            _items.CopyTo(body, _prefix.Length);
-            _suffix.CopyTo(body, _prefix.Length + _items.Length);
+            var at = 0;
+            foreach (var segment in new[] { _prefix, _facets, _beforeItems, _items, _suffix })
+            {
+                segment.CopyTo(body, at);
+                at += segment.Length;
+            }
+
             return body;
         }
 
-        /// <summary>A 200 result that writes the three segments to the response.</summary>
+        /// <summary>A 200 result that writes the segments to the response.</summary>
         public IActionResult ToActionResult() => new SegmentedResult(this);
 
         private sealed class SegmentedResult : IActionResult
@@ -178,7 +210,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 response.StatusCode = 200;
                 response.ContentType = ContentType;
                 response.ContentLength = _body.Length;
+                // Every segment, as Length and ToArray count them (the two patch segments are empty without patches).
                 await response.Body.WriteAsync(_body._prefix, aborted).ConfigureAwait(false);
+                await response.Body.WriteAsync(_body._facets, aborted).ConfigureAwait(false);
+                await response.Body.WriteAsync(_body._beforeItems, aborted).ConfigureAwait(false);
                 await response.Body.WriteAsync(_body._items, aborted).ConfigureAwait(false);
                 await response.Body.WriteAsync(_body._suffix, aborted).ConfigureAwait(false);
             }

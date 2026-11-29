@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Model
 {
@@ -144,6 +145,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
         public string[]? QualityEpisodeIds { get; set; }
 
         public long LastUpdated { get; set; }
+
+        /// <summary>
+        /// Server runtime only (never on disk, on the wire or in a clone): the <see cref="LastUpdated"/> of the
+        /// oldest version of this key, published by this process, whose fields other than the facets
+        /// (<see cref="FacetsEqual"/>) equal this entry's; 0 means this entry's own <see cref="LastUpdated"/>.
+        /// Set when the entry is stored in place (TagCacheService.StoreEntry), so a delta can send a
+        /// facet-only change as a patch.
+        /// </summary>
+        [JsonIgnore]
+        public long ContentStamp { get; set; }
+
         // Series ID in N format (lowercase). Set for Episodes and Seasons, null
         // otherwise. Lets the Spoiler Guard filter strip cache entries for
         // unwatched episodes whose parent series is in the user's spoiler list
@@ -200,6 +212,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
             if (ReferenceEquals(a, b)) return true;
             if (a == null || b == null) return false;
 
+            return NonFacetEquals(a, b) && FacetsEqual(a, b);
+        }
+
+        /// <summary>
+        /// <see cref="ContentEquals"/> on every field except the facets (<see cref="FacetsEqual"/>): what a
+        /// facet-only republish (MDBList scores, Awards, Logos, Scenes, Leaving soon) leaves unchanged.
+        /// </summary>
+        public static bool NonFacetEquals(TagCacheEntry a, TagCacheEntry b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+
             return a.Type == b.Type
                 && a.TmdbId == b.TmdbId
                 && a.SeriesTmdbId == b.SeriesTmdbId
@@ -208,15 +231,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
                 && SequencesEqual(a.Genres, b.Genres)
                 && NullableFloatEquals(a.CommunityRating, b.CommunityRating)
                 && NullableFloatEquals(a.CriticRating, b.CriticRating)
-                && a.Ratings == b.Ratings
-                && a.Awards == b.Awards
-                && TagLogo.SequencesEqual(a.Logos, b.Logos)
                 && a.OfficialRating == b.OfficialRating
                 && SequencesEqual(a.AudioLanguages, b.AudioLanguages)
                 && SequencesEqual(a.PartialAudioLanguages, b.PartialAudioLanguages)
                 && SequencesEqual(a.SubtitleLanguages, b.SubtitleLanguages)
                 && SequencesEqual(a.SdhSubtitleLanguages, b.SdhSubtitleLanguages)
-                && a.Scenes == b.Scenes
                 && TagStreamData.ContentEquals(a.StreamData, b.StreamData)
                 && a.Source == b.Source
                 && a.Edition == b.Edition
@@ -236,9 +255,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
                 && SequencesEqual(a.QualityEpisodeIds, b.QualityEpisodeIds)
                 && a.SeriesId == b.SeriesId
                 && a.LibraryId == b.LibraryId
-                && SequencesEqual(a.CustomTags, b.CustomTags)
-                && a.Leaving == b.Leaving;
+                && SequencesEqual(a.CustomTags, b.CustomTags);
         }
+
+        /// <summary>
+        /// The facets: the facts republished on their own schedule without touching the rest of an entry
+        /// (MDBList <see cref="Ratings"/>, <see cref="Awards"/>, <see cref="Logos"/>, <see cref="Scenes"/>,
+        /// <see cref="Leaving"/>). A delta may send these alone (Model/TagCacheFacetPatch.cs).
+        /// </summary>
+        public static bool FacetsEqual(TagCacheEntry a, TagCacheEntry b)
+            => a.Ratings == b.Ratings
+                && a.Awards == b.Awards
+                && TagLogo.SequencesEqual(a.Logos, b.Logos)
+                && a.Scenes == b.Scenes
+                && a.Leaving == b.Leaving;
 
         /// <summary>
         /// Ordinal, order-sensitive array compare. Order sensitivity is intentional:
@@ -277,9 +307,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
             // response, so any field omitted here is silently blanked for the
             // client. TmdbId/SeriesTmdbId/SeasonNumber/EpisodeNumber build the
             // review key — dropping them broke reviews on cloned entries.
-            // When adding a field, also add it to ContentEquals above — a field
-            // missing there makes real changes to it invisible to the incremental
-            // rebuild, so stale data would be served until the next full rebuild.
+            // When adding a field, also add it to NonFacetEquals above (FacetsEqual
+            // for a facet) — a field missing there makes real changes to it
+            // invisible to the incremental rebuild, so stale data would be served
+            // until the next full rebuild. A facet, or a field a per-user projection
+            // rewrites (TagCacheService.ProjectForUser), also goes on
+            // TagCacheFacetPatch and FACET_PATCH_KEYS in js/tags/tag-pipeline.js,
+            // unless TagCacheService.FacetPatchable sends its entries whole.
+            // ContentStamp is not copied: it describes the stored instance, and
+            // StoreEntry sets it.
             TmdbId = TmdbId,
             SeriesTmdbId = SeriesTmdbId,
             SeasonNumber = SeasonNumber,

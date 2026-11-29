@@ -1203,6 +1203,103 @@
         return true;
     }
 
+    // The fields a facet patch replaces (Model/TagCacheFacetPatch.cs on the server, pinned to it by a test): the
+    // five facets a delta can send alone, and the latest-episode and Status facts, which the patch carries as the
+    // user may see them now (hidden with a source episode they cannot see), whatever the held entry shows.
+    const FACET_PATCH_KEYS = ['Ratings', 'Awards', 'Logos', 'Scenes', 'Leaving',
+        'LatestEpisodeAdded', 'EpisodeIndex', 'LatestEpisodeAired', 'LatestEpisodeIndex', 'SeasonPremiere', 'SeasonAddedSpan'];
+
+    /**
+     * Whether a facet patch applies to the entry this copy holds: the entry must be a version whose other
+     * fields the server vouches for, i.e. the version they date from (ContentStamp) or a later one, no newer
+     * than the patch, that the server issued since its last restart (facetFloor). A later version from before
+     * the restart may be one the server lost with an unsaved change.
+     * @param {object|undefined} held - The entry this copy holds.
+     * @param {object} patch - The patch.
+     * @param {number} floor - The response's facetFloor.
+     * @returns {boolean}
+     */
+    function facetBaseFits(held, patch, floor) {
+        const stamp = held?.LastUpdated;
+        if (typeof stamp !== 'number' || typeof patch?.LastUpdated !== 'number' || typeof patch.ContentStamp !== 'number') return false;
+        return stamp <= patch.LastUpdated && (stamp === patch.ContentStamp || stamp >= Math.max(patch.ContentStamp, floor));
+    }
+
+    /**
+     * The whole entry a facet patch makes of the entry this copy holds: its other fields, the patch's facets and
+     * latest-episode and Status facts (one the patch leaves out is removed, as the whole entry would leave it out)
+     * and the patch's stamp. A new object: held entries are never changed in place.
+     * @param {object} held - The entry this copy holds.
+     * @param {object} patch - The patch.
+     * @returns {object}
+     */
+    function applyFacetPatch(held, patch) {
+        const merged = { ...held };
+        for (const key of FACET_PATCH_KEYS) {
+            if (Object.prototype.hasOwnProperty.call(patch, key)) merged[key] = patch[key];
+            else delete merged[key];
+        }
+        merged.LastUpdated = patch.LastUpdated;
+        return merged;
+    }
+
+    /**
+     * Turn a delta's facet patches (`resp.facets`, sent only to a copy current under its filter) into the whole
+     * entries the delta would otherwise have carried, applied to the entries this copy holds: from memory, else
+     * from the stored copy. The stored copy is read directly, not through lookupServerEntries, whose lookups
+     * wait for a restored copy's confirmation, which this very delta gives; its entries count only under the
+     * same rule lookups apply.
+     * @param {object} resp - The delta response.
+     * @param {number} requestEpoch - Session epoch the delta was asked in.
+     * @param {number} generation - cacheGeneration the delta was asked against.
+     * @returns {Promise<Array<[string, object]>|null|false>} [itemId, entry] pairs; null when a patch has no
+     *   entry here to apply to (ask for the delta without patches); false when memory or the user changed
+     *   meanwhile (drop the answer).
+     */
+    async function mergeFacetPatches(resp, requestEpoch, generation) {
+        const floor = typeof resp.facetFloor === 'number' ? resp.facetFloor : Infinity;
+        const merged = [];
+        const unread = [];
+        for (const [id, patch] of Object.entries(resp.facets)) {
+            // A whole entry for the same id wins.
+            if (id in resp.items) continue;
+            const held = serverCache.get(id);
+            if (held) {
+                if (!facetBaseFits(held, patch, floor)) return null;
+                merged.push([id, applyFacetPatch(held, patch)]);
+            } else if (!serverCacheComplete && storeScope && !storeMisses.has(id) && JE.tagCacheStore?.available()) {
+                unread.push(id);
+            } else {
+                return null;
+            }
+        }
+        if (unread.length === 0) return merged;
+        const scope = storeScope;
+        let read;
+        try {
+            read = await JE.tagCacheStore.getMany(scope, unread);
+        } catch (err) {
+            console.warn(`${logPrefix} Stored server cache read failed:`, err);
+            return null;
+        }
+        if (JE.session && !JE.session.isCurrent(requestEpoch)) return false;
+        if (!serverCache || generation !== cacheGeneration || storeScope !== scope) return false;
+        const meta = read?.meta;
+        const usable = !!meta && !meta.pending
+            && meta.version === serverCacheVersion
+            && meta.filterRevision === serverFilterRevision
+            && (meta.servedAt || 0) >= storeBaseServedAt;
+        if (!usable) return null;
+        for (const id of unread) {
+            // A lookup may have read it into memory meanwhile (from the same copy).
+            const held = serverCache.get(id) || (storeMisses.has(id) ? undefined : read.entries.get(id));
+            const patch = resp.facets[id];
+            if (!facetBaseFits(held, patch, floor)) return null;
+            merged.push([id, applyFacetPatch(held, patch)]);
+        }
+        return merged;
+    }
+
     async function fetchDeltaCore() {
         const gate = storeGate;
         const confirming = !!gate;
@@ -1220,76 +1317,103 @@
             const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
             const generation = cacheGeneration;
             const base = { timestamp: serverCacheTimestamp, version: serverCacheVersion, filterRevision: serverFilterRevision };
-            const requestedAt = performance.now();
-            const resp = await ApiClient.ajax({
-                type: 'GET',
-                url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true`),
-                dataType: 'json'
-            });
-            if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
-            // Memory was replaced while this was in flight (full download,
-            // invalidation): the answer is relative to a cursor that's gone.
-            if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
+            // An entry whose only change is its facets may come as a patch (`facets`, see mergeFacetPatches);
+            // when one finds nothing here to apply to, the same delta is asked again without patches.
+            let askFacets = true;
+            let resp;
+            let patched = [];
+            for (;;) {
+                const requestedAt = performance.now();
+                resp = await ApiClient.ajax({
+                    type: 'GET',
+                    url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${askFacets ? '&facets=1' : ''}`),
+                    dataType: 'json'
+                });
+                if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                // Memory was replaced while this was in flight (full download,
+                // invalidation): the answer is relative to a cursor that's gone.
+                if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
 
-            applyReviewRatings(resp, requestedAt);
+                applyReviewRatings(resp, requestedAt);
+                const facets = resp.facets && typeof resp.facets === 'object' && Object.keys(resp.facets).length > 0 ? resp.facets : null;
 
-            // Full rebuild (a new generation, or more removals than the server
-            // keeps for deltas), or this user's filter changed since memory was made
-            // (library access revoked, Spoiler Guard list or policy changed,
-            // possibly on another device): the copy can't be patched — replace it.
-            const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
-            // A cursor older than the one asked about means the server's cache
-            // went back (restored from an older save or backup): entries this
-            // copy got since may disagree with it, and a delta can't say which.
-            const rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
-            // Only access changed (an item this user cannot see was added, or one they could see was
-            // hidden): drop what they can no longer see instead of downloading everything again.
-            if (resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
-                && await reconcileAccess(resp, base, generation)) {
-                settled = true;
-                if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
-                return;
-            }
-            if (resp.version !== serverCacheVersion || revision !== serverFilterRevision || rolledBack) {
-                const why = resp.version !== serverCacheVersion ? 'Cache version changed'
-                    : rolledBack ? 'Server cache went back in time' : 'Access or Spoiler Guard filter changed';
-                if (confirming) {
-                    // A restored copy that never rendered: download instead.
-                    // Cards may still show what the batch fallback drew while
-                    // the copy was being restored, so this is a replacement
-                    // under them too.
-                    console.log(`${logPrefix} ${why}; replacing the stored copy with a full download`);
-                    await downloadFullCache({ fresh: true });
+                // Full rebuild (a new generation, or more removals than the server
+                // keeps for deltas), or this user's filter changed since memory was made
+                // (library access revoked, Spoiler Guard list or policy changed,
+                // possibly on another device): the copy can't be patched — replace it.
+                const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
+                // A cursor older than the one asked about means the server's cache
+                // went back (restored from an older save or backup): entries this
+                // copy got since may disagree with it, and a delta can't say which.
+                const rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                // Only access changed (an item this user cannot see was added, or one they could see was
+                // hidden): drop what they can no longer see instead of downloading everything again.
+                // (Never with facet patches: the server sends them only to a copy current under its filter.)
+                if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
+                    && await reconcileAccess(resp, base, generation)) {
                     settled = true;
-                    for (const [, renderer] of renderers) {
-                        if (renderer.onServerCacheRefresh) {
-                            try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
-                        }
-                    }
-                    refreshVisibleCards();
-                } else if (revision !== serverFilterRevision) {
-                    // Cards already show entries stripped the old way: the full
-                    // invalidation also removes their overlays. Not awaited — it
-                    // runs its own load, which may wait for this delta.
-                    console.log(`${logPrefix} ${why}; reloading the full cache`);
-                    setTimeout(() => { JE.tagPipeline.invalidateServerCache().catch(() => {}); }, 0);
-                } else {
-                    console.log(`${logPrefix} ${why}, reloading full cache`);
-                    await downloadFullCache({ fresh: true });
-                    // Clear derived caches and redraw cards from the replacement.
-                    for (const [, renderer] of renderers) {
-                        if (renderer.onServerCacheRefresh) {
-                            try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
-                        }
-                    }
-                    refreshVisibleCards();
+                    if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
+                    return;
                 }
-                return;
+                if (resp.version !== serverCacheVersion || revision !== serverFilterRevision || rolledBack) {
+                    const why = resp.version !== serverCacheVersion ? 'Cache version changed'
+                        : rolledBack ? 'Server cache went back in time' : 'Access or Spoiler Guard filter changed';
+                    if (confirming) {
+                        // A restored copy that never rendered: download instead.
+                        // Cards may still show what the batch fallback drew while
+                        // the copy was being restored, so this is a replacement
+                        // under them too.
+                        console.log(`${logPrefix} ${why}; replacing the stored copy with a full download`);
+                        await downloadFullCache({ fresh: true });
+                        settled = true;
+                        for (const [, renderer] of renderers) {
+                            if (renderer.onServerCacheRefresh) {
+                                try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
+                            }
+                        }
+                        refreshVisibleCards();
+                    } else if (revision !== serverFilterRevision) {
+                        // Cards already show entries stripped the old way: the full
+                        // invalidation also removes their overlays. Not awaited — it
+                        // runs its own load, which may wait for this delta.
+                        console.log(`${logPrefix} ${why}; reloading the full cache`);
+                        setTimeout(() => { JE.tagPipeline.invalidateServerCache().catch(() => {}); }, 0);
+                    } else {
+                        console.log(`${logPrefix} ${why}, reloading full cache`);
+                        await downloadFullCache({ fresh: true });
+                        // Clear derived caches and redraw cards from the replacement.
+                        for (const [, renderer] of renderers) {
+                            if (renderer.onServerCacheRefresh) {
+                                try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
+                            }
+                        }
+                        refreshVisibleCards();
+                    }
+                    return;
+                }
+
+                if (facets) {
+                    const merged = await mergeFacetPatches(resp, requestEpoch, generation);
+                    // Memory or the user changed while the stored entries were read, or while the merge's answer
+                    // was handed back: the answer is for a copy that's gone.
+                    if (merged === false) return;
+                    if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                    if (!serverCache || generation !== cacheGeneration) return;
+                    if (merged === null) {
+                        if (!askFacets) return;
+                        console.log(`${logPrefix} A facet patch has no matching entry here; asking for the delta in full`);
+                        askFacets = false;
+                        continue;
+                    }
+                    patched = merged;
+                }
+                break;
             }
 
-            const newEntries = Object.entries(resp.items);
+            const newEntries = Object.entries(resp.items).concat(patched);
             // Items removed after the cursor (the server leaves out any stored again since).
-            const removed = Array.isArray(resp.removed) ? resp.removed.filter(id => typeof id === 'string' && !(id in resp.items)) : [];
+            const removed = Array.isArray(resp.removed) ? resp.removed.filter(id => typeof id === 'string' && !(id in resp.items)
+                && !(resp.facets && typeof resp.facets === 'object' && id in resp.facets)) : [];
             if (newEntries.length > 0 || removed.length > 0) {
                 const redrawn = [];
                 for (const [id, entry] of newEntries) {
@@ -1316,7 +1440,7 @@
                     }
                 }
                 refreshVisibleCards(redrawn.concat(removed));
-                console.log(`${logPrefix} Server cache updated: +${newEntries.length} items, -${removed.length} removed`);
+                console.log(`${logPrefix} Server cache updated: +${newEntries.length} items${patched.length ? ` (${patched.length} from facet patches)` : ''}, -${removed.length} removed`);
             }
             settled = true;
             if (confirming) console.log(`${logPrefix} Stored copy confirmed current`);
@@ -2196,10 +2320,17 @@
      */
     function entryChanged(held, entry) {
         if (!held) return true;
+        // Every update carries a new stamp: only a copy that already holds this version compares the rest,
+        // field by field (an entry made from a facet patch keeps its fields in another order), in the lean
+        // form (a stored full-form copy and a lean answer of the same version are the same entry).
+        if (held.LastUpdated !== entry.LastUpdated) return true;
         try {
             if (JSON.stringify(held) === JSON.stringify(entry)) return false;
-            if (held.LastUpdated !== entry.LastUpdated) return true;
-            return JSON.stringify(leanWireForm(held)) !== JSON.stringify(leanWireForm(entry));
+            const a = leanWireForm(held);
+            const b = leanWireForm(entry);
+            const keys = Object.keys(a);
+            if (keys.length !== Object.keys(b).length) return true;
+            return keys.some(key => !Object.prototype.hasOwnProperty.call(b, key) || JSON.stringify(a[key]) !== JSON.stringify(b[key]));
         } catch { return true; }
     }
 

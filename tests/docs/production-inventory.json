@@ -359,6 +359,10 @@
       "category": "Model"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheFacetPatch.cs",
+      "category": "Model"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/TagLeaving.cs",
       "category": "Model"
     },
@@ -11092,7 +11096,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 514,
+    "files": 515,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

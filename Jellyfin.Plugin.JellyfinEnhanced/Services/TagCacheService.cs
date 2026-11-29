@@ -443,9 +443,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// mutation epoch, all taken under <see cref="_publishLock"/>.
         /// <see cref="Quiescent"/> is whether no in-place writer was active
         /// and the epoch did not move while it was taken (see
-        /// CaptureGeneration and IsUnchangedSince).
+        /// CaptureGeneration and IsUnchangedSince). <see cref="FacetFloor"/> is
+        /// the <see cref="_facetFloor"/> the dictionary was published under.
         /// </summary>
-        private readonly record struct CacheGeneration(ConcurrentDictionary<string, TagCacheEntry> Cache, long Version, long Timestamp, long MaxLastUpdated, long Epoch, bool Quiescent);
+        private readonly record struct CacheGeneration(ConcurrentDictionary<string, TagCacheEntry> Cache, long Version, long Timestamp, long MaxLastUpdated, long Epoch, bool Quiescent, long FacetFloor);
 
         /// <summary>
         /// Identifies the content of a shareable serialized <c>items</c> object:
@@ -1648,7 +1649,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // AddOrUpdate tells a new key from a replaced value, even when a removal races the store.
             var added = false;
             TagCacheEntry? previous = null;
-            _cache.AddOrUpdate(key, _ => { added = true; previous = null; return entry; }, (_, old) => { previous = old; return entry; });
+            // The content stamp is set before the entry is published (a retried delegate sets it again for the
+            // entry it actually replaces); a new key's content dates from the entry itself.
+            _cache.AddOrUpdate(key, _ =>
+            {
+                added = true;
+                previous = null;
+                if (entry.ContentStamp != 0) entry.ContentStamp = 0;
+                return entry;
+            }, (_, old) =>
+            {
+                previous = old;
+                entry.ContentStamp = ContentStampAfter(old, entry);
+                return entry;
+            });
             if (added) Interlocked.Increment(ref _keySetEpoch);
             Interlocked.Increment(ref _mutationEpoch);
             // Its collections read its languages and its added date (their "Just Added").
@@ -1862,6 +1876,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         // The last LastUpdated stamp handed out (see NextStamp).
         private long _lastStamp;
+
+        // Facet patches (see TagCacheFacetPatch): every stamp this process issues after the last disk load is
+        // above it, and every version loaded or issued before that load is below it. A loaded entry's content
+        // stamp vouches for exactly its own version (a version newer than the snapshot may have been lost with
+        // an unsaved change), so a browser's copy of it qualifies as a patch base only at that exact stamp or at
+        // a stamp from this process. Set by each load, under _publishLock (see CaptureGeneration).
+        private long _facetFloor;
+
+        /// <summary>
+        /// An entry's effective <see cref="TagCacheEntry.ContentStamp"/>: since when every field but its facets
+        /// has been what it is (its own <see cref="TagCacheEntry.LastUpdated"/> when nothing older is known).
+        /// </summary>
+        internal static long EffectiveContentStamp(TagCacheEntry entry) => entry.ContentStamp != 0 ? entry.ContentStamp : entry.LastUpdated;
+
+        /// <summary>
+        /// The <see cref="TagCacheEntry.ContentStamp"/> for <paramref name="entry"/> replacing
+        /// <paramref name="old"/> under the same key: the old entry's when only facets changed, else 0 (its own stamp).
+        /// </summary>
+        private static long ContentStampAfter(TagCacheEntry old, TagCacheEntry entry)
+        {
+            if (ReferenceEquals(old, entry)) return entry.ContentStamp;
+            var kept = EffectiveContentStamp(old);
+            return kept <= entry.LastUpdated && TagCacheEntry.NonFacetEquals(old, entry) ? kept : 0;
+        }
 
         /// <summary>
         /// A LastUpdated stamp later than every stamp already handed out or published and than the delta cursor: the
@@ -2142,6 +2180,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out _, out removed, since, alsoInclude);
 
         /// <summary>
+        /// As <see cref="GetCacheForUser(JUser, out long, out long, out string, out string[], long?, Func{string, TagCacheEntry, bool}?)"/>,
+        /// also naming in <paramref name="facetOnly"/> the returned delta entries a facet patch can carry
+        /// (<see cref="FacetPatchable"/>, and not picked by <paramref name="alsoInclude"/>),
+        /// with their effective content stamps and the generation's floor, from the same walk.
+        /// </summary>
+        public Dictionary<string, TagCacheEntry> GetCacheForUser(JUser user, out long version, out long timestamp, out string accessRevision, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, TagCacheFacetCandidates? facetOnly)
+            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out _, out removed, since, alsoInclude, facetOnly: facetOnly);
+
+        /// <summary>
         /// A whole-cache <see cref="GetCacheForUser(JUser, out long, out long, out string, long?, Func{string, TagCacheEntry, bool}?)"/>
         /// (no delta, no riders) whose serialized form may be shared:
         /// <paramref name="shareKey"/> is set only when the walk saw one
@@ -2163,7 +2210,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         public Dictionary<string, TagCacheEntry> GetShareableCacheForUser(JUser user, bool lean, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey)
             => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out shareKey, out _, null, null, lean);
 
-        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, bool lean = false)
+        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, bool lean = false, TagCacheFacetCandidates? facetOnly = null)
         {
             accessRevision = "none";
             shareKey = null;
@@ -2171,6 +2218,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var generation = CaptureGeneration(out var live);
             version = generation.Version;
             timestamp = generation.Timestamp;
+            if (facetOnly != null) facetOnly.Floor = generation.FacetFloor;
             if (!live)
             {
                 return new Dictionary<string, TagCacheEntry>();
@@ -2213,6 +2261,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
 
                 result[kvp.Key] = ProjectForUser(kvp.Key, kvp.Value, accessibleSet, generation.Cache);
+                if (facetOnly != null && since.HasValue && FacetPatchable(kvp.Value, since.Value)
+                    && (alsoInclude == null || !alsoInclude(kvp.Key, kvp.Value)))
+                {
+                    facetOnly.ContentStamps[kvp.Key] = EffectiveContentStamp(kvp.Value);
+                }
             }
 
             if (since.HasValue) removed = RemovedSince(since.Value, generation.Cache);
@@ -2244,6 +2297,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 || entry.StatusEpisodeIds != null
                 || entry.Leaving?.Collections != null
                 || (entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
+
+        /// <summary>
+        /// Whether a delta since <paramref name="since"/> may carry <paramref name="entry"/> (the published entry)
+        /// as a facet patch: it changed after the cursor, every field but its facets is as it was at the cursor,
+        /// and what a user receives for the fields a patch does not carry is the entry's own value. Not a series'
+        /// or season's quality (it reads the episodes' entries, which can change without restamping it), nor a
+        /// collection-made Custom Tag (it reads collection membership): those go whole, freshly projected, as
+        /// before. Its latest-episode and Status facts depend on whether their source episodes are visible, which
+        /// the filter revision does not pin for a source without a cache entry, so the patch carries them as the
+        /// user receives them now (<see cref="TagCacheFacetPatch"/>). The caller also leaves out Spoiler-Guarded
+        /// entries.
+        /// </summary>
+        /// <param name="entry">The published entry.</param>
+        /// <param name="since">The delta cursor.</param>
+        internal static bool FacetPatchable(TagCacheEntry entry, long since)
+            => entry.LastUpdated > since
+                && EffectiveContentStamp(entry) <= since
+                && entry.QualityEpisodeIds == null
+                && !(entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
 
         /// <summary>
         /// One entry as a user with <paramref name="accessibleSet"/> may see it (every per-user projection, in order).
@@ -2507,7 +2579,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 quiescent = quiescent
                     && Interlocked.CompareExchange(ref _inPlaceWriters, 0, 0) == 0
                     && Interlocked.Read(ref _mutationEpoch) == epoch;
-                return new CacheGeneration(cache, version, timestamp, maxLastUpdated, epoch, quiescent);
+                return new CacheGeneration(cache, version, timestamp, maxLastUpdated, epoch, quiescent, Interlocked.Read(ref _facetFloor));
             }
         }
 
@@ -3051,6 +3123,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                                 RaiseMax(ref _maxTombstone, stamp);
                                 RaiseMax(ref _lastStamp, stamp);
                             }
+                            // Past every stamp loaded or issued so far; raising the last stamp to it keeps every
+                            // later stamp above it even if the clock goes back (see _facetFloor).
+                            var facetFloor = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                                Math.Max(Math.Max(Interlocked.Read(ref _lastStamp), Interlocked.Read(ref _maxLastUpdated)),
+                                    Math.Max(Interlocked.Read(ref _lastModified), Interlocked.Read(ref _maxTombstone))) + 1);
+                            RaiseMax(ref _lastStamp, facetFloor);
+                            Interlocked.Exchange(ref _facetFloor, facetFloor);
                             Interlocked.Increment(ref _mutationEpoch);
                             ClearSerializedItems();
                         }

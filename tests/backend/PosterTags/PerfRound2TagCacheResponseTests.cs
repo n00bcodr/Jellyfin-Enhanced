@@ -29,7 +29,7 @@ public class PerfRound2TagCacheResponseTests
     /// default) and an episode of a series Alice can put under Spoiler Guard.
     /// Library access and Alice's played items are mutable per test.
     /// </summary>
-    private sealed class Endpoint : IDisposable
+    internal sealed class Endpoint : IDisposable
     {
         public readonly ApiPluginFixture Fixture = new();
         public readonly User Alice = new("alice", "default", "default") { Id = Guid.NewGuid() };
@@ -119,7 +119,7 @@ public class PerfRound2TagCacheResponseTests
             HttpContext = new DefaultHttpContext { RequestServices = _provider, User = global::JellyfinEnhanced.Tests.PrivacyPolicyTests.Principal(caller.Id, admin) }
         };
 
-        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false)
+        public async Task<(int Status, string ETag, string Body)> Read(User caller, Guid? route = null, long? since = null, string? validator = null, bool admin = false, string? known = null, string? after = null, int? limit = null, bool lean = false, int? facets = null)
         {
             SignIn(caller, admin);
             var http = Controller.HttpContext;
@@ -128,7 +128,7 @@ public class PerfRound2TagCacheResponseTests
             if (validator != null) http.Request.Headers.IfNoneMatch = validator;
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit, lean, facets);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), System.Text.Encoding.UTF8.GetString(stream.ToArray()));
         }
@@ -1573,5 +1573,60 @@ public class PerfRound2TagCacheResponseTests
         Assert.Contains("\"Role\":\"secondary\"", leanEntry.ToJsonString());
         Assert.Contains("\"Revision\":\"0f1e2d3c4b5a\"", leanEntry.ToJsonString());
         Assert.Equal(EnvelopeOf(full.Body), EnvelopeOf(lean.Body));
+    }
+
+    [Fact]
+    public async Task AFacetOnlyRepublishReachesAPlainDeltaAsTheWholeEntry()
+    {
+        // Turning the Logos group on republishes the movie with its logos only (RefreshLogos). A delta that does
+        // not ask for facet patches carries the whole entry, every other field included, and no patches.
+        using var endpoint = new Endpoint();
+        var full = await endpoint.Read(endpoint.Alice);
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = endpoint.First, Name = "First", Studios = ["First Studio"] };
+        endpoint.Library.Setup(x => x.GetItemById(movie.Id)).Returns(movie);
+        endpoint.Library.Setup(x => x.GetItemById<BaseItem>(movie.Id)).Returns(movie);
+        endpoint.Fixture.Plugin.Configuration.LogoTagsEnabled = true;
+        endpoint.Cache.OnLogoSettingsChanged();
+        await endpoint.Cache.LogoWorkQueue.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var delta = await endpoint.Read(endpoint.Alice, since: 200, known: FilterRevision(full.Body));
+        using var json = JsonDocument.Parse(delta.Body);
+        Assert.False(json.RootElement.TryGetProperty("facets", out _));
+        Assert.False(json.RootElement.TryGetProperty("facetFloor", out _));
+        var entry = json.RootElement.GetProperty("items").GetProperty(endpoint.First.ToString("N"));
+        Assert.Equal("First secret", entry.GetProperty("Genres")[0].GetString());
+        Assert.Equal("Movie", entry.GetProperty("Type").GetString());
+        Assert.Equal("First Studio", entry.GetProperty("Logos")[0].GetProperty("name").GetString());
+        Assert.True(entry.GetProperty("LastUpdated").GetInt64() > 200);
+        Assert.Equal(1, json.RootElement.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public void EveryEntryFieldButItsStampIsContent()
+    {
+        // The no-op guard and every republish compare entries with ContentEquals: a change to any one field is a change.
+        foreach (var property in ContentProperties())
+        {
+            var changed = new TagCacheEntry();
+            property.SetValue(changed, SampleValue(property.PropertyType));
+            Assert.False(TagCacheEntry.ContentEquals(new TagCacheEntry(), changed), property.Name);
+            Assert.True(TagCacheEntry.ContentEquals(changed, changed.Clone()), property.Name);
+        }
+    }
+
+    /// <summary>Every TagCacheEntry property that is content: all but its stamps (LastUpdated and server-only ones).</summary>
+    internal static IEnumerable<System.Reflection.PropertyInfo> ContentProperties() => typeof(TagCacheEntry).GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)
+        .Where(p => p.CanWrite && p.Name != nameof(TagCacheEntry.LastUpdated) && !Attribute.IsDefined(p, typeof(JsonIgnoreAttribute)));
+
+    /// <summary>A non-null value of the property type that differs from an unset one.</summary>
+    internal static object SampleValue(Type type)
+    {
+        if (type == typeof(string)) return "x";
+        if (type == typeof(string[])) return new[] { "x" };
+        if (type == typeof(TagLogo[])) return new[] { new TagLogo { Kind = "studio", Name = "x" } };
+        if (type == typeof(TagScenes)) return new TagScenes(true, false);
+        var underlying = Nullable.GetUnderlyingType(type);
+        if (underlying != null) return Convert.ChangeType(1, underlying, System.Globalization.CultureInfo.InvariantCulture);
+        return Activator.CreateInstance(type)!;
     }
 }

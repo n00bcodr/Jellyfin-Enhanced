@@ -9785,7 +9785,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9924,13 +9924,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
             }
 
-            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider);
+            // A delta caller that can apply facet patches (`facets=1`, with the filter its copy was made
+            // under): the walk also names the entries whose only change since the cursor is their facets.
+            var facetCandidates = since.HasValue && known != null && facets == 1 ? new Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetCandidates() : null;
+            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider, facetCandidates);
 
             if (spPolicy != null)
             {
                 stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
             }
 
+            byte[]? facetsJson = null;
+            long facetFloor = 0;
             // A caller whose filter differs only in access reconciles its copy from this delta (`visible` drops
             // what it can no longer see). The entries it still sees whose projection depends on access (a
             // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact) kept their
@@ -9946,17 +9951,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
                 }
             }
+            else if (facetCandidates is { ContentStamps.Count: > 0 })
+            {
+                // The caller's copy is current under this filter: an entry whose only change since its cursor is
+                // its facets goes as a patch of the five facets and its latest-episode and Status facts (as this
+                // user receives them, never guarded), applied to the copy's entry. Everything else goes whole, as
+                // before.
+                var patches = new Dictionary<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetPatch>(facetCandidates.ContentStamps.Count, StringComparer.Ordinal);
+                foreach (var (key, contentStamp) in facetCandidates.ContentStamps)
+                {
+                    if (items.Remove(key, out var entry)) patches[key] = Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetPatch.From(entry, contentStamp);
+                }
+
+                if (patches.Count > 0)
+                {
+                    facetsJson = JsonSerializer.SerializeToUtf8Bytes(patches, jsonOptions);
+                    facetFloor = facetCandidates.Floor;
+                }
+            }
 
             // `items` is final (post Spoiler Guard strip above); serialized once.
             var itemsJson = JsonSerializer.SerializeToUtf8Bytes(items, jsonOptions);
-            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed);
+            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed, facetsJson: facetsJson, facetFloor: facetFloor);
 
             string FilterRevisionOf(string access) => Convert.ToHexString(
                 SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(access + "#" + stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
 
             // The rest of the response — review ratings, filterRevision, body,
             // ETag/304 — for either source of `items`.
-            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null)
+            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null, byte[]? facetsJson = null, long facetFloor = 0)
             {
                 // The poster review chips resolve from this map instead of asking
                 // /reviews/ratings for every page of cards: it holds the average for
@@ -10009,7 +10032,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     visible,
                     next,
                     // Each form has its own validator, also where their bytes agree (an empty delta).
-                    lean ? "lean" : null);
+                    lean ? "lean" : null,
+                    facetsJson,
+                    facetFloor);
 
                 // no-cache (not no-store): the client may keep a copy to revalidate against,
                 // but must always revalidate. Freshness is unchanged, this only avoids
