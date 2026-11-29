@@ -1571,6 +1571,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-filter-panel.js",
       "category": "js"
     },
@@ -1632,6 +1636,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/modal.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-entry.js",
       "category": "js"
     },
     {
@@ -11048,7 +11056,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 503,
+    "files": 505,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

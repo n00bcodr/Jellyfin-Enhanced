@@ -266,7 +266,7 @@
             "after": [
                 "seerr-api"
             ],
-            "note": "Seerr search, cards, request and More Info dialogs, details-page rows and links, issue reporting and the discovery sections. Loaded on search, details and list pages, and on the first call that opens one of its dialogs.",
+            "note": "Seerr search, cards, request dialogs, details-page rows and links, issue reporting, the More Info parts every Seerr page needs (its styles, data and seasons check, a stand-in open) and what the discovery sections need before they load. Loaded on search, details and list pages, and on the first call that opens one of its dialogs.",
             "modules": [
                 "jellyseerr/jellyseerr.js",
                 "jellyseerr/ui/ui-icons.js",
@@ -283,15 +283,36 @@
                 "jellyseerr/moreinfo/more-info-modal-styles.js",
                 "jellyseerr/moreinfo/more-info-modal-data.js",
                 "jellyseerr/moreinfo/more-info-modal-seasons.js",
-                "jellyseerr/moreinfo/more-info-modal-badges.js",
-                "jellyseerr/moreinfo/more-info-modal-render.js",
-                "jellyseerr/moreinfo/more-info-modal-actions-tv.js",
-                "jellyseerr/moreinfo/more-info-modal-actions.js",
-                "jellyseerr/moreinfo/more-info-modal-init.js",
+                "jellyseerr/moreinfo/more-info-entry.js",
                 "jellyseerr/seerr-detail-link.js",
                 "jellyseerr/item-details.js",
                 "jellyseerr/issue-reporter.js",
                 "jellyseerr/seamless-scroll.js",
+                "jellyseerr/discovery/discovery-address.js",
+                "jellyseerr/discovery/discovery-entry.js"
+            ]
+        },
+        {
+            "id": "seerr-more-info",
+            "after": [
+                "seerr"
+            ],
+            "note": "The Seerr More Info modal itself. Loaded in idle time once a page with the seerr group has settled, or at once by the first call that opens it.",
+            "modules": [
+                "jellyseerr/moreinfo/more-info-modal-badges.js",
+                "jellyseerr/moreinfo/more-info-modal-render.js",
+                "jellyseerr/moreinfo/more-info-modal-actions-tv.js",
+                "jellyseerr/moreinfo/more-info-modal-actions.js",
+                "jellyseerr/moreinfo/more-info-modal-init.js"
+            ]
+        },
+        {
+            "id": "seerr-discovery",
+            "after": [
+                "seerr"
+            ],
+            "note": "The Seerr discovery sections. Loaded on genre, studio and tag list pages when their section is on, on Person and BoxSet details pages (seerr's discovery-entry.js asks for it once the item is known), and with the Recommendations page.",
+            "modules": [
                 "jellyseerr/discovery/discovery-styles.js",
                 "jellyseerr/discovery/discovery-busy.js",
                 "jellyseerr/discovery/discovery-menu.js",
@@ -300,7 +321,6 @@
                 "jellyseerr/discovery/discovery-filters.js",
                 "jellyseerr/discovery/discovery-filter-panel.js",
                 "jellyseerr/discovery/discovery-filter-utils.js",
-                "jellyseerr/discovery/discovery-address.js",
                 "jellyseerr/discovery/discovery-base.js",
                 "jellyseerr/discovery/network-discovery.js",
                 "jellyseerr/discovery/person-discovery.js",
@@ -312,7 +332,8 @@
         {
             "id": "recommendations",
             "after": [
-                "seerr"
+                "seerr",
+                "seerr-discovery"
             ],
             "note": "The Recommendations page.",
             "modules": [

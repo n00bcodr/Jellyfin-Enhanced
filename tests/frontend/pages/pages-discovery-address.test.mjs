@@ -11,7 +11,7 @@ const DISCOVERY = ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/disco
   'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-address.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', ...DISCOVERY];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const LIST_PAGE = '<div class="page libraryPage" id="list"><div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div></div>';

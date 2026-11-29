@@ -1154,11 +1154,11 @@
 
     /**
      * Waits for `JE.jellyseerrMoreInfo.checkForUnrequestedSeasons` to become
-     * available. The Jellyseerr modules are loaded in parallel by plugin.js
-     * via dynamically-inserted <script> tags, so on a cold page load
-     * item-details.js may execute before moreinfo/more-info-modal-init.js has finished
-     * parsing and attached its API. The checker is required for deciding
-     * whether to render the Request More button.
+     * available. moreinfo/more-info-entry.js publishes it with the seerr group,
+     * before this module runs (moreinfo/more-info-modal-init.js publishes it
+     * again when the More Info modal loads); the poll guards a load in which it
+     * is not there yet. The checker is required for deciding whether to render
+     * the Request More button.
      * @param {AbortSignal} [signal]
      * @returns {Promise<Function|null>}
      */
@@ -1275,12 +1275,10 @@
             if (signal.aborted) return;
             if (!tvDetails) return;
 
-            // Wait for the checker to become available — the Jellyseerr
-            // modules load in parallel via dynamically-inserted <script>
-            // tags, so moreinfo/more-info-modal-init.js may still be parsing when we get
-            // here on a cold load. Polling up to 3s avoids a one-shot race
-            // where the button would otherwise never appear until the user
-            // navigates away and back.
+            // Wait for the checker to become available (published by
+            // moreinfo/more-info-entry.js, see waitForChecker). Polling up to
+            // 3s avoids a one-shot race where the button would otherwise never
+            // appear until the user navigates away and back.
             const checker = await waitForChecker(signal);
             if (signal.aborted) return;
             if (!checker) {

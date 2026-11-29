@@ -16,7 +16,7 @@ const DISCOVERY = ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/disco
   'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', ...DISCOVERY];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const LIST_PAGE = '<div class="page libraryPage" id="list"><div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div></div>';
@@ -436,8 +436,13 @@ test('a person\'s lookup that fails says Seerr did not answer, with Jellyfin\'s 
 test('filter and sort primitives keep their published contract', t => {
   const h = createHarness({ JE: { t: englishT } });
   t.after(() => h.close());
-  for (const file of DISCOVERY.slice(0, -1)) h.load(file);
+  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY.slice(0, -1)]) h.load(file);
   const f = h.JE.discoveryFilter;
+  // The helpers Seerr search and start-up share with the sections are the seerr group's, under their old names too.
+  assert.equal(f.appendInSlices, h.JE.seamlessScroll.appendInSlices);
+  assert.equal(f.cardsInView, h.JE.seamlessScroll.cardsInView);
+  assert.equal(f.fetchWithManagedRequest, h.JE.discoveryEntry.fetchWithManagedRequest);
+  assert.equal(f.fetchTmdbGenreList, h.JE.discoveryEntry.fetchTmdbGenreList);
   assert.deepEqual(plain(f.SORT_OPTIONS).map(option => [option.value, option.labelKey]), [
     ['', 'discovery_sort_popular'], ['vote_average.desc', 'discovery_sort_top_rated'], ['vote_count.desc', 'discovery_sort_most_votes'],
     ['release_date.desc', 'discovery_sort_newest'], ['release_date.asc', 'discovery_sort_oldest']]);
@@ -545,6 +550,10 @@ test('the scroll engine\'s retry row says Seerr did not answer, with Jellyfin\'s
   const button = row.querySelector('button');
   assert.equal(button.textContent, 'Try again');
   assert.ok(button.matches('.raised.emby-button.jellyseerr-section-message-action'));
+  // Its rules load with the scroll engine: Seerr search shows this row on pages without the discovery sections.
+  const rules = h.document.getElementById('jellyseerr-section-message-styles')?.textContent ?? '';
+  for (const selector of ['.jellyseerr-section-message {', '.jellyseerr-section-message-action {', '.jellyseerr-section-message-inline {']) assert.ok(rules.includes(selector), selector);
+  assert.equal(h.document.getElementById('jellyseerr-discovery-styles'), null);
   failing = false;
   button.click();
   await nextTurn();
@@ -566,7 +575,8 @@ test('the Recommendations category sorts through the same button and menu, "Most
     } }
   } });
   t.after(() => h.close());
-  for (const file of ['jellyseerr/discovery/discovery-menu.js', 'jellyseerr/discovery/discovery-section.js', 'jellyseerr/discovery/discovery-filter-utils.js']) h.load(file);
+  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-menu.js',
+    'jellyseerr/discovery/discovery-section.js', 'jellyseerr/discovery/discovery-filter-utils.js']) h.load(file);
   h.JE.jellyseerrUI = { createJellyseerrCard(item) { const card = h.document.createElement('div'); card.className = 'card'; card.dataset.id = String(item.id); return card; } };
   h.JE.discoveryFilter.setupInfiniteScroll = () => {};
   h.JE.discoveryFilter.cleanupScrollObserver = () => {};

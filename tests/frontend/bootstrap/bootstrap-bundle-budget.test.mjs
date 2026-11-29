@@ -9,7 +9,7 @@ import { budgetPath, groupSizes, manifestSize, measureScenario, scenarios } from
 const budget = JSON.parse(readFileSync(budgetPath, 'utf8'));
 const UPDATE = 'Run `node scripts/bundle-budgets.mjs` and update scripts/bundle-budgets.json deliberately (see its "description").';
 /** Groups too large for the shared per-group ceiling, each covered by the scenario limits instead. */
-const CEILING_EXEMPT = new Set(['core', 'tags', 'seerr', 'settings']);
+const CEILING_EXEMPT = new Set(['core', 'tags', 'seerr', 'seerr-discovery', 'settings']);
 
 /** Every numeric limit as path -> value, for comparing history entries. */
 function numericLeaves(value, prefix = '') {

@@ -14,7 +14,8 @@ const JELLYFLIX = `.emby-tab-button.emby-tab-button-active::after { transform: s
 test('All, Movies and Series all show under a theme that hides every third tab button (Zesty)', async ({ page }) => {
   await page.setContent(`<div class="jellyseerr-discovery-header" id="section"></div><div class="je-reco-tools" id="page"></div><style>${ZESTY}</style>`);
   await page.evaluate(() => { window.JellyfinEnhanced = { t: key => key, pluginConfig: {} }; });
-  for (const file of ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-filter-utils.js']) {
+  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-styles.js',
+    'jellyseerr/discovery/discovery-filter-utils.js']) {
     await page.addScriptTag({ path: path.join(root, file) });
   }
   await page.evaluate(() => {
@@ -34,8 +35,8 @@ test('All, Movies and Series all show under a theme that hides every third tab b
 test('the Recommendations Filters pill, filled while a filter is set, takes no chosen-tab bar through its words (JellyFlix)', async ({ page }) => {
   await page.setContent(`<div class="je-reco-tools" id="bar"></div><style>${JELLYFLIX}</style>`);
   await page.evaluate(() => { window.JellyfinEnhanced = { t: key => key, pluginConfig: {} }; });
-  for (const file of ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-filter-utils.js',
-    'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js', 'jellyseerr/recommendations/recommendations-styles.js']) {
+  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-styles.js',
+    'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js', 'jellyseerr/recommendations/recommendations-styles.js']) {
     await page.addScriptTag({ path: path.join(root, file) });
   }
   await page.evaluate(() => {

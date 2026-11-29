@@ -113,6 +113,57 @@ test('batches run strictly in the order they were asked for, even when a later r
   assert.deepEqual(boot.log.slice(before), ['fake/reviews-1.js', 'init:initializeReviewsScript', 'fake/awards-1.js', 'init:initializeAwardsScript']);
 });
 
+test('a prefetch runs beside the queue: a later batch waits for it only when it needs its group, and settled() waits for it', async t => {
+  const slow = deferred();
+  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/reviews-1.js', 'fake/awards-1.js', 'fake/mdblist-1.js'],
+    groups: [{ id: 'reviews', modules: ['fake/reviews-1.js'] }, { id: 'awards', after: ['reviews'], modules: ['fake/awards-1.js'] },
+      { id: 'mdblist', modules: ['fake/mdblist-1.js'] }],
+    bundle: ids => (ids && ids.includes('reviews') ? { hold: slow.promise } : undefined) });
+  await boot.booted();
+  const before = boot.log.length;
+  const prefetch = boot.plugin.loader.ensure(['reviews'], { pace: 'boot', prefetch: true });
+  await until(() => boot.asked.includes('reviews'));
+  assert.equal(boot.requests.at(-1).priority, 'low');
+  await boot.plugin.loader.ensure(['mdblist']);
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js'], 'a batch asked for after the prefetch does not wait for it');
+  let settled = false;
+  const settling = boot.plugin.loader.settled().then(() => { settled = true; });
+  const dependent = boot.plugin.loader.ensure(['awards']);
+  await until(() => boot.arrivals.includes('awards'));
+  await flush(boot.window);
+  assert.deepEqual(boot.asked.slice(-3), ['reviews', 'mdblist', 'awards'], 'the prefetch\'s group is not asked for again');
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js'], 'a batch that needs the prefetch\'s group waits for it');
+  assert.equal(settled, false, 'settled() waits for the prefetch');
+  slow.resolve();
+  await dependent;
+  await prefetch;
+  await settling;
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js', 'fake/reviews-1.js', 'fake/awards-1.js']);
+  assert.deepEqual(plain(boot.plugin.loader.state()), { core: 'ready', reviews: 'ready', awards: 'ready', mdblist: 'ready' });
+});
+
+test('an ensure of a group a prefetch is loading resolves once the prefetch has run, not after a later batch it does not need', async t => {
+  const slow = deferred();
+  const later = deferred();
+  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/reviews-1.js', 'fake/mdblist-1.js'],
+    groups: [{ id: 'reviews', modules: ['fake/reviews-1.js'] }, { id: 'mdblist', modules: ['fake/mdblist-1.js'] }],
+    bundle: ids => (ids && ids.includes('reviews') ? { hold: slow.promise } : ids && ids.includes('mdblist') ? { hold: later.promise } : undefined) });
+  await boot.booted();
+  const prefetch = boot.plugin.loader.ensure(['reviews'], { pace: 'boot', prefetch: true });
+  await until(() => boot.asked.includes('reviews'));
+  const unrelated = boot.plugin.loader.ensure(['mdblist'], { pace: 'boot' });
+  await until(() => boot.asked.includes('mdblist'));
+  let ready = false;
+  const wanted = boot.plugin.loader.ensure(['reviews']).then(() => { ready = true; });
+  slow.resolve();
+  await until(() => ready, 'the call waited for the later batch it does not need');
+  assert.ok(boot.log.includes('fake/reviews-1.js'));
+  assert.ok(!boot.log.includes('fake/mdblist-1.js'), 'the later batch is still arriving');
+  later.resolve();
+  await Promise.all([prefetch, unrelated, wanted]);
+  assert.ok(boot.log.includes('fake/mdblist-1.js'));
+});
+
 // Stand-in exports: settings (showEnhancedPanel) and seerr (jellyseerrMoreInfo.open).
 const STAND_IN_GROUPS = [
   { id: 'tags', modules: ['fake/tags-1.js'] },

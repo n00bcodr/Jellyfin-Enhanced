@@ -5,8 +5,8 @@
     'use strict';
 
     JE.internals = JE.internals || {};
-    // Shared state is seeded by more-info-modal-data.js, which plugin.js loads
-    // first in this group.
+    // Shared state is seeded by more-info-modal-data.js, which loads with the
+    // seerr group, before this one (seerr-more-info).
     const internal = JE.internals.moreInfoModal;
     const escapeHtml = JE.escapeHtml;
 

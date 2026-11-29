@@ -19,6 +19,9 @@ test('person discovery retries an unrendered chunk after a transient card build 
       return card;
     }
   };
+  // What the seerr group gives the sections (the slicing helpers, the address parsers) loads first.
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
   h.load('jellyseerr/discovery/discovery-filter-utils.js');
   // The scroll engine is driven explicitly; real production rendering,
   // filtering and pagination run normally. No timing or geometry dependency.

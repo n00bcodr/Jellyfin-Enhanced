@@ -1,9 +1,10 @@
 // /js/jellyseerr/discovery/discovery-styles.js
 // The stylesheet of the Seerr discovery sections: the header and its join with the page, the
-// filter tabs and the sort, the line that goes to a section, the sort and filter menus, a section's
-// place while it loads, and the line that says Seerr did not answer (also the scroll engine's retry
-// row). The further filters' own rules (discovery-filter-panel.js), the busy state
-// (discovery-busy.js) and the role line (discovery-roles.js) inject their own.
+// filter tabs and the sort, the line that goes to a section, the sort and filter menus and a
+// section's place while it loads. The line that says Seerr did not answer is the scroll engine's
+// (seamless-scroll.js), which Seerr search uses without these sections. The further filters' own
+// rules (discovery-filter-panel.js), the busy state (discovery-busy.js) and the role line
+// (discovery-roles.js) inject their own.
 //
 // Public surface: JE.discoveryStyles { inject }.
 (function(JE) {
@@ -235,16 +236,13 @@
             /* On a phone the rows are as tall as the rows of Jellyfin's menus there. */
             @media (max-width: 600px) { html:not(.layout-tv) .jellyseerr-sort-menu .actionSheetMenuItem { min-height: 48px; } }
 
-            /* ===== A section's place while it loads, and the line that says Seerr did not answer ===== */
+            /* ===== A section's place while it loads (the line that says Seerr did not answer: seamless-scroll.js) ===== */
             .jellyseerr-card-placeholder { pointer-events: none; }
-            .jellyseerr-section-message { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1em; padding: .9em 0; color: var(--jf-palette-text-secondary, rgba(255,255,255,.7)); }
-            .jellyseerr-section-message-action { margin: 0; flex: none; }
-            .jellyseerr-section-message-inline { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; white-space: normal; padding: 1em 1.5em; max-width: 14em; text-align: center; }
         `;
         document.head.appendChild(style);
     }
 
-    // Inject styles on load (the scroll engine's retry row uses them outside the sections too).
+    // Inject styles on load.
     inject();
 
     JE.discoveryStyles = { inject };

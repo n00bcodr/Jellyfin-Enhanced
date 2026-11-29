@@ -14,7 +14,7 @@ This section follows the client from loader injection through initialization and
 
 `Services/ScriptInjectionStartupFilter.cs` injects the loader into web responses. `GET /JellyfinEnhanced/script` serves `js/plugin.js`; it is separate from the component bundle. `JellyfinEnhanced.csproj` embeds `js/**`, and `GetScript` in `Controllers/JellyfinEnhancedController.cs` serves individual resources at `/JellyfinEnhanced/js/{path}`.
 
-The ordered module list lives in `js/component-scripts.json`: 195 component modules, with paths relative to `js/`. Entries starting with `//` are ordering notes. `js/component-groups.json` splits those modules into groups that load together; see [Component groups](#component-groups).
+The ordered module list lives in `js/component-scripts.json`: 198 component modules, with paths relative to `js/`. Entries starting with `//` are ordering notes. `js/component-groups.json` splits those modules into groups that load together; see [Component groups](#component-groups).
 
 **Modules execute in manifest order.** Place a module after every producer whose exports it reads at load time. A consumer loaded too early can capture `undefined`. A page runs only the groups it needs, so a module also has to be in a group that loads with, or after, every group it reads from.
 
@@ -48,7 +48,7 @@ The index source map at `/JellyfinEnhanced/bundle.js.map` (with the same optiona
 
 At boot the loader waits for browser idle time, with a 100 ms timeout, and fetches at low priority. It then executes functions in order, yielding between modules at an approximately 10 ms budget. This reduces interference with initial rendering; a synchronous module can still exceed the budget and occupy the main thread. A group loaded later keeps the short slices but does not wait for idle time. A top-level exception is reported and skipped without re-running that module.
 
-Requests for groups run strictly in the order they were asked for, so a group that another one is `after` has always run first, even if its request was slower.
+Requests for groups run in the order they were asked for, so a group that another one is `after` has always run first, even if its request was slower. A prefetch (below) is the one exception: it runs beside that queue.
 
 If a bundle request fails, or the bundle does not define a group's modules (for example after a syntax error), the loader injects that group's files individually with `script.async = false`. Downloads can overlap; execution follows manifest order, so only a broken file fails. If none of those files arrive (for example offline), the loader forgets the group so the next trigger tries again.
 
@@ -79,15 +79,17 @@ A page runs only the client modules it needs. `js/component-groups.json` lists t
 
 | Rule | What it holds |
 |---|---|
-| `FEATURE_GROUPS` | One entry per group except `core`: `needed(route)`, asked at boot and at each trigger below; `with()`, groups to load alongside it when the need depends on configuration; `exports`, JE functions that load the group when called before it has loaded. |
+| `FEATURE_GROUPS` | One entry per group except `core`: `needed(route)`, asked at boot and at each trigger below; `with()`, groups to load alongside it when the need depends on configuration; `exports`, JE functions that load the group when called before it has loaded; `exportGroups`, per export, further groups that call loads in the same request (the function's own modules are in a later group). |
 | `FEATURE_INITIALIZERS` | The start-up calls, as `[group, initializer, condition]`, in the order they have always run. At boot every entry of a loaded group runs in this order; a group loaded later runs its own entries right after its modules. |
 | `FEATURE_PAGES` | JE's own pages: enabling flag, delivery settings, Home tab and placeholder, own address and Plugin Pages address. |
 
 The loader asks every rule again, and loads whatever is missing in one request, at boot (once from the saved settings and again once the first groups' features have started, with the resolved settings), on every navigation (before the new view shows), when a Home tab holding a JE page's placeholder becomes active, when a `<video>` fires `loadstart`, `play` or `playing`, and after a user switch once the new user's data has loaded. A group stays loaded once it has loaded.
 
-For each function in a group's `exports`, the loader installs a stand-in until the group loads. Calling it loads the group and then makes the same call; the module replaces the stand-in when it runs. The stand-in returns a promise, so only calls whose result the caller does not use straight away get one.
+For each function in a group's `exports`, the loader installs a stand-in until the group loads. Calling it loads the group, plus the groups `exportGroups` names for that function, in one request, and then makes the same call; the module replaces the stand-in when it runs. The stand-in returns a promise, so only calls whose result the caller does not use straight away get one. `seerr` uses `exportGroups` for `JE.jellyseerrMoreInfo.open`, whose modal is in `seerr-more-info`.
 
-After a group loaded on demand starts, the loader adds and removes an empty hidden element on `<body>`, so features that wait for a change through the shared body observer see one on a page that has already settled.
+A module can also load a group itself with `JE.loader.ensure`, for a need only it can see: `tags/statustags.js` loads `tag-status-backdrop` when it draws the first status tag, `jellyseerr/discovery/discovery-entry.js` loads `seerr-discovery` once it has looked up a details page's item and found a Person or BoxSet whose section is on (from then on the `seerr-discovery` rule counts that page as needing it, so a load of which nothing arrived is retried there as on any page), and `jellyseerr/moreinfo/more-info-entry.js` prefetches `seerr-more-info`. A prefetch (`prefetch: true`) loads groups nothing waits for yet ahead of their first use. It runs beside the loader's queue, so a batch asked for after it waits for it only when it needs one of its groups; it does not nudge the body observer (below); and once something asks for one of its groups directly, its remaining modules stop waiting for idle time.
+
+After a group loaded on demand starts (a prefetch excepted), the loader adds and removes an empty hidden element on `<body>`, so features that wait for a change through the shared body observer see one on a page that has already settled.
 
 **JE pages.** Hidden Content, Catch Up, Recommendations, Requests, Calendar, Activity, Leaving Soon and the Bookmarks library each load when their feature is enabled and one of these holds:
 
@@ -126,8 +128,10 @@ The groups, in the order they run:
 | `mdblist` | MDBList ratings on details pages. | | On an item's details page, when MDBList ratings are enabled and shown on details pages. |
 | `content-warnings` | Content warnings (Does the Dog Die). | | On an item's details page, when content warnings are enabled. |
 | `seerr-api` | Seerr API client, request manager and status helpers. | | At boot, when Seerr is enabled. When Seerr search results are on, it also makes the one-time Seerr account check at boot. |
-| `seerr` | Seerr search results, cards, request and More Info dialogs, details-page rows and links, issue reporting and discovery sections. | `seerr-api` | When Seerr is enabled, on search, details and list pages; or when `JE.jellyseerrMoreInfo.open` or `JE.jellyseerrIssueReporter.showReportModal` is called from elsewhere. |
-| `recommendations` | The Recommendations page. | `seerr` | JE page rule above. |
+| `seerr` | Seerr search results, cards, request dialogs, details-page rows and links and issue reporting. Also the More Info parts every Seerr page needs (its styles, data and seasons check, and an `open` that loads the modal first) and what the discovery sections need before they load (`discovery/discovery-entry.js`, `discovery/discovery-address.js`). | `seerr-api` | When Seerr is enabled, on search, details and list pages; or when `JE.jellyseerrMoreInfo.open` or `JE.jellyseerrIssueReporter.showReportModal` is called from elsewhere (More Info's call also loads `seerr-more-info` in the same request). |
+| `seerr-more-info` | The More Info modal: badges, render, TV and general actions, initialization. | `seerr` | As a prefetch in idle time once a page with `seerr` has settled (`more-info-entry.js` asks for it), or at once when `JE.jellyseerrMoreInfo.open` is called before that. |
+| `seerr-discovery` | The discovery sections (genre, studio or network, tag, person and collection) and their filters, menus and styles. | `seerr` | When Seerr is enabled, on a genre's, studio's or tag's list page whose section is on; on a Person or BoxSet details page whose section is on, once `discovery-entry.js` has looked the item up (it asks for the group); with `recommendations`. |
+| `recommendations` | The Recommendations page. | `seerr`, `seerr-discovery` | JE page rule above. |
 | `arr-links` | Sonarr, Radarr and Bazarr links on details pages. | | At boot, when \*arr links are enabled and the user is an administrator. |
 | `arr-tag-links` | \*arr tags shown as links on details pages. | | On an item's details page, when \*arr tags are shown as links. |
 | `requests-page` | The Requests / Downloads page. | | JE page rule above. |
@@ -143,11 +147,11 @@ The groups, in the order they run:
 
 | Member | What it does |
 |---|---|
-| `ensure(ids)` | Loads the groups (and their `after` groups) if needed. Resolves once they have run and started, after every batch asked for before them; it never rejects. |
+| `ensure(ids, { pace, prefetch })` | Loads the groups (and their `after` groups) if needed. Resolves once they have run and started, after every batch asked for before them; it never rejects. When a prefetch is loading one of them, it resolves once the batches loading them have run, without waiting for a later batch they do not need. `pace` is `now` (the default: run without waiting for idle time), `background` (request at once, run in idle time) or `boot` (also wait for idle time and fetch at low priority before requesting). `prefetch: true` makes it a prefetch (above). |
 | `needed()` | The groups the current page, configuration and user need. |
 | `state()` | Each group asked for so far: `loading` or `ready`. |
-| `settled()` | Resolves when nothing is loading. |
-| `catalog()` | The rules above as data: groups and their exports, start-up calls and pages. Tests compare it with the groups file. |
+| `settled()` | Resolves when nothing is loading, prefetches included. |
+| `catalog()` | The rules above as data: groups with their exports and `exportGroups`, start-up calls and pages. Tests compare it with the groups file. |
 
 `JE.initialized` covers only the groups the page needed at boot. Code or automation that needs a feature which loads on demand should `await JE.loader.ensure(['<group>'])` or `JE.loader.settled()` instead of waiting for its `JE` property to appear.
 
@@ -332,7 +336,9 @@ Avoid hyphens in JavaScript directory segments under the current implicit embedd
 
 [bootstrap-loader-groups.test.mjs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-loader-groups.test.mjs) runs the loader itself against simulated requests: what a boot asks for, loading on navigation, on a Home tab becoming active, on a video starting and through a stand-in function, the order batches run in, the file-by-file fallback, dev mode, a missing or invalid groups file, and a user switch.
 
-[bootstrap-bundle-budget.test.mjs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs) keeps a Home load small. For three configurations (every feature on, the stock defaults, and the defaults with the poster tag types on) it checks the exact groups a Home load asks for and their module count and size against `scripts/bundle-budgets.json`, which also caps `core`, any single group other than `core`, `tags`, `seerr` and `settings`, and the every-feature-on load at 45% of the whole client. `node scripts/bundle-budgets.mjs` prints the current numbers.
+[bootstrap-seerr-groups.test.mjs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-seerr-groups.test.mjs) runs the loader with the real groups file and the two Seerr entry modules: which Seerr groups each page loads (the discovery sections only where a section draws, checked against each section's own address parser and on/off rule), Person and BoxSet pages, the More Info prefetch and calls made before the modal has arrived, the one-request stand-in, and the retry of sections that did not arrive.
+
+[bootstrap-bundle-budget.test.mjs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs) keeps a Home load small. For three configurations (every feature on, the stock defaults, and the defaults with the poster tag types on) it checks the exact groups a Home load asks for and their module count and size against `scripts/bundle-budgets.json`, which also caps `core`, any single group other than `core`, `tags`, `seerr`, `seerr-discovery` and `settings`, and the every-feature-on load at 45% of the whole client. `node scripts/bundle-budgets.mjs` prints the current numbers.
 
 ## Component Breakdown
 
@@ -406,9 +412,9 @@ Administrator settings under **Pages**:
 | `modal.js`, `issue-reporter.js` | Request dialog support and media problem reporting. |
 | `item-details.js` | Similar/recommended detail rows and requests for missing series seasons. |
 | `hss-discovery-handler.js`, `seerr-detail-link.js` | Home Screen Sections discovery-card interception and detail-page links to Seerr. |
-| `seamless-scroll.js` | Shared buffer-fill scrolling and deduplication for search, discovery and category pages, with prefetching and failure backoff. Pauses for manual continuation after 40 consecutive empty pages. |
-| `discovery/` | `discovery-base.js` owns lifecycle, pagination, aborts, gating, filtering and rendering. `discovery-filter-utils.js` supplies the section header (type tabs, sort button), shared filters and cards; `genre-discovery.js`, `network-discovery.js`, `person-discovery.js`, `tag-discovery.js`, `collection-discovery.js` provide feed specs. `discovery-section.js` builds and places the section, its placeholders and retry row, and joins it to the page (sticky header, jump line); `discovery-menu.js` is the Jellyfin-style action sheet the sort and Filters buttons open; `discovery-filters.js` holds the further filters' logic and their lists; `discovery-filter-panel.js` is the Filters button, its menu, the set-filters line and the empty note; `discovery-address.js` reads and writes the filters (and the Recommendations category) in the page's address; `discovery-roles.js` writes a person's role line on each card; `discovery-busy.js` dims a list and marks the control while it reloads; `discovery-styles.js` holds the section's CSS. |
-| `moreinfo/` | Eight `more-info-modal-*` modules: styles, data, seasons, badges, render, TV actions, general actions and initialization. |
+| `seamless-scroll.js` | Shared buffer-fill scrolling and deduplication for search, discovery and category pages, with prefetching and failure backoff. Pauses for manual continuation after 40 consecutive empty pages. Also builds a batch's off-screen cards in short slices (`appendInSlices`, `cardsInView`) and holds the retry row's CSS. |
+| `discovery/` | `discovery-base.js` owns lifecycle, pagination, aborts, gating, filtering and rendering. `discovery-filter-utils.js` supplies the section header (type tabs, sort button), shared filters and cards; `genre-discovery.js`, `network-discovery.js`, `person-discovery.js`, `tag-discovery.js`, `collection-discovery.js` provide feed specs. `discovery-section.js` builds and places the section, its placeholders and retry row, and joins it to the page (sticky header, jump line); `discovery-menu.js` is the Jellyfin-style action sheet the sort and Filters buttons open; `discovery-filters.js` holds the further filters' logic and their lists; `discovery-filter-panel.js` is the Filters button, its menu, the set-filters line and the empty note; `discovery-address.js` reads and writes the filters (and the Recommendations category) in the page's address; `discovery-entry.js` loads with every Seerr page: it holds the address parsers, the managed fetch and TMDB genre lists, keeps the navigation records the sections' stale-page check starts from, and loads the `seerr-discovery` group on Person and BoxSet pages; `discovery-roles.js` writes a person's role line on each card; `discovery-busy.js` dims a list and marks the control while it reloads; `discovery-styles.js` holds the section's CSS. |
+| `moreinfo/` | Eight `more-info-modal-*` modules: styles, data, seasons, badges, render, TV actions, general actions and initialization. `more-info-entry.js` publishes the Request More check and an `open` that loads the modal's own modules (`seerr-more-info`) first, and loads them in idle time. |
 | `recommendations/` | Eight `recommendations-*` modules: styles, catalog, data, render, page, category, initialization and tab mounting. Discovery rows, studio/network tiles and category pages live here. |
 | `ui/` | Ten `ui-*` modules: icons, styles, popover, badges, cards, buttons, quota, results, request modals and season modal. |
 

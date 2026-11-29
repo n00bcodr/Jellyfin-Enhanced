@@ -745,11 +745,13 @@
      * @param {Function[]} modules - One function per module, in run order (a
      *   function marked `jeLoaderStep` is a step of the loader's own, not counted).
      * @param {string[]} names - The modules' paths (for error messages).
-     * @param {boolean} idle - Wait for browser idle time between slices (boot, and a page the user went to) instead of only yielding.
+     * @param {boolean|(() => boolean)} idle - Wait for browser idle time between slices (boot, and a page the user went to) instead of only yielding;
+     *   a function is asked before each slice (a prefetch someone has started waiting for stops waiting for idle time).
      * @returns {Promise<void>}
      */
     async function runBundleModules(modules, names, idle) {
-        const nextSlice = () => (idle ? waitForIdle(BUNDLE_IDLE_TIMEOUT_MS) : yieldToEventLoop().then(() => null));
+        const idleNow = typeof idle === 'function' ? idle : () => idle;
+        const nextSlice = () => (idleNow() ? waitForIdle(BUNDLE_IDLE_TIMEOUT_MS) : yieldToEventLoop().then(() => null));
         let deadline = await nextSlice();
         let sliceStart = performance.now();
         for (let i = 0; i < modules.length; i++) {
@@ -799,8 +801,15 @@
     let componentGroups = null;
     // Group id -> 'loading' | 'ready'. A group that is absent has not been asked for.
     const groupStates = Object.create(null);
-    // Batches run strictly one after another, in the order they were asked for.
+    // Batches run one after another, in the order they were asked for. A prefetch is the
+    // exception (ensureGroups): it runs beside this queue.
     let groupQueue = Promise.resolve();
+    // Group id -> the prefetch (ensure's `prefetch`) loading it, until that has run. A prefetch
+    // runs beside the queue: { run, paced: { idle } }, `idle` cleared once someone waits for it.
+    const groupPrefetches = Object.create(null);
+    // Group id -> the run of the batch that last loaded it (queued or a prefetch), including its
+    // stage-6 initializers. A call that waits for a prefetch waits for these runs, not the queue.
+    const groupRuns = Object.create(null);
     // Group id -> the JE.currentSettings object its stage-6 initializers last ran with.
     const groupInitSettings = Object.create(null);
     // Group id -> time (ms) before which a group whose load failed entirely is not retried
@@ -971,7 +980,7 @@
      * error — then only the broken file fails, as before bundles existed).
      * @param {string[]} ids - Group ids, in run order, all marked 'loading'.
      * @param {Promise<object|null>} pending - The batch's requestGroupBundle result.
-     * @param {boolean} idle - Run in idle-time slices (boot, and a page the user went to).
+     * @param {boolean|(() => boolean)} idle - Run in idle-time slices (boot, and a page the user went to); see runBundleModules.
      * @returns {Promise<void>}
      */
     async function runGroupBatch(ids, pending, idle) {
@@ -1060,9 +1069,13 @@
      * run, loading whichever have not been asked for yet as one request. The
      * returned promise resolves once they, and every batch asked for before
      * them, have run; it never rejects. Groups run in the order they were asked
-     * for, so a dependency asked for earlier always runs first.
+     * for, so a dependency asked for earlier always runs first. A prefetch is
+     * the exception: it runs beside that queue, so a batch asked for after it
+     * waits for it only when it needs one of its groups, and a call that needs
+     * a group a prefetch is loading resolves once the runs loading its groups
+     * have finished, without waiting for later batches it does not need.
      * @param {string[]} ids - Group ids.
-     * @param {{ pace?: 'boot'|'background'|'now', initialize?: boolean }} [options]
+     * @param {{ pace?: 'boot'|'background'|'now', initialize?: boolean, prefetch?: boolean }} [options]
      *   `pace`: 'boot' waits for idle time before requesting and runs the
      *   modules in idle time; 'background' (a page the user went to) requests
      *   at once but still runs the modules in idle time, so jellyfin-web draws
@@ -1070,16 +1083,25 @@
      *   directly) requests at once and runs without waiting for idle time.
      *   `initialize: false`: the caller runs the groups' stage-6 initializers
      *   itself (boot).
+     *   `prefetch: true`: groups nothing is waiting for yet, loaded ahead of
+     *   their first use (the More Info modal). Its batch runs beside the queue,
+     *   does not nudge the page's observers, and stops waiting for idle time
+     *   once a 'now' call asks for one of its groups.
      * @returns {Promise<void>}
      */
     function ensureGroups(ids, options = {}) {
         if (!componentGroups) return Promise.resolve();
-        const missing = withRequiredGroups(ids).filter(id => !groupStates[id]);
+        const wanted = withRequiredGroups(ids);
+        const missing = wanted.filter(id => !groupStates[id]);
+        // The prefetches still loading some of these groups.
+        const prefetching = () => [...new Set(wanted.map(id => groupPrefetches[id]).filter(Boolean))];
         if (missing.length) {
             for (const id of missing) groupStates[id] = 'loading';
             const pending = requestGroupBundle(missing, options.pace === 'boot').catch(() => null);
-            groupQueue = groupQueue
-                .then(() => runGroupBatch(missing, pending, options.pace === 'boot' || options.pace === 'background'))
+            const paced = { idle: options.pace === 'boot' || options.pace === 'background' };
+            const after = prefetching().map(prefetch => prefetch.run);
+            const run = (after.length ? Promise.all([groupQueue, ...after]) : groupQueue)
+                .then(() => runGroupBatch(missing, pending, options.prefetch ? () => paced.idle : paced.idle))
                 .then(() => {
                     if (options.initialize === false) return;
                     const loaded = missing.filter(id => groupStates[id] === 'ready');
@@ -1090,14 +1112,31 @@
                     if (loaded.length < missing.length) scheduleGroupRetry();
                     if (!loaded.length) return;
                     initializeGroupFeatures(loaded);
-                    nudgeObservers();
+                    if (!options.prefetch) nudgeObservers();
                 })
                 .catch((e) => {
                     console.error('🪼 Jellyfin Enhanced: Failed to load component groups', missing, e);
                     for (const id of missing) if (groupStates[id] === 'loading') groupStates[id] = 'ready';
                 });
+            for (const id of missing) groupRuns[id] = run;
+            if (options.prefetch) {
+                const prefetch = { run, paced };
+                for (const id of missing) groupPrefetches[id] = prefetch;
+                run.then(() => { for (const id of missing) if (groupPrefetches[id] === prefetch) delete groupPrefetches[id]; });
+            } else {
+                groupQueue = run;
+            }
         }
-        return groupQueue;
+        const waitingFor = prefetching();
+        if (!waitingFor.length) return groupQueue;
+        // Asked for directly: someone is waiting, so the rest runs without idle-time waits.
+        if (!options.prefetch && options.pace !== 'boot' && options.pace !== 'background') {
+            for (const prefetch of waitingFor) prefetch.paced.idle = false;
+        }
+        // Wait for the runs that load these groups (each waited for what it needed), not for the
+        // whole queue: a batch asked for after the prefetch began, that these groups do not need,
+        // must not hold back the call (a More Info click would otherwise open late, over a newer one).
+        return Promise.all(wanted.map(id => groupRuns[id])).then(() => undefined);
     }
 
     /**
@@ -1233,6 +1272,39 @@
     }
 
     /**
+     * Whether the address is a list page a Seerr discovery section draws on, read
+     * exactly as the sections read it (jellyseerr/discovery/discovery-entry.js
+     * idFromListParam, tag-discovery.js getTagFromUrl), with that section on as
+     * discovery-base.js isEnabled has it: a genre's, a studio's or a tag's.
+     * Person and BoxSet pages are known only from the item, so seerr's
+     * discovery-entry.js asks for the group there.
+     * @returns {boolean}
+     */
+    function isSeerrDiscoveryListPage() {
+        const config = JE.pluginConfig || {};
+        const hash = window.location.hash;
+        if (!hash.includes('/list')) return false;
+        // (The query ends where the page's own fragment starts, see discovery-address.js.)
+        const params = () => new URLSearchParams((hash.split('?')[1] || '').split('#')[0]);
+        const listParam = (param) => {
+            if (!hash.includes(param + '=')) return null;
+            try { return params().get(param); } catch (e) { return null; }
+        };
+        const tag = () => {
+            if (!hash.includes('type=tag') || !hash.includes('tag=')) return null;
+            try {
+                const read = params();
+                return read.get('type') === 'tag' ? decodeURIComponent(read.get('tag') || '') : null;
+            } catch (e) {
+                return null;
+            }
+        };
+        return (config.JellyseerrShowGenreDiscovery !== false && !!listParam('genreId'))
+            || (!!config.JellyseerrShowNetworkDiscovery && !!listParam('studioId'))
+            || (config.JellyseerrShowTagDiscovery !== false && !!tag());
+    }
+
+    /**
      * JE's own pages. Each can be delivered as a tab on Home (JE's own tab, or
      * one the Custom Tabs plugin provides), by the Plugin Pages plugin, or, for
      * the pages with `routes`, standalone behind a sidebar link at its own
@@ -1309,8 +1381,10 @@
      *    js/component-groups.json because the need depends on the config.
      *  - `exports` are JE functions (dotted paths) that load the group when
      *    called before it is loaded, then make the call (installLazyExports).
+     *  - `exportGroups` names, per export, further groups that call loads in
+     *    the same request (the function's own modules are in a later group).
      * A group in js/component-groups.json without an entry here loads at boot.
-     * @type {Object<string, { needed?: (route: { path: string, query: string }) => boolean, with?: () => string[], exports?: string[] }>}
+     * @type {Object<string, { needed?: (route: { path: string, query: string }) => boolean, with?: () => string[], exports?: string[], exportGroups?: Object<string, string[]> }>}
      */
     const FEATURE_GROUPS = {
         // Poster tags are on every card surface, so they load at boot — but
@@ -1364,7 +1438,19 @@
             needed: (route) => !!(JE.pluginConfig || {}).JellyseerrEnabled && isSeerrRoute(route),
             // Opened from outside its own pages: Home Screen Sections' discover
             // cards and Hidden Content lists (More Info), the Requests page (issues, approving with options).
-            exports: ['jellyseerrMoreInfo.open', 'jellyseerrIssueReporter.showReportModal', 'jellyseerrModal.ensureLoaded']
+            exports: ['jellyseerrMoreInfo.open', 'jellyseerrIssueReporter.showReportModal', 'jellyseerrModal.ensureLoaded'],
+            // More Info's own modules come in the same request, as when they were part of this group.
+            exportGroups: { 'jellyseerrMoreInfo.open': ['seerr-more-info'] }
+        },
+        // The modal itself: moreinfo/more-info-entry.js (seerr) loads it in idle
+        // time once the page has settled, or at once for a call made before that.
+        'seerr-more-info': { needed: () => false },
+        // Person and BoxSet pages ask for it themselves (discovery/discovery-entry.js), once the
+        // item is known; from then on the page counts as needing it, so a load of which nothing
+        // arrived is retried there after the pause, as on a list page.
+        'seerr-discovery': {
+            needed: () => !!(JE.pluginConfig || {}).JellyseerrEnabled
+                && (isSeerrDiscoveryListPage() || !!(JE.discoveryEntry && JE.discoveryEntry.isSectionPage && JE.discoveryEntry.isSectionPage()))
         },
         'recommendations': { needed: pageRule('recommendations') },
         'requests-page': { needed: pageRule('requests-page') },
@@ -1455,6 +1541,7 @@
             const exports = FEATURE_GROUPS[id].exports;
             if (!exports || !componentGroups || !componentGroups.byId[id] || groupStates[id]) continue;
             for (const path of exports) {
+                const loads = [id].concat((FEATURE_GROUPS[id].exportGroups || {})[path] || []);
                 // A dotted export sits on a namespace its module creates; until
                 // then an empty one holds the stand-in (the module replaces it).
                 const parts = path.split('.');
@@ -1466,7 +1553,7 @@
                 const name = parts[parts.length - 1];
                 if (owner[name] !== undefined) continue;
                 const standIn = function(...args) {
-                    return ensureGroups([id]).then(() => {
+                    return ensureGroups(loads).then(() => {
                         const real = readExport(path);
                         if (typeof real.value === 'function' && real.value !== standIn) return real.value.apply(real.owner, args);
                         console.error(`🪼 Jellyfin Enhanced: '${path}' is not available (component group '${id}' did not load).`);
@@ -1594,21 +1681,23 @@
 
     /**
      * The component-group loader, for features and automation.
-     * `ensure(ids, { pace })` loads groups (resolves when they have run and
-     * their features are initialized; `pace` as in ensureGroups, 'now' unless
-     * given: a caller whose work can wait for the page asks with 'boot'),
+     * `ensure(ids, { pace, prefetch })` loads groups (resolves when they have run and
+     * their features are initialized; `pace` and `prefetch` as in ensureGroups, 'now'
+     * unless given: a caller whose work can wait for the page asks with 'boot'),
      * `state()` reports each group asked for so far
      * ('loading' or 'ready'), `needed()` lists what the current page needs,
      * `settled()` resolves when nothing is loading, and `catalog()` describes
      * the rules above as data (tests check them against the groups file).
      */
     JE.loader = {
-        ensure: (ids, options) => ensureGroups(Array.isArray(ids) ? ids : [ids], options && options.pace ? { pace: options.pace } : {}),
+        ensure: (ids, options) => ensureGroups(Array.isArray(ids) ? ids : [ids],
+            { pace: options && options.pace ? options.pace : undefined, prefetch: !!(options && options.prefetch === true) }),
         state: () => Object.assign({}, groupStates),
         needed: () => neededGroups(),
-        settled: () => groupQueue.then(() => undefined),
+        settled: () => Promise.all([groupQueue, ...Object.values(groupPrefetches).map(prefetch => prefetch.run)]).then(() => undefined),
         catalog: () => ({
-            groups: Object.keys(FEATURE_GROUPS).map(id => ({ id, exports: (FEATURE_GROUPS[id].exports || []).slice() })),
+            groups: Object.keys(FEATURE_GROUPS).map(id => ({ id, exports: (FEATURE_GROUPS[id].exports || []).slice(),
+                exportGroups: Object.assign({}, FEATURE_GROUPS[id].exportGroups || {}) })),
             initializers: FEATURE_INITIALIZERS.map(([group, path]) => ({ group, path })),
             pages: FEATURE_PAGES.map(page => ({ group: page.group, flag: page.flag, delivery: page.delivery, tab: page.tab.slice(), marker: page.marker }))
         })
