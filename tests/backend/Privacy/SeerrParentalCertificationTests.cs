@@ -260,4 +260,24 @@ public class SeerrParentalCertificationTests
         Assert.Equal(refused, Refused(await lab.Controller.GetMovie(505)));
         Assert.Equal(refused, Refused(await lab.Controller.GetTvShow(604)));
     }
+
+    // The calendar's Requests filter asks for its own requests as bare keys (fields=keys); the parental
+    // gate still removes the rows above the user's limit before any key is answered.
+    [Fact]
+    public async Task TheCalendarsKeysOnlyRequestListLeavesOutTheSameTitlesAsTheFullList()
+    {
+        using var lab = new Lab(blockUnrated: false);
+        lab.Details["/api/v1/movie/501"] = Movie(501, ("US", "R"));
+        lab.Details["/api/v1/movie/502"] = Movie(502, ("US", "PG"));
+        lab.Details["/api/v1/request"] = "{\"pageInfo\":{\"results\":2},\"results\":["
+            + "{\"id\":1,\"type\":\"movie\",\"status\":1,\"media\":{\"tmdbId\":501,\"mediaType\":\"movie\",\"status\":2},\"requestedBy\":{\"id\":27}},"
+            + "{\"id\":2,\"type\":\"movie\",\"status\":1,\"media\":{\"tmdbId\":502,\"mediaType\":\"movie\",\"status\":2},\"requestedBy\":{\"id\":27}}]}";
+
+        static List<int> TmdbIds(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value)
+            .GetProperty("requests").EnumerateArray().Select(r => r.GetProperty("tmdbId").GetInt32()).ToList();
+        var keys = TmdbIds(await lab.Controller.GetRequests(userOnly: true, fields: "keys"));
+        var full = TmdbIds(await lab.Controller.GetRequests(userOnly: true));
+        Assert.Equal(new[] { 502 }, keys);
+        Assert.Equal(full, keys);
+    }
 }

@@ -124,6 +124,18 @@ test('calendar requests paginate, normalize type, deduplicate and load only once
   await h.P.ensureRequestData(); assert.equal(calls.length,4);
 });
 
+test('calendar asks only for the keys of its own requests on every page', async t => {
+  const calls=[];
+  const h=setup(t,{pluginConfig:{JellyseerrEnabled:true},core:{api:{plugin:async path=>{
+    calls.push(new URL(path,'http://test')); return {totalPages:2,requests:[{type:'movie',tmdbId:calls.length}]};
+  }}}});
+  await h.P.ensureRequestData();
+  assert.deepEqual(calls.map(u=>u.pathname),['/arr/requests','/arr/requests']);
+  assert.deepEqual(calls.map(u=>u.searchParams.get('fields')),['keys','keys']);
+  assert.deepEqual(calls.map(u=>u.searchParams.get('filter')),[null,null]);
+  assert.deepEqual([...h.P.state.requestedItems],['movie:1','movie:2']);
+});
+
 test('calendar pending requests cannot install previous account state', async t => {
   const pending=deferred(); let calls=0;
   const h=setup(t,{pluginConfig:{JellyseerrEnabled:true},core:{api:{plugin:()=>++calls===1?pending.promise:Promise.resolve({requests:[{type:'movie',tmdbId:2}]})}}});

@@ -1673,7 +1673,7 @@ These reads require authentication. Queue/history are administrator-visible with
 |---|---|---|
 | GET | `arr/queue` | No parameters → `{items,errors}`. |
 | GET | `arr/history` | `take=20` clamped `1..50`, `skip=0` minimum 0 → `{items,totalPages,visible}`. |
-| GET | `arr/requests` | `take=20` clamped `1..200`, `skip=0` minimum 0, optional `filter`, `userOnly=false` → `{requests,totalPages,totalResults,canApproveRequests}`. Each request row carries `canRemove`. |
+| GET | `arr/requests` | `take=20` clamped `1..200`, `skip=0` minimum 0, optional `filter`, `userOnly=false`, optional `fields` → `{requests,totalPages,totalResults,canApproveRequests}`. Each full request row carries `canRemove` (`fields=keys` rows carry only `type` and `tmdbId`). |
 | GET | `arr/requests/{requestId}/options` | Seerr request ID. Manager only (`403` otherwise) → `{id,type,is4k,status,serverId,profileId,rootFolder,languageProfileId,tags,userId,seasons}`. |
 | POST | `arr/requests/{requestId}/approve` | Seerr request ID. Manager only. Optional body `{serverId,profileId,rootFolder,tags,userId,languageProfileId}` edits the request before approving; omitted fields keep their values, and only administrators may change `userId` → `{success:true}`. |
 | POST | `arr/requests/{requestId}/decline` | Seerr request ID, no body → `{success:true}`. |
@@ -1701,13 +1701,17 @@ This enriched endpoint differs from the raw `jellyseerr/request` proxy. It does 
 
 Request records contain `id`, `type`, `title`, `year`, `posterUrl`, `tmdbId`, `tvdbId`, `mediaStatus`, `requestStatus`, `requestedBy`, `requestedByAvatar`, `createdAt`, `jellyfinMediaId`, `digitalReleaseDate`, `theatricalReleaseDate`, `initialAirDate`, `nextAirDate`, `isComingSoon`, `isOrphaned`. Optional fields can be missing/null.
 
+`fields=keys` answers each record as only `{type,tmdbId}`, without the title, date and orphan lookups behind the other fields; the calendar's Requests filter uses it. Totals, `canApproveRequests`, visibility and parental filtering are the same, and `processing` and `comingsoon` ignore it.
+
 Raw request statuses are `1` Pending, `2` Approved, `3` Declined, `4` Failed, `5` Completed, separate from media availability.
 
 `filter` recognizes `pending`, `approved`, `available`, `processing`, `comingsoon`; other values use the upstream unfiltered list. Callers without `REQUEST_VIEW`, `MANAGE_REQUESTS`, or admin authority see only their own requests; `userOnly=true` also enforces this.
 
 Processing/Coming Soon split a 500-record upstream processing window: future release/air-date items go to Coming Soon, others Processing, excluding orphaned rows from both.
 
-Orphan detection considers old Approved/Processing requests and missing content in configured *arr instances. Counts/pagination on the split are bounded to that source window. Parental filtering applies.
+Full records' title details go to Seerr at most 16 at a time per Seerr URL, across loads, each with its own 15-second timeout. A queued lookup is dropped only when that Seerr stops answering (a lookup timed out with no answer since it was sent, or no answer for 15 seconds); its record then uses the media object's own fields, as when the lookup fails.
+
+Orphan detection considers old Approved/Processing requests and missing content in configured *arr instances. Each title's check is shared while it runs, gives up after 15 seconds (an unsettled check counts as not orphaned), and is kept for 5 minutes for the same enabled instances (URLs and API keys), so a changed instance is asked afresh. Counts/pagination on the split are bounded to that source window. Parental filtering applies.
 
 Approve/decline requires a linked caller with Jellyfin administrator authority, Seerr `ADMIN`, or `MANAGE_REQUESTS`. Missing setup returns `503`; missing caller identity `400`; unlinked `404`; insufficient permission `403`. It uses the first configured URL and passes upstream failure statuses through. An administrator API key lacking a linked caller cannot bypass linkage.
 

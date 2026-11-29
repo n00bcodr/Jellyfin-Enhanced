@@ -23,8 +23,11 @@ public class ApiSeerrTests
         public JellyseerrPermission Permissions { get; set; } = JellyseerrPermission.REQUEST;
         public ConcurrentQueue<(string Path, string Method, string? User, string? Body)> Calls { get; } = new();
         public Func<HttpRequestMessage, HttpResponseMessage> Reply { get; set; } = _ => IntegrationTransport.Response("{\"id\":99}");
+        // When set, answers instead of Reply, for upstream calls that have to stay open for a while.
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? ReplyAsync { get; set; }
         public IntegrationTransport Transport { get; }
         public JellyfinEnhancedController Controller { get; }
+        private readonly object[] services;
         public SeerrFixture(Func<SeerrFixture, IUserManager, object[]>? extraServices = null)
         {
             JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange();
@@ -33,7 +36,7 @@ public class ApiSeerrTests
             Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid";
             Plugin.Plugin.Configuration.JellyseerrApiKey = "test-secret";
             Plugin.Plugin.Configuration.SpoilerAutoEnableOnSeerrRequest = false;
-            Transport = new IntegrationTransport(async (request, _) =>
+            Transport = new IntegrationTransport(async (request, ct) =>
             {
                 var path = request.RequestUri!.PathAndQuery;
                 var body = request.Content == null ? null : await request.Content.ReadAsStringAsync();
@@ -44,16 +47,25 @@ public class ApiSeerrTests
                     new { id = 27, jellyfinUserId = UserId.ToString("N"), permissions = (int)Permissions },
                     new { id = 38, jellyfinUserId = OtherUserId.ToString("N"), permissions = (int)Permissions }
                 } }));
-                return Reply(request);
+                return ReplyAsync != null ? await ReplyAsync(request, ct) : Reply(request);
             });
             var users = Mock.Of<IUserManager>();
             var filter = new SeerrParentalFilter(Transport, users, Mock.Of<ILocalizationManager>(), Mock.Of<IServerConfigurationManager>(), Plugin.Core.Logger);
-            var services = new List<object> { Transport, users, filter };
-            if (extraServices != null) services.AddRange(extraServices(this, users));
-            Controller = ApiAssetTests.Controller(Plugin.Core, services.ToArray());
+            var list = new List<object> { Transport, users, filter };
+            if (extraServices != null) list.AddRange(extraServices(this, users));
+            services = list.ToArray();
+            Controller = ApiAssetTests.Controller(Plugin.Core, services);
             SetUser(UserId);
         }
-        public void SetUser(Guid user, bool admin = false) => Controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
+        public void SetUser(Guid user, bool admin = false) => SetUser(Controller, user, admin);
+        // Another request to the same plugin, for calls that overlap the main controller's.
+        public JellyfinEnhancedController NewController(Guid user, bool admin = false)
+        {
+            var controller = ApiAssetTests.Controller(Plugin.Core, services);
+            SetUser(controller, user, admin);
+            return controller;
+        }
+        private static void SetUser(JellyfinEnhancedController controller, Guid user, bool admin) => controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("Jellyfin-UserId", user.ToString()), new Claim(ClaimTypes.Role, admin ? "Administrator" : "User")], "test"));
         public void Dispose() { Transport.Dispose(); JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange(); Plugin.Dispose(); }
     }
@@ -702,5 +714,554 @@ public class ApiSeerrTests
         var rows = Rows(await f.Controller.GetRequests(), "requests").EnumerateArray().ToList();
         Assert.Equal(own, rows.Single(r => r.GetProperty("id").GetInt32() == 5).GetProperty("canRemove").GetBoolean());
         Assert.Equal(others, rows.Single(r => r.GetProperty("id").GetInt32() == 6).GetProperty("canRemove").GetBoolean());
+    }
+
+    // The orphan answers are cached process-wide for 5 minutes, so each test asks about its own titles.
+    private static int nextTitleId = 930_000;
+    private static int NewTitleId() => Interlocked.Add(ref nextTitleId, 10);
+    private static int NewTitleIds(int count) => Interlocked.Add(ref nextTitleId, count + 10) - count;
+
+    private static void WithArrInstances(SeerrFixture f)
+    {
+        f.Plugin.Plugin.Configuration.RadarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Radarr", Url = "http://radarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        f.Plugin.Plugin.Configuration.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Sonarr", Url = "http://sonarr.invalid", ApiKey = "test-secret", Enabled = true } });
+    }
+
+    // A Seerr request page of 45 (20 per page): an approved movie and an approved show, both past the
+    // 10-minute orphan grace period; a pending movie; and a row without media. Seerr user 27 is the
+    // fixture's caller, 38 the other user.
+    private static string RequestPage(int movie, int show, int showTvdb, int pending) => "{\"pageInfo\":{\"results\":45},\"results\":["
+        + $"{{\"id\":71,\"type\":\"movie\",\"status\":2,\"createdAt\":\"2026-01-01T00:00:00Z\",\"media\":{{\"tmdbId\":{movie},\"mediaType\":\"movie\",\"status\":3}},\"requestedBy\":{{\"id\":27,\"displayName\":\"Me\"}}}},"
+        + $"{{\"id\":72,\"type\":\"tv\",\"status\":2,\"createdAt\":\"2026-01-01T00:00:00Z\",\"media\":{{\"tmdbId\":{show},\"tvdbId\":{showTvdb},\"mediaType\":\"tv\",\"status\":3}},\"requestedBy\":{{\"id\":38,\"displayName\":\"Them\"}}}},"
+        + $"{{\"id\":73,\"type\":\"movie\",\"status\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"media\":{{\"tmdbId\":{pending},\"mediaType\":\"movie\",\"status\":2}},\"requestedBy\":{{\"id\":27}}}},"
+        + "{\"id\":74,\"type\":\"movie\",\"status\":2,\"media\":null,\"requestedBy\":{\"id\":27}}]}";
+
+    // Seerr answers the list and the title details; Radarr has every movie, Sonarr no show.
+    private static Func<HttpRequestMessage, HttpResponseMessage> RequestUpstream(string page) => request => request.RequestUri!.AbsolutePath switch
+    {
+        "/api/v1/request" => IntegrationTransport.Response(page),
+        var p when p.StartsWith("/api/v1/movie/") => IntegrationTransport.Response("{\"title\":\"Film\",\"releaseDate\":\"2099-05-01\",\"posterPath\":\"/m.jpg\"}"),
+        var p when p.StartsWith("/api/v1/tv/") => IntegrationTransport.Response("{\"name\":\"Show\",\"firstAirDate\":\"2020-01-01\",\"posterPath\":\"/t.jpg\",\"nextEpisodeToAir\":{\"airDate\":\"2099-01-01\"}}"),
+        "/api/v3/movie" => IntegrationTransport.Response("[{\"hasFile\":false,\"path\":\"/movies/Film\"}]"),
+        _ => IntegrationTransport.Response("[]")
+    };
+
+    private static JsonElement Answer(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+    private static bool IsLookup(string path) => path.StartsWith("/api/v1/movie/") || path.StartsWith("/api/v1/tv/") || path.StartsWith("/api/v3/");
+
+    // What a full request row is built from; unchanged by #23.
+    [Fact]
+    public async Task FullRequestRowsCarryTitlesDatesAndOrphanState()
+    {
+        int movie = NewTitleId(), show = movie + 1, tvdb = movie + 2, pending = movie + 3;
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(RequestPage(movie, show, tvdb, pending)) };
+        WithArrInstances(f);
+        var full = Answer(await f.Controller.GetRequests());
+        Assert.Equal(3, full.GetProperty("totalPages").GetInt32());
+        Assert.Equal(45, full.GetProperty("totalResults").GetInt32());
+        var rows = full.GetProperty("requests").EnumerateArray().ToList();
+        Assert.Equal(new[] { 71, 72, 73, 74 }, rows.Select(r => r.GetProperty("id").GetInt32()));
+        Assert.Equal(new[] { "Film", "Show", "Film", "Unknown" }, rows.Select(r => r.GetProperty("title").GetString()));
+        Assert.Equal("2099-05-01", rows[0].GetProperty("theatricalReleaseDate").GetString());
+        Assert.Equal("2099-01-01", rows[1].GetProperty("nextAirDate").GetString());
+        Assert.Equal(JsonValueKind.Null, rows[3].GetProperty("tmdbId").ValueKind);
+        // Radarr has the movie, Sonarr lacks the show; the pending request and the row without media are not checked.
+        Assert.Equal(new[] { false, true, false, false }, rows.Select(r => r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Contains(f.Calls, c => c.Path == $"/api/v3/movie?tmdbId={movie}");
+        Assert.Contains(f.Calls, c => c.Path == $"/api/v3/series?tvdbId={tvdb}");
+        Assert.DoesNotContain(f.Calls, c => c.Path == $"/api/v3/movie?tmdbId={pending}");
+    }
+
+    [Theory]
+    [InlineData("processing", new[] { 73, 74 })]
+    [InlineData("Processing", new[] { 73, 74 })]
+    [InlineData("comingsoon", new[] { 71 })]
+    public async Task ProcessingAndComingSoonSplitOneWindowAndLeaveOrphansOut(string filter, int[] ids)
+    {
+        // Coming Soon holds the movie with a future release that Radarr has; Processing the pending
+        // movie and the row without media. The show is orphaned (Sonarr lacks it), so in neither.
+        int movie = NewTitleId();
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(RequestPage(movie, movie + 1, movie + 2, movie + 3)) };
+        WithArrInstances(f);
+        var answer = Answer(await f.Controller.GetRequests(filter: filter));
+        Assert.Equal(ids, answer.GetProperty("requests").EnumerateArray().Select(r => r.GetProperty("id").GetInt32()));
+        Assert.Equal(ids.Length, answer.GetProperty("totalResults").GetInt32());
+        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v1/request?take=500&skip=0&filter=processing"));
+    }
+
+    // A row whose status is not a number fails the whole list.
+    private const string UnreadableRequestPage = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1,\"type\":\"movie\",\"status\":\"approved\",\"media\":{\"tmdbId\":603}}]}";
+
+    private static void AssertRequestsFetchFailed(IActionResult answer)
+    {
+        var result = Assert.IsAssignableFrom<ObjectResult>(answer);
+        Assert.Equal(502, result.StatusCode);
+        Assert.Contains("requests_fetch_failed", JsonSerializer.Serialize(result.Value));
+    }
+
+    [Fact]
+    public async Task ARequestRowThatCannotBeReadAnswers502()
+    {
+        using var f = new SeerrFixture { Reply = _ => IntegrationTransport.Response(UnreadableRequestPage) };
+        AssertRequestsFetchFailed(await f.Controller.GetRequests());
+    }
+
+    // A show requested season by season has one request row per season, all about the same series.
+    private static string SeasonRequests(int show, int tvdb) => "{\"pageInfo\":{\"results\":3},\"results\":["
+        + string.Join(",", Enumerable.Range(1, 3).Select(n =>
+            $"{{\"id\":{80 + n},\"type\":\"tv\",\"status\":2,\"createdAt\":\"2026-01-0{n}T00:00:00Z\",\"media\":{{\"tmdbId\":{show},\"tvdbId\":{tvdb},\"mediaType\":\"tv\",\"status\":3}},\"requestedBy\":{{\"id\":27}}}}"))
+        + "]}";
+
+    [Fact]
+    public async Task SeasonRequestsForAShowSonarrLacksAreAllOrphaned()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(SeasonRequests(show, tvdb)) };
+        WithArrInstances(f);
+        var rows = Rows(await f.Controller.GetRequests(), "requests").EnumerateArray().ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        // Within five minutes the answer is reused, for this and any other title row.
+        var asked = f.Calls.Count(c => c.Path.StartsWith("/api/v3/"));
+        Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Equal(asked, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+    }
+
+    // #23: the calendar's Requests filter reads only type and tmdbId of each of the caller's requests.
+    // Scopes: own only (no view permission), everyone's, own only (admin setting), own only (asked), administrator asking for own.
+    [Theory]
+    [InlineData(JellyseerrPermission.REQUEST, false, false, false, true)]
+    [InlineData(JellyseerrPermission.REQUEST_VIEW, false, false, false, false)]
+    [InlineData(JellyseerrPermission.REQUEST_VIEW, false, false, true, true)]
+    [InlineData(JellyseerrPermission.REQUEST_VIEW, false, true, false, true)]
+    [InlineData(JellyseerrPermission.NONE, true, true, true, true)]
+    public async Task KeysRowsAreTheFullRowsKeysWithoutTitleOrArrLookups(JellyseerrPermission permissions, bool admin, bool userOnly, bool filterByUser, bool ownOnly)
+    {
+        int movie = NewTitleId(), show = movie + 1, tvdb = movie + 2, pending = movie + 3;
+        using var f = new SeerrFixture { Permissions = permissions, Reply = RequestUpstream(RequestPage(movie, show, tvdb, pending)) };
+        WithArrInstances(f);
+        f.Plugin.Plugin.Configuration.DownloadsFilterByUserRequests = filterByUser;
+        f.SetUser(f.UserId, admin);
+
+        var keys = Answer(await f.Controller.GetRequests(userOnly: userOnly, fields: "keys"));
+        var keysCalls = f.Calls.Select(c => c.Path).ToList();
+        f.Calls.Clear();
+        var full = Answer(await f.Controller.GetRequests(userOnly: userOnly));
+        var fullCalls = f.Calls.Select(c => c.Path).ToList();
+
+        // The same Seerr page, so the same permission scope.
+        var page = Assert.Single(keysCalls, p => p.StartsWith("/api/v1/request"));
+        Assert.Equal(Assert.Single(fullCalls, p => p.StartsWith("/api/v1/request")), page);
+        Assert.Equal(ownOnly, page.Contains("requestedBy=27"));
+        Assert.DoesNotContain(keysCalls, IsLookup);
+        // Control: the full rows did look the titles up and ask Radarr and Sonarr about the old approvals.
+        Assert.Contains($"/api/v1/movie/{movie}", fullCalls);
+        Assert.Contains($"/api/v3/movie?tmdbId={movie}", fullCalls);
+        Assert.Contains($"/api/v3/series?tvdbId={tvdb}", fullCalls);
+
+        foreach (var field in new[] { "totalPages", "totalResults", "canApproveRequests" })
+            Assert.Equal(full.GetProperty(field).ToString(), keys.GetProperty(field).ToString());
+        Assert.Equal(3, keys.GetProperty("totalPages").GetInt32());
+        Assert.Equal(45, keys.GetProperty("totalResults").GetInt32());
+
+        var fullRows = full.GetProperty("requests").EnumerateArray().ToList();
+        var keyRows = keys.GetProperty("requests").EnumerateArray().ToList();
+        Assert.Equal(4, keyRows.Count);
+        Assert.Equal(fullRows.Select(r => (r.GetProperty("type").ToString(), r.GetProperty("tmdbId").ToString())),
+            keyRows.Select(r => (r.GetProperty("type").ToString(), r.GetProperty("tmdbId").ToString())));
+        Assert.All(keyRows, r => Assert.Equal(new[] { "type", "tmdbId" }, r.EnumerateObject().Select(p => p.Name)));
+        Assert.Equal(JsonValueKind.Null, keyRows[3].GetProperty("tmdbId").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("processing")]
+    [InlineData("Processing")]
+    [InlineData("comingsoon")]
+    public async Task ProcessingAndComingSoonAnswerFullRowsEvenWhenAskedForKeys(string filter)
+    {
+        int movie = NewTitleId();
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(RequestPage(movie, movie + 1, movie + 2, movie + 3)) };
+        WithArrInstances(f);
+        var full = Answer(await f.Controller.GetRequests(filter: filter));
+        var keys = Answer(await f.Controller.GetRequests(filter: filter, fields: "keys"));
+        Assert.Equal(full.ToString(), keys.ToString());
+        Assert.NotEmpty(keys.GetProperty("requests").EnumerateArray());
+        Assert.All(keys.GetProperty("requests").EnumerateArray(), r => Assert.True(r.TryGetProperty("title", out _)));
+    }
+
+    [Fact]
+    public async Task ARequestRowThatCannotBeReadStillAnswers502AsKeys()
+    {
+        using var f = new SeerrFixture { Reply = _ => IntegrationTransport.Response(UnreadableRequestPage) };
+        AssertRequestsFetchFailed(await f.Controller.GetRequests(fields: "keys"));
+    }
+
+    [Fact]
+    public async Task AnyOtherFieldsValueAnswersFullRowsAndKeysIgnoresCase()
+    {
+        int movie = NewTitleId();
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(RequestPage(movie, movie + 1, movie + 2, movie + 3)) };
+        var rows = Answer(await f.Controller.GetRequests(fields: "title")).GetProperty("requests");
+        Assert.Equal("Film", rows[0].GetProperty("title").GetString());
+        var keys = Answer(await f.Controller.GetRequests(fields: "KEYS")).GetProperty("requests");
+        Assert.Equal(new[] { "type", "tmdbId" }, keys[0].EnumerateObject().Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task SeasonRequestsForOneShowShareOneSonarrLookup()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        var upstream = RequestUpstream(SeasonRequests(show, tvdb));
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
+        f.ReplyAsync = async (request, _) =>
+        {
+            // Sonarr answers slowly enough that every row asks before the first answer is back.
+            if (request.RequestUri!.AbsolutePath == "/api/v3/series") await Task.Delay(200);
+            return upstream(request);
+        };
+        WithArrInstances(f);
+        var rows = Rows(await f.Controller.GetRequests(), "requests").EnumerateArray().ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Equal($"/api/v3/series?tvdbId={tvdb}", Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/")).Path);
+    }
+
+    [Fact]
+    public async Task ACallerThatGoesAwayLeavesTheSharedSonarrLookupToTheOthers()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        var upstream = RequestUpstream(SeasonRequests(show, tvdb));
+        var sonarr = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
+        f.ReplyAsync = async (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v3/series") await sonarr.Task;
+            return upstream(request);
+        };
+        WithArrInstances(f);
+
+        using var aborted = new CancellationTokenSource();
+        f.Controller.HttpContext.RequestAborted = aborted.Token;
+        var leaving = f.Controller.GetRequests();
+        var staying = f.NewController(f.OtherUserId).GetRequests();
+        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+            await Task.Delay(10);
+
+        // The browser that left gets the error answer an aborted load always got.
+        aborted.Cancel();
+        Assert.Equal(502, Status(await leaving.WaitAsync(TimeSpan.FromSeconds(10))));
+        // The lookup it started keeps going for the other caller.
+        sonarr.SetResult();
+        var rows = Rows(await staying, "requests").EnumerateArray().ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+
+        // And its answer is kept: the next load asks Sonarr nothing.
+        f.Controller.HttpContext.RequestAborted = CancellationToken.None;
+        Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+    }
+
+    // Seerr's list of `count` pending movie requests, one title each from `first` on.
+    private static string PendingMovies(int first, int count) => $"{{\"pageInfo\":{{\"results\":{count}}},\"results\":["
+        + string.Join(",", Enumerable.Range(0, count).Select(n =>
+            $"{{\"id\":{n + 1},\"type\":\"movie\",\"status\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"media\":{{\"tmdbId\":{first + n},\"mediaType\":\"movie\",\"status\":2}},\"requestedBy\":{{\"id\":27}}}}"))
+        + "]}";
+
+    // Seerr's title-detail answers, counting how many are open at once.
+    private sealed class DetailSends
+    {
+        private int open;
+        private int most;
+        public int Most => Volatile.Read(ref most);
+        public async Task<HttpResponseMessage> Hold(int milliseconds, CancellationToken ct)
+        {
+            var now = Interlocked.Increment(ref open);
+            for (var seen = Volatile.Read(ref most); now > seen; seen = Volatile.Read(ref most))
+                if (Interlocked.CompareExchange(ref most, now, seen) == seen) break;
+            try
+            {
+                await Task.Delay(milliseconds, ct);
+                return IntegrationTransport.Response("{\"title\":\"Film\",\"releaseDate\":\"2099-05-01\",\"posterPath\":\"/m.jpg\"}");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref open);
+            }
+        }
+    }
+
+    // #23: Processing and Coming Soon enrich a 500-request window. At most 16 detail sends go to one Seerr
+    // at a time, across overlapping loads, and every title still gets its details.
+    [Fact]
+    public async Task TitleDetailSendsToOneSeerrStayWithin16AcrossOverlappingLoads()
+    {
+        int mine = NewTitleIds(30), theirs = NewTitleIds(30);
+        var sends = new DetailSends();
+        using var f = new SeerrFixture();
+        f.ReplyAsync = (request, ct) => request.RequestUri!.AbsolutePath.StartsWith("/api/v1/movie/")
+            ? sends.Hold(30, ct)
+            : Task.FromResult(IntegrationTransport.Response(PendingMovies(request.RequestUri.Query.Contains("requestedBy=38") ? theirs : mine, 30)));
+
+        var first = f.Controller.GetRequests(take: 200);
+        var second = f.NewController(f.OtherUserId).GetRequests(take: 200);
+        var loads = new[] { await first, await second };
+        Assert.All(loads, load =>
+        {
+            var rows = Rows(load, "requests").EnumerateArray().ToList();
+            Assert.Equal(30, rows.Count);
+            Assert.All(rows, r => Assert.Equal("Film", r.GetProperty("title").GetString()));
+        });
+        Assert.Equal(60, f.Calls.Count(c => c.Path.StartsWith("/api/v1/movie/")));
+        Assert.Equal(16, sends.Most);
+    }
+
+    // A Seerr whose title details never come back: the load still answers after one client timeout, as
+    // when every detail went out at once, not after one per 16 titles, and its rows fall back.
+    [Fact]
+    public async Task AStalledTitleDetailUpstreamStillAnswersWithinOneTimeout()
+    {
+        int first = NewTitleIds(40);
+        var sends = new DetailSends();
+        using var f = new SeerrFixture();
+        f.ReplyAsync = (request, ct) => request.RequestUri!.AbsolutePath.StartsWith("/api/v1/movie/")
+            ? sends.Hold(Timeout.Infinite, ct)
+            : Task.FromResult(IntegrationTransport.Response(PendingMovies(first, 40)));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var rows = Rows(await f.Controller.GetRequests(take: 200), "requests").EnumerateArray().ToList();
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(14), TimeSpan.FromSeconds(25));
+        Assert.Equal(40, rows.Count);
+        Assert.All(rows, r => Assert.Equal("Unknown", r.GetProperty("title").GetString()));
+        Assert.Equal(16, sends.Most);
+    }
+
+    // Seerr's list of `count` approved movie requests, one title each from `first` on, made just now (no
+    // orphan check yet).
+    private static string ApprovedMovies(int first, int count) => $"{{\"pageInfo\":{{\"results\":{count}}},\"results\":["
+        + string.Join(",", Enumerable.Range(0, count).Select(n =>
+            $"{{\"id\":{n + 1},\"type\":\"movie\",\"status\":2,\"createdAt\":\"{DateTime.UtcNow:o}\",\"media\":{{\"tmdbId\":{first + n},\"mediaType\":\"movie\",\"status\":3}},\"requestedBy\":{{\"id\":27}}}}"))
+        + "]}";
+
+    // A Seerr that answers every title detail, slowly (6 s each, as on a cold cache behind a slow TMDB):
+    // the queue behind the 16 sends runs past one client timeout, and every row still gets its title and
+    // dates, so every future title stays in Coming Soon, as when the details all went out at once.
+    [Fact]
+    public async Task ASlowSeerrStillFillsEveryRowOfTheComingSoonWindow()
+    {
+        int first = NewTitleIds(40);
+        var sends = new DetailSends();
+        using var f = new SeerrFixture();
+        f.ReplyAsync = (request, ct) => request.RequestUri!.AbsolutePath.StartsWith("/api/v1/movie/")
+            ? sends.Hold(6000, ct)
+            : Task.FromResult(IntegrationTransport.Response(ApprovedMovies(first, 40)));
+
+        var answer = Answer(await f.Controller.GetRequests(take: 200, filter: "comingsoon"));
+        var rows = answer.GetProperty("requests").EnumerateArray().ToList();
+        Assert.Equal(40, rows.Count);
+        Assert.Equal(40, answer.GetProperty("totalResults").GetInt32());
+        Assert.All(rows, r =>
+        {
+            Assert.Equal("Film", r.GetProperty("title").GetString());
+            Assert.Equal("2099-05-01", r.GetProperty("theatricalReleaseDate").GetString());
+        });
+        Assert.Equal(16, sends.Most);
+    }
+
+    // One detail send through the gate, as the controller makes it: true when it got a slot and went out.
+    // A send that doesn't answer holds its slot for the whole timeout.
+    private static async Task<bool> SendThroughGate(JellyfinEnhancedController.SeerrDetailGate gate, TimeSpan timeout, int answersAfterMs)
+    {
+        if (!await gate.EnterAsync(timeout)) return false;
+        var sentAt = Environment.TickCount64;
+        try
+        {
+            if (answersAfterMs < 0)
+            {
+                await Task.Delay(timeout);
+                gate.TimedOut(sentAt);
+            }
+            else
+            {
+                await Task.Delay(answersAfterMs);
+                gate.Answered();
+            }
+            return true;
+        }
+        finally
+        {
+            gate.Slots.Release();
+        }
+    }
+
+    private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(1);
+
+    // The gate on its own, with a 1 s timeout for the client's 15 s: a queue that drains slowly but steadily
+    // runs well past one timeout and every send still goes out, at most 16 at once.
+    [Fact]
+    public async Task ASlowButAnsweringSeerrLetsEveryQueuedDetailSendGoOut()
+    {
+        var gate = new JellyfinEnhancedController.SeerrDetailGate();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var sent = await Task.WhenAll(Enumerable.Range(0, 64).Select(_ => SendThroughGate(gate, GateTimeout, 300)));
+        Assert.True(clock.Elapsed > GateTimeout);
+        Assert.DoesNotContain(false, sent);
+    }
+
+    // One title that never answers, among titles that do, is not a stall: the sends queued when it times
+    // out still go out.
+    [Fact]
+    public async Task OneDetailThatTimesOutAmongAnsweringOnesCutsNoQueuedSend()
+    {
+        var gate = new JellyfinEnhancedController.SeerrDetailGate();
+        var hung = SendThroughGate(gate, GateTimeout, -1);
+        var others = Enumerable.Range(0, 79).Select(_ => SendThroughGate(gate, GateTimeout, 300)).ToList();
+        Assert.True(await hung);
+        Assert.DoesNotContain(false, await Task.WhenAll(others));
+    }
+
+    // A stalled Seerr: the queued sends give up when the first 16 time out, not after another timeout each,
+    // and sends that arrive after the stall still go out.
+    [Fact]
+    public async Task QueuedDetailSendsGiveUpWhenSeerrStallsAndLaterOnesStillGoOut()
+    {
+        var gate = new JellyfinEnhancedController.SeerrDetailGate();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var sent = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => SendThroughGate(gate, GateTimeout, -1)));
+        Assert.True(clock.Elapsed < GateTimeout * 1.8, $"took {clock.Elapsed}");
+        Assert.Equal(16, sent.Count(s => s));
+        Assert.DoesNotContain(false, await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => SendThroughGate(gate, GateTimeout, 50))));
+    }
+
+    // A guarded caller's rows read the 4K Jellyfin id for Spoiler Guard, so an unreadable one fails the
+    // list as keys as it does as full rows; a caller without guards reads it in neither.
+    [Fact]
+    public async Task AnUnreadable4kJellyfinIdFailsKeysRowsWhereItFailsFullRows()
+    {
+        int movie = NewTitleId();
+        using var f = GuardedSeerr(out _);
+        f.Permissions = JellyseerrPermission.REQUEST_VIEW;
+        f.Reply = RequestUpstream("{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1,\"type\":\"movie\",\"status\":1,"
+            + $"\"media\":{{\"tmdbId\":{movie},\"mediaType\":\"movie\",\"status\":2,\"jellyfinMediaId4k\":{{\"id\":1}}}},\"requestedBy\":{{\"id\":27}}}}]}}");
+        AssertRequestsFetchFailed(await f.Controller.GetRequests());
+        AssertRequestsFetchFailed(await f.Controller.GetRequests(fields: "keys"));
+        f.SetUser(f.OtherUserId);
+        Assert.Single(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray());
+        Assert.Single(Rows(await f.Controller.GetRequests(fields: "keys"), "requests").EnumerateArray());
+    }
+
+    // A full row reads the media object's own title only when Seerr's details have none, and always for
+    // a row it can't look up (no type). Keys rows read it only in the second case.
+    [Fact]
+    public async Task KeysRowsReadTheMediaTitleOnlyWhereFullRowsAlwaysDo()
+    {
+        int movie = NewTitleId();
+        string Page(string type) => "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1," + type + "\"status\":1,"
+            + $"\"media\":{{\"tmdbId\":{movie},\"mediaType\":\"movie\",\"status\":2,\"title\":{{\"en\":\"Film\"}}}},\"requestedBy\":{{\"id\":27}}}}]}}";
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW, Reply = RequestUpstream(Page("\"type\":\"movie\",")) };
+        Assert.Equal("Film", Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("title").GetString());
+        Assert.Equal(movie, Rows(await f.Controller.GetRequests(fields: "keys"), "requests")[0].GetProperty("tmdbId").GetInt32());
+
+        f.Reply = RequestUpstream(Page(""));
+        AssertRequestsFetchFailed(await f.Controller.GetRequests());
+        AssertRequestsFetchFailed(await f.Controller.GetRequests(fields: "keys"));
+    }
+
+    private static int OrphanLookupsInFlight() => ((System.Collections.ICollection)typeof(JellyfinEnhancedController)
+        .GetField("OrphanCheckInFlight", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!).Count;
+
+    // An admin points Sonarr at another instance while a lookup on the old one runs: a load after the
+    // change asks the new instance, and the old answer is not kept for it.
+    [Fact]
+    public async Task OrphanAnswersFromBeforeASonarrChangeAreNotUsedAfterIt()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        var upstream = RequestUpstream(SeasonRequests(show, tvdb));
+        var oldSonarr = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
+        f.ReplyAsync = async (request, _) =>
+        {
+            // The old instance lacks the show, the new one has it.
+            if (request.RequestUri!.Host == "sonarr.invalid") { await oldSonarr.Task; return IntegrationTransport.Response("[]"); }
+            if (request.RequestUri!.Host == "sonarr-new.invalid") return IntegrationTransport.Response("[{\"titleSlug\":\"show\",\"path\":\"/tv/Show\"}]");
+            return upstream(request);
+        };
+        WithArrInstances(f);
+        var before = f.Controller.GetRequests();
+        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+            await Task.Delay(10);
+
+        f.Plugin.Plugin.Configuration.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Sonarr", Url = "http://sonarr-new.invalid", ApiKey = "test-secret", Enabled = true } });
+        var after = f.NewController(f.OtherUserId).GetRequests();
+        var first = await Task.WhenAny(after, Task.Delay(TimeSpan.FromSeconds(10)));
+        oldSonarr.SetResult();
+        Assert.Same(after, first);
+        Assert.All(Rows(await after, "requests").EnumerateArray(), r => Assert.False(r.GetProperty("isOrphaned").GetBoolean()));
+        // The load that started on the old instance keeps its answer.
+        Assert.All(Rows(await before, "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+
+        // The old answer, finished after the change, isn't what the next load gets: it reuses the new one.
+        var asked = f.Calls.Count(c => c.Path.StartsWith("/api/v3/"));
+        Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.False(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Equal(asked, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+    }
+
+    // A browser that goes away while Seerr answers the title details: its rows start no *arr lookup.
+    [Fact]
+    public async Task ACallerThatLeftDuringTheTitleLookupStartsNoArrLookup()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        var upstream = RequestUpstream(SeasonRequests(show, tvdb));
+        using var aborted = new CancellationTokenSource();
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
+        f.ReplyAsync = (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.StartsWith("/api/v1/tv/")) aborted.Cancel();
+            return Task.FromResult(upstream(request));
+        };
+        WithArrInstances(f);
+        f.Controller.HttpContext.RequestAborted = aborted.Token;
+        Assert.Equal(502, Status(await f.Controller.GetRequests()));
+        await Task.Delay(300);
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+    }
+
+    // Sonarr fails a lookup after its only caller left. Nobody saw that unsettled answer, so it isn't
+    // kept: the next load asks again (before the lookup was shared, the aborted one cached nothing).
+    [Fact]
+    public async Task AnUnsettledOrphanCheckEveryCallerLeftIsAskedAgain()
+    {
+        int show = NewTitleId(), tvdb = show + 1;
+        var upstream = RequestUpstream(SeasonRequests(show, tvdb));
+        var sonarr = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failing = true;
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
+        f.ReplyAsync = async (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/v3/series" && failing)
+            {
+                await sonarr.Task;
+                return IntegrationTransport.Response("{}", 503);
+            }
+            return upstream(request);
+        };
+        WithArrInstances(f);
+
+        using var aborted = new CancellationTokenSource();
+        f.Controller.HttpContext.RequestAborted = aborted.Token;
+        var leaving = f.Controller.GetRequests();
+        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+            await Task.Delay(10);
+        aborted.Cancel();
+        Assert.Equal(502, Status(await leaving.WaitAsync(TimeSpan.FromSeconds(10))));
+        failing = false;
+        sonarr.SetResult();
+        for (var waited = 0; OrphanLookupsInFlight() > 0 && waited < 10_000; waited += 10)
+            await Task.Delay(10);
+
+        f.Controller.HttpContext.RequestAborted = CancellationToken.None;
+        Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
+        Assert.Equal(2, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
     }
 }

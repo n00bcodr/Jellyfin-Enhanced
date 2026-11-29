@@ -356,10 +356,13 @@
     try {
       while (page <= totalPages) {
         const skip = (page - 1) * pageSize;
+        // Only type and tmdbId are read below; fields=keys spares the server the
+        // Seerr detail and *arr lookups that fill a full request row.
         const query = new URLSearchParams({
           take: String(pageSize),
           skip: String(skip),
           userOnly: "true",
+          fields: "keys",
         });
 
         const data = await JE.core.api.plugin(`/arr/requests?${query.toString()}`);

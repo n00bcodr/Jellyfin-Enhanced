@@ -178,6 +178,57 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private static readonly object _tmdbEnrichmentCacheLock = new();
         private static readonly ConcurrentDictionary<string, Task<TmdbEnrichmentResult>> _tmdbEnrichmentInFlight = new();
 
+        // Request-page detail sends in flight per Seerr URL, shared by every arr/requests load. A cold
+        // detail makes Seerr call TMDB, and a Processing or Coming Soon load enriches a 500-request window.
+        private const int SeerrDetailSendsPerUrl = 16;
+        private static readonly ConcurrentDictionary<string, SeerrDetailGate> _seerrDetailGates = new(StringComparer.OrdinalIgnoreCase);
+
+        // The detail sends to one Seerr URL: at most SeerrDetailSendsPerUrl at once, and whether that Seerr
+        // is still answering them. Each send keeps its own client timeout from when it gets a slot; a send
+        // that has to queue gives up only once that Seerr has stopped answering, so a slow Seerr still fills
+        // every row and a stalled one still answers after one timeout.
+        internal sealed class SeerrDetailGate
+        {
+            public readonly SemaphoreSlim Slots = new(SeerrDetailSendsPerUrl);
+            private long _lastAnswerAt = long.MinValue;
+            private long _lastStallAt = long.MinValue;
+
+            // A detail send got an answer back (any status).
+            public void Answered() => Interlocked.Exchange(ref _lastAnswerAt, Environment.TickCount64);
+
+            // A detail send ran out its timeout. That is a stall only when nothing answered since it went
+            // out; one slow title among answering ones is not.
+            public void TimedOut(long sentAt)
+            {
+                if (Interlocked.Read(ref _lastAnswerAt) < sentAt)
+                    Interlocked.Exchange(ref _lastStallAt, Environment.TickCount64);
+            }
+
+            // Takes a slot (true). A send that has to queue gives up (false) when, while it waits, a send
+            // stalls or no send answers for one timeout.
+            public async Task<bool> EnterAsync(TimeSpan timeout)
+            {
+                if (Slots.Wait(0)) return true;
+                if (timeout <= TimeSpan.Zero)
+                {
+                    await Slots.WaitAsync().ConfigureAwait(false);
+                    return true;
+                }
+
+                var queuedAt = Environment.TickCount64;
+                var window = (long)timeout.TotalMilliseconds;
+                while (true)
+                {
+                    var left = Math.Max(queuedAt, Interlocked.Read(ref _lastAnswerAt)) + window - Environment.TickCount64;
+                    if (left <= 0) return false;
+                    if (!await Slots.WaitAsync(TimeSpan.FromMilliseconds(left)).ConfigureAwait(false)) continue;
+                    if (Interlocked.Read(ref _lastStallAt) <= Math.Max(queuedAt, Interlocked.Read(ref _lastAnswerAt))) return true;
+                    Slots.Release();
+                    return false;
+                }
+            }
+        }
+
         private static TimeSpan GetResponseCacheTtl()
         {
             var minutes = JellyfinEnhanced.Instance?.Configuration?.JellyseerrResponseCacheTtlMinutes ?? 10;
@@ -13164,7 +13215,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("arr/requests")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]
-        public async Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false)
+        public async Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false, [FromQuery] string? fields = null)
         {
             take = Math.Clamp(take, 1, 200);
             skip = Math.Max(0, skip);
@@ -13233,6 +13284,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var splitsProcessing = isComingSoonFilter || string.Equals(filter, "processing", StringComparison.OrdinalIgnoreCase);
                 var seerrTake = splitsProcessing ? 500 : take;
                 var seerrSkip = splitsProcessing ? 0 : skip;
+                // fields=keys (the calendar's Requests filter) answers each row as {type, tmdbId} and skips
+                // the Seerr detail and *arr lookups that only feed the other fields. Processing and Coming
+                // Soon ignore it: their split needs the dates and orphan state those lookups give.
+                var keysOnly = !splitsProcessing && string.Equals(fields, "keys", StringComparison.OrdinalIgnoreCase);
                 var filterParam = filter?.ToLower() switch
                 {
                     "pending" => "&filter=pending",
@@ -13331,8 +13386,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     var requestAborted = HttpContext.RequestAborted;
                     // Enrich all requests in parallel for better performance
-                    // Resolved here because the rows below are built in parallel.
+                    // Resolved here because the rows below are built in parallel. Keys rows load it too, so
+                    // they read the same row fields as full rows for a guarded caller.
                     var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
+                    // Read when the first row needs an orphan check, once per load, so every row asks the
+                    // same instances.
+                    var sonarrScope = new Lazy<ArrScope?>(() => ArrScope.Of(config.GetEnabledSonarrInstances()));
+                    var radarrScope = new Lazy<ArrScope?>(() => ArrScope.Of(config.GetEnabledRadarrInstances()));
                     var enrichmentTasks = results.Select(async req =>
                     {
                         var media = req["media"] as JObject;
@@ -13356,7 +13416,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         string? initialAirDate = null;
                         string? nextAirDate = null;
 
-                        if (tmdbId.HasValue && !string.IsNullOrEmpty(type))
+                        // A full row reads the media object's own title, year and poster below only for what
+                        // this lookup leaves out. Keys rows skip the lookup, so they read those fallbacks only
+                        // where a full row always does (no lookup), never where a found title skips them.
+                        var readsFallbacks = !keysOnly || !tmdbId.HasValue || string.IsNullOrEmpty(type);
+                        if (!keysOnly && tmdbId.HasValue && !string.IsNullOrEmpty(type))
                         {
                             var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, jellyseerrUrl!, config.JellyseerrApiKey);
                             title = enrichedData.Title;
@@ -13376,7 +13440,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback to media object if enrichment didn't work
-                        if (string.IsNullOrEmpty(title))
+                        if (readsFallbacks && string.IsNullOrEmpty(title))
                         {
                             title = media?["title"]?.Value<string>();
                             if (string.IsNullOrEmpty(title))
@@ -13390,7 +13454,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback year from media object
-                        if (!year.HasValue)
+                        if (readsFallbacks && !year.HasValue)
                         {
                             string? releaseDate = media?["releaseDate"]?.Value<string>();
                             string? firstAirDate = media?["firstAirDate"]?.Value<string>();
@@ -13401,7 +13465,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback poster from media object
-                        if (string.IsNullOrEmpty(posterUrl))
+                        if (readsFallbacks && string.IsNullOrEmpty(posterUrl))
                         {
                             string? posterPath = media?["posterPath"]?.Value<string>();
                             if (!string.IsNullOrEmpty(posterPath))
@@ -13431,8 +13495,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         var tvdbId = media?["tvdbId"]?.Value<int?>();
-                        var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr)
-                            && await IsMissingFromArrAsync(type, tmdbId, tvdbId, requestAborted);
+                        var isOrphaned = !keysOnly
+                            && IsOrphanedRequest(mediaStatus, createdAtStr)
+                            && await IsMissingFromArrAsync(type, tmdbId, tvdbId, (type == "tv" ? sonarrScope : radarrScope).Value, requestAborted);
 
                         // Worked out before the dates go, as the Coming Soon filter reads it.
                         var isComingSoon = IsComingSoonRequest(mediaStatus, type, nextAirDate, digitalReleaseDate, theatricalReleaseDate);
@@ -13533,7 +13598,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         enrichedRequests = enrichedRequests.Skip(skip).Take(take).ToArray();
                     }
 
-                    requests.AddRange(enrichedRequests);
+                    if (keysOnly)
+                    {
+                        // Built by the same row code above, so a row it cannot read still answers 502.
+                        requests.AddRange(enrichedRequests.Select(r => new { type = r.type, tmdbId = r.tmdbId }));
+                    }
+                    else
+                    {
+                        requests.AddRange(enrichedRequests);
+                    }
                 }
 
                 var pageInfo = data["pageInfo"] as JObject;
@@ -13570,27 +13643,109 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private static readonly ConcurrentDictionary<string, (bool Missing, DateTime Expires)> OrphanCheckCache = new();
 
-        // True only when every enabled Radarr/Sonarr instance answered and none has the title.
-        private async Task<bool> IsMissingFromArrAsync(string? type, int? tmdbId, int? tvdbId, CancellationToken ct)
+        // The lookup running for each orphan-check key. Rows and requests that ask about the same title
+        // while it runs (a show's season requests, two Requests tabs, two users) wait for it instead of
+        // asking every *arr instance again.
+        private static readonly ConcurrentDictionary<string, OrphanLookup> OrphanCheckInFlight = new();
+
+        // How long one shared orphan lookup may run: each instance call's 10 s HTTP timeout plus room for
+        // the SSRF guard's DNS lookup, which runs before that timeout starts.
+        private static readonly TimeSpan OrphanLookupDeadline = TimeSpan.FromSeconds(15);
+
+        // One shared orphan lookup and the callers still waiting for it.
+        private sealed class OrphanLookup
+        {
+            public int Waiters;
+            public Lazy<Task<bool>> Run = null!;
+        }
+
+        // The enabled Sonarr or Radarr instances a load's orphan checks ask, with their fingerprint.
+        private sealed record ArrScope(List<ArrInstance> Instances, string Fingerprint)
+        {
+            // Null when none is enabled.
+            public static ArrScope? Of(List<ArrInstance> instances)
+                => instances.Count == 0 ? null : new ArrScope(instances, ArrInstancesFingerprint(instances));
+        }
+
+        // True only when every enabled Radarr/Sonarr instance (scope: the type's, read once per load)
+        // answered and none has the title.
+        private async Task<bool> IsMissingFromArrAsync(string? type, int? tmdbId, int? tvdbId, ArrScope? scope, CancellationToken ct)
         {
             var isTv = type == "tv";
             var id = isTv ? tvdbId : tmdbId;
             if (!id.HasValue || id <= 0) return false;
+            if (scope == null) return false;
 
-            var key = $"{(isTv ? "tv" : "movie")}:{id}";
+            // Answers belong to the instances that gave them, so a lookup or answer from before a changed
+            // instance list, URL or API key is never handed to a caller on the new one.
+            var key = $"{(isTv ? "tv" : "movie")}:{id}@{scope.Fingerprint}";
             if (OrphanCheckCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Missing;
 
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null) return false;
-            var instances = isTv ? config.GetEnabledSonarrInstances() : config.GetEnabledRadarrInstances();
-            if (instances.Count == 0) return false;
+            // The shared lookup doesn't take this caller's token, so a caller that goes away can't fail it
+            // for the others; each caller still stops waiting when its own request is aborted, and one that
+            // has already gone starts nothing.
+            ct.ThrowIfCancellationRequested();
+            var candidate = new OrphanLookup();
+            candidate.Run = new Lazy<Task<bool>>(() => LookUpOrphanAsync(key, isTv, id.Value, scope.Instances, candidate));
+            var lookup = OrphanCheckInFlight.GetOrAdd(key, candidate);
+            Interlocked.Increment(ref lookup.Waiters);
+            try
+            {
+                return await lookup.Run.Value.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref lookup.Waiters);
+            }
+        }
 
-            var outcomes = await Task.WhenAll(instances.Select(i => isTv
-                ? FetchSeriesInfoFromInstance(i, id.Value, ct)
-                : FetchMovieInfoFromInstance(i, id.Value, ct)));
-            var missing = outcomes.All(o => o.Error == null && o.Match == null);
-            OrphanCheckCache[key] = (missing, DateTime.UtcNow.AddMinutes(5));
-            return missing;
+        // Asks every instance once, within OrphanLookupDeadline, caches the answer for 5 minutes, then
+        // leaves the in-flight map.
+        private async Task<bool> LookUpOrphanAsync(string key, bool isTv, int id, List<ArrInstance> instances, OrphanLookup self)
+        {
+            try
+            {
+                // A lookup that finished between the caller's cache check and this one starting.
+                if (OrphanCheckCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Missing;
+
+                using var deadline = new CancellationTokenSource(OrphanLookupDeadline);
+                async Task<ArrFetchOutcome> AskAsync(ArrInstance instance)
+                {
+                    try
+                    {
+                        // WaitAsync too: the SSRF guard's DNS lookup can't always be cancelled once it runs.
+                        return await (isTv
+                            ? FetchSeriesInfoFromInstance(instance, id, deadline.Token)
+                            : FetchMovieInfoFromInstance(instance, id, deadline.Token)).WaitAsync(deadline.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                    {
+                        _logger.Error($"Timeout fetching {(isTv ? $"Sonarr series (TVDB {id})" : $"Radarr movie (TMDB {id})")} from {instance.Name}: no answer within {OrphanLookupDeadline.TotalSeconds:0} s");
+                        return new ArrFetchOutcome { Error = "timeout" };
+                    }
+                }
+
+                var outcomes = await Task.WhenAll(instances.Select(AskAsync)).ConfigureAwait(false);
+                var missing = outcomes.All(o => o.Error == null && o.Match == null);
+                // An instance that didn't answer leaves it unsettled. As when every caller ran its own
+                // lookup, that is cached while a caller still waits for it, and dropped when they all left
+                // (an aborted lookup used to cache nothing).
+                if (missing || outcomes.Any(o => o.Match != null) || Volatile.Read(ref self.Waiters) > 0)
+                    OrphanCheckCache[key] = (missing, DateTime.UtcNow.AddMinutes(5));
+                return missing;
+            }
+            finally
+            {
+                OrphanCheckInFlight.TryRemove(new KeyValuePair<string, OrphanLookup>(key, self));
+            }
+        }
+
+        // Identifies the instances an orphan answer came from: their URLs and API keys, hashed so the
+        // keys are not kept in cache keys.
+        private static string ArrInstancesFingerprint(List<ArrInstance> instances)
+        {
+            var joined = string.Join("\n", instances.Select(i => (i.Url ?? string.Empty).Trim().TrimEnd('/') + "\t" + i.ApiKey));
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(joined)), 0, 8);
         }
 
         // Approved, not yet available, and older than the grace period (10 min) for Radarr to pick it up.
@@ -14599,8 +14754,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     var enrichUri = $"{jellyseerrUrl}/api/v1/{endpoint}/{tmdbId}";
                     using var enrichRequest = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
                         HttpMethod.Get, enrichUri, apiKey);
-                    using var response = await client.SendAsync(enrichRequest);
-                    var (content, enrichError) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, enrichUri);
+                    // At most SeerrDetailSendsPerUrl at once per Seerr URL, across loads. A send that queued
+                    // past the point that Seerr stopped answering falls back like a failed lookup.
+                    var gate = _seerrDetailGates.GetOrAdd(jellyseerrUrl, _ => new SeerrDetailGate());
+                    if (!await gate.EnterAsync(client.Timeout).ConfigureAwait(false))
+                    {
+                        return new TmdbEnrichmentResult();
+                    }
+
+                    string? content;
+                    Helpers.Jellyseerr.SeerrError? enrichError;
+                    var sentAt = Environment.TickCount64;
+                    try
+                    {
+                        using var response = await client.SendAsync(enrichRequest);
+                        gate.Answered();
+                        (content, enrichError) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, enrichUri);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // No token is passed, so this is the client timeout.
+                        gate.TimedOut(sentAt);
+                        throw;
+                    }
+                    finally
+                    {
+                        gate.Slots.Release();
+                    }
 
                     if (enrichError != null || content == null)
                     {
