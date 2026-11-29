@@ -217,7 +217,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             try
             {
-                StripIfApplicable(executed.Result, userState, cfg, userId, context);
+                // One user read for the whole response, however many items fall
+                // back on a server-side watched check (per invocation, never kept).
+                StripIfApplicable(executed.Result, userState, cfg, userId, new UserLookupMemo(_userManager), context);
             }
             catch (Exception ex)
             {
@@ -239,6 +241,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             UserSpoilerBlur userState,
             PluginConfiguration cfg,
             Guid userId,
+            UserLookupMemo users,
             ActionExecutingContext context)
         {
             // ObjectResult covers most MVC return shapes, but JsonResult /
@@ -259,12 +262,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             switch (objectResult.Value)
             {
                 case BaseItemDto single:
-                    StripItem(single, userState, cfg, userId);
+                    StripItem(single, userState, cfg, userId, users);
                     break;
                 case QueryResult<BaseItemDto> qr:
                     if (qr.Items != null)
                     {
-                        foreach (var item in qr.Items) StripItem(item, userState, cfg, userId);
+                        foreach (var item in qr.Items) StripItem(item, userState, cfg, userId, users);
                     }
                     break;
                 case IEnumerable<BaseItemDto> seq:
@@ -279,20 +282,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     var list = seq is List<BaseItemDto> alreadyList
                         ? alreadyList
                         : seq.ToList();
-                    foreach (var item in list) StripItem(item, userState, cfg, userId);
+                    foreach (var item in list) StripItem(item, userState, cfg, userId, users);
                     if (!ReferenceEquals(list, seq))
                     {
                         objectResult.Value = list;
                     }
                     break;
                 case SearchHintResult shr:
-                    StripSearchHints(shr, userState, cfg, userId);
+                    StripSearchHints(shr, userState, cfg, userId, users);
                     break;
                 // ImageInfo[] from /Items/{id}/Images. Path is raw
                 // filesystem. Look up the parent itemId from the route to
                 // determine if its series is in the spoiler list.
                 case IEnumerable<MediaBrowser.Model.Dto.ImageInfo> imgs:
-                    StripImageInfos(imgs, userState, cfg, userId, context);
+                    StripImageInfos(imgs, userState, cfg, userId, users, context);
                     break;
                 // Movies.GetMovieRecommendations returns a list of
                 // RecommendationDto wrappers, each holding a
@@ -301,13 +304,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     foreach (var rec in recs)
                     {
                         if (rec?.Items == null) continue;
-                        foreach (var item in rec.Items) StripItem(item, userState, cfg, userId);
+                        foreach (var item in rec.Items) StripItem(item, userState, cfg, userId, users);
                     }
                     break;
                 // PlaybackInfoResponse contains MediaSources[] with the
                 // same title-bearing fields as BaseItemDto's MediaSources.
                 case MediaBrowser.Model.MediaInfo.PlaybackInfoResponse pbi:
-                    StripPlaybackInfo(pbi, userState, cfg, userId, context);
+                    StripPlaybackInfo(pbi, userState, cfg, userId, users, context);
                     break;
                 default:
                     // Route was in the allowlist (so we *believed* it
@@ -337,9 +340,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             UserSpoilerBlur userState,
             PluginConfiguration cfg,
             Guid userId,
+            UserLookupMemo users,
             ActionExecutingContext context)
         {
-            if (!RouteParentIsSpoilerEpisode(context, userState, userId, out _)) return;
+            if (!RouteParentIsSpoilerEpisode(context, userState, userId, users, out _)) return;
             // Auxiliary "scrub title-bearing fields" path — only relevant when a
             // title/overview strip is actually going to run for this user. Mirror
             // the same admin-cap + user-opt-out semantics as ApplyStripping.
@@ -362,10 +366,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             UserSpoilerBlur userState,
             PluginConfiguration cfg,
             Guid userId,
+            UserLookupMemo users,
             ActionExecutingContext context)
         {
             if (pbi.MediaSources == null) return;
-            if (!RouteParentIsSpoilerEpisode(context, userState, userId, out var isMovie)) return;
+            if (!RouteParentIsSpoilerEpisode(context, userState, userId, users, out var isMovie)) return;
             // Same scrubbing gate as StripImageInfos — honor the user's opt-outs.
             if (!ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)
                 && !ShouldStrip(cfg.SpoilerStripOverview, userState.Prefs?.HideEpisodeDescriptions)) return;
@@ -426,6 +431,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             ActionExecutingContext context,
             UserSpoilerBlur userState,
             Guid userId,
+            UserLookupMemo users,
             out bool isMovie)
         {
             isMovie = false;
@@ -452,7 +458,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     isMovie = true;
                     if (!_resolver.IsMovieInSpoilerScope(userState,movieParent.Id)) return false;
-                    if (ResolvePlayedServerSide(userId, itemId)) return false;
+                    if (ResolvePlayedServerSide(users, userId, itemId)) return false;
                     return true;
                 }
                 if (parent is MediaBrowser.Controller.Entities.TV.Episode ep)
@@ -504,7 +510,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (!seriesId.HasValue || seriesId.Value == Guid.Empty) return false;
                 if (!userState.Series.ContainsKey(seriesId.Value.ToString("N"))) return false;
 
-                if (watchedCheck && ResolvePlayedServerSide(userId, itemId)) return false;
+                if (watchedCheck && ResolvePlayedServerSide(users, userId, itemId)) return false;
                 return true;
             }
             catch (Exception ex)
@@ -518,7 +524,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         // Per-item strip. Mutates `item` in place when applicable; no-op otherwise.
-        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId)
+        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users)
         {
             if (item == null) return;
 
@@ -539,7 +545,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // on state change. Series has no per-watched semantics so
                 // just hash the in-list state.
                 MutateImageTagsForCacheBust(item, cfg, watched: false, playbackPositionTicks: 0);
-                ApplyStripping(item, userState, cfg, userId);
+                ApplyStripping(item, userState, cfg, userId, users);
                 return;
             }
 
@@ -566,7 +572,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
                 else
                 {
-                    moviePlayed = ResolvePlayedServerSide(userId, item.Id);
+                    moviePlayed = ResolvePlayedServerSide(users, userId, item.Id);
                 }
                 // Mutate ImageTags BEFORE the watched-skip. We want the
                 // URL to flip on watched-state change so an already-cached
@@ -574,7 +580,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // movie played.
                 MutateImageTagsForCacheBust(item, cfg, moviePlayed, moviePlayPos);
                 if (moviePlayed) return;
-                ApplyStripping(item, userState, cfg, userId);
+                ApplyStripping(item, userState, cfg, userId, users);
                 return;
             }
 
@@ -602,7 +608,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // since the extra exists as part of an episode whose
                 // very metadata the user has opted into hiding.
                 MutateImageTagsForCacheBust(item, cfg, watched: false, playbackPositionTicks: 0);
-                ApplyStripping(item, userState, cfg, userId);
+                ApplyStripping(item, userState, cfg, userId, users);
                 return;
             }
 
@@ -647,7 +653,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     var totalIndicator = item.RecursiveItemCount.Value;
                     if (totalIndicator > 0 && unplayed < totalIndicator) seasonAnyWatched = true;
                 }
-                else if (HasWatchedAnyEpisodeInSeasonServerSide(userId, item.Id))
+                else if (HasWatchedAnyEpisodeInSeasonServerSide(users, userId, item.Id))
                 {
                     seasonAnyWatched = true;
                 }
@@ -656,7 +662,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 MutateImageTagsForCacheBust(item, cfg, seasonAnyWatched, playbackPositionTicks: 0,
                     seasonPosterVisible: !ShouldStrip(!cfg.SpoilerKeepSeasonPosters, userState.Prefs?.HideSeasonPosters));
                 if (seasonAnyWatched) return;
-                ApplyStripping(item, userState, cfg, userId);
+                ApplyStripping(item, userState, cfg, userId, users);
                 return;
             }
 
@@ -673,7 +679,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
             else
             {
-                played = ResolvePlayedServerSide(userId, item.Id);
+                played = ResolvePlayedServerSide(users, userId, item.Id);
             }
             // Same logic — mutate before watched-skip so the URL flips on
             // watched-state change. Episode has no
@@ -682,7 +688,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0);
             if (played) return;
 
-            ApplyStripping(item, userState, cfg, userId, ResolveCategoryReveal(item, userState, cfg, userId, seriesId.Value));
+            ApplyStripping(item, userState, cfg, userId, users, ResolveCategoryReveal(item, userState, cfg, userId, seriesId.Value));
         }
 
         // Advanced-mode category reveal for an unwatched episode of a guarded
@@ -729,11 +735,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // (collection) the user has opted in. BoxSets are NOT direct
         // parents in Jellyfin's data model — they reference movies via
         // LinkedChildren.
-        private bool ResolvePlayedServerSide(Guid userId, Guid itemId)
+        private bool ResolvePlayedServerSide(UserLookupMemo users, Guid userId, Guid itemId)
         {
             try
             {
-                var jUser = _userManager.GetUserById(userId);
+                var jUser = users.Get(userId);
                 // Both branches return false, but for DIFFERENT reasons.
                 // When user/item are gone, "treat as unwatched → strip
                 // applies" is the safe default (we'd rather strip a
@@ -764,11 +770,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // resolved (caller treats null as fail-CLOSED → strip all). Used
         // when the DTO's UserData is missing (enableUserData=false on
         // lite clients).
-        private long? ResolveWatchedThroughTicksServerSide(Guid userId, Guid itemId)
+        private long? ResolveWatchedThroughTicksServerSide(UserLookupMemo users, Guid userId, Guid itemId)
         {
             try
             {
-                var jUser = _userManager.GetUserById(userId);
+                var jUser = users.Get(userId);
                 if (jUser == null) return null;
                 var item = _libraryManager.GetItemById(itemId);
                 if (item == null) return null;
@@ -792,11 +798,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // ItemCounts (TvShows.GetSeasons strips them by default unless
         // ?fields=ItemCounts is requested). Fail-closed on throw → return
         // false so strip applies (privacy > UX glitch).
-        private bool HasWatchedAnyEpisodeInSeasonServerSide(Guid userId, Guid seasonId)
+        private bool HasWatchedAnyEpisodeInSeasonServerSide(UserLookupMemo users, Guid userId, Guid seasonId)
         {
             try
             {
-                var jUser = _userManager.GetUserById(userId);
+                var jUser = users.Get(userId);
                 if (jUser == null) return false;
                 var seasonItem = _libraryManager.GetItemById(seasonId)
                     as MediaBrowser.Controller.Entities.TV.Season;
@@ -920,7 +926,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // We strip episode hints whose series is in the user's spoiler
         // list and that the user hasn't watched. Server-side, so all
         // clients benefit.
-        private void StripSearchHints(SearchHintResult result, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId)
+        private void StripSearchHints(SearchHintResult result, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users)
         {
             if (result?.SearchHints == null) return;
 
@@ -952,7 +958,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     if (actualItem is not MediaBrowser.Controller.Entities.TV.Episode ep) continue;
                     if (ep.SeriesId == Guid.Empty) continue;
                     if (!userState.Series.ContainsKey(ep.SeriesId.ToString("N"))) continue;
-                    if (ResolvePlayedServerSide(userId, hint.Id)) continue;
+                    if (ResolvePlayedServerSide(users, userId, hint.Id)) continue;
 
                     if (ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles) && hint.IndexNumber.HasValue && hint.ParentIndexNumber.HasValue)
                     {
@@ -972,7 +978,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // substring leak of any non-title-bearing match).
                     if (actualItem is not MediaBrowser.Controller.Entities.Movies.Movie) continue;
                     if (!_resolver.IsMovieInSpoilerScope(userState,hint.Id)) continue;
-                    if (ResolvePlayedServerSide(userId, hint.Id)) continue;
+                    if (ResolvePlayedServerSide(users, userId, hint.Id)) continue;
                 }
 
                 // MatchedTerm echoes the substring of the ORIGINAL Name
@@ -1078,7 +1084,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // for PlaybackPositionTicks when item.UserData is null
         // (enableUserData=false response shape). The userId arg is used
         // only by that fallback path.
-        private void ApplyStripping(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, CategoryReveal reveal = default)
+        private void ApplyStripping(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, CategoryReveal reveal = default)
         {
             // Effective per-item toggles: the base admin+user decision, minus
             // any advanced-mode category reveal for this specific episode.
@@ -1152,7 +1158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         // enableUserData=false). Server-side fallback so a
                         // half-watched movie still shows pre-resume-point
                         // chapter names instead of stripping all of them.
-                        watchedThroughTicks = ResolveWatchedThroughTicksServerSide(userId, item.Id);
+                        watchedThroughTicks = ResolveWatchedThroughTicksServerSide(users, userId, item.Id);
                     }
                 }
 
@@ -1430,7 +1436,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         }
                         else
                         {
-                            watchedThroughTicksForImg = ResolveWatchedThroughTicksServerSide(userId, item.Id);
+                            watchedThroughTicksForImg = ResolveWatchedThroughTicksServerSide(users, userId, item.Id);
                         }
                     }
                     foreach (var ch in item.Chapters)

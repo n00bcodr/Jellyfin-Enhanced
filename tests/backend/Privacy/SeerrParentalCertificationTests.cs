@@ -61,6 +61,7 @@ public class SeerrParentalCertificationTests
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Kid { get; } = new("kid", "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 12 };
+        public Mock<IUserManager> Users { get; } = new();
         public Dictionary<string, string> Details { get; } = new(StringComparer.Ordinal);
         public List<HttpMethod> Methods { get; } = new();
         public IntegrationTransport Transport { get; }
@@ -85,7 +86,7 @@ public class SeerrParentalCertificationTests
                 if (request.Method == HttpMethod.Post) return Task.FromResult(IntegrationTransport.Response("{\"id\":99}"));
                 return Task.FromResult(Details.TryGetValue(path, out var body) ? IntegrationTransport.Response(body) : IntegrationTransport.Response("{}", 404));
             });
-            var users = new Mock<IUserManager>();
+            var users = Users;
             users.Setup(u => u.GetUserById(Kid.Id)).Returns(Kid);
             var localization = new Mock<ILocalizationManager>();
             localization.Setup(l => l.GetRatingScore(It.IsAny<string>(), It.IsAny<string?>())).Returns((string r, string? c) => Score(r, c));
@@ -134,6 +135,37 @@ public class SeerrParentalCertificationTests
         // Within the limit through the US rating, and the local rating still wins over the US one.
         Assert.False(Refused(await lab.Controller.GetMovie(502)));
         Assert.False(Refused(await lab.Controller.GetMovie(503)));
+    }
+
+    private static string WithProviders(string json)
+    {
+        var title = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        title["watchProviders"] = System.Text.Json.Nodes.JsonNode.Parse("[{\"iso_3166_1\":\"US\",\"flatrate\":[{\"id\":8,\"name\":\"Netflix\",\"logoPath\":\"/n.png\"}]}]");
+        return title.ToJsonString();
+    }
+
+    // Without a TMDB key a watch-providers batch reads each title's Seerr detail as the caller. That
+    // used to read the caller from the database for the batch, then again per title for the parental
+    // gate, the admin check and the parental filter. Each title is still gated; the caller is read once.
+    [Fact]
+    public async Task ASeerrWatchProvidersBatchGatesEveryTitleWithOneCallerRead()
+    {
+        using var lab = new Lab(blockUnrated: false, country: "US");
+        lab.Details["/api/v1/movie/501"] = WithProviders(Movie(501, ("US", "R")));
+        lab.Details["/api/v1/movie/502"] = WithProviders(Movie(502, ("US", "PG")));
+        lab.Details["/api/v1/tv/601"] = WithProviders(Series(601, ("US", "TV-PG")));
+        lab.Details["/api/v1/tv/602"] = WithProviders(Series(602, ("US", "TV-MA")));
+        var result = Assert.IsType<ContentResult>(await lab.Controller.GetWatchProvidersBatch("movie:501,movie:502,tv:601,tv:602", "US"));
+        using var body = JsonDocument.Parse(result.Content!);
+        var results = body.RootElement.GetProperty("results");
+        // Above the child's limit of 12: refused (null), as before.
+        Assert.Equal(JsonValueKind.Null, results.GetProperty("movie:501").ValueKind);
+        Assert.Equal(JsonValueKind.Null, results.GetProperty("tv:602").ValueKind);
+        foreach (var allowed in new[] { "movie:502", "tv:601" })
+        {
+            Assert.Equal("Netflix", Assert.Single(results.GetProperty(allowed).EnumerateArray()).GetProperty("provider_name").GetString());
+        }
+        lab.Users.Verify(u => u.GetUserById(lab.Kid.Id), Times.Once);
     }
 
     [Fact]

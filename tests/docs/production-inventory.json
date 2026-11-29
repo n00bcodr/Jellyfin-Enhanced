@@ -959,6 +959,14 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/UserIdentityCache.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/UserLookupMemo.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/WatchProvidersBatch.cs",
       "category": "Services"
     },
@@ -11080,7 +11088,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 511,
+    "files": 513,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

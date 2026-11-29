@@ -1,7 +1,9 @@
 using System.Net;
 using System.Security.Claims;
+using Jellyfin.Data.Events.Users;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.EventHandlers;
 using Jellyfin.Plugin.JellyfinEnhanced.Services;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Entities;
@@ -49,6 +51,7 @@ public class PosterBlurFilterTests
         private readonly List<Guid> extraUsers=[];
         private readonly ILibraryManager? previousLibrary=BaseItem.LibraryManager;
         public readonly SpoilerBlurImageFilter Filter;
+        public readonly UserIdentityCache Identities;
         private readonly SpoilerNextUnwatchedService next;
         public Fixture(bool guarded=true)
         {
@@ -66,7 +69,8 @@ public class PosterBlurFilterTests
             var identity=new RequestIdentityService(Sessions.Object,Users.Object,markers,Plugin.Core.Logger);
             var resolver=new SpoilerUserResolver(Plugin.Core.Manager,Library.Object,Plugin.Core.Logger,identity);
             next=new SpoilerNextUnwatchedService(Library.Object,Users.Object,UserData.Object,Plugin.Core.Logger);
-            Filter=new SpoilerBlurImageFilter(Library.Object,Users.Object,UserData.Object,Chapters.Object,resolver,new ImageBlurService(Plugin.Core.Logger),next,Plugin.Core.Logger);
+            Identities=new UserIdentityCache(Users.Object);
+            Filter=new SpoilerBlurImageFilter(Library.Object,Users.Object,UserData.Object,Chapters.Object,resolver,new ImageBlurService(Plugin.Core.Logger),next,Identities,Plugin.Core.Logger);
         }
         /// <summary>Saves a guard state for another user, who can then share an IP with the fixture user.</summary>
         public Guid AddUser(UserSpoilerBlur state)
@@ -359,5 +363,113 @@ public class PosterBlurFilterTests
         using var f=new Fixture();using var stream=new MemoryStream(empty?[]:PosterBlurTests.Source());var original=new FileStreamResult(stream,"image/png");
         var(executed,_)=await f.Run(original,method:method);Assert.Same(original,executed.Result);Assert.True(stream.CanRead);
     }
+
+    // The viewer used to be read from the database for every guarded image. Episode and movie images
+    // need only the viewer's identity (GetUserData reads its id), so on Jellyfin 12 a viewer that exists
+    // is kept. On 10.11 every image still reads it, as before.
+    [Fact]
+    public async Task Guarded_episode_and_movie_images_keep_the_viewer_on_jellyfin_12()
+    {
+#if JF12
+        const int readsPerLaterImage=0;
+#else
+        const int readsPerLaterImage=1;
+#endif
+        using var f=new Fixture();var bytes=PosterBlurTests.Source();
+        foreach(var item in new[]{f.Episode.Id,f.Episode.Id,f.Movie.Id,f.Movie.Id})
+        {
+            var(executed,http)=await f.Run(new FileContentResult(bytes,"image/png"),item:item);Protected(bytes,executed,http);
+        }
+        // Each image still reads its own watched state.
+        f.UserData.Verify(u=>u.GetUserData(f.User,f.Episode),Times.Exactly(2));f.UserData.Verify(u=>u.GetUserData(f.User,f.Movie),Times.Exactly(2));
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(1+3*readsPerLaterImage));
+        // A watched episode passes through on the next request, read through the same kept identity.
+        f.UserData.Setup(u=>u.GetUserData(f.User,f.Episode)).Returns(new UserItemData{Key="episode",Played=true});
+        var original=new FileContentResult(bytes,"image/png");var(watched,watchedHttp)=await f.Run(original,item:f.Episode.Id);
+        Assert.Same(original,watched.Result);Private(watchedHttp);f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(1+4*readsPerLaterImage));
+    }
+
+    [Fact]
+    public async Task Deleting_the_viewer_drops_its_kept_identity_so_its_images_pass_through()
+    {
+        using var f=new Fixture();var bytes=PosterBlurTests.Source();
+        var(first,firstHttp)=await f.Run(new FileContentResult(bytes,"image/png"));Protected(bytes,first,firstHttp);
+        f.Users.Setup(u=>u.GetUserById(f.UserId)).Returns((User?)null);
+        await new UserIdentityCacheInvalidator(f.Identities).OnEvent(new UserDeletedEventArgs(f.User));
+        var original=new FileContentResult(bytes,"image/png");var(executed,http)=await f.Run(original);
+        Assert.Same(original,executed.Result);Assert.Equal("original",http.Response.Headers.ETag.ToString());
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(2));
+    }
+
+    // Unchanged: a viewer that doesn't exist is read again on every request, and its images pass through.
+    [Fact]
+    public async Task A_missing_viewer_is_read_on_every_request_and_passes_through()
+    {
+        using var f=new Fixture();f.Users.Setup(u=>u.GetUserById(f.UserId)).Returns((User?)null);
+        for(var i=0;i<2;i++)
+        {
+            var original=new FileContentResult(PosterBlurTests.Source(),"image/png");var(executed,http)=await f.Run(original);
+            Assert.Same(original,executed.Result);Assert.Equal("original",http.Response.Headers.ETag.ToString());
+        }
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(2));
+    }
+
+    // Unchanged: a season poster walks GetEpisodes(user), which applies the viewer's library access and
+    // parental limits, so each season request reads the viewer exactly once, fresh, whether or not an
+    // episode or movie image has kept it.
+    [Fact]
+    public async Task Season_posters_read_the_viewer_once_per_request_and_fresh()
+    {
+        using var f=new Fixture();var bytes=PosterBlurTests.Source();
+        var season=new Season{Id=Guid.NewGuid(),SeriesId=f.Episode.SeriesId,IndexNumber=2};f.Library.Setup(l=>l.GetItemById(season.Id)).Returns(season);
+        // Nothing kept yet (startup, expiry or a deletion): one read, as before.
+        var(cold,coldHttp)=await f.Run(new FileContentResult(bytes,"image/png"),item:season.Id);Protected(bytes,cold,coldHttp);
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Once);
+        // An episode image reads the viewer (a season read is never kept), then the season reads it once more.
+        var(episode,episodeHttp)=await f.Run(new FileContentResult(bytes,"image/png"),item:f.Episode.Id);Protected(bytes,episode,episodeHttp);
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(2));
+        var(warm,warmHttp)=await f.Run(new FileContentResult(bytes,"image/png"),item:season.Id);Protected(bytes,warm,warmHttp);
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(3));
+        // The viewer is gone by the next season request: it passes through untouched, as it always did.
+        f.Users.Setup(u=>u.GetUserById(f.UserId)).Returns((User?)null);
+        var original=new FileContentResult(bytes,"image/png");var(executed,http)=await f.Run(original,item:season.Id);
+        Assert.Same(original,executed.Result);Assert.Equal("original",http.Response.Headers.ETag.ToString());
+        Assert.False(http.Items.ContainsKey(SpoilerBlurImageFilter.NoStoreHttpContextItem));
+        f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(4));
+    }
+
+#if JF12
+    [Fact]
+    public void A_user_lookup_that_races_a_deletion_is_not_kept()
+    {
+        var users=new Mock<IUserManager>();var user=new User("racer","default","default"){Id=Guid.NewGuid()};var cache=new UserIdentityCache(users.Object);
+        users.Setup(u=>u.GetUserById(user.Id)).Callback(()=>cache.Invalidate()).Returns(user);
+        Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
+        users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(2));
+        users.Setup(u=>u.GetUserById(user.Id)).Returns(user);
+        Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
+        users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(3));
+    }
+
+    [Fact]
+    public void A_failed_user_lookup_is_not_kept()
+    {
+        var users=new Mock<IUserManager>();var user=new User("flaky","default","default"){Id=Guid.NewGuid()};var cache=new UserIdentityCache(users.Object);
+        users.SetupSequence(u=>u.GetUserById(user.Id)).Throws(new InvalidOperationException("database is locked")).Returns(user);
+        Assert.Throws<InvalidOperationException>(()=>cache.Get(user.Id));
+        Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
+        users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(2));
+    }
+#else
+    // Jellyfin 10.11 keeps nothing: every lookup reads the user manager, as the image filter did before.
+    [Fact]
+    public void On_jellyfin_10_11_the_identity_cache_reads_every_time()
+    {
+        var users=new Mock<IUserManager>();var user=new User("viewer","default","default"){Id=Guid.NewGuid()};var cache=new UserIdentityCache(users.Object);
+        users.Setup(u=>u.GetUserById(user.Id)).Returns(user);
+        Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
+        users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(2));
+    }
+#endif
 
 }

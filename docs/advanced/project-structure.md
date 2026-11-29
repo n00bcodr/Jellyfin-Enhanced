@@ -599,6 +599,8 @@ The client interacts with server classes through endpoints, cookies and image re
 | `TagCacheIdle.cs` | Idle mode: with the cache on but nothing able to read it (no poster tag type on for the administrator or any user, native poster tags and the audio language sync off), the cache is not loaded, built or maintained; it loads and catches up as soon as something could read it. |
 | `HiddenContentResponseFilter.cs` | Filters supported Jellyfin item lists and Home Screen Sections responses using the viewer's hidden-content scopes. |
 | `ReviewAuthorCache.cs` | Cached author lookups for review visibility, invalidated by user changes/deletion/lockout. |
+| `UserLookupMemo.cs` | Reads each user once per request or filter invocation (controller admin/access/parental checks, Spoiler Guard field strip and Seerr redaction); parallel lookups share one read; never kept across requests. |
+| `UserIdentityCache.cs` | Jellyfin 12: users that exist, kept across requests for identity-only callers (Spoiler Guard's image filter passes them to `GetUserData` for movie and episode images); cleared when a user is deleted. Not for policy checks. On 10.11 it keeps nothing. |
 | `CdnAssetService.cs` | Local routes and disk caching for third-party static assets; separate from generated embedded poster assets. |
 | `ScriptInjectionStartupFilter.cs`, `BrandingAssetStartupFilter.cs` | Request-time loader injection and custom branding asset delivery. |
 | `StartupService.cs`, `HostCompatibilityService.cs` | Scheduled startup initialization and build/host compatibility diagnostics. |
@@ -696,7 +698,7 @@ Missing or wrong-length keys are recreated; old URLs can serve original artwork 
 | `ContinueWatchingPlaybackEvents.cs` | `ContinueWatchingPlaybackConsumer` clears Continue Watching-only hides on playback start and demotes combined Continue Watching/Next Up hides to Next Up-only. Global/Next Up-only hides remain. `ContinueWatchingLibraryHook` prunes removed item IDs from personal hidden-content documents. |
 | `MaintenancePlaybackReminder.cs` | `MaintenancePlaybackReminderConsumer` re-sends active-maintenance notifications on playback start, throttled per session. |
 | `SpoilerAutoEnableEvents.cs` | `SpoilerAutoEnableOnFirstPlayConsumer` arms a series on qualifying first-episode playback. |
-| `UserTopologyEvents.cs` | User creation/deletion invalidates identity caches; updates/deletions invalidate tag-access caches; updates/deletions/lockout invalidate review-author caches. |
+| `UserTopologyEvents.cs` | User creation/deletion invalidates identity caches (deletion also clears `UserIdentityCache`); updates/deletions invalidate tag-access caches; updates/deletions/lockout invalidate review-author caches. |
 
 ### Scheduled tasks
 

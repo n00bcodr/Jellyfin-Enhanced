@@ -803,6 +803,22 @@ public class PrivacySeerrRedactionTests
         Assert.Equal(2, (int?)body["page"]); Assert.Equal(9, (int?)body["totalPages"]);
     }
 
+    // Each guarded movie on a list is checked for a played state, which used to read the caller from
+    // the database once per movie. One response now reads the caller once.
+    [Fact]
+    public void AListChecksEveryGuardedMovieWithOneCallerRead()
+    {
+        using var f = new Fixture(); f.GuardMovie("101"); f.GuardMovie("102", played: true); f.GuardMovie("103");
+        var json = "{\"page\":1,\"totalPages\":1,\"results\":["
+            + string.Join(",", new[] { 101, 102, 103 }.Select(id => "{\"id\":" + id + ",\"title\":\"Film " + id + "\",\"overview\":\"Plot " + id + "\"}"))
+            + "]}";
+        var results = f.SeerrObject(json, "/api/v1/discover/movies?page=1")["results"]!.AsArray();
+        Assert.Equal("Spoiler Guard activated", (string?)results[0]!["overview"]);
+        Assert.Equal("Plot 102", (string?)results[1]!["overview"]);
+        Assert.Equal("Spoiler Guard activated", (string?)results[2]!["overview"]);
+        f.Users.Verify(u => u.GetUserById(f.UserId), Times.Once);
+    }
+
     [Fact]
     public void ListsMatchThroughMediaInfoAndKeepPeopleAndOtherKinds()
     {

@@ -79,6 +79,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
         }
     }
 
+    // UserIdentityCache keeps users that exist across requests on Jellyfin 12
+    // (identity only: Spoiler Guard's image filter hands them to GetUserData).
+    // Deleting a user drops them all, so from the next image request on the user
+    // table is read again and a deleted user is treated as missing. Jellyfin
+    // publishes this right after the deletion commits; the marker map and IP
+    // sessions that name the viewer are cleared by the same event.
+    public sealed class UserIdentityCacheInvalidator : IEventConsumer<UserDeletedEventArgs>
+    {
+        private readonly UserIdentityCache _identities;
+
+        public UserIdentityCacheInvalidator(UserIdentityCache identities)
+        {
+            _identities = identities;
+        }
+
+        public Task OnEvent(UserDeletedEventArgs eventArgs)
+        {
+            _identities.Invalidate();
+            return Task.CompletedTask;
+        }
+    }
+
     // Review visibility depends on the author's hidden/disabled flags and on
     // the author still existing, and ReviewAuthorCache keeps resolved authors
     // across requests: drop them the moment any user is updated (policy,

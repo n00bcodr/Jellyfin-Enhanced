@@ -142,7 +142,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// Resolves the caller's parental policy. Returns false when the feature is
         /// off, the user is unknown, or the user has no limit — i.e. nothing to filter.
         /// </summary>
-        public bool TryGetRestrictedPolicy(string? jellyfinUserId, out Policy policy)
+        /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
+        /// <param name="policy">The caller's limit, when restricted.</param>
+        /// <param name="userLookup">
+        /// Reads the user; the caller's per-request lookup (<see cref="UserLookupMemo.Get"/>) so a
+        /// request that checks many titles reads the user once. Null reads it from the user manager.
+        /// Must never answer from a cache that outlives the request: the policy is read per request.
+        /// </param>
+        /// <returns>True when the caller has a limit to apply.</returns>
+        public bool TryGetRestrictedPolicy(string? jellyfinUserId, out Policy policy, Func<Guid, JUser?>? userLookup = null)
         {
             policy = default;
             if (!IsEnabled() || string.IsNullOrEmpty(jellyfinUserId) || !Guid.TryParse(jellyfinUserId, out var userGuid))
@@ -150,7 +158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return false;
             }
 
-            var user = _userManager.GetUserById(userGuid);
+            var user = userLookup != null ? userLookup(userGuid) : _userManager.GetUserById(userGuid);
             if (user == null)
             {
                 return false;
@@ -189,8 +197,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <param name="apiPath">Seerr API path (e.g. "/api/v1/search?query=x&amp;page=1").</param>
         /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
         /// <param name="requestAborted">Stops the lookups when the caller has gone away.</param>
+        /// <param name="userLookup">The caller's per-request user lookup (see <see cref="TryGetRestrictedPolicy"/>); null reads from the user manager.</param>
         /// <returns>Whether the response must be refused, the (filtered) body, and whether the client should re-fetch it.</returns>
-        public async Task<Result> ApplyAsync(string json, string apiPath, string? jellyfinUserId, CancellationToken requestAborted = default)
+        public async Task<Result> ApplyAsync(string json, string apiPath, string? jellyfinUserId, CancellationToken requestAborted = default, Func<Guid, JUser?>? userLookup = null)
         {
             if (string.IsNullOrEmpty(json))
             {
@@ -199,7 +208,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Classify first: paths that carry no titles cost nobody a policy lookup.
             var plan = ClassifyPath(apiPath);
-            if (plan.Category == Category.None || !TryGetRestrictedPolicy(jellyfinUserId, out var policy))
+            if (plan.Category == Category.None || !TryGetRestrictedPolicy(jellyfinUserId, out var policy, userLookup))
             {
                 return new Result(false, json);
             }
@@ -253,11 +262,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <param name="tmdbId">The TMDB id of the title.</param>
         /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
         /// <param name="requestAborted">Stops the lookup when the caller has gone away.</param>
+        /// <param name="userLookup">The caller's per-request user lookup (see <see cref="TryGetRestrictedPolicy"/>); null reads from the user manager.</param>
         /// <returns>True when the title must be refused to this user.</returns>
-        public async Task<bool> IsBlockedAsync(string? mediaType, int tmdbId, string? jellyfinUserId, CancellationToken requestAborted = default)
+        public async Task<bool> IsBlockedAsync(string? mediaType, int tmdbId, string? jellyfinUserId, CancellationToken requestAborted = default, Func<Guid, JUser?>? userLookup = null)
         {
             var type = NormalizeMediaType(mediaType);
-            if (type == null || tmdbId <= 0 || !TryGetRestrictedPolicy(jellyfinUserId, out var policy))
+            if (type == null || tmdbId <= 0 || !TryGetRestrictedPolicy(jellyfinUserId, out var policy, userLookup))
             {
                 return false;
             }

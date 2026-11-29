@@ -53,6 +53,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly IUserManager _userManager;
+        // Users read during this request (ASP.NET creates a controller per
+        // request): the admin, access and parental checks and the log names of
+        // one request read each user once instead of once per check or per title.
+        private readonly Services.UserLookupMemo _requestUsers;
         private readonly Services.SeerrParentalFilter _parentalFilter;
         private readonly Services.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly IUserDataManager _userDataManager;
@@ -243,6 +247,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             _httpClientFactory = httpClientFactory;
             _logger = logger;
             _userManager = userManager;
+            _requestUsers = new Services.UserLookupMemo(userManager);
             _userDataManager = userDataManager;
             _libraryManager = libraryManager;
             _dtoService = dtoService;
@@ -776,7 +781,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         {
             try
             {
-                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted);
+                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
                 if (result.Block) return ParentalBlockedResult();
                 if (result.RetryLater)
                 {
@@ -788,7 +793,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
                 // After the parental filter, which reads what this removes, and on the way
                 // out of the shared response cache, so one user's guards never reach another.
-                return Content(_spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext), "application/json");
+                return Content(_spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext, _requestUsers), "application/json");
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -799,7 +804,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private async Task<bool> IsRequestBodyParentalBlockedAsync(string body, string jellyfinUserId)
         {
             // Unrestricted users: nothing to check, whatever the body looks like.
-            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _)) return false;
+            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _, _requestUsers.Get)) return false;
 
             // Restricted users: a body we cannot identify as an allowed movie/tv
             // title is refused (fail closed), including string ids like "550".
@@ -819,7 +824,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
                 var mediaType = rootEl.TryGetProperty("mediaType", out var mtEl) && mtEl.ValueKind == JsonValueKind.String ? mtEl.GetString() : null;
                 if (mediaType != "movie" && mediaType != "tv") return true;
-                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId);
+                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId, default, _requestUsers.Get);
             }
             catch (JsonException)
             {
@@ -1998,7 +2003,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var summary = AddSpoilerBlurPendingInternal(userId, jUser, mediaType, canonicalTmdb, displayName: null);
                 if (summary.WroteSomething)
                 {
-                    _logger.Info($"Spoiler Guard auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {ResolveUserDisplay(userId.ToString("N"))}");
+                    _logger.Info($"Spoiler Guard auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {FormatUserDisplay(jUser, userId.ToString("N"))}");
                 }
             }
             catch (Exception ex)
@@ -2338,7 +2343,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     }
 
                     // The passthrough's gate for "movie/{id}" (TmdbAccess.GateTitle).
-                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted).ConfigureAwait(false))
+                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -2504,7 +2509,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // rows (usually few) take Seerr's own mediaInfo, the same detail
                 // call the More Info modal makes, so a partly available series
                 // keeps "Request missing" instead of reading as fully available.
-                var jUser = _userManager.GetUserById(userId.Value);
+                // Read through the request's lookups: those detail calls and the
+                // parental filter below check the same caller.
+                var jUser = _requestUsers.Get(userId.Value);
                 var mediaInfo = new Dictionary<int, string>();
                 if (jUser != null)
                 {
@@ -4764,7 +4771,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var tmdbCallerId = UserHelper.GetCurrentUserId(User)?.ToString();
             var queryString = HttpContext.Request.QueryString;
-            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _))
+            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _, _requestUsers.Get))
             {
                 // Kestrel decodes %3F in the path, so a query (even a double-encoded
                 // append_to_response) can arrive inside apiPath. Restricted users get
@@ -4791,7 +4798,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     case Services.SeerrParentalFilter.TmdbAccess.Deny:
                         return ParentalBlockedResult();
                     case Services.SeerrParentalFilter.TmdbAccess.GateTitle:
-                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId))
+                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId, default, _requestUsers.Get))
                         {
                             return ParentalBlockedResult();
                         }
@@ -4814,7 +4821,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     // Before the 304 below: the ETag describes the unredacted body, so a
                     // browser's copy from before the title was guarded must not be reused.
-                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody))
+                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody, _requestUsers))
                     {
                         Response.Headers["Cache-Control"] = "no-store";
                         return Content(redactedBody, "application/json");
@@ -4889,7 +4896,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var apiKey = config.TMDB_API_KEY;
             var callerId = UserHelper.GetCurrentUserId(User)?.ToString();
-            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _);
+            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _, _requestUsers.Get);
             var aborted = HttpContext.RequestAborted;
             var results = new ConcurrentDictionary<string, List<Services.WatchProvidersBatch.Provider>?>(StringComparer.Ordinal);
             using var slots = new SemaphoreSlim(6);
@@ -4910,7 +4917,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             case Services.SeerrParentalFilter.TmdbAccess.Deny:
                                 return;
                             case Services.SeerrParentalFilter.TmdbAccess.GateTitle:
-                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted).ConfigureAwait(false))
+                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
                                 {
                                     return;
                                 }
@@ -5354,7 +5361,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             // Unconfirmed so neither the browser nor the client cache keeps this answer,
             // which only holds while the title is guarded.
-            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext))
+            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers))
             {
                 return Ok(new { Found = false, Confirmed = false });
             }
@@ -5745,7 +5752,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 return Forbid();
             }
 
-            var resolvedUser = _userManager.GetUserById(effectiveUserId.Value);
+            var resolvedUser = _requestUsers.Get(effectiveUserId.Value);
             if (resolvedUser is null)
             {
                 return NotFound();
@@ -5769,7 +5776,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 var jfUserId = UserHelper.GetCurrentUserId(User);
                 if (!jfUserId.HasValue) return false;
-                var u = _userManager.GetUserById(jfUserId.Value);
+                var u = _requestUsers.Get(jfUserId.Value);
                 return u != null && u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator);
             }
             catch { return false; }
@@ -8048,6 +8055,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         {
             var pendingKey = $"{mediaType}:{canonicalTmdb}";
             var userKey = userId.ToString("N");
+            // Log attribution from the user this was handed, so the auto-on-request
+            // task (which runs after the request) names the user it just read.
+            var userDisplay = FormatUserDisplay(jUser, userKey);
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             var existingItem = FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
 
@@ -8070,7 +8080,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // The pending row (if any) was just consumed — keep the
                 // promoter's gate consistent so it stops sweeping this user.
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing series '{existingSeries.Name}' ({seriesKey}) for {ResolveUserDisplay(userKey)}");
+                _logger.Info($"Spoiler Guard pending resolved to existing series '{existingSeries.Name}' ({seriesKey}) for {userDisplay}");
                 return new SpoilerBlurPendingResult("series", seriesKey, existingSeries.Name, changed > 0);
             }
             if (existingItem is MediaBrowser.Controller.Entities.Movies.Movie existingMovie)
@@ -8090,7 +8100,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         return 1;
                     });
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing movie '{existingMovie.Name}' ({movieKey}) for {ResolveUserDisplay(userKey)}");
+                _logger.Info($"Spoiler Guard pending resolved to existing movie '{existingMovie.Name}' ({movieKey}) for {userDisplay}");
                 return new SpoilerBlurPendingResult("movie", movieKey, existingMovie.Name, changed > 0);
             }
 
@@ -8124,13 +8134,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 });
             if (capExceeded[0])
             {
-                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {ResolveUserDisplay(userKey)} — rejecting new {pendingKey}");
+                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {userDisplay} — rejecting new {pendingKey}");
                 return new SpoilerBlurPendingResult("cap-exceeded", null, null, false);
             }
             // Prime the promoter's fast-path gate so the next ItemAdded
             // matching this TMDB id sweeps THIS user instead of bailing.
             Services.SpoilerSeerrPendingPromoter.RegisterPending(pendingKey, userId);
-            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {ResolveUserDisplay(userKey)} (not yet in library)");
+            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {userDisplay} (not yet in library)");
 
             // TOCTOU recovery: the scanner may have added the item between the
             // top-of-method lookup and this write — ItemAdded fired before our
@@ -8141,11 +8151,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var raceItem = FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
                 if (raceItem is MediaBrowser.Controller.Entities.TV.Series rs)
                 {
-                    return PromotePendingToSeries(userKey, fileName, rs, pendingKey);
+                    return PromotePendingToSeries(userKey, userDisplay, fileName, rs, pendingKey);
                 }
                 if (raceItem is MediaBrowser.Controller.Entities.Movies.Movie rm)
                 {
-                    return PromotePendingToMovie(userKey, fileName, rm, pendingKey);
+                    return PromotePendingToMovie(userKey, userDisplay, fileName, rm, pendingKey);
                 }
             }
             catch (Exception ex)
@@ -8158,7 +8168,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         // TOCTOU recovery helper: a pending row was just written but a
         // matching library item is already present. Promote into Series.
         private SpoilerBlurPendingResult PromotePendingToSeries(
-            string userKey, string fileName,
+            string userKey, string userDisplay, string fileName,
             MediaBrowser.Controller.Entities.TV.Series series, string pendingKey)
         {
             var seriesKey = series.Id.ToString("N");
@@ -8181,12 +8191,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedSeriesUserId);
             }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to series '{series.Name}' ({seriesKey}) for {ResolveUserDisplay(userKey)}");
+            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to series '{series.Name}' ({seriesKey}) for {userDisplay}");
             return new SpoilerBlurPendingResult("series", seriesKey, series.Name, true);
         }
 
         private SpoilerBlurPendingResult PromotePendingToMovie(
-            string userKey, string fileName,
+            string userKey, string userDisplay, string fileName,
             MediaBrowser.Controller.Entities.Movies.Movie movie, string pendingKey)
         {
             var movieKey = movie.Id.ToString("N");
@@ -8207,7 +8217,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedMovieUserId);
             }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to movie '{movie.Name}' ({movieKey}) for {ResolveUserDisplay(userKey)}");
+            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to movie '{movie.Name}' ({movieKey}) for {userDisplay}");
             return new SpoilerBlurPendingResult("movie", movieKey, movie.Name, true);
         }
 
@@ -12125,14 +12135,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 if (Guid.TryParse(userId, out var guid) ||
                     Guid.TryParseExact(userId, "N", out guid))
                 {
-                    var user = _userManager.GetUserById(guid);
+                    var user = _requestUsers.Get(guid);
                     if (user != null)
-                        return $"{user.Username} ({userId})";
+                        return FormatUserDisplay(user, userId);
                 }
             }
             catch { /* non-fatal */ }
             return userId;
         }
+
+        // The log name for a user already read, in the same form as ResolveUserDisplay.
+        // Code that runs after the request (the auto-on-request task) formats the user
+        // it just read with this, not through the request's lookups.
+        private static string FormatUserDisplay(Jellyfin.Database.Implementations.Entities.User user, string userId)
+            => $"{user.Username} ({userId})";
 
         // Dedup tracker for high-frequency polling log lines.
         // Key = (userId, apiPath), Value = (last logged message, count since last log, last log time)
@@ -12375,7 +12391,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private List<object> RedactDownloadRows(IEnumerable<object> rows)
         {
             var result = new List<object>();
-            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
             foreach (var row in rows)
             {
                 result.Add(guards == null ? row : RedactDownloadRow(row, guards));
@@ -12423,7 +12439,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// <param name="events">The events built for this response.</param>
         private void RedactCalendarEvents(List<ArrItem> events)
         {
-            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
             if (guards == null) return;
             foreach (var calendarEvent in events)
             {
@@ -12915,7 +12931,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     // Parental ratings (#581): drop rows above the caller's limit before
                     // enrichment attaches titles and posters to them.
-                    var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted);
+                    var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
                     if (parental.Block)
                     {
                         // The filter could not run to completion: never hand a
@@ -12957,7 +12973,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     var requestAborted = HttpContext.RequestAborted;
                     // Enrich all requests in parallel for better performance
                     // Resolved here because the rows below are built in parallel.
-                    var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+                    var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
                     var enrichmentTasks = results.Select(async req =>
                     {
                         var media = req["media"] as JObject;

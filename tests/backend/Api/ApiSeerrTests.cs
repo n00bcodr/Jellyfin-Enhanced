@@ -144,6 +144,20 @@ public class ApiSeerrTests
         Assert.Equal("/api/v1/request?take=500&skip=0&" + expected, call.Path);
     }
 
+    // A non-admin's proxied title used to read the caller from the database twice: for the admin
+    // check and again for the parental check. A request (one controller) now reads each user once.
+    [Fact]
+    public async Task ANonAdminSeerrTitleReadsTheCallerOnce()
+    {
+        IUserManager? users = null;
+        using var f = new SeerrFixture((_, u) => { users = u; return []; });
+        Mock.Get(users!).Setup(u => u.GetUserById(f.UserId)).Returns(new Jellyfin.Database.Implementations.Entities.User("caller", "default", "default") { Id = f.UserId });
+        f.Reply = _ => IntegrationTransport.Response("{\"id\":603,\"title\":\"Film\"}");
+        var result = Assert.IsType<ContentResult>(await f.Controller.GetMovie(603));
+        Assert.Equal(603, Body(result.Content!).GetProperty("id").GetInt32());
+        Mock.Get(users!).Verify(u => u.GetUserById(f.UserId), Times.Once);
+    }
+
     [Fact]
     public async Task AddingToTheSeerrWatchlistSendsOnlyTheTwoFieldsAsTheCallingUser()
     {
@@ -398,6 +412,22 @@ public class ApiSeerrTests
         // A value not of its parameter's shape never reaches TMDB.
         Assert.DoesNotContain("vote_average", query);
         Assert.DoesNotContain("watch_region", query);
+    }
+
+    // Series by studio read the caller for its library lookup and again for the parental filter:
+    // both now go through the request's one read.
+    [Fact]
+    public async Task SeriesByStudioReadTheCallerOnce()
+    {
+        IUserManager? users = null;
+        using var tmdb = new TmdbResponseCache(new IntegrationTransport((_, _) =>
+            Task.FromResult(IntegrationTransport.Response("{\"page\":1,\"total_pages\":1,\"total_results\":1,\"results\":[{\"id\":1399,\"name\":\"Show\"}]}"))), TimeProvider.System);
+        using var f = new SeerrFixture((_, u) => { users = u; return [tmdb]; });
+        f.Plugin.Plugin.Configuration.TMDB_API_KEY = "tmdb-secret";
+        Mock.Get(users!).Setup(u => u.GetUserById(f.UserId)).Returns(new Jellyfin.Database.Implementations.Entities.User("caller", "default", "default") { Id = f.UserId });
+        var result = Assert.IsType<ContentResult>(await f.Controller.DiscoverTvByStudio(3, 1, null));
+        Assert.Equal(1399, Body(result.Content!).GetProperty("results")[0].GetProperty("id").GetInt32());
+        Mock.Get(users!).Verify(u => u.GetUserById(f.UserId), Times.Once);
     }
 
     private const string TmdbBody = "{\"id\":603,\"title\":\"Film\",\"overview\":\"Secret plot\"}";

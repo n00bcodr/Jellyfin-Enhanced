@@ -111,6 +111,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly SpoilerUserResolver _resolver;
         private readonly ImageBlurService _blurService;
         private readonly SpoilerNextUnwatchedService _nextUnwatched;
+        private readonly UserIdentityCache _identities;
         private readonly Logger _logger;
 
         public SpoilerBlurImageFilter(
@@ -121,6 +122,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             SpoilerUserResolver resolver,
             ImageBlurService blurService,
             SpoilerNextUnwatchedService nextUnwatched,
+            UserIdentityCache identities,
             Logger logger)
         {
             _libraryManager = libraryManager;
@@ -130,6 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _resolver = resolver;
             _blurService = blurService;
             _nextUnwatched = nextUnwatched;
+            _identities = identities;
             _logger = logger;
 
             // When a user marks an episode (or season/series) played or
@@ -412,7 +415,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            var jUser = _userManager.GetUserById(effectiveUserId);
+            // Seasons hand the user to GetEpisodes(user), which applies its library
+            // access and parental limits, so a season image reads it fresh on every
+            // request. Everything else uses only its identity (the movie and episode
+            // branches pass it to GetUserData, which reads just its Id), so on
+            // Jellyfin 12 a user that exists is kept across requests instead of read
+            // from the database for every guarded image.
+            var jUser = item is Season
+                ? _userManager.GetUserById(effectiveUserId)
+                : _identities.Get(effectiveUserId);
             if (jUser == null)
             {
                 await next().ConfigureAwait(false);
@@ -620,6 +631,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     var posterExempt = string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
                         && (pluginConfig.SpoilerKeepSeasonPosters
                             || !AnyCandidateStillHides(context.HttpContext, candidates, item, p => p?.HideSeasonPosters));
+                    // jUser was read fresh for this request (see above).
                     if (posterExempt || HasWatchedAnyEpisodeInSeason(jUser, season))
                     {
                         RegisterNoStoreOnStarting(context.HttpContext);
