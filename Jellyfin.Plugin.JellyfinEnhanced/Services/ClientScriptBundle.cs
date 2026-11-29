@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -49,6 +50,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     /// eagerly. Other engines ignore the parentheses. They sit on the lines of
     /// the function keyword and its closing brace, so every line offset is the
     /// same as without them.
+    ///
+    /// Every character above U+00FF in a file is written as a \uXXXX escape
+    /// (<see cref="EscapeAboveLatin1"/>) and the bundle's own text is ASCII, so
+    /// browsers can keep the script's source at one byte per character.
     ///
     /// The source map is an index map ("sections"), one line-identity section per
     /// file pointing at the original /JellyfinEnhanced/js/&lt;path&gt; URL, so stack
@@ -373,6 +378,103 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
+        /// <summary>
+        /// Writes each UTF-16 code unit above U+00FF in a module as a JavaScript
+        /// <c>\uXXXX</c> escape (an emoji becomes its two surrogate escapes), so the
+        /// module holds Latin-1 characters only. Browsers keep a script's source
+        /// text for the life of the page, and Chromium and WebKit store it at one
+        /// byte per character only while every character is Latin-1: a single "—"
+        /// or "🪼" anywhere in a script doubles the memory its source takes.
+        /// <para>
+        /// In a comment, a string literal, a template or a regular expression the
+        /// escape stands for the same character, and in an identifier a BMP escape
+        /// names the same identifier, so the program does not change. No line break
+        /// is added or removed, so line numbers and the source map stay exact. The
+        /// content is returned as written, with <paramref name="keptBecause"/> set,
+        /// when an escape could change it: a character right after a backslash
+        /// (the backslash would escape the "\" of the escape instead), JavaScript
+        /// white space or a line terminator (valid as written between tokens, and
+        /// a line terminator ends a // comment), or an astral character that can
+        /// be part of an identifier (surrogate escapes are not allowed there).
+        /// What a scan of the text cannot see is checked over every module with a
+        /// JavaScript parser in tests/frontend/bootstrap/bootstrap-manifest.test.mjs:
+        /// that no such character is in a tagged template, whose tag could read
+        /// the raw text, and that each converted module parses to the same program.
+        /// </para>
+        /// </summary>
+        /// <param name="content">A module's source.</param>
+        /// <param name="keptBecause">Why the content was returned as written, or null.</param>
+        /// <returns>The converted source, or <paramref name="content"/> itself when nothing in it is above U+00FF or it cannot be converted safely.</returns>
+        internal static string EscapeAboveLatin1(string content, out string? keptBecause)
+        {
+            keptBecause = null;
+            var text = content.AsSpan();
+            var next = text.IndexOfAnyExceptInRange('\u0000', '\u00FF');
+            if (next < 0)
+            {
+                return content;
+            }
+
+            var builder = new StringBuilder(content.Length + 64);
+            var done = 0;
+            while (next >= 0)
+            {
+                var at = done + next;
+                keptBecause = WhyNotEscapable(content, at);
+                if (keptBecause != null)
+                {
+                    return content;
+                }
+
+                builder.Append(text.Slice(done, next));
+                builder.Append("\\u").Append(((int)content[at]).ToString("X4", CultureInfo.InvariantCulture));
+                done = at + 1;
+                next = text.Slice(done).IndexOfAnyExceptInRange('\u0000', '\u00FF');
+            }
+
+            builder.Append(text.Slice(done));
+            return builder.ToString();
+        }
+
+        /// <summary>
+        /// Why the code unit at <paramref name="index"/> (above U+00FF) cannot be
+        /// written as a \uXXXX escape without possibly changing the program, or null
+        /// when it can.
+        /// </summary>
+        private static string? WhyNotEscapable(string content, int index)
+        {
+            var unit = content[index];
+            if (index > 0 && content[index - 1] == '\\')
+            {
+                return $"U+{(int)unit:X4} follows a backslash";
+            }
+
+            // JavaScript WhiteSpace and LineTerminator above U+00FF: U+FEFF, the Zs
+            // characters (U+180E was one before Unicode 6.3), U+2028 and U+2029.
+            if (unit is '\uFEFF' or '\u180E' or '\u2028' or '\u2029'
+                || CharUnicodeInfo.GetUnicodeCategory(unit) == UnicodeCategory.SpaceSeparator)
+            {
+                return $"U+{(int)unit:X4} is JavaScript white space or a line terminator";
+            }
+
+            if (char.IsHighSurrogate(unit) && index + 1 < content.Length && char.IsLowSurrogate(content[index + 1]))
+            {
+                var codePoint = char.ConvertToUtf32(unit, content[index + 1]);
+                // Identifier characters (ID_Start, ID_Continue) come from these
+                // categories; an unassigned code point may be a letter in the
+                // browser's newer Unicode tables.
+                if (CharUnicodeInfo.GetUnicodeCategory(codePoint) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
+                    or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
+                    or UnicodeCategory.LetterNumber or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
+                    or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.ConnectorPunctuation or UnicodeCategory.OtherNotAssigned)
+                {
+                    return $"U+{codePoint:X} may be part of an identifier";
+                }
+            }
+
+            return null;
+        }
+
         private sealed class Section
         {
             public string Path { get; init; } = string.Empty;
@@ -431,14 +533,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     logger.Warning($"Component bundle: '{path}' is listed in js/component-scripts.json but is not an embedded resource; skipping.");
                     Append($"/* ---- js/{path} (missing) ---- */\n");
-                    Append($"(function () {{ console.error(\"🪼 Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }}),\n");
+                    // The jellyfish is written as its escapes so the bundle stays Latin-1 (see EscapeAboveLatin1).
+                    Append($"(function () {{ console.error(\"\\uD83E\\uDEBC Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }}),\n");
                     return;
+                }
+
+                var source = EscapeAboveLatin1(content, out var keptBecause);
+                if (keptBecause != null)
+                {
+                    logger.Debug($"Component bundle: '{path}' is served as written because {keptBecause}, so the script holding it keeps two-byte source text.");
                 }
 
                 Append($"/* ---- js/{path} ---- */\n(function () {{\n");
                 var start = Line;
-                Append(content);
-                if (!content.EndsWith('\n'))
+                Append(source);
+                if (!source.EndsWith('\n'))
                 {
                     Append("\n");
                 }
@@ -456,7 +565,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var assembly = Assembly.GetExecutingAssembly();
             var writer = new ScriptWriter(2 * 1024 * 1024);
 
-            writer.Append("/* Jellyfin Enhanced component bundle — generated from js/component-scripts.json */\n");
+            writer.Append("/* Jellyfin Enhanced component bundle - generated from js/component-scripts.json */\n");
             writer.Append($"window.__JE_BUNDLE_TOTAL = {scripts.Count};\n");
             writer.Append("window.__JE_BUNDLE_PROGRESS = 0;\n");
             writer.Append("window.__JE_BUNDLE_MODULES = [\n");
@@ -496,7 +605,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         private static (byte[] Script, byte[] SourceMap) Assemble(string cacheKey, string combination, List<GroupPiece> pieces)
         {
-            var header = Encoding.UTF8.GetBytes($"/* Jellyfin Enhanced component groups {combination} — generated from js/component-scripts.json and js/component-groups.json */\n");
+            var header = Encoding.UTF8.GetBytes($"/* Jellyfin Enhanced component groups {combination} - generated from js/component-scripts.json and js/component-groups.json */\n");
             var trailer = Encoding.UTF8.GetBytes($"//# sourceMappingURL=bundle.js.map?g={combination}&v={cacheKey}\n");
             var script = new byte[header.Length + pieces.Sum(piece => piece.Script.Length) + trailer.Length];
             var offset = 0;

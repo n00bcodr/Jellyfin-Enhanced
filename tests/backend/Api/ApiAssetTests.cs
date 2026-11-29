@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Controllers;
@@ -20,6 +21,71 @@ public class ApiAssetTests
         var controller = (JellyfinEnhancedController)constructor.Invoke(arguments);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         return controller;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="served"/> starts with <paramref name="source"/>, where a code unit above
+    /// U+00FF may be spelled as its \uXXXX escape (how the bundle writes it) and nothing else differs.
+    /// </summary>
+    internal static bool StartsWithSource(string served, string source)
+    {
+        var j = 0;
+        foreach (var unit in source)
+        {
+            if (unit > '\u00FF' && j + 6 <= served.Length && served[j] == '\\' && served[j + 1] == 'u'
+                && int.TryParse(served.AsSpan(j + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var escaped) && escaped == unit)
+            {
+                j += 6;
+            }
+            else if (j < served.Length && served[j] == unit)
+            {
+                j++;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [Fact]
+    public void ModuleTextWithinLatin1IsServedAsTheSameString()
+    {
+        var source = "(function () {\n    // caf\u00E9 \u00B7 \u00D7\u00A0\u00FF\n    return 'plain';\n})();\n";
+        Assert.Same(source, ClientScriptBundle.EscapeAboveLatin1(source, out var why));
+        Assert.Null(why);
+    }
+
+    [Fact]
+    public void CharactersAboveLatin1AreServedAsEscapesOfTheSameCodeUnits()
+    {
+        // One escape per UTF-16 code unit: the emoji becomes its surrogate pair; Latin-1 stays as written.
+        Assert.Equal("'\\u2014\\uD83E\\uDEBC \\u2192 é'", ClientScriptBundle.EscapeAboveLatin1("'—🪼 → é'", out var why));
+        Assert.Null(why);
+
+        // Comments, a template, a regular expression, strings and a BMP identifier character, over several lines.
+        var source = "(function () {\n    // ── section ──\n    const ж = `${n} → done`;\n    return /коммент|解説/i.test(ж) ? '🪼 ready' : 'é';\n})();\n";
+        var served = ClientScriptBundle.EscapeAboveLatin1(source, out why);
+        Assert.Null(why);
+        Assert.Equal(-1, served.AsSpan().IndexOfAnyExceptInRange('\u0000', '\u00FF'));
+        Assert.Equal(source.Count(c => c == '\n'), served.Count(c => c == '\n'));
+        Assert.Equal(source.Length + 5 * source.Count(c => c > '\u00FF'), served.Length);
+        Assert.True(StartsWithSource(served, source));
+    }
+
+    [Theory]
+    [InlineData("var s = '\\—';", "follows a backslash")] // "\\u2014" would read as a backslash and "u2014"
+    [InlineData("var re = /\\—/;", "follows a backslash")]
+    [InlineData("var s = 'a\U00002028b'; // —", "line terminator")]
+    [InlineData("// note\U00002028var x = '—';", "line terminator")] // ends the comment; an escape would not
+    [InlineData("var\U00003000x = '—';", "white space")] // ideographic space between tokens
+    [InlineData("\U0000FEFFvar x = '—';", "white space")]
+    [InlineData("var \U0001D465 = '—';", "identifier")] // mathematical italic x: surrogate escapes are not allowed in names
+    public void ModulesAnEscapeCouldChangeAreServedAsWritten(string source, string reason)
+    {
+        Assert.Same(source, ClientScriptBundle.EscapeAboveLatin1(source, out var why));
+        Assert.Contains(reason, why);
     }
 
     [Fact]
@@ -133,7 +199,7 @@ public class ApiAssetTests
             using var original = typeof(JellyfinEnhancedController).Assembly.GetManifestResourceStream("Jellyfin.Plugin.JellyfinEnhanced.js." + paths[i].Replace('/', '.'))!;
             using var reader = new StreamReader(original);
             var source = reader.ReadToEnd();
-            Assert.Equal(source, string.Join('\n', lines.Skip(line)).Substring(0, source.Length));
+            Assert.True(StartsWithSource(string.Join('\n', lines.Skip(line)), source), paths[i]);
             var lineCount = source.Count(c => c == '\n') + (source.EndsWith('\n') ? 0 : 1);
             Assert.Equal(lineCount, sourceMap.GetProperty("mappings").GetString()!.Split(';').Length);
         }
@@ -240,7 +306,7 @@ public class ApiAssetTests
             using var original = typeof(JellyfinEnhancedController).Assembly.GetManifestResourceStream("Jellyfin.Plugin.JellyfinEnhanced.js." + paths[i].Replace('/', '.'))!;
             using var reader = new StreamReader(original);
             var source = reader.ReadToEnd();
-            Assert.Equal(source, string.Join('\n', lines.Skip(line)).Substring(0, source.Length));
+            Assert.True(StartsWithSource(string.Join('\n', lines.Skip(line)), source), paths[i]);
         }
 
         // The same combination is served from the cache; a single group reuses the built piece.

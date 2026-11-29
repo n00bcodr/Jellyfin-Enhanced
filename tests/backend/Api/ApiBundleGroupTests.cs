@@ -47,6 +47,34 @@ public class ApiBundleGroupTests
     }
 
     [Fact]
+    public void BundleRouteServesOnlyLatin1SoBrowsersKeepOneByteSource()
+    {
+        using var fixture = new ApiPluginFixture();
+        var controller = ApiAssetTests.Controller(fixture.Core);
+        // Every shipped module converts; one an escape could change would be served as written, two-byte.
+        var kept = new List<string>();
+        foreach (var path in ClientScriptBundle.GetComponentScripts())
+        {
+            using var stream = typeof(ClientScriptBundle).Assembly.GetManifestResourceStream("Jellyfin.Plugin.JellyfinEnhanced.js." + path.Replace('/', '.'))!;
+            using var reader = new StreamReader(stream);
+            ClientScriptBundle.EscapeAboveLatin1(reader.ReadToEnd(), out var why);
+            if (why != null)
+            {
+                kept.Add($"{path}: {why}");
+            }
+        }
+        Assert.Empty(kept);
+
+        // Each group alone, all of them together, and the whole-manifest route, wrappers included.
+        var ids = ClientScriptBundle.GetComponentGroups().Select(g => g.Id).ToArray();
+        foreach (var g in ids.Select(id => (string?)id).Append(string.Join(',', ids)).Append(null))
+        {
+            var text = Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(controller.GetScriptBundle(g)).FileContents);
+            Assert.True(text.AsSpan().IndexOfAnyExceptInRange('\u0000', '\u00FF') < 0, $"bundle.js?g={g} holds a character above U+00FF");
+        }
+    }
+
+    [Fact]
     public void BootstrapCarriesTheGroupsFileAsWritten()
     {
         using var fixture = new ApiPluginFixture();

@@ -39,7 +39,9 @@ catches them.
 (`Services/ClientScriptBundle.cs`), and `bootstrap/bootstrap-manifest.test.mjs`
 loads every `js/component-scripts.json` entry in manifest order, so a module that
 needs another file's top-level declarations, or a module later in the manifest,
-while it loads fails here. Both runners
+while it loads fails here. The bundle also writes characters above U+00FF as `\u`
+escapes; `h.load()` runs the files as written, and the same test file checks with a
+parser that the escaped spelling means the same program. Both runners
 pin `TZ=UTC` and an `en_US.UTF-8` locale and pass `--test-timeout=300000`, which
 Node 22 (used in CI) applies to each test file and newer Node to each test.
 `--test-concurrency=4` bounds CPU and memory use on the four-core CI runner.
