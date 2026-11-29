@@ -102,6 +102,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private static readonly Dictionary<string, (JellyseerrUser? User, DateTime CachedAt)> _userCache = new();
         private static readonly object _userCacheLock = new();
 
+        // Seerr user-list downloads, keyed by generation, API-key hash and URL (GetSeerrUserList):
+        // the one on its way and the one queued behind it. A lookup that misses the user cache
+        // joins the queued download, which is sent only after every lookup in it started, so no
+        // lookup reads a list Seerr answered before it asked (a permission or link changed in
+        // Seerr shows exactly as soon as before). The entry goes once its downloads end, so no
+        // answer is kept.
+        private static readonly Dictionary<string, SeerrUserListFlights> _userListFlights = new(StringComparer.Ordinal);
+        private static readonly object _userListFlightsLock = new();
+
+        // Bumped by ClearUserCaches (a config save or a user import). A lookup after a clear never
+        // shares a download with one from before it, and a lookup that started before a clear does
+        // not write its answer into the user caches, which may come from the old Seerr server.
+        private static long _userCacheGeneration;
+
+        // How long a queued user-list download waits for the one ahead of it to end before it is
+        // sent anyway, so a Seerr that does not answer delays a queued lookup by this much at most.
+        private static readonly TimeSpan QueuedUserListMaxWait = TimeSpan.FromSeconds(1);
+
+        // How long a user-list download waits, when none is on its way, before it is sent, so
+        // lookups that miss the user cache together (one page load) share it.
+        internal static TimeSpan UserListBatchWindow { get; set; } = TimeSpan.FromMilliseconds(25);
+
         // Cache for Seerr proxy responses (discovery/search endpoints)
         private static readonly Dictionary<string, (string Content, DateTime CachedAt)> _responseCache = new();
         private static readonly object _responseCacheLock = new();
@@ -348,8 +370,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return externalMatch;
         }
 
-        private async Task<JellyseerrUser?> GetJellyseerrUser(string jellyfinUserId, bool bypassCache = false, bool allowAutoImport = true)
+        /// <summary>
+        /// The Seerr user linked to a Jellyfin user, from the user cache or Seerr's user list
+        /// (each configured URL in turn), importing the user when allowed.
+        /// </summary>
+        /// <param name="jellyfinUserId">The Jellyfin user id, with or without dashes.</param>
+        /// <param name="bypassCache">Skip the user cache (and sharing a download with other lookups).</param>
+        /// <param name="allowAutoImport">Whether a missing user may be imported into Seerr.</param>
+        /// <param name="userLists">
+        /// One Permission Audit run's user lists: a list read for an earlier user is matched
+        /// again instead of downloading it once more. Null outside the audit.
+        /// </param>
+        private async Task<JellyseerrUser?> GetJellyseerrUser(string jellyfinUserId, bool bypassCache = false, bool allowAutoImport = true, Dictionary<string, SeerrUserList>? userLists = null)
         {
+            // Read before the configuration: a save replaces it first, then clears the caches.
+            var generation = Interlocked.Read(ref _userCacheGeneration);
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
@@ -392,10 +427,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var requestUri = $"{trimmedUrl.TrimEnd('/')}/api/v1/user?take=1000"; // Fetch all users to find a match
                 try
                 {
-                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+                    // Every caller logs and matches on its own, whether it downloaded the
+                    // list itself or shares another lookup's download.
+                    var userList = await GetSeerrUserList(httpClient, requestUri, config.JellyseerrApiKey, generation, cacheEnabled, userLists);
+                    var error = userList.Error;
 
                     if (error != null)
                     {
@@ -405,24 +440,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         continue;
                     }
 
-                    var usersResponse = System.Text.Json.JsonSerializer.Deserialize<JsonElement>(json!);
-                    if (usersResponse.TryGetProperty("results", out var usersArray))
+                    if (userList.Users != null)
                     {
-                        var users = System.Text.Json.JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
+                        var users = userList.Users;
                         var normalizedJellyfinUserId = jellyfinUserId.Replace("-", "");
-                        var user = users?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
+                        var user = users.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
                         if (user != null)
                         {
                             if (cacheEnabled)
                             {
-                                lock (_userCacheLock)
-                                {
-                                    _userCache[jellyfinUserId] = (user, DateTime.UtcNow);
-                                }
+                                CacheJellyseerrUser(jellyfinUserId, user, generation);
                             }
                             return user;
                         }
-                        _logger.Info($"No matching Jellyfin User ID found in the {users?.Count ?? 0} users from {trimmedUrl}");
+                        _logger.Info($"No matching Jellyfin User ID found in the {users.Count} users from {trimmedUrl}");
                     }
                 }
                 catch (Exception ex)
@@ -448,10 +479,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     if (cacheEnabled)
                     {
-                        lock (_userCacheLock)
-                        {
-                            _userCache[jellyfinUserId] = (importedUser, DateTime.UtcNow);
-                        }
+                        CacheJellyseerrUser(jellyfinUserId, importedUser, generation);
                     }
 
                     return importedUser;
@@ -463,14 +491,254 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // next request can retry immediately.
             if (cacheEnabled && importDefinite)
             {
-                lock (_userCacheLock)
-                {
-                    _userCache[jellyfinUserId] = (null, DateTime.UtcNow);
-                }
+                CacheJellyseerrUser(jellyfinUserId, null, generation);
             }
 
             _logger.Warning($"Could not find or import a matching Seerr user for Jellyfin User ID {ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
             return null;
+        }
+
+        /// <summary>
+        /// Puts a lookup's answer in the user cache, unless the user caches were cleared since the
+        /// lookup started (<paramref name="generation"/>): the answer may come from the Seerr
+        /// server or API key a config save just replaced.
+        /// </summary>
+        /// <param name="jellyfinUserId">The Jellyfin user id, as the lookup was given it.</param>
+        /// <param name="user">The Seerr user, or null for a negative entry.</param>
+        /// <param name="generation">The user-cache generation the lookup started in.</param>
+        private static void CacheJellyseerrUser(string jellyfinUserId, JellyseerrUser? user, long generation)
+        {
+            lock (_userCacheLock)
+            {
+                // ClearUserCaches bumps the generation before it empties this cache, so an
+                // answer checked here either lands before that clear or is dropped.
+                if (Interlocked.Read(ref _userCacheGeneration) == generation)
+                {
+                    _userCache[jellyfinUserId] = (user, DateTime.UtcNow);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The body of Seerr's <c>GET /api/v1/user</c>, parsed in one pass. Only the user rows
+        /// are read; a body without <c>results</c> leaves <see cref="Results"/> null.
+        /// </summary>
+        private sealed class SeerrUserListPage
+        {
+            private List<JellyseerrUser>? _results;
+
+            /// <summary>The user rows; when <c>results</c> is given more than once, the last one.</summary>
+            [JsonPropertyName("results")]
+            public List<JellyseerrUser>? Results
+            {
+                get => _results;
+                set
+                {
+                    _results = value;
+                    ResultsRead++;
+                }
+            }
+
+            /// <summary>How many times the body gave <c>results</c> (Seerr gives it once).</summary>
+            [JsonIgnore]
+            public int ResultsRead { get; private set; }
+        }
+
+        /// <summary>
+        /// One download of a Seerr URL's user list: the users (null when the body had no
+        /// <c>results</c>), or the error Seerr answered with.
+        /// </summary>
+        /// <param name="Users">The users, or null when the body had no <c>results</c>.</param>
+        /// <param name="Error">The error Seerr answered with, or null.</param>
+        /// <param name="Reusable">
+        /// True only for Seerr's usual answer (a <c>results</c> array without empty rows), which
+        /// a Permission Audit run may match again for later users.
+        /// </param>
+        private sealed record SeerrUserList(List<JellyseerrUser>? Users, SeerrError? Error, bool Reusable);
+
+        /// <summary>
+        /// The user-list downloads of one key (see <see cref="_userListFlights"/>), guarded by
+        /// <see cref="_userListFlightsLock"/>.
+        /// </summary>
+        private sealed class SeerrUserListFlights
+        {
+            /// <summary>The download on its way. Nobody joins it any more: Seerr may already have read it.</summary>
+            public Task<SeerrUserList>? Sent { get; set; }
+
+            /// <summary>The download not sent yet, which lookups that start now share.</summary>
+            public TaskCompletionSource<SeerrUserList>? Queued { get; set; }
+        }
+
+        /// <summary>
+        /// Seerr's user list at <paramref name="requestUri"/>.
+        /// With <paramref name="shareInFlight"/> (the user cache is on), lookups for the same URL
+        /// and API key share a download that is not sent yet: with none on its way, it is sent
+        /// after <see cref="UserListBatchWindow"/>; while one is on its way, the next is sent when
+        /// that one ends (or after <see cref="QueuedUserListMaxWait"/> at most). A lookup never
+        /// gets a list requested before it started, and nothing is kept once the download ends.
+        /// With <paramref name="userLists"/> (one Permission Audit run), a usable list already
+        /// read in that run is reused; a failed download or an unusual body is not kept, so the
+        /// next user tries that URL again. Otherwise it downloads.
+        /// </summary>
+        /// <param name="httpClient">The lookup's Seerr client (15 s timeout).</param>
+        /// <param name="requestUri">The user-list URL of one configured Seerr URL.</param>
+        /// <param name="apiKey">The Seerr API key the request is sent with.</param>
+        /// <param name="generation">The user-cache generation the lookup started in.</param>
+        /// <param name="shareInFlight">Whether a download may be shared with other lookups.</param>
+        /// <param name="userLists">The audit run's lists, or null.</param>
+        /// <returns>The list, or the error Seerr answered with. Transport and parse failures throw.</returns>
+        private static async Task<SeerrUserList> GetSeerrUserList(HttpClient httpClient, string requestUri, string apiKey, long generation, bool shareInFlight, Dictionary<string, SeerrUserList>? userLists)
+        {
+            if (userLists == null && !shareInFlight)
+            {
+                return await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+            }
+
+            // Generation, then a short hash of the API key (never the key itself), then the URL.
+            var key = $"{generation}|{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(apiKey)))[..16]}|{requestUri}";
+            if (userLists != null)
+            {
+                if (userLists.TryGetValue(key, out var read))
+                {
+                    return read;
+                }
+
+                var downloaded = await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+                if (downloaded.Reusable)
+                {
+                    userLists[key] = downloaded;
+                }
+
+                return downloaded;
+            }
+
+            SeerrUserListFlights flights;
+            Task<SeerrUserList> answer;
+            TaskCompletionSource<SeerrUserList>? mine = null;
+            Task<SeerrUserList>? ahead = null;
+            lock (_userListFlightsLock)
+            {
+                if (!_userListFlights.TryGetValue(key, out flights!))
+                {
+                    flights = new SeerrUserListFlights();
+                    _userListFlights[key] = flights;
+                }
+
+                if (flights.Queued != null)
+                {
+                    // Not sent yet, so Seerr reads it after this lookup started.
+                    answer = flights.Queued.Task;
+                }
+                else
+                {
+                    // A new download, which lookups that start before it is sent share. The one
+                    // on its way, if any, may hold a list Seerr read before this lookup started.
+                    mine = new TaskCompletionSource<SeerrUserList>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    answer = mine.Task;
+                    ahead = flights.Sent;
+                    flights.Queued = mine;
+                }
+            }
+
+            if (mine != null)
+            {
+                // Lookups join until it is sent: when the download ahead ends (or after
+                // QueuedUserListMaxWait), or with none ahead after the short batching window.
+                await (ahead != null
+                    ? Task.WhenAny(ahead, Task.Delay(QueuedUserListMaxWait))
+                    : Task.Delay(UserListBatchWindow));
+                lock (_userListFlightsLock)
+                {
+                    // From now on a lookup queues behind this download instead of joining it.
+                    flights.Queued = null;
+                    flights.Sent = answer;
+                }
+
+                SeerrUserList? list = null;
+                Exception? failure = null;
+                try
+                {
+                    list = await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+
+                // Step aside before answering, so a lookup that starts now downloads afresh.
+                lock (_userListFlightsLock)
+                {
+                    if (flights.Sent == answer)
+                    {
+                        flights.Sent = null;
+                        if (flights.Queued == null)
+                        {
+                            _userListFlights.Remove(key);
+                        }
+                    }
+                }
+
+                if (failure != null)
+                {
+                    mine.SetException(failure);
+                }
+                else
+                {
+                    mine.SetResult(list!);
+                }
+            }
+
+            // Every lookup in a download gets the same list, error or exception it ended with.
+            return await answer;
+        }
+
+        /// <summary>
+        /// One <c>GET /api/v1/user?take=1000</c> and one parse of its body. A body that is not
+        /// Seerr's usual list is read again the way the lookup always read it, so it keeps the
+        /// same users, or the same exception.
+        /// </summary>
+        /// <param name="httpClient">The lookup's Seerr client.</param>
+        /// <param name="requestUri">The user-list URL.</param>
+        /// <param name="apiKey">The Seerr API key.</param>
+        /// <returns>The list, or the error Seerr answered with. Transport and parse failures throw.</returns>
+        private static async Task<SeerrUserList> DownloadSeerrUserList(HttpClient httpClient, string requestUri, string apiKey)
+        {
+            using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
+                HttpMethod.Get, requestUri, apiKey);
+            using var response = await httpClient.SendAsync(request);
+            var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+            if (error != null)
+            {
+                return new SeerrUserList(null, error, false);
+            }
+
+            SeerrUserListPage? page = null;
+            try
+            {
+                page = JsonSerializer.Deserialize<SeerrUserListPage>(json!);
+            }
+            catch (JsonException)
+            {
+                // Not Seerr's usual list: read below.
+            }
+
+            if (page?.Results is { } results)
+            {
+                // The last results counts, as in the old read; a repeated one is never reused.
+                return new SeerrUserList(results, null, page.ResultsRead == 1 && results.TrueForAll(u => u != null));
+            }
+
+            // Any other body (no results, a null or non-object body, or results that are null, a
+            // string or given twice) gets the old two-step read, so it keeps its old users,
+            // exception and log line.
+            var usersResponse = JsonSerializer.Deserialize<JsonElement>(json!);
+            if (!usersResponse.TryGetProperty("results", out var usersArray))
+            {
+                return new SeerrUserList(null, null, false);
+            }
+
+            var users = JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
+            return new SeerrUserList(users ?? new List<JellyseerrUser>(), null, false);
         }
 
         private async Task<(JellyseerrUser? User, bool Definite)> TryAutoImportJellyseerrUser(string jellyfinUserId, string[] urls, HttpClient httpClient)
@@ -584,6 +852,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         internal static void ClearUserCaches()
         {
+            // First, so a lookup from before the clear can no longer write into the caches
+            // emptied below, and a lookup from now on downloads afresh instead of joining an
+            // earlier download.
+            Interlocked.Increment(ref _userCacheGeneration);
+
             lock (_userCacheLock)
             {
                 _userCache.Clear();
@@ -643,6 +916,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private async Task<string?> GetJellyseerrUserId(string jellyfinUserId)
         {
+            // Read before the configuration, as in GetJellyseerrUser.
+            var generation = Interlocked.Read(ref _userCacheGeneration);
             var config = JellyfinEnhanced.Instance?.Configuration;
             bool cacheEnabled = config == null || !config.JellyseerrDisableCache;
 
@@ -660,7 +935,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 lock (_userIdCacheLock)
                 {
-                    _userIdCache[jellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
+                    // Not after a clear since this lookup started: the id may be the old Seerr's.
+                    if (Interlocked.Read(ref _userCacheGeneration) == generation)
+                    {
+                        _userIdCache[jellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
+                    }
                 }
             }
 
@@ -1593,13 +1872,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 .Select(g => g.First())
                 .ToList();
             var results = new List<object>();
+            // Each Seerr URL's user list is downloaded once for the whole audit, when the
+            // first user not found at an earlier URL needs it; a failed download or an unusual
+            // answer is tried again by the next user, as when every user downloaded the list.
+            var userLists = new Dictionary<string, SeerrUserList>(StringComparer.Ordinal);
 
             foreach (var jfUser in jellyfinUsers)
             {
                 var userId = jfUser.Id.ToString("N");
                 // allowAutoImport: false — audit must be read-only and must not
                 // create Seerr users as a side effect.
-                var seerrUser = await GetJellyseerrUser(userId, bypassCache: true, allowAutoImport: false);
+                var seerrUser = await GetJellyseerrUser(userId, bypassCache: true, allowAutoImport: false, userLists: userLists);
 
                 if (seerrUser == null)
                 {
