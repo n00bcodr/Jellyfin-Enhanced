@@ -241,6 +241,19 @@ test('subscribing during priority dispatch does not revisit the current subscrib
  document.body.append(document.createElement('div'));await Promise.resolve();assert.equal(calls,1);
 });
 
+test('pendingMutations() lists the records waiting for the next flush to the subscribers, as a copy',async t=>{
+  const frames=[],timers=[];
+  const {JE,document}=setup(t,{globals:{requestAnimationFrame:fn=>frames.push(fn),setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}}},['dom-observer']);
+  const heard=[];JE.core.dom.onBodyMutation('test',batch=>heard.push(...batch));
+  assert.equal(JE.core.dom.pendingMutations().length,0);
+  const node=document.createElement('div');document.body.append(node);await Promise.resolve();
+  const pending=JE.core.dom.pendingMutations();
+  assert.equal(pending.length,1);assert.equal(pending[0].addedNodes[0],node);assert.equal(heard.length,0,'not delivered yet');
+  pending.length=0;assert.equal(JE.core.dom.pendingMutations().length,1,'reading it changes nothing');
+  for(const fn of frames.splice(0))fn();for(const fn of timers.splice(0))fn();
+  assert.equal(heard.length,1,'the flush delivers it');assert.equal(JE.core.dom.pendingMutations().length,0);
+});
+
 test('chips drawn inside a card tag host do not wake body subscribers; the host coming or going does',async t=>{
   const {JE,document}=setup(t,{html:'<div class="cardScalable"><div class="je-tag-host"><div class="je-tag-slot"></div></div></div>'},['dom-observer']);let calls=0;
   JE.core.dom.onBodyMutation('test',()=>calls++,{priority:1});

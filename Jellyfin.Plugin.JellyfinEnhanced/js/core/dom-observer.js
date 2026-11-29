@@ -435,6 +435,12 @@
         disconnectAllObservers,
         waitForElement,
         afterNextPaint,
+        /**
+         * The records waiting for the next flush to the priority-0 subscribers, oldest first:
+         * what a subscriber hears next. A copy, so reading it changes nothing.
+         * @returns {MutationRecord[]}
+         */
+        pendingMutations: () => pendingMutations.slice(),
         /** @returns {number} */
         getObserverCount: () => activeObservers.size,
         /** @returns {number} */

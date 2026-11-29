@@ -800,6 +800,15 @@
     // A card waiting for its item data shows its tags after this long even
     // when the data never comes (a failed fetch the pipeline didn't report).
     const AWAIT_CONTEXT_MS = 8000;
+    /**
+     * Hosts given pendingPresentation while off the page (releaseCardContext),
+     * held weakly so a dropped view is still collected: resumeDue() looks
+     * through them. Null without WeakRef (resumeDue() then always says yes).
+     * @type {Set<WeakRef<HTMLElement>>|null}
+     */
+    const pendingHosts = typeof WeakRef === 'function' ? new Set() : null;
+    /** @type {WeakMap<HTMLElement, WeakRef<HTMLElement>>} a host → its entry in `pendingHosts` */
+    const pendingRef = new WeakMap();
     let outletSeq = 0;
     let stylesInjected = false;
 
@@ -1255,7 +1264,14 @@
         const ctrl = controllers.get(host);
         if (!ctrl || !ctrl.groups.size) return;
         if (ctrl.host.isConnected) presentAll(ctrl);
-        else ctrl.pendingPresentation = true;
+        else {
+            ctrl.pendingPresentation = true;
+            if (pendingHosts && !pendingRef.has(ctrl.host)) {
+                const ref = new WeakRef(ctrl.host);
+                pendingHosts.add(ref);
+                pendingRef.set(ctrl.host, ref);
+            }
+        }
     }
 
     /**
@@ -1267,6 +1283,33 @@
         if (ctrl?.pendingPresentation && ctrl.host.isConnected) presentAll(ctrl);
         // The status-tag painter let go of the card while it was off the page (tags/status-tag-backdrop.js).
         if (ctrl?.host.isConnected) JE.statusTagBackdrop?.resume?.(ctrl.host);
+    }
+
+    /**
+     * Whether resumePresentation() has more to do on the page now than drop a
+     * controller whose card shows another item by now: a card left waiting for
+     * presentation while it was off the page, or one the status-tag painter
+     * let go of then, is back on it. The tag pipeline then resumes every
+     * scanned card, as each of its scans once did; otherwise only the cards in
+     * what was added to the page since its last scan. True whenever that
+     * cannot be told (no WeakRef, or a painter without the answer).
+     * @returns {boolean}
+     */
+    function resumeDue() {
+        if (!pendingHosts) return true;
+        for (const ref of pendingHosts) {
+            const host = ref.deref();
+            // Collected, presented since, or its controller retired: nothing left to resume.
+            if (!host || !controllers.get(host)?.pendingPresentation) {
+                pendingHosts.delete(ref);
+                if (host) pendingRef.delete(host);
+                continue;
+            }
+            if (host.isConnected) return true;
+        }
+        const backdrop = JE.statusTagBackdrop;
+        if (!backdrop) return false;
+        return typeof backdrop.releasedBack === 'function' ? backdrop.releasedBack() !== false : true;
     }
 
     // ── Representations ────────────────────────────────────────────────
@@ -5491,6 +5534,7 @@
         awaitCardContext,
         releaseCardContext,
         resumePresentation,
+        resumeDue,
         ensureHost,
         commitGroup,
         removeGroup,

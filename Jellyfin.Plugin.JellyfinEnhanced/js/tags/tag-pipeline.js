@@ -1468,13 +1468,187 @@
         return new Promise((resolve) => scheduleIdle(resolve));
     }
 
+    // What the next scan owes (see queueScan). A scan scheduled by anything
+    // but the body subscriber (scheduleScan, runScan) walks the whole page and
+    // resumes every scanned card, as every scan once did. A batch that adds
+    // something other than JE's own tag nodes owes the walk too, and resumes
+    // only the scanned cards in what it added (takeResumeRoots). A batch of JE's
+    // own tag hosts and caption strips owes neither: the chain that drew them
+    // is still going through the page.
+    let walkOwed = false;       // look for unscanned cards on the whole page
+    let resumeAllOwed = false;  // resume every scanned card (resumePresentation)
+    /** @type {Node[]} Nodes the page added since the last walk, other than JE's own tag nodes. */
+    let addedRoots = [];
+    let addedRootsOverflow = false;
+    // Past this many added roots a scan resumes every scanned card instead
+    // (one page-wide pass then costs less than a query per root).
+    const ADDED_ROOTS_MAX = 256;
+    // What JE itself adds to a card when it draws its tags: the tag host
+    // (resolveRenderTarget, core/tag-layout.js ensureHost) and the caption strip
+    // under the image (core/tag-layout.js ensureOutlet), with the chips in them.
+    const OWN_TAG_NODES = '.je-tag-host, .je-tag-caption';
+    /**
+     * Card images the scan chain went past without marking them scanned: a
+     * hidden card or row (je-hidden), or one nothing names the item of yet.
+     * Only a class or attribute change makes them due, which no batch of added
+     * nodes reports, so a batch of JE's own tag nodes looks at them
+     * (passedOverDue). Emptied by each walk, which goes past them again.
+     * @type {Set<HTMLElement>}
+     */
+    let passedOver = new Set();
+
+    /**
+     * Scan the page (walk it for unscanned cards and resume every scanned
+     * one) once the browser is idle. Coalesces with any scan already queued.
+     */
     function scheduleScan() {
+        walkOwed = true;
+        resumeAllOwed = true;
+        queueScan();
+    }
+
+    /**
+     * Queue the idle pass that does what is owed by then: the walk (a scan)
+     * when one is owed or a card the chain passed over is due, else only
+     * the resume pass. Coalesces multiple batches into one pass.
+     */
+    function queueScan() {
         if (scanScheduled) return;
         scanScheduled = true;
         scheduleIdle(() => {
             scanScheduled = false;
-            runScan();
+            if (walkOwed || passedOverDue()) runScan(true);
+            else resumeOnly();
         });
+    }
+
+    /**
+     * Whether a card image the chain passed over would now be scanned: back
+     * in view (no longer je-hidden) or named (an item id arrived on its
+     * card). Ones gone from the page or scanned since are forgotten (a card
+     * put back on the page is added, which owes a walk).
+     * @returns {boolean}
+     */
+    function passedOverDue() {
+        for (const el of passedOver) {
+            if (!el.isConnected || processedCards.has(el)) {
+                passedOver.delete(el);
+                continue;
+            }
+            if (isHiddenCard(el)) continue;
+            if (awaitingIdentity.has(el) && !getItemId(el)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a card image is in a card or list row hidden by Hidden Content.
+     * @param {HTMLElement} el - Card image or list row image.
+     * @returns {boolean}
+     */
+    function isHiddenCard(el) {
+        const card = el.closest('.card');
+        if (card && card.classList.contains('je-hidden')) return true;
+        const listItem = el.closest('.listItem');
+        return !!(listItem && listItem.classList.contains('je-hidden'));
+    }
+
+    /**
+     * Whether a mutation record only added JE's own tag nodes: every added
+     * node is a tag host or caption strip, or the record is inside one.
+     * @param {MutationRecord} record
+     * @returns {boolean}
+     */
+    function addsOnlyOwnTagNodes(record) {
+        for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || !(/** @type {Element} */ (node)).matches(OWN_TAG_NODES)) {
+                const target = /** @type {Element} */ (record.target);
+                return target.nodeType === 1 && !!target.closest(OWN_TAG_NODES);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Add the elements a batch added, other than JE's own tag nodes, to
+     * `into` (nothing but an element holds a card).
+     * @param {MutationRecord[]} records
+     * @param {Node[]} into
+     * @returns {boolean} False when they did not fit under ADDED_ROOTS_MAX (`into` is then incomplete).
+     */
+    function collectAddedRoots(records, into) {
+        for (const record of records) {
+            if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
+            for (const node of record.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (into.length >= ADDED_ROOTS_MAX) return false;
+                into.push(node);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Take what the coming resume pass resumes: null for every scanned card
+     * on the page, else the roots added since the last pass. Every card is
+     * resumed when the pass is not the body subscriber's, when too much was
+     * added, without the card identity observer (a card rewritten in place
+     * for another item is then only found by resuming it), and when the
+     * layout controller has a card to take up again that came back on the
+     * page (core/tag-layout.js resumeDue). Otherwise resuming is only needed
+     * for a card that came back showing another item, which came back in
+     * something added: the batches heard so far, and the ones the body
+     * observer holds for its next flush.
+     * @param {boolean} gated - The pass comes from the body subscriber.
+     * @returns {Node[]|null}
+     */
+    function takeResumeRoots(gated) {
+        const roots = addedRoots;
+        const all = !gated || resumeAllOwed || addedRootsOverflow;
+        addedRoots = [];
+        addedRootsOverflow = false;
+        resumeAllOwed = false;
+        if (all || !identityObserver || JE.core.tagLayout?.resumeDue?.() !== false) return null;
+        const pending = JE.core.dom?.pendingMutations?.();
+        if (pending?.length && !collectAddedRoots(pending, roots)) return null;
+        return roots;
+    }
+
+    /**
+     * Resume the scanned card images in the given added roots (see runScan).
+     * @param {Node[]} roots
+     */
+    function resumeIn(roots) {
+        const layout = JE.core.tagLayout;
+        if (!layout?.resumePresentation) return;
+        for (const root of roots) {
+            if (root.nodeType !== 1 || !root.isConnected) continue;
+            const el = /** @type {HTMLElement} */ (root);
+            if (el.matches(CARD_IMAGE_SELECTOR) && processedCards.has(el)) layout.resumePresentation(el.closest('.cardScalable') || el);
+            for (const image of el.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+                if (processedCards.has(image)) layout.resumePresentation(image.closest('.cardScalable') || image);
+            }
+        }
+    }
+
+    /**
+     * The idle pass after a batch of JE's own tag nodes, with no walk owed and
+     * no passed-over card due: only the resume pass a scan starts with (every
+     * scanned card when the layout controller has one to take up again).
+     */
+    function resumeOnly() {
+        if (isInvalidating || !hasAnyEnabledRenderer() || typeof ApiClient === 'undefined') return;
+        const roots = takeResumeRoots(true);
+        if (roots) {
+            resumeIn(roots);
+            return;
+        }
+        const layout = JE.core.tagLayout;
+        if (!layout?.resumePresentation) return;
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+            if (processedCards.has(el)) layout.resumePresentation(el.closest('.cardScalable') || el);
+        }
     }
 
     /**
@@ -1689,33 +1863,61 @@
      * chains from previous scans are cancelled when a new scan starts (e.g.,
      * rapid page changes); a chain cancelled while waiting for the stored copy
      * releases its cards so the newer scan picks them up.
+     *
+     * Before that, scanned cards are resumed (core/tag-layout.js
+     * resumePresentation): every one of them, or with `gated` only those
+     * takeResumeRoots names.
+     * @param {boolean} [gated=false] - Called for the body subscriber's batches (queueScan).
      */
     let isInvalidating = false;
-    function runScan() {
+    function runScan(gated = false) {
         // While a server-cache invalidation is in flight (after a Spoiler Guard
         // toggle), suppress concurrent scans so cards aren't processed against a
         // half-loaded cache and marked done before the fresh data arrives.
-        if (isInvalidating) return;
-        if (!hasAnyEnabledRenderer()) return;
-        if (typeof ApiClient === 'undefined') return;
+        // A scan that cannot run now is owed in full by the next one, whatever
+        // starts it (a batch of JE's own tag nodes included), as it always was.
+        if (isInvalidating || !hasAnyEnabledRenderer() || typeof ApiClient === 'undefined') {
+            walkOwed = true;
+            resumeAllOwed = true;
+            return;
+        }
 
-        const elements = document.querySelectorAll('.cardImageContainer, div.listItemImage');
+        const roots = takeResumeRoots(gated);
+        walkOwed = false;
+        passedOver = new Set();
+        const elements = document.querySelectorAll(CARD_IMAGE_SELECTOR);
         const unprocessed = [];
         for (const el of elements) {
             if (!processedCards.has(el)) unprocessed.push(el);
-            else JE.core.tagLayout?.resumePresentation?.(el.closest('.cardScalable') || el);
+            else if (!roots) JE.core.tagLayout?.resumePresentation?.(el.closest('.cardScalable') || el);
         }
+        if (roots) resumeIn(roots);
         if (unprocessed.length === 0) return;
 
         // Cancel any in-progress chunk chain from a previous scan
         const myGeneration = ++scanGeneration;
         let index = 0;
 
+        /**
+         * Run a step of this chain. A step that throws ends the chain: the
+         * cards it had left are owed a walk, which the next batch of anything
+         * added then starts (as every batch once did).
+         * @param {Function} step
+         */
+        function guard(step) {
+            try {
+                step();
+            } catch (err) {
+                walkOwed = true;
+                throw err;
+            }
+        }
+
         /** Continue with the next slice, or schedule the batch fetch once every card is done. */
         function continueScan() {
             if (index < unprocessed.length) {
                 // More cards to process — yield and continue when browser is idle
-                scheduleIdle(processChunk);
+                scheduleIdle(() => guard(processChunk));
             } else {
                 // All cards processed — schedule batch fetch for cache misses
                 scheduleFetch();
@@ -1769,10 +1971,10 @@
                 // Skip elements no longer in the DOM (page changed)
                 if (!el.isConnected) continue;
 
-                const card = el.closest('.card');
-                if (card && card.classList.contains('je-hidden')) continue;
-                const listItem = el.closest('.listItem');
-                if (listItem && listItem.classList.contains('je-hidden')) continue;
+                if (isHiddenCard(el)) {
+                    passedOver.add(el);
+                    continue;
+                }
 
                 // Skip contexts that should never have tags
                 if (shouldSkipElement(el)) {
@@ -1782,10 +1984,11 @@
 
                 const itemId = getItemId(el);
                 if (!itemId) {
-                    // Nothing else would bring the scan back to it: JE's own chips landing in other
-                    // cards no longer wake the body subscribers.
+                    // Its artwork arriving brings the scan back to it (releaseReusedCards), an item id
+                    // arriving on its card the next batch of anything added (passedOverDue).
                     awaitingIdentity.add(el);
                     watchArtwork(el);
+                    passedOver.add(el);
                     continue;
                 }
 
@@ -1810,7 +2013,7 @@
                 renderChunk(chunk, lookup);
                 return;
             }
-            lookup.then((entries) => {
+            lookup.then((entries) => guard(() => {
                 if (myGeneration !== scanGeneration) {
                     // Superseded while waiting: release the cards and scan again.
                     // The newer scan took its snapshot while these were still
@@ -1821,10 +2024,10 @@
                     return;
                 }
                 renderChunk(chunk, entries);
-            });
+            }));
         }
 
-        processChunk();
+        guard(processChunk);
     }
 
     /**
@@ -2361,13 +2564,35 @@
         // Register as body mutation subscriber at priority 0 (after hidden-content and prefetch).
         // Only trigger scans when nodes were actually added to the DOM — ignore attribute
         // changes, text changes, and hover/focus effects which cause jank if we scan on each.
+        // The tag hosts and caption strips each render slice adds are JE's own: they owe no
+        // walk of the page (the chain that drew them goes on through it), only a look at the
+        // cards it passed over and the resume pass (queueScan). Anything else added owes a
+        // walk, and resuming the scanned cards inside it.
         JE.helpers.onBodyMutation('tag-pipeline', (mutations) => {
+            let added = false;
             for (let i = 0; i < mutations.length; i++) {
                 if (mutations[i].addedNodes.length > 0) {
-                    scheduleScan();
-                    return;
+                    added = true;
+                    break;
                 }
             }
+            if (!added) return;
+            // Without the identity observer a card rewritten in place for another item is
+            // only found by resuming every scanned card: every batch scans in full.
+            if (!identityObserver) {
+                scheduleScan();
+                return;
+            }
+            for (let i = 0; i < mutations.length; i++) {
+                if (mutations[i].addedNodes.length === 0 || addsOnlyOwnTagNodes(mutations[i])) continue;
+                walkOwed = true;
+                if (!addedRootsOverflow && !collectAddedRoots(mutations.slice(i), addedRoots)) {
+                    addedRootsOverflow = true;
+                    addedRoots = [];
+                }
+                break;
+            }
+            queueScan();
         }, { priority: 0 });
 
         // Cards reused in place for another item (see releaseReusedCards):
@@ -2583,6 +2808,9 @@
         // For reinitialize support
         clearProcessed() {
             processedCards = new WeakSet(); // Create fresh WeakSet so all cards get re-scanned
+            // Every card is unscanned and the chain is cancelled below: the next scan, whatever
+            // starts it, walks the page (a batch of JE's own tag nodes included).
+            walkOwed = true;
             requestQueue = [];
             advanceBatchGeneration();
             scanGeneration++; // a scan chain waiting on the stored copy would render into the old set
@@ -2612,6 +2840,7 @@
                 dropServerCache();
                 tagStripRevision = null;
                 processedCards = new WeakSet();
+                walkOwed = true;
                 requestQueue = [];
                 advanceBatchGeneration();
                 scanGeneration++;

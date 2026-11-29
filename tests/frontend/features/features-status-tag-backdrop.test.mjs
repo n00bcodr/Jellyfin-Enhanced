@@ -927,6 +927,25 @@ test('a card taken off the page and put back with the same nodes keeps the filte
   assert.equal(h.backdrop.stats().watching, 1, 'only a card that was let go while it was away');
 });
 
+test('the painter says when a card it let go of while it was off the page is back on it', async t => {
+  const h = setup(t);
+  layout(h);
+  h.backdrop.track(h.host);
+  await h.flush();
+  assert.equal(h.backdrop.releasedBack(), false, 'nothing was let go of');
+  const card = h.host.closest('.card');
+  const parent = card.parentNode;
+  card.remove();
+  h.tag.setAttribute('title', 'x'); // anything that runs a measuring pass
+  await h.flush();
+  assert.equal(h.backdrop.stats().watching, 0, 'let go of');
+  assert.equal(h.backdrop.releasedBack(), false, 'still off the page');
+  parent.appendChild(card);
+  assert.equal(h.backdrop.releasedBack(), true, 'back on the page: a scan has to take it up');
+  h.backdrop.resume(h.host);
+  assert.equal(h.backdrop.releasedBack(), false, 'taken up again');
+});
+
 test('pictures are painted only once no new status tag has been drawn for a while; the live filter shows meanwhile', async t => {
   const h = setup(t);
   h.backdrop.quietMs = 3000;

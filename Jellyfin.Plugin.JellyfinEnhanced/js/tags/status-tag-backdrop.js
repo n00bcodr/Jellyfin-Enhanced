@@ -75,7 +75,7 @@
 // carrier's inline style, so they go with the card; decoded artwork is
 // kept for a few cards only.
 //
-// Surface (JE.statusTagBackdrop): BLUR_PX, track, release, resume, refresh,
+// Surface (JE.statusTagBackdrop): BLUR_PX, track, release, resume, releasedBack, refresh,
 // setActive, isActive, stats, and the pure parts boxSizes, blurRgba,
 // fitImage, parseGradient, parseColour, splitLayers, snap,
 // startsPixelGrid, placeLayer.
@@ -457,6 +457,14 @@
         const lingering = new Set();
         /** @type {WeakSet<HTMLElement>} hosts released while they were off the page (see resume) */
         const detached = new WeakSet();
+        /**
+         * The same hosts, held weakly so a dropped view is still collected:
+         * releasedBack() looks through them. Null without WeakRef.
+         * @type {Set<WeakRef<HTMLElement>>|null}
+         */
+        const detachedRefs = typeof WeakRef === 'function' ? new Set() : null;
+        /** @type {WeakMap<HTMLElement, WeakRef<HTMLElement>>} a host → its entry in `detachedRefs` */
+        const detachedRef = new WeakMap();
         /** How long no new card must have been tracked before pictures are painted (ms; scheduleSlice), when the last one was, and the timer that waits. */
         let quietMs = QUIET_MS;
         let lastTracked = -Infinity;
@@ -717,6 +725,28 @@
         }
 
         /**
+         * Whether a card released while it was off the page is back on it, so
+         * resume() would take it up again (the tag pipeline then resumes every
+         * card it scanned; see core/tag-layout.js resumeDue). Null when that
+         * cannot be told (no WeakRef).
+         * @returns {boolean|null}
+         */
+        function releasedBack() {
+            if (!detachedRefs) return null;
+            for (const ref of detachedRefs) {
+                const host = ref.deref();
+                // Collected, or taken up again since (resume).
+                if (!host || !detached.has(host)) {
+                    detachedRefs.delete(ref);
+                    if (host) detachedRef.delete(host);
+                    continue;
+                }
+                if (host.isConnected) return true;
+            }
+            return false;
+        }
+
+        /**
          * Give a card's status tags the live backdrop filter, or take it
          * away once their pictures stand in for it (tags/statustags.js styles
          * `.je-tag-host[data-je-blur] .status-tag`). A filtered tag is a layer
@@ -754,7 +784,15 @@
             // Off the page (its view was dropped, or its row is being moved): should the same nodes come
             // back, the tag has the live filter, and resume() takes the card up again.
             if (host.isConnected) setBlur(host, true);
-            else { host.dataset.jeBlur = '1'; detached.add(host); }
+            else {
+                host.dataset.jeBlur = '1';
+                detached.add(host);
+                if (detachedRefs && !detachedRef.has(host)) {
+                    const ref = new WeakRef(host);
+                    detachedRefs.add(ref);
+                    detachedRef.set(host, ref);
+                }
+            }
             card.sig = '';
             card.on = [];
             card.latest = null;
@@ -1685,6 +1723,7 @@
             track,
             release,
             resume,
+            releasedBack,
             refresh,
             setActive,
             isActive: () => active,
