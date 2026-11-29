@@ -259,15 +259,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
             if (objectResult.Value == null) return;
 
+            // One collection-scope batch for every movie in this response, shared with
+            // the native poster stamper that runs on the same response.
+            var movieScope = MovieScopeBatch.ForRequest(context.HttpContext, userState);
             switch (objectResult.Value)
             {
                 case BaseItemDto single:
-                    StripItem(single, userState, cfg, userId, users);
+                    StripItem(single, userState, cfg, userId, users, movieScope);
                     break;
                 case QueryResult<BaseItemDto> qr:
                     if (qr.Items != null)
                     {
-                        foreach (var item in qr.Items) StripItem(item, userState, cfg, userId, users);
+                        foreach (var item in qr.Items) StripItem(item, userState, cfg, userId, users, movieScope);
                     }
                     break;
                 case IEnumerable<BaseItemDto> seq:
@@ -282,14 +285,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     var list = seq is List<BaseItemDto> alreadyList
                         ? alreadyList
                         : seq.ToList();
-                    foreach (var item in list) StripItem(item, userState, cfg, userId, users);
+                    foreach (var item in list) StripItem(item, userState, cfg, userId, users, movieScope);
                     if (!ReferenceEquals(list, seq))
                     {
                         objectResult.Value = list;
                     }
                     break;
                 case SearchHintResult shr:
-                    StripSearchHints(shr, userState, cfg, userId, users);
+                    StripSearchHints(shr, userState, cfg, userId, users, movieScope);
                     break;
                 // ImageInfo[] from /Items/{id}/Images. Path is raw
                 // filesystem. Look up the parent itemId from the route to
@@ -304,7 +307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     foreach (var rec in recs)
                     {
                         if (rec?.Items == null) continue;
-                        foreach (var item in rec.Items) StripItem(item, userState, cfg, userId, users);
+                        foreach (var item in rec.Items) StripItem(item, userState, cfg, userId, users, movieScope);
                     }
                     break;
                 // PlaybackInfoResponse contains MediaSources[] with the
@@ -524,7 +527,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         // Per-item strip. Mutates `item` in place when applicable; no-op otherwise.
-        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users)
+        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope)
         {
             if (item == null) return;
 
@@ -562,7 +565,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Movie)
             {
                 if (item.Id == Guid.Empty) return;
-                if (!_resolver.IsMovieInSpoilerScope(userState,item.Id)) return;
+                if (!_resolver.IsMovieInSpoilerScope(userState, item.Id, movieScope)) return;
                 bool moviePlayed;
                 long moviePlayPos = 0;
                 if (item.UserData != null)
@@ -926,7 +929,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // We strip episode hints whose series is in the user's spoiler
         // list and that the user hasn't watched. Server-side, so all
         // clients benefit.
-        private void StripSearchHints(SearchHintResult result, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users)
+        private void StripSearchHints(SearchHintResult result, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope)
         {
             if (result?.SearchHints == null) return;
 
@@ -977,7 +980,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // is still nulled below to suppress autocomplete
                     // substring leak of any non-title-bearing match).
                     if (actualItem is not MediaBrowser.Controller.Entities.Movies.Movie) continue;
-                    if (!_resolver.IsMovieInSpoilerScope(userState,hint.Id)) continue;
+                    if (!_resolver.IsMovieInSpoilerScope(userState, hint.Id, movieScope)) continue;
                     if (ResolvePlayedServerSide(users, userId, hint.Id)) continue;
                 }
 

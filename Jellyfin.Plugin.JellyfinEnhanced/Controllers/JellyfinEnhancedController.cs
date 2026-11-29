@@ -9840,6 +9840,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var spPolicy = Services.SpoilerTagDataStripper.IsConfigured(spCfg)
                 ? Services.SpoilerTagDataStripper.CreatePolicy(spCfg, LoadSpoilerStateForTagStrip(user.Id))
                 : null;
+            // Every walk below (riders and strips) checks every movie's collection
+            // scope: one batch per request resolves the opted collections once.
+            var movieScope = spPolicy != null ? new Services.MovieScopeBatch(spPolicy.State) : null;
 
             // A delta (?since=) only carries entries the library changed, but a
             // guarded entry is also rewritten by this user's PLAYED state: an
@@ -9852,7 +9855,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // unchanged, see `stripState` below).
             Func<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheEntry, bool>? guardedRider =
                 since.HasValue && spPolicy != null
-                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null
+                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null
                     : null;
             // Fingerprint of how this user's entries are filtered and stripped:
             // which cache entries their access excludes (from the same access
@@ -9904,9 +9907,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var pageItems = _tagCacheService.GetCachePageForUser(user, string.IsNullOrEmpty(after) ? null : after, Math.Clamp(limit.Value, 100, 5000), out var pageVersion, out var pageTimestamp, out var pageAccess, out var next);
                 if (spPolicy != null)
                 {
-                    var guardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null);
+                    var guardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null);
                     stripFingerprint = Services.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, guardedKeys);
-                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, guardedKeys);
+                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, guardedKeys, movieScope: movieScope);
                 }
 
                 return Respond(pageVersion, pageTimestamp, pageAccess, JsonSerializer.SerializeToUtf8Bytes(pageItems, jsonOptions), pageItems.Count, null, next);
@@ -9955,7 +9958,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var guardedKeys = guardedRider != null ? new List<string>() : null;
             if (spPolicy != null)
             {
-                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys);
+                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
             }
 
             byte[]? facetsJson = null;
@@ -9974,7 +9977,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 if (spPolicy != null)
                 {
                     guardedKeys?.Clear();
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys);
+                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
                 }
             }
             else if (facetCandidates is { ContentStamps.Count: > 0 })
@@ -10354,6 +10357,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 spoilerPolicy = Services.SpoilerTagDataStripper.CreatePolicy(spoilerCfg, LoadSpoilerStateForTagStrip(user.Id));
             }
             var stripTagsEnabled = spoilerPolicy != null;
+            // One collection-scope batch for every movie in this request.
+            var spoilerMovieScope = spoilerPolicy != null ? new Services.MovieScopeBatch(spoilerPolicy.State) : null;
             var spStripGenres = spoilerPolicy?.StripGenres == true;
             var spStripRatings = spoilerPolicy?.StripRatings == true;
             var spReplaceTitle = spoilerPolicy?.ReplaceTitle == true;
@@ -10440,7 +10445,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var kind = item.GetBaseItemKind();
                 var isContainer = kind == BaseItemKind.Series || kind == BaseItemKind.Season;
                 var spoilerStub = stripTagsEnabled
-                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item)
+                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item, spoilerMovieScope)
                     : Services.SpoilerTagDataStub.None;
 
                 // Spoiler Guard tag-strip: for an unwatched Episode of a guarded
