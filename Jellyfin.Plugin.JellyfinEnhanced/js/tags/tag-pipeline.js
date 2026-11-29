@@ -67,6 +67,8 @@
     let persistGeneration = 0;       // bumped whenever queued stored-copy writes must stop
     let persistChain = Promise.resolve(); // stored-copy writes run one after another
     const storeMisses = new Set();   // ids the stored copy has no entry for (never ask IndexedDB twice)
+    /** @type {{scope: string, generation: number, parts: ReadAheadPart[]}|null} */
+    let readAhead = null;            // stored entries read ahead for the cards a scan reaches next (see lookupServerEntries)
     let skipStoreThisSession = false; // server answered empty or disabled: don't restore a stored copy
     let perCardThisSession = false;   // a full load could not stay bounded (no stored copy for a large library): cards ask per batch
     let loadInFlight = null;         // Promise of the running loadServerCache(), shared by concurrent callers
@@ -516,6 +518,7 @@
         storeScope = null;
         storeMisses.clear();
         deltaIds.clear();
+        readAhead = null;
         persistGeneration++;
         releaseStoreGate();
     }
@@ -697,6 +700,7 @@
             storeScope = scope;
             storeMisses.clear();
             deltaIds.clear();
+            readAhead = null;
             // Nothing renders from the copy until the first delta confirms its
             // strip revision and version (fetchDelta releases the gate).
             releaseStoreGate();
@@ -770,6 +774,7 @@
             cacheGeneration++;
             storeMisses.clear();
             deltaIds.clear();
+            readAhead = null;
             skipStoreThisSession = false;
             releaseStoreGate();
             console.log(`${logPrefix} Server cache loaded into the stored copy: ${loaded.stored.count} items (v${serverCacheVersion}, ${pages} pages); memory holds what cards read`);
@@ -795,6 +800,7 @@
         cacheGeneration++;
         storeMisses.clear();
         deltaIds.clear();
+        readAhead = null;
         skipStoreThisSession = false;
         // Memory is complete and current: nothing needs the stored copy now.
         releaseStoreGate();
@@ -1523,18 +1529,217 @@
         }
     }
 
+    // Read-ahead of the stored copy for the cards a scan reaches next. A slice
+    // reading its own entries costs one IndexedDB transaction, and the next
+    // slice only begins once that read is back. So a slice whose own read the
+    // copy answered as confirmed also reads the entries of the next
+    // READ_AHEAD_IDS cards, in parts of READ_AHEAD_PART (the next slice waits
+    // for its part only), and later slices take theirs from what was read
+    // ahead, topping it up as they go.
+    // Only scan slices use it (processChunk). What a slice takes goes through
+    // the same install step as a read of its own; the meta each part was read
+    // with is checked against this page's current state then, and a part read
+    // under a snapshot the page no longer confirms is dropped, never counted
+    // as entries the copy lacks. Another tab can change the copy after a part
+    // was read, so a part is used only within READ_AHEAD_MAX_AGE_MS of its
+    // read, and the read-ahead is dropped on a page change.
+    const READ_AHEAD_IDS = 160;
+    const READ_AHEAD_PART = 40;
+    const READ_AHEAD_MAX_AGE_MS = 10000;
+    /**
+     * @typedef {Object} ReadAheadPart
+     * @property {Set<string>} ids - Ids read and not yet taken by a slice.
+     * @property {{entries: Map<string, object>, meta: object|null}|null} read - The answer; null while reading.
+     * @property {number} readAt - performance.now() when the answer came back.
+     * @property {Promise<void>} done - Settles when the read is back (a failed part is dropped).
+     */
+
+    /**
+     * Whether entries read from the stored copy may be used: the snapshot
+     * they were read from is the one this page confirmed (same version and
+     * filter revision, complete). Another tab may be rewriting it or may have
+     * replaced it with data filtered differently. Never captured before the
+     * snapshot this page restored (older entries could miss updates its
+     * deltas already skipped).
+     * @param {object|null} meta - The scope's meta record, read with the entries.
+     * @returns {boolean}
+     */
+    function storedUsable(meta) {
+        return !!meta && !meta.pending
+            && meta.version === serverCacheVersion
+            && meta.filterRevision === serverFilterRevision
+            && (meta.servedAt || 0) >= storeBaseServedAt;
+    }
+
+    /**
+     * Put what the stored copy holds for ids memory lacked into memory and
+     * `found`. A delta or removal that landed since they were asked for wins;
+     * an id the copy has no entry for is never asked for again.
+     * @param {string[]} missing - The ids memory lacked.
+     * @param {Map<string, object>} stored - Their stored entries; empty when the read is not usable.
+     * @param {Map<string, object>} found - The lookup's answer, filled in.
+     */
+    function installStored(missing, stored, found) {
+        if (serverCache.size + stored.size > MEMORY_SOFT_CAP) {
+            // Reset, but keep what deltas installed: the stored copy may
+            // not have those yet (its write is queued, or another tab owns it).
+            const keep = [];
+            for (const id of deltaIds) {
+                const entry = serverCache.get(id);
+                if (entry) keep.push([id, entry]);
+            }
+            serverCache.clear();
+            for (const [id, entry] of keep) serverCache.set(id, entry);
+        }
+        for (const id of missing) {
+            // A delta that landed while reading is newer than the copy.
+            const current = serverCache.get(id);
+            if (current) {
+                found.set(id, current);
+                continue;
+            }
+            // So is a removal that landed while reading.
+            if (storeMisses.has(id)) continue;
+            const entry = stored.get(id);
+            if (entry) {
+                found.set(id, entry);
+                serverCache.set(id, entry);
+            } else {
+                storeMisses.add(id);
+            }
+        }
+    }
+
+    /**
+     * The read-ahead of this copy and memory, without the parts read more
+     * than READ_AHEAD_MAX_AGE_MS ago (another tab may have changed the copy
+     * since); null when the read-ahead is of other memory or there is none.
+     * @param {string} scope - The copy the lookup reads.
+     * @param {number} generation - The memory it reads for.
+     * @returns {{scope: string, generation: number, parts: ReadAheadPart[]}|null}
+     */
+    function currentReadAhead(scope, generation) {
+        if (!readAhead || readAhead.scope !== scope || readAhead.generation !== generation) return null;
+        const now = performance.now();
+        readAhead.parts = readAhead.parts.filter((part) => !part.read || now - part.readAt <= READ_AHEAD_MAX_AGE_MS);
+        return readAhead;
+    }
+
+    /**
+     * The read-ahead parts holding every one of `ids`, or null when one of
+     * them was not read ahead (or the read-ahead is of other memory).
+     * @param {string[]} ids
+     * @param {string} scope - The copy the lookup reads.
+     * @param {number} generation - The memory it reads for.
+     * @returns {ReadAheadPart[]|null}
+     */
+    function readAheadParts(ids, scope, generation) {
+        const current = currentReadAhead(scope, generation);
+        if (!current) return null;
+        const parts = [];
+        for (const id of ids) {
+            const part = current.parts.find((p) => p.ids.has(id));
+            if (!part) return null;
+            if (!parts.includes(part)) parts.push(part);
+        }
+        return parts;
+    }
+
+    /**
+     * Take what the (read) parts hold for `ids` out of the read-ahead.
+     * @param {string[]} ids
+     * @param {ReadAheadPart[]} parts - From readAheadParts, every one read.
+     * @returns {Map<string, object>} The stored entries among them.
+     */
+    function takeReadAhead(ids, parts) {
+        const stored = new Map();
+        for (const part of parts) {
+            for (const id of ids) {
+                if (!part.ids.delete(id)) continue;
+                const entry = part.read.entries.get(id);
+                if (entry) stored.set(id, entry);
+                part.read.entries.delete(id);
+            }
+        }
+        readAhead.parts = readAhead.parts.filter((part) => part.ids.size > 0);
+        return stored;
+    }
+
+    /**
+     * Keep the read-ahead READ_AHEAD_IDS cards ahead of a scan: forget the
+     * ids it holds that the scan no longer reaches, then read the entries of
+     * the next cards memory lacks, in parts of READ_AHEAD_PART. Unless
+     * `force`, nothing happens while it still holds more than a part short of
+     * the window, and it reads whole parts only (a smaller one would cost a
+     * transaction of its own for a few ids) until fewer cards are left; when
+     * forced, the window has a gap, so it fills up to READ_AHEAD_IDS.
+     * @param {string} scope - The copy the slice read.
+     * @param {number} generation - The memory it read for.
+     * @param {() => (string[]|null)} upcoming - The scan's next card ids; null once a newer scan took over.
+     * @param {boolean} force - The slice had to read its own entries.
+     */
+    function topUpReadAhead(scope, generation, upcoming, force) {
+        const current = currentReadAhead(scope, generation);
+        if (!force && current) {
+            let held = 0;
+            for (const part of current.parts) held += part.ids.size;
+            if (held > READ_AHEAD_IDS - READ_AHEAD_PART) return;
+        }
+        const next = upcoming();
+        if (!next) return;
+        const target = current || (readAhead = { scope, generation, parts: [] });
+        const ahead = new Set(next);
+        const held = new Set();
+        for (const part of target.parts) {
+            for (const id of part.ids) {
+                if (ahead.has(id)) held.add(id);
+                else {
+                    part.ids.delete(id);
+                    part.read?.entries.delete(id);
+                }
+            }
+        }
+        target.parts = target.parts.filter((part) => part.ids.size > 0);
+        const room = READ_AHEAD_IDS - held.size;
+        const wanted = force ? room : room - (room % READ_AHEAD_PART);
+        const ids = [];
+        for (const id of ahead) {
+            if (ids.length >= wanted) break;
+            if (held.has(id) || serverCache.has(id) || storeMisses.has(id)) continue;
+            ids.push(id);
+        }
+        for (let i = 0; i < ids.length; i += READ_AHEAD_PART) {
+            /** @type {ReadAheadPart} */
+            const part = { ids: new Set(ids.slice(i, i + READ_AHEAD_PART)), read: null, readAt: 0, done: null };
+            part.done = JE.tagCacheStore.getMany(scope, [...part.ids]).then((read) => {
+                // Ids forgotten while it read are never taken.
+                for (const id of [...read.entries.keys()]) if (!part.ids.has(id)) read.entries.delete(id);
+                part.read = read;
+                part.readAt = performance.now();
+            }, () => {
+                // A failed read loses only the read-ahead: slices read their own.
+                target.parts = target.parts.filter((p) => p !== part);
+            });
+            target.parts.push(part);
+        }
+    }
+
     /**
      * Server cache entries for a set of item ids: from memory, then from the
      * stored copy for ids memory hasn't seen. Ids without an entry are absent
      * from the result. Returns the Map itself when no IndexedDB read is needed
-     * (the common case once entries are in memory) so the caller can render
-     * synchronously, and a Promise of it otherwise.
+     * (the common case once entries are in memory, and a scan slice whose
+     * entries were read ahead) so the caller can render synchronously, and a
+     * Promise of it otherwise.
      * @param {string[]} ids
+     * @param {() => (string[]|null)} [upcoming] - Scan slices only: the item ids
+     *   of the cards the scan reaches next, null once a newer scan took over.
+     *   With it the slice reads ahead for them and takes its own from what was.
      * @returns {Map<string, object>|Promise<Map<string, object>>}
      */
-    function lookupServerEntries(ids) {
+    function lookupServerEntries(ids, upcoming) {
         // A restored copy renders nothing until the delta confirms it.
-        if (storeGate) return storeGate.then(() => lookupServerEntries(ids));
+        if (storeGate) return storeGate.then(() => lookupServerEntries(ids, upcoming));
         const found = new Map();
         if (!serverCache) return found;
         let missing = null;
@@ -1550,52 +1755,35 @@
 
         const scope = storeScope;
         const generation = cacheGeneration;
+        if (upcoming) {
+            const parts = readAheadParts(missing, scope, generation);
+            if (parts) {
+                const pending = parts.filter((part) => !part.read);
+                if (pending.length) return Promise.all(pending.map((part) => part.done)).then(() => lookupServerEntries(ids, upcoming));
+                // Rechecked now: the filter may have moved on since (an access change).
+                if (parts.every((part) => storedUsable(part.read.meta))) {
+                    installStored(missing, takeReadAhead(missing, parts), found);
+                    topUpReadAhead(scope, generation, upcoming, false);
+                    return found;
+                }
+                // Read under a snapshot the page no longer confirms: drop it.
+                // The slice reads its own, as it always did.
+                readAhead = null;
+            }
+        }
         return JE.tagCacheStore.getMany(scope, missing).then(({ entries: read, meta }) => {
             // Memory was replaced (user switch, full download, invalidation)
             // while reading: what was read may predate it. Answer again from
             // the current state instead.
             if (storeScope !== scope || !serverCache || generation !== cacheGeneration) {
-                return lookupServerEntries(ids);
+                return lookupServerEntries(ids, upcoming);
             }
             // Only use the stored entries while the stored snapshot is the one
-            // this page confirmed (same version and filter revision, complete):
-            // another tab may be rewriting it or may have replaced it with data
-            // filtered differently. Anything else counts as not stored.
-            // Never captured before the snapshot this page restored (older
-            // entries could miss updates its deltas already skipped).
-            const usable = !!meta && !meta.pending
-                && meta.version === serverCacheVersion
-                && meta.filterRevision === serverFilterRevision
-                && (meta.servedAt || 0) >= storeBaseServedAt;
-            const stored = usable ? read : new Map();
-            if (serverCache.size + stored.size > MEMORY_SOFT_CAP) {
-                // Reset, but keep what deltas installed: the stored copy may
-                // not have those yet (its write is queued, or another tab owns it).
-                const keep = [];
-                for (const id of deltaIds) {
-                    const entry = serverCache.get(id);
-                    if (entry) keep.push([id, entry]);
-                }
-                serverCache.clear();
-                for (const [id, entry] of keep) serverCache.set(id, entry);
-            }
-            for (const id of missing) {
-                // A delta that landed while reading is newer than the copy.
-                const current = serverCache.get(id);
-                if (current) {
-                    found.set(id, current);
-                    continue;
-                }
-                // So is a removal that landed while reading.
-                if (storeMisses.has(id)) continue;
-                const entry = stored.get(id);
-                if (entry) {
-                    found.set(id, entry);
-                    serverCache.set(id, entry);
-                } else {
-                    storeMisses.add(id);
-                }
-            }
+            // this page confirmed; anything else counts as not stored.
+            const usable = storedUsable(meta);
+            installStored(missing, usable ? read : new Map(), found);
+            // The copy answered as confirmed: read the next cards' entries ahead.
+            if (usable && upcoming) topUpReadAhead(scope, generation, upcoming, true);
             return found;
         }).catch((err) => {
             console.warn(`${logPrefix} Stored server cache read failed:`, err);
@@ -2242,6 +2430,33 @@
             }
         }
 
+        /**
+         * Item ids of the cards this scan reaches next, for the stored copy's
+         * read-ahead (see lookupServerEntries): up to READ_AHEAD_IDS from
+         * where the scan stands, or null once a newer scan took over. It
+         * leaves out the cards processChunk skips without a lookup (hidden,
+         * skipped contexts, non-media types), but only reads: nothing is
+         * marked or watched.
+         * @returns {string[]|null}
+         */
+        function upcomingIds() {
+            if (myGeneration !== scanGeneration) return null;
+            const upcoming = [];
+            for (let i = index; i < unprocessed.length && upcoming.length < READ_AHEAD_IDS; i++) {
+                const el = unprocessed[i];
+                if (processedCards.has(el) || !el.isConnected) continue;
+                if (el.closest('.card')?.classList.contains('je-hidden')) continue;
+                if (el.closest('.listItem')?.classList.contains('je-hidden')) continue;
+                if (shouldSkipElement(el)) continue;
+                const itemId = getItemId(el);
+                if (!itemId) continue;
+                const itemType = getItemType(el);
+                if (itemType && !MEDIA_TYPES.has(itemType)) continue;
+                upcoming.push(itemId);
+            }
+            return upcoming;
+        }
+
         /** Continue with the next slice, or schedule the batch fetch once every card is done. */
         function continueScan() {
             if (index < unprocessed.length) {
@@ -2344,7 +2559,7 @@
                 return;
             }
 
-            const lookup = lookupServerEntries(ids);
+            const lookup = lookupServerEntries(ids, upcomingIds);
             if (lookup instanceof Map) {
                 renderChunk(chunk, lookup);
                 return;
@@ -3032,6 +3247,9 @@
                 scanGeneration++;
                 // Another page lies elsewhere: its cards' tiers are read afresh.
                 tiersReadAt = -Infinity;
+                // What was read ahead for the old page's cards is not reused
+                // when they come back: the copy may have changed since.
+                readAhead = null;
                 // Cancelled work is not processed: surviving/re-attached cards
                 // must be eligible for the scan scheduled below.
                 for (const entry of [...requestQueue, ...activeBatch]) processedCards.delete(entry.el);
@@ -3211,6 +3429,7 @@
             requestQueue = [];
             advanceBatchGeneration();
             scanGeneration++; // a scan chain waiting on the stored copy would render into the old set
+            readAhead = null; // read for the scan it replaces
             firstEpisodeCache.clear();
             parentSeriesCache.clear();
         },
