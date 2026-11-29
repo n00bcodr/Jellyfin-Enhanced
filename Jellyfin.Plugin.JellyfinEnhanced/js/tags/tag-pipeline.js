@@ -2046,11 +2046,141 @@
         return anyCacheHit;
     }
 
+    // ── Viewport tiers ─────────────────────────────────────────────────
+    //
+    // A scan draws the cards on screen first, then those a swipe or a scroll
+    // away, then the rest. In document order a Home row's offscreen cards
+    // came before every card of the rows below it, so the visible cards of
+    // the second and third rows waited for all of them, slice after slice
+    // on a slow device. Within a tier the cards keep document order, and
+    // cards above the screen are drawn with the visible ones, ahead of them,
+    // as they always were: a caption strip reserved on one makes it taller,
+    // and drawn later it would push the visible cards down after they were
+    // drawn. (A row on screen can still grow after the rows below it are
+    // drawn when only its cards off the side reserve a strip, which "Where to
+    // show" can make so; it moves them no further than in document order.)
+    // A card is on screen when it is inside the screen and inside the
+    // scrolling row that holds it, which clips the cards scrolled out of it.
+    // Only the order changes: which cards are drawn, and everything checked
+    // before one is, stays as it was.
+
+    /**
+     * This many cards or fewer are left in document order, and no box is read for them: a slice takes at least
+     * this many (CHUNK_MIN_CARDS), so they are drawn in one slice whatever their order. The same holds for the
+     * last cards of a longer scan, which are not read again either.
+     */
+    const TIER_MIN_CARDS = CHUNK_MIN_CARDS;
+    /**
+     * More cards than this are left in document order too, and no box is read for them: every remaining
+     * card's box is read again each TIER_TTL_MS, which for thousands of cards takes several slices' budget
+     * on a slow device. Pages that big are library grids and lists (paging off), whose document order
+     * already runs top to bottom; a Home page holds far fewer.
+     */
+    const TIER_MAX_CARDS = 500;
+    /** Tiers are read again once they are this old (ms): the page may have scrolled, or a row been swiped, since. */
+    const TIER_TTL_MS = 250;
+    /** The tier of a card image that is not laid out (display: none: a cached view, an inactive tab) or cannot be measured: after every other. */
+    const TIER_UNSEEN = 3;
+    /** Sort key of a card: its tier times this, plus its place in document order (a page holds far fewer cards). */
+    const TIER_STRIDE = 1e7;
+    /** @type {WeakMap<Element, number>} card image → its tier, as read since tiersReadAt (shared by every scan: it holds no item or user) */
+    let cardTiers = new WeakMap();
+    let tiersReadAt = -Infinity;
+    /**
+     * jellyfin-web's scrolling rows (Home sections, a details page's rows, in both layouts): each clips the cards
+     * in it to its own box, natively scrolled or slid by a transform.
+     */
+    const TIER_ROW_SELECTOR = '.emby-scroller';
+
+    /**
+     * Where a card image lies against the screen.
+     * @param {Element} el
+     * @param {number} vw - The viewport's width (CSS px).
+     * @param {number} vh - The viewport's height (CSS px).
+     * @param {Map<Element, DOMRect|null>} rows - The boxes of the rows read so far in this pass (see besideRow).
+     * @returns {number} 0 on screen or above it, 1 within one screen more (either side, or below), 2 further, TIER_UNSEEN not laid out.
+     */
+    function viewportTier(el, vw, vh, rows) {
+        let r;
+        try { r = el.getBoundingClientRect(); } catch { return TIER_UNSEEN; }
+        if (!r || (r.width === 0 && r.height === 0)) return TIER_UNSEEN;
+        if (r.bottom <= 0) return 0;
+        if (r.top < vh && r.right > 0 && r.left < vw && !besideRow(el, r, rows)) return 0;
+        if (r.top < 2 * vh && r.right > -vw && r.left < 2 * vw) return 1;
+        return 2;
+    }
+
+    /**
+     * Whether a card image lies wholly to one side of the scrolling row that
+     * holds it, which clips it away. A row narrower than the screen (a
+     * details page's rows start at the page's left padding; a theme can
+     * inset any row) leaves room on the screen for cards scrolled out of it:
+     * such a card is a swipe away, not on screen.
+     * @param {Element} el - A card image inside the screen.
+     * @param {{left: number, right: number}} r - Its box.
+     * @param {Map<Element, DOMRect|null>} rows - Row boxes read so far in this pass; one read per row.
+     * @returns {boolean}
+     */
+    function besideRow(el, r, rows) {
+        const row = el.closest(TIER_ROW_SELECTOR);
+        if (!row) return false;
+        let box = rows.get(row);
+        if (box === undefined) {
+            try { box = row.getBoundingClientRect(); } catch { box = null; }
+            rows.set(row, box || null);
+        }
+        if (!box || (box.width === 0 && box.height === 0)) return false;
+        return r.right <= box.left || r.left >= box.right;
+    }
+
+    /**
+     * Put the cards a scan has still to take in drawing order: by tier, and
+     * by place in document order within a tier (never by the order they are
+     * in now, which an earlier sort made). Boxes are read all in one go,
+     * before the slice writes anything; those read less than TIER_TTL_MS ago
+     * (by this scan or an earlier one) are not read again. TIER_MIN_CARDS or
+     * fewer left go in one slice, and are left as they are.
+     * @param {Element[]} cards - The scan's card images; reordered in place from `from` on.
+     * @param {number} from - The first one the scan has not taken yet.
+     * @param {Map<Element, number>} position - Each one's place in document order.
+     * @returns {number} The time it took (ms): the slice it starts counts it against its budget.
+     */
+    function orderByTier(cards, from, position) {
+        if (cards.length - from <= TIER_MIN_CARDS) return 0;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        if (!(vw > 0 && vh > 0)) return 0;
+        const now = performance.now();
+        if (now - tiersReadAt >= TIER_TTL_MS) {
+            cardTiers = new WeakMap();
+            tiersReadAt = now;
+        }
+        /** @type {Array<[number, Element]>} */
+        const keyed = [];
+        /** @type {Map<Element, DOMRect|null>} */
+        const rows = new Map();
+        for (let i = from; i < cards.length; i++) {
+            const el = cards[i];
+            let tier = cardTiers.get(el);
+            if (tier === undefined) {
+                tier = viewportTier(el, vw, vh, rows);
+                cardTiers.set(el, tier);
+            }
+            keyed.push([tier * TIER_STRIDE + /** @type {number} */ (position.get(el)), el]);
+        }
+        keyed.sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < keyed.length; i++) cards[from + i] = keyed[i][1];
+        return performance.now() - now;
+    }
+
     /**
      * Scan all unprocessed cards. Uses chunked processing to avoid jank:
      * each idle slice classifies a chunk of cards (cheap DOM reads), looks up
      * their server entries (synchronously from memory, or from the stored copy)
-     * and renders them, then yields. A generation counter ensures stale chunk
+     * and renders them, then yields. The cards are taken in viewport-tier
+     * order (orderByTier, when there are more than TIER_MIN_CARDS and at most
+     * TIER_MAX_CARDS): those on screen first, each tier in document order,
+     * read again as the scan goes on. A generation counter ensures stale chunk
      * chains from previous scans are cancelled when a new scan starts (e.g.,
      * rapid page changes); a chain cancelled while waiting for the stored copy
      * releases its cards so the newer scan picks them up.
@@ -2088,6 +2218,14 @@
         // Cancel any in-progress chunk chain from a previous scan
         const myGeneration = ++scanGeneration;
         let index = 0;
+
+        // The cards on screen first (orderByTier). Their places in document
+        // order break ties, now and whenever the tiers are read again.
+        /** @type {Map<Element, number>|null} */
+        const position = unprocessed.length > TIER_MIN_CARDS && unprocessed.length <= TIER_MAX_CARDS
+            ? new Map(unprocessed.map((el, i) => [el, i])) : null;
+        /** Time spent reading the tiers since the last slice began (ms): the next slice counts it against its budget. */
+        let tierMs = position ? orderByTier(unprocessed, 0, position) : 0;
 
         /**
          * Run a step of this chain. A step that throws ends the chain: the
@@ -2151,8 +2289,15 @@
         function processChunk() {
             // Abort if a newer scan has started
             if (myGeneration !== scanGeneration) return;
+            // The page may have moved since the tiers were read (a scroll, a swipe, a D-pad move):
+            // read the rest again before this slice writes anything. Reading them comes out of its budget,
+            // in whole cards: a read that took less than a card costs leaves the slice as it was.
+            if (position && performance.now() - tiersReadAt >= TIER_TTL_MS) tierMs += orderByTier(unprocessed, index, position);
+            const perCard = Math.max(msPerCard, 0.05);
+            const forReading = Math.floor(tierMs / perCard);
+            tierMs = 0;
 
-            const limit = Math.max(CHUNK_MIN_CARDS, Math.min(CHUNK_MAX_CARDS, Math.floor(CHUNK_BUDGET_MS / Math.max(msPerCard, 0.05))));
+            const limit = Math.max(CHUNK_MIN_CARDS, Math.min(CHUNK_MAX_CARDS, Math.floor(CHUNK_BUDGET_MS / perCard) - forReading));
             const chunk = [];
             const ids = [];
 
@@ -2499,6 +2644,20 @@
     }
 
     /**
+     * Put queued cards in document order. The sort is stable: cards no longer
+     * on the page keep their order, after the others (the drain drops them).
+     * @param {Array<{el: HTMLElement}>} queue - Reordered in place.
+     * @returns {void}
+     */
+    function inDocumentOrder(queue) {
+        /** @type {Map<Element, number>} */
+        const rank = new Map();
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) rank.set(el, rank.size);
+        const gone = rank.size;
+        queue.sort((a, b) => (rank.get(a.el) ?? gone) - (rank.get(b.el) ?? gone));
+    }
+
+    /**
      * Drain the request queue in SERVER_BATCH_LIMIT-sized chunks.
      * @returns {Promise<void>}
      */
@@ -2515,6 +2674,11 @@
             // Chunk into batches of SERVER_BATCH_LIMIT to avoid 400 errors
             while (requestQueue.length > 0) {
                 if (myGeneration !== batchGeneration) break; // navigation happened
+                // More than one batch's worth is split in document order, the order the scan queued
+                // cards in before it took the visible ones first: which cards share a batch decides
+                // which series its response already carries, and so which parent-series lookups
+                // follow (and what a card shows if one fails).
+                if (requestQueue.length > SERVER_BATCH_LIMIT) inDocumentOrder(requestQueue);
                 const batch = requestQueue.splice(0, SERVER_BATCH_LIMIT)
                     // Drop cards invalidated or removed from the DOM since they were queued (e.g. a
                     // page like search re-renders its whole result set on every
@@ -2866,6 +3030,8 @@
                 // directly — let stale batches finish naturally and discard results)
                 advanceBatchGeneration();
                 scanGeneration++;
+                // Another page lies elsewhere: its cards' tiers are read afresh.
+                tiersReadAt = -Infinity;
                 // Cancelled work is not processed: surviving/re-attached cards
                 // must be eligible for the scan scheduled below.
                 for (const entry of [...requestQueue, ...activeBatch]) processedCards.delete(entry.el);
