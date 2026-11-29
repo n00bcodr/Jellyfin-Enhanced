@@ -1,0 +1,563 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+
+namespace Jellyfin.Plugin.JellyfinEnhanced.Services
+{
+    /// <summary>
+    /// Idle mode: with the Server-Side Tag Cache on but nothing able to read it (every poster
+    /// tag type off for the administrator and for every user, native poster tags and the audio
+    /// language sync off), the cache is not loaded, built, maintained or kept in memory. It is
+    /// separate from the admin switch: the tag-cache route still answers (404 still means only
+    /// "switch off"), and the cache comes back live — snapshot load plus the same catch-up as
+    /// turning the switch on — the moment anything could read it.
+    /// </summary>
+    public partial class TagCacheService
+    {
+        /// <summary>How long the cache stays live after the last thing that could read it went away (tests shorten it).</summary>
+        internal TimeSpan IdleGrace { get; set; } = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// How long a tag-cache request waits for the cache to come back from idle before it is
+        /// answered with what is there (empty while a full build still runs: the browser then uses
+        /// the batch route, as it does while a fresh install builds its first cache). Tests shorten it.
+        /// </summary>
+        internal TimeSpan WakeReadWait { get; set; } = TimeSpan.FromSeconds(45);
+
+        private const string UserSettingsFile = "settings.json";
+
+        // Guards _idle together with _wakeEpoch and _wakeTask: a wake and an idle transition
+        // decide under it, so a request that saw the cache live can't have it released
+        // underneath it by an idle transition that decided before the request arrived.
+        private readonly object _idleLock = new();
+        private volatile bool _idle;
+
+        // Bumped by every wake request and every authorised read: an idle transition only
+        // runs when nothing asked for the cache between its timer firing and its turn.
+        private long _wakeEpoch;
+
+        // When the cache was last asked for (Environment.TickCount64, under _idleLock). A grace
+        // timer that fires just after a read bumped the epoch, before that read pushed the timer
+        // out, sees the read's epoch; this tells the idle transition that the read was just now.
+        private long _lastAskedMs;
+
+        // Completes when the cache is published and caught up again after the last wake (the
+        // catch-up or manual rebuild that ended idle; the upstream lookups that follow a catch-up
+        // are not waited for); already complete when no wake is in progress.
+        private Task _wakeTask = Task.CompletedTask;
+
+        // When reads stop waiting for the current wake (Environment.TickCount64, so a clock step
+        // neither stretches nor ends the wait): one bound per wake, set with it, so the pages of a
+        // paged full load don't each wait WakeReadWait again.
+        private long _wakeReadDeadlineMs;
+
+        // Until StartupService tracks demand, demand is assumed (tests, and the first moments of
+        // startup, keep today's always-live behaviour).
+        private volatile bool _demandTracked;
+        private volatile bool _adminDemand;
+        private readonly ConcurrentDictionary<string, byte> _usersWithDemand = new(StringComparer.Ordinal);
+
+        // The last scan could not list the users' settings folders: unknown is not "no", so the
+        // cache counts as wanted until a scan lists them again.
+        private volatile bool _userListUnknown;
+        private readonly object _demandReadLock = new();
+        private UserConfigurationManager? _demandUsers;
+        private Timer? _idleTimer;
+        private readonly object _idleTimerLock = new();
+
+        /// <summary>Whether the cache is idle: the switch may be on, but nothing is loaded or maintained.</summary>
+        public bool IsIdle => _idle;
+
+        /// <summary>
+        /// Whether anything can read the cache: an administrator default or any user's own setting
+        /// shows a poster tag type, or native poster tags or the audio language sync are on. True
+        /// until <see cref="InitializeDemand"/> has run.
+        /// </summary>
+        public bool HasReadDemand => !_demandTracked || _adminDemand || _userListUnknown || !_usersWithDemand.IsEmpty;
+
+        /// <summary>
+        /// The administrator settings that read the cache: the nine poster tag types the web loads
+        /// its tag pipeline for (their admin values are every user's default), native poster tags
+        /// and the audio language tag sync (both read cached entries).
+        /// </summary>
+        /// <param name="config">The plugin configuration.</param>
+        /// <returns>True when one of them is on.</returns>
+        internal static bool AdminReadsCache(PluginConfiguration? config) => config != null
+            && (config.QualityTagsEnabled || config.GenreTagsEnabled || config.LanguageTagsEnabled || config.RatingTagsEnabled
+                || config.AgeRatingTagsEnabled || config.StatusTagsEnabled || config.AwardsTagsEnabled || config.LogoTagsEnabled
+                || config.CustomTagsEnabled || config.NativePosterTagsEnabled || config.AudioLanguageTagSyncEnabled);
+
+        /// <summary>
+        /// Whether a user's own settings show a poster tag type: the keys js/plugin.js loads the
+        /// tags group for and tags/tag-pipeline.js reads the cache for (POSTER_TAG_SETTINGS,
+        /// TAG_SETTING_KEYS).
+        /// </summary>
+        /// <param name="settings">The user's settings as the server reads them.</param>
+        /// <returns>True when one of them is on.</returns>
+        internal static bool UserReadsCache(JellyfinEnhancedUserSettings settings) =>
+            settings.QualityTagsEnabled || settings.GenreTagsEnabled || settings.LanguageTagsEnabled || settings.RatingTagsEnabled
+            || settings.AgeRatingTagsEnabled || settings.StatusTagsEnabled || settings.AwardsTagsEnabled || settings.LogoTagsEnabled
+            || settings.CustomTagsEnabled;
+
+        /// <summary>
+        /// Start tracking demand (StartupService, once): read the administrator settings and every
+        /// user's settings.json, and follow every later settings.json save.
+        /// </summary>
+        /// <param name="users">The plugin's user configuration store (the DI singleton, whose saves raise the event).</param>
+        public void InitializeDemand(UserConfigurationManager users)
+        {
+            ArgumentNullException.ThrowIfNull(users);
+            _demandUsers = users;
+            users.UserConfigurationSaved -= OnUserConfigurationSaved;
+            users.UserConfigurationSaved += OnUserConfigurationSaved;
+            ScanDemand(users);
+            _demandTracked = true;
+        }
+
+        /// <summary>Re-read the administrator settings and every user's settings.json.</summary>
+        private void ScanDemand(UserConfigurationManager users)
+        {
+            ReadAdminDemand();
+            // Only users recorded before the scan are forgotten when their settings folder is gone:
+            // a new user whose first settings save lands during the scan is recorded by that save
+            // and is not among them.
+            var before = new System.Collections.Generic.List<string>(_usersWithDemand.Keys);
+            if (!users.TryGetAllUserIds(out var userIds))
+            {
+                // Keep every user recorded so far, and the cache wanted.
+                _userListUnknown = true;
+                _logger.Warning("[TagCache] Could not list the users' settings for the idle check (counted as showing tags).");
+                return;
+            }
+
+            _userListUnknown = false;
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            foreach (var userId in userIds)
+            {
+                seen.Add(userId);
+                ReadUserDemand(users, userId);
+            }
+
+            foreach (var userId in before)
+            {
+                if (!seen.Contains(userId)) _usersWithDemand.TryRemove(userId, out _);
+            }
+        }
+
+        /// <summary>
+        /// Record whether the administrator settings read the cache, under the lock the users'
+        /// reads take, so a save and a rescan close together can't record the older answer last.
+        /// </summary>
+        private void ReadAdminDemand()
+        {
+            lock (_demandReadLock)
+            {
+                _adminDemand = AdminReadsCache(JellyfinEnhanced.Instance?.Configuration);
+            }
+        }
+
+        /// <summary>
+        /// Record whether one user's settings.json shows a poster tag type. The read and the record
+        /// happen under one lock, so two saves of the same file close together can't record the
+        /// older file's answer last.
+        /// </summary>
+        private void ReadUserDemand(UserConfigurationManager users, string userIdN)
+        {
+            lock (_demandReadLock)
+            {
+                try
+                {
+                    // Strict, without moving the file aside: no file is no tags, but a file that
+                    // can't be read or parsed throws instead of reading as the defaults.
+                    if (UserReadsCache(users.GetUserConfigurationStrict<JellyfinEnhancedUserSettings>(userIdN, UserSettingsFile, quarantineCorrupt: false))) _usersWithDemand[userIdN] = 0;
+                    else _usersWithDemand.TryRemove(userIdN, out _);
+                }
+                catch (Exception ex)
+                {
+                    // Unknown is not "no": keep the cache wanted for this user.
+                    _usersWithDemand[userIdN] = 0;
+                    _logger.Warning($"[TagCache] Could not read the settings of user {userIdN} for the idle check (counted as showing tags): {ex.Message}");
+                }
+            }
+        }
+
+        private void OnUserConfigurationSaved(string userIdN, string fileName)
+        {
+            if (!string.Equals(fileName, UserSettingsFile, StringComparison.OrdinalIgnoreCase) || _demandUsers is not { } users) return;
+            ReadUserDemand(users, userIdN);
+            OnDemandChanged();
+        }
+
+        /// <summary>A plugin configuration save: re-check whether the administrator settings read the cache.</summary>
+        internal void OnAdminSettingsChanged()
+        {
+            // Recorded before demand is tracked too, so a save landing during the startup scan
+            // counts; OnDemandChanged itself waits for tracking.
+            ReadAdminDemand();
+            OnDemandChanged();
+        }
+
+        /// <summary>
+        /// Demand may have changed: come back live as soon as something can read the cache, and
+        /// start the grace period once nothing can.
+        /// </summary>
+        private void OnDemandChanged()
+        {
+            if (!_demandTracked || _disposed) return;
+            if (HasReadDemand)
+            {
+                StopIdleTimer();
+                // Always through RequestLive, which reads _idle under _idleLock: a switch-on
+                // transition deciding to stay idle at this moment either sees the demand recorded
+                // above or has already set _idle, which this then clears.
+                RequestLive("a tag type, native poster tags or the audio language sync is on");
+            }
+            else if (!_idle && ServerModeEnabled)
+            {
+                ArmIdleTimer(IdleGrace);
+            }
+        }
+
+        /// <summary>
+        /// Enter idle at startup instead of loading the snapshot: the switch is on and nothing can
+        /// read the cache. Returns false (load as before) otherwise.
+        /// </summary>
+        /// <returns>Whether the cache is now idle.</returns>
+        internal bool TryEnterIdleAtStartup()
+        {
+            lock (_idleLock)
+            {
+                if (!_demandTracked || HasReadDemand || !ServerModeEnabled || _disposed) return false;
+                if (!_cacheReleased) return false;
+                _idle = true;
+            }
+
+            _logger.Info("[TagCache] Idle: no poster tag type is on for anyone and native poster tags and the audio language sync are off, so the cache is not loaded. It loads and catches up as soon as one is turned on or a client asks for it.");
+            return true;
+        }
+
+        /// <summary>
+        /// Come back from idle: clear the flag (library events queue again from now on) and queue
+        /// the switch-on catch-up — snapshot load, then the reconcile by item save times with the
+        /// live-id sweep (a full build when no usable snapshot exists), see
+        /// <see cref="CatchUpAfterIdle"/>. Every call also counts as a read, so a pending idle
+        /// transition does not run. Returns the catch-up (already complete when the cache was not
+        /// idle and nothing is catching up).
+        /// </summary>
+        /// <param name="reason">Logged with the wake.</param>
+        /// <returns>Completes when the cache is published and caught up again.</returns>
+        internal Task RequestLive(string reason)
+        {
+            lock (_idleLock)
+            {
+                _lastAskedMs = Environment.TickCount64;
+                Interlocked.Increment(ref _wakeEpoch);
+                if (!_idle || _disposed) return _wakeTask;
+                _idle = false;
+                _logger.Info($"[TagCache] Leaving idle ({reason}): loading the snapshot and catching up.");
+                var caughtUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _wakeTask = caughtUp.Task;
+                Interlocked.Exchange(ref _wakeReadDeadlineMs, Environment.TickCount64 + (long)WakeReadWait.TotalMilliseconds);
+                QueueTransition(() =>
+                {
+                    try
+                    {
+                        if (_disposed || _idle || !ServerModeEnabled || !_cacheReleased) return;
+                        TagCacheMonitor.Instance?.EnsureSubscribed();
+                        CatchUpAfterIdle(caughtUp);
+                    }
+                    finally
+                    {
+                        // Done, aborted, failed or nothing to do: the reads waiting for it go ahead.
+                        caughtUp.TrySetResult();
+                    }
+                });
+                return _wakeTask;
+            }
+        }
+
+        /// <summary>
+        /// The wake's catch-up, the switch-on path (<see cref="OnServerModeEnabled"/>: snapshot load,
+        /// then the reconcile by item save times with the live-id sweep and parent repair, or a full
+        /// build without a usable snapshot) with one difference: the upstream lookups (MDBList scores,
+        /// TMDB logos and scenes, then their republish on every entry) run after the catch-up instead
+        /// of before it, and outside the rebuild lock (<see cref="QueueLookupsAfterWake"/>), with or
+        /// without a snapshot. <paramref name="caughtUp"/> completes in between, so a waiting reader
+        /// gets the caught-up cache without waiting on TMDB or MDBList (every title is due the first
+        /// time one of those groups is turned on); what the lookups change then reaches clients as a
+        /// delta, as after a settings change on a live cache. The republish sets every entry's logos,
+        /// scores and scenes from what is stored, so the result is the warm-first one.
+        /// </summary>
+        /// <param name="caughtUp">Completed once the cache is published and caught up.</param>
+        private void CatchUpAfterIdle(TaskCompletionSource caughtUp)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (_cacheReleased || _cache.IsEmpty) LoadFromDisk();
+            var published = false;
+            _rebuildLock.Wait();
+            try
+            {
+                ReconcileCacheCore(null, CancellationToken.None, deferLookups: true);
+                if (ShouldAbortCacheWork || _cacheReleased) return;
+                published = true;
+                _logger.Info($"[TagCache] Live again after idle: {_cache.Count} entries in {sw.Elapsed.TotalSeconds:F1}s");
+                caughtUp.TrySetResult();
+            }
+            finally
+            {
+                _rebuildLock.Release();
+            }
+
+            if (published) QueueLookupsAfterWake();
+        }
+
+        /// <summary>
+        /// The upstream lookups a wake's catch-up deferred, run the way a settings change on a live
+        /// cache runs them (<see cref="OnLogoSettingsChanged"/>), on the same queue: each warm outside
+        /// the rebuild lock (they can take minutes on a large library), each republish under it once
+        /// the cache is checked to be still live. Library changes, configuration saves and the
+        /// transition queue therefore never wait for TMDB or MDBList. Their order is the reconcile's.
+        /// </summary>
+        private void QueueLookupsAfterWake()
+        {
+            lock (_logoRefreshLock)
+            {
+                _logoRefreshQueue = _logoRefreshQueue.ContinueWith(_ =>
+                {
+                    try
+                    {
+                        if (ShouldAbortCacheWork || _cacheReleased) return;
+                        WarmSourceRatings(CancellationToken.None);
+                        if (!RepublishWhileLive(() => RefreshSourceRatings())) return;
+                        WarmLogos(CancellationToken.None);
+                        WarmScenes(CancellationToken.None);
+                        RepublishWhileLive(() =>
+                        {
+                            RefreshLogos();
+                            RefreshScenes();
+                        });
+                    }
+                    catch (OperationCanceledException) when (_disposed)
+                    {
+                        // Shutting down: the next wake looks them up.
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Warning($"[TagCache] Looking up logos, scores or scenes after coming back from idle failed: {ex.Message}");
+                    }
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            }
+        }
+
+        /// <summary>Run a republish under the rebuild lock unless the cache went idle, was turned off or released meanwhile.</summary>
+        /// <param name="republish">Sets one facet on every entry from what is stored.</param>
+        /// <returns>Whether it ran.</returns>
+        private bool RepublishWhileLive(Action republish)
+        {
+            _rebuildLock.Wait();
+            try
+            {
+                if (ShouldAbortCacheWork || _cacheReleased) return false;
+                republish();
+                return true;
+            }
+            finally
+            {
+                _rebuildLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// Before an authorised tag-cache read: count it as demand (it ends idle and restarts the
+        /// grace period when nothing else reads the cache), and wait for a catch-up in progress, so
+        /// the first answer after idle comes from the caught-up cache. Every read of one wake waits
+        /// until the same deadline, <see cref="WakeReadWait"/> after the wake started, so a paged
+        /// load waits it once, not once per page. Returns at once when the cache is live.
+        /// </summary>
+        /// <param name="cancellationToken">The request's cancellation.</param>
+        /// <returns>Completes when the read may go ahead.</returns>
+        public async Task EnsureLiveForReadAsync(CancellationToken cancellationToken)
+        {
+            var wake = RequestLive("a client asked for the tag cache");
+            if (_demandTracked && !HasReadDemand && ServerModeEnabled) ArmIdleTimer(IdleGrace);
+            if (wake.IsCompleted) return;
+            var remaining = TimeSpan.FromMilliseconds(Interlocked.Read(ref _wakeReadDeadlineMs) - Environment.TickCount64);
+            if (remaining <= TimeSpan.Zero) return;
+            try
+            {
+                // The wake never faults (it completes in a finally), so this only ends early on
+                // the deadline or the request going away.
+                await wake.WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _logger.Info($"[TagCache] The {WakeReadWait.TotalSeconds:F0}s wait for the cache to come back from idle ran out; answering tag cache requests with what is there (the catch-up continues).");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The client went away; the wake continues for the next request.
+            }
+        }
+
+        /// <summary>
+        /// A manual full rebuild while idle: the rebuild itself brings the cache back (no snapshot
+        /// load first). It starts from the transition queue, after an idle transition that may
+        /// still be releasing the cache, so that release can never land after the rebuild has
+        /// published. Called with the rebuild about to start.
+        /// </summary>
+        /// <param name="startRebuild">Starts the rebuild and returns it.</param>
+        /// <returns>The rebuild (when idle, a task that completes with it).</returns>
+        private Task StartRebuildLeavingIdle(Func<Task> startRebuild)
+        {
+            lock (_idleLock)
+            {
+                Interlocked.Increment(ref _wakeEpoch);
+                if (!_idle) return startRebuild();
+                _idle = false;
+                TagCacheMonitor.Instance?.EnsureSubscribed();
+                _logger.Info("[TagCache] Leaving idle (manual rebuild).");
+                var rebuilt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _wakeTask = rebuilt.Task;
+                Interlocked.Exchange(ref _wakeReadDeadlineMs, Environment.TickCount64 + (long)WakeReadWait.TotalMilliseconds);
+                QueueTransition(() => startRebuild().ContinueWith(
+                    _ => rebuilt.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+                return rebuilt.Task;
+            }
+        }
+
+        /// <summary>
+        /// BuildTagCacheTask while idle: re-read every user's settings (a hand edit raises no
+        /// event) and come back live when anything reads the cache. Null when it stays idle.
+        /// </summary>
+        /// <returns>The catch-up, or null.</returns>
+        internal Task? RescanDemandWhileIdle()
+        {
+            if (_demandTracked && _demandUsers is { } users) ScanDemand(users);
+            return HasReadDemand ? RequestLive("the Refresh Tag Cache task found a reader") : null;
+        }
+
+        /// <summary>
+        /// The switch was turned on: stay idle instead of loading when nothing can read the cache
+        /// (the snapshot stays on disk for the first reader). Clears idle otherwise, so the enable
+        /// path loads and reconciles as before.
+        /// </summary>
+        /// <returns>Whether the cache stays idle.</returns>
+        private bool StayIdleOnEnable()
+        {
+            lock (_idleLock)
+            {
+                Interlocked.Increment(ref _wakeEpoch);
+                if (_demandTracked && !HasReadDemand && _cacheReleased && !_disposed)
+                {
+                    _idle = true;
+                    return true;
+                }
+
+                _idle = false;
+                return false;
+            }
+        }
+
+        /// <summary>Arm (or push out) the timer that ends the grace period.</summary>
+        private void ArmIdleTimer(TimeSpan due)
+        {
+            lock (_idleTimerLock)
+            {
+                if (_disposed) return;
+                if (_idleTimer == null) _idleTimer = new Timer(_ => OnIdleTimer(), null, due, Timeout.InfiniteTimeSpan);
+                else _idleTimer.Change(due, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private void StopIdleTimer()
+        {
+            lock (_idleTimerLock)
+            {
+                _idleTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private void DisposeIdleTimer()
+        {
+            lock (_idleTimerLock)
+            {
+                _idleTimer?.Dispose();
+                _idleTimer = null;
+            }
+
+            if (_demandUsers is { } users) users.UserConfigurationSaved -= OnUserConfigurationSaved;
+        }
+
+        private void OnIdleTimer()
+        {
+            var epoch = Interlocked.Read(ref _wakeEpoch);
+            QueueTransition(() => EnterIdle(epoch));
+        }
+
+        /// <summary>
+        /// The grace period ended: go idle if nothing asked for the cache since, nothing reads it
+        /// and no full build is running, then release it exactly as turning the switch off does
+        /// (unsaved changes saved first, so the snapshot is current for the next wake).
+        /// </summary>
+        private void EnterIdle(long epoch)
+        {
+            lock (_idleLock)
+            {
+                if (_disposed || _idle || !_demandTracked || HasReadDemand || !ServerModeEnabled
+                    || Interlocked.Read(ref _wakeEpoch) != epoch)
+                {
+                    return;
+                }
+
+                // The timer fired just as a read arrived (after its epoch bump, before it pushed the
+                // timer out): that read is about to use the cache, so look again a grace after it.
+                var sinceAsked = TimeSpan.FromMilliseconds(Environment.TickCount64 - _lastAskedMs);
+                if (sinceAsked < IdleGrace)
+                {
+                    ArmIdleTimer(IdleGrace - sinceAsked);
+                    return;
+                }
+
+                if (IsRebuilding)
+                {
+                    // Never abort a manual or scheduled full build for idle: look again later.
+                    ArmIdleTimer(IdleGrace);
+                    return;
+                }
+
+                // Set before the release takes the rebuild lock: a flush or reconcile in flight
+                // stops at its next gate (ShouldAbortCacheWork), as for the switch going off.
+                _idle = true;
+            }
+
+            ReleaseCache();
+            _logger.Info("[TagCache] Idle: nothing reads the tag cache any more; in-memory cache released (snapshot kept on disk).");
+        }
+
+        /// <summary>Run <paramref name="action"/> on the serialized transition queue, after every transition queued before it.</summary>
+        private Task QueueTransition(Action action)
+        {
+            lock (_transitionQueueLock)
+            {
+                _transitionQueue = _transitionQueue.ContinueWith(
+                    _ =>
+                    {
+                        try
+                        {
+                            action();
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Error($"[TagCache] Idle transition failed (tags fall back to batch mode until the next refresh): {ex.Message}");
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+                return _transitionQueue;
+            }
+        }
+    }
+}

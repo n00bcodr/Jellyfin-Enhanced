@@ -41,8 +41,19 @@ public class PerfRound2TagCacheResponseTests
         public readonly JellyfinEnhancedController Controller;
         private readonly ServiceProvider _provider;
 
-        public Endpoint(Func<Endpoint, Dictionary<string, TagCacheEntry>>? extraItems = null)
+        /// <param name="extraItems">More snapshot entries.</param>
+        /// <param name="idle">Start as StartupService does with nothing showing poster tags: the cache stays idle
+        /// (not loaded) until the first read. The library then lists every snapshot id as live, with none saved since.</param>
+        /// <param name="sameIdsAs">Use another endpoint's item and user ids, so the two answer byte for byte alike.</param>
+        public Endpoint(Func<Endpoint, Dictionary<string, TagCacheEntry>>? extraItems = null, bool idle = false, Endpoint? sameIdsAs = null)
         {
+            if (sameIdsAs != null)
+            {
+                (First, Second, Episode, SeriesId) = (sameIdsAs.First, sameIdsAs.Second, sameIdsAs.Episode, sameIdsAs.SeriesId);
+                Alice.Id = sameIdsAs.Alice.Id;
+                Bob.Id = sameIdsAs.Bob.Id;
+            }
+
             Fixture.Plugin.Configuration.TagCacheServerMode = true;
             Fixture.Plugin.Configuration.SpoilerBlurEnabled = false;
             Fixture.Plugin.Configuration.ShowUserReviews = false;
@@ -65,7 +76,19 @@ public class PerfRound2TagCacheResponseTests
                 }.Concat(extraItems?.Invoke(this) ?? []).ToDictionary()
             }));
             Cache = new TagCacheService(Library.Object, Fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), Fixture.Core.Logger, new MatroskaLanguageCache(Fixture.Core.Paths.Object, Fixture.Core.Logger));
-            Cache.LoadFromDisk();
+            if (idle)
+            {
+                // The catch-up's queries: every snapshot item still exists, none was saved since.
+                Library.Setup(x => x.GetItemIds(It.Is<InternalItemsQuery>(q => q.User == null && q.IsPlayed != true)))
+                    .Returns((InternalItemsQuery q) => q.MinDateLastSaved != null ? [] : [First, Second, Episode, .. (extraItems?.Invoke(this) ?? []).Keys.Select(Guid.Parse)]);
+                Cache.InitializeDemand(Fixture.Core.Manager);
+                Assert.True(Cache.TryEnterIdleAtStartup());
+            }
+            else
+            {
+                Cache.LoadFromDisk();
+            }
+
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddControllers().AddJsonOptions(options =>
@@ -104,7 +127,7 @@ public class PerfRound2TagCacheResponseTests
             if (validator != null) http.Request.Headers.IfNoneMatch = validator;
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = Controller.GetTagCache(route ?? caller.Id, since, known, after, limit);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known, after, limit);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             return (http.Response.StatusCode, http.Response.Headers.ETag.ToString(), System.Text.Encoding.UTF8.GetString(stream.ToArray()));
         }
@@ -129,6 +152,89 @@ public class PerfRound2TagCacheResponseTests
         using var json = JsonDocument.Parse(body);
         Assert.Equal(0, json.RootElement.GetProperty("count").GetInt32());
         Assert.Empty(json.RootElement.GetProperty("items").EnumerateObject());
+    }
+
+    /// <summary>The parts of a full load that describe the cache (not the capture time).</summary>
+    private static (string Items, long Version, string FilterRevision, int Count) Cached(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+        return (root.GetProperty("items").GetRawText(), root.GetProperty("version").GetInt64(), root.GetProperty("filterRevision").GetString()!, root.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public async Task TheFirstReadAfterIdleIsTheCompleteAnswerALiveCacheGives()
+    {
+        string live, liveBob;
+        var always = new Endpoint();
+        using (always)
+        {
+            live = (await always.Read(always.Alice)).Body;
+            liveBob = (await always.Read(always.Bob)).Body;
+        }
+
+        using var endpoint = new Endpoint(idle: true, sameIdsAs: always);
+        Assert.True(endpoint.Cache.IsIdle);
+        Assert.Equal(0, endpoint.Cache.Count);
+        var first = await endpoint.Read(endpoint.Alice);
+        Assert.Equal(200, first.Status);
+        Assert.False(endpoint.Cache.IsIdle);
+        Assert.Contains("First secret", first.Body);
+        Assert.Equal(Cached(live), Cached(first.Body));
+        Assert.Equal(Cached(liveBob), Cached((await endpoint.Read(endpoint.Bob)).Body));
+    }
+
+    /// <summary>A weak handle on the published dictionary (not inlined, so no local keeps it alive).</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference Published(TagCacheService cache) =>
+        new(typeof(TagCacheService).GetField("_cache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(cache));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleasingTheCacheAfterAPagedLoadFreesItsEntries(bool idle)
+    {
+        // A browser's full load reads in pages, which keeps a sorted index of the published keys.
+        // Going idle (or the switch going off) must not leave the released entries reachable through it.
+        using var endpoint = new Endpoint(idle: idle);
+        Assert.Equal(200, (await endpoint.Read(endpoint.Alice, limit: 100)).Status);
+        Assert.Equal(3, endpoint.Cache.Count);
+        var released = Published(endpoint.Cache);
+        if (idle)
+        {
+            endpoint.Cache.IdleGrace = TimeSpan.FromMilliseconds(50);
+            await endpoint.Cache.EnsureLiveForReadAsync(CancellationToken.None);
+            for (var i = 0; i < 200 && !endpoint.Cache.IsIdle; i++) await Task.Delay(25);
+            Assert.True(endpoint.Cache.IsIdle);
+            await (Task)typeof(TagCacheService).GetField("_transitionQueue", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(endpoint.Cache)!;
+        }
+        else
+        {
+            endpoint.Fixture.Plugin.Configuration.TagCacheServerMode = false;
+            endpoint.Cache.OnServerModeDisabled();
+        }
+
+        Assert.Equal(0, endpoint.Cache.Count);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(released.IsAlive, "the released dictionary is still reachable");
+    }
+
+    [Fact]
+    public async Task IdleIsNotOffTheRouteAnswersWhileIdleAndIs404OnlyWithTheSwitchOff()
+    {
+        using var endpoint = new Endpoint(idle: true);
+        endpoint.Fixture.Plugin.Configuration.TagCacheServerMode = false;
+        Assert.Equal(404, (await endpoint.Read(endpoint.Alice)).Status);
+        Assert.True(endpoint.Cache.IsIdle, "a request refused by the switch wakes nothing");
+        endpoint.Fixture.Plugin.Configuration.TagCacheServerMode = true;
+        Assert.Equal(200, (await endpoint.Read(endpoint.Alice)).Status);
+        // A caller refused access wakes nothing either.
+        using var other = new Endpoint(idle: true);
+        other.SignIn(other.Bob);
+        Assert.IsType<ForbidResult>(await other.Controller.GetTagCache(other.Alice.Id));
+        Assert.True(other.Cache.IsIdle);
     }
 
     [Fact]
@@ -174,7 +280,7 @@ public class PerfRound2TagCacheResponseTests
         var item = endpoint.First;
         IActionResult result = route switch
         {
-            "tag-cache" => endpoint.Controller.GetTagCache(alice),
+            "tag-cache" => await endpoint.Controller.GetTagCache(alice),
             "tag-data" => endpoint.Controller.GetTagData(alice, [item.ToString()]),
             "item-stats" => endpoint.Controller.GetItemStatsByItemId(alice, item),
             "file-size" => endpoint.Controller.GetFileSizeByItemId(alice, item),

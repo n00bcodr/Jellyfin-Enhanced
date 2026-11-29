@@ -580,11 +580,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Shared abort condition for every expensive or state-publishing cache
         /// phase (build pages, reconcile rebuild/sweep loops, publishes, saves):
-        /// stop when the admin turned the setting off OR the service is being
+        /// stop when the admin turned the setting off, the cache went idle
+        /// (nothing reads it, see TagCacheIdle.cs) OR the service is being
         /// torn down. Checked mid-run, not just at entry, so neither a disable
         /// nor a shutdown has to wait behind a large-library operation.
         /// </summary>
-        private bool ShouldAbortCacheWork => _disposed || !ServerModeEnabled;
+        private bool ShouldAbortCacheWork => _disposed || !ServerModeEnabled || _idle;
 
         // True whenever the in-memory cache is NOT a published complete state:
         // from construction until the first successful LoadFromDisk/full-build
@@ -668,7 +669,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return false;
             }
 
-            _ = Task.Run(() =>
+            // While idle the rebuild itself brings the cache back (see TagCacheIdle.cs).
+            _ = StartRebuildLeavingIdle(() => Task.Run(() =>
             {
                 try
                 {
@@ -681,18 +683,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 finally
                 {
                     Interlocked.Exchange(ref _manualRebuildInProgress, 0);
+                    // Nothing reads the cache: the grace period runs from the rebuild's end.
+                    OnDemandChanged();
                 }
-            });
+            }));
 
             return true;
         }
 
-        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc)
+        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups = false)
         {
             Interlocked.Increment(ref _fullBuildsRunning);
             try
             {
-                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc);
+                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
             }
             finally
             {
@@ -700,12 +704,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc)
+        /// <summary>The body of a full build (rebuild lock held).</summary>
+        /// <param name="progress">Task progress, if any.</param>
+        /// <param name="cancellationToken">Stops the build.</param>
+        /// <param name="reconciliationStartedUtc">Recorded as the reconcile marker once published.</param>
+        /// <param name="deferLookups">Build from what the MDBList, TMDB logo and scene stores already hold
+        /// and leave their lookups to the caller (the wake from idle without a usable snapshot; see
+        /// <see cref="ReconcileCacheCore"/>).</param>
+        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups)
         {
-            WarmSourceRatings(cancellationToken);
+            if (!deferLookups) WarmSourceRatings(cancellationToken);
             NoteLogoBaseline();
-            WarmLogos(cancellationToken);
-            WarmScenes(cancellationToken);
+            if (!deferLookups)
+            {
+                WarmLogos(cancellationToken);
+                WarmScenes(cancellationToken);
+            }
+
             var customTagsFingerprint = PrepareCustomTagsForBuild();
             _logger.Info("[TagCache] Starting full cache build...");
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -960,7 +975,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken)
+        /// <summary>
+        /// The upstream lookups a reconcile starts with (MDBList scores, TMDB logos and scenes for every
+        /// due title), each followed by the republish of that facet on every entry from what is stored
+        /// (rebuild lock held). Each republish publishes its own delta and schedules a save.
+        /// </summary>
+        private void WarmAndRefreshLookups(CancellationToken cancellationToken)
+        {
+            WarmSourceRatings(cancellationToken);
+            RefreshSourceRatings();
+            WarmLogos(cancellationToken);
+            WarmScenes(cancellationToken);
+            RefreshLogos();
+            RefreshScenes();
+        }
+
+        /// <summary>The body of <see cref="ReconcileCache"/> (rebuild lock held).</summary>
+        /// <param name="progress">Task progress, if any.</param>
+        /// <param name="cancellationToken">Stops the pass.</param>
+        /// <param name="deferLookups">Skip the upstream lookups here, in the delta reconcile and in the
+        /// full build that replaces it without a usable snapshot: the caller queues them once the
+        /// catch-up is done, outside the rebuild lock (the wake from idle, so its first reader, library
+        /// changes and configuration saves do not wait on TMDB or MDBList).</param>
+        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, bool deferLookups = false)
         {
             var reconciliationStartedUtc = DateTime.UtcNow;
             var previousTicks = Interlocked.Read(ref _lastReconciledUtcTicks);
@@ -972,7 +1009,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (_cacheReleased || _cache.IsEmpty)
             {
                 _logger.Info("[TagCache] Cache is empty; running full build");
-                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc);
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
                 return;
             }
 
@@ -983,12 +1020,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _logger.Info("[TagCache] No previous reconciliation marker; seeding marker and running delta reconciliation");
             }
 
-            WarmSourceRatings(cancellationToken);
-            RefreshSourceRatings();
-            WarmLogos(cancellationToken);
-            WarmScenes(cancellationToken);
-            RefreshLogos();
-            RefreshScenes();
+            if (!deferLookups) WarmAndRefreshLookups(cancellationToken);
             var changedSinceUtc = new DateTime(previousTicks, DateTimeKind.Utc).Subtract(TimeSpan.FromMinutes(2));
             _logger.Info($"[TagCache] Reconciling changes since {changedSinceUtc:O}");
             var languageCacheAtStart = LanguageCacheCounters();
@@ -1352,7 +1384,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // (Skipped while a build owns the lock: the batch is deferred anyway.)
                 var warmed = new HashSet<Guid>();
                 var warmDemand = HasRebuildWarmDemand();
-                if (warmDemand && ServerModeEnabled && !_cacheReleased && _rebuildLock.CurrentCount > 0)
+                if (warmDemand && ServerModeEnabled && !_idle && !_cacheReleased && _rebuildLock.CurrentCount > 0)
                 {
                     warmed.UnionWith(_pending.Updates());
                     WarmForRebuild(warmed);
@@ -1377,8 +1409,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // into a released cache would repopulate memory the admin just
                     // freed and mark it dirty for persistence. Discarding is safe —
                     // the re-enable transition reconciles by item save timestamps,
-                    // which covers every id dropped here.
-                    if (!ServerModeEnabled)
+                    // which covers every id dropped here. Idle is the same: the
+                    // wake reconciles by save timestamps too.
+                    if (!ServerModeEnabled || _idle)
                     {
                         Interlocked.Exchange(ref _firstPendingTicks, 0);
                         KeepCollectionRebuilds(_pending.Drain());
@@ -2721,6 +2754,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // flush defers while the rebuild lock is held and applies
                     // them to the new cache after the swap.
                     TagCacheMonitor.Instance?.EnsureSubscribed();
+                    // Nothing reads the cache: stay idle (see TagCacheIdle.cs);
+                    // the first reader loads and catches up as this would.
+                    if (StayIdleOnEnable())
+                    {
+                        _logger.Info("[TagCache] Server-Side Tag Cache enabled; idle until a tag type, native poster tags or the audio language sync is on.");
+                        return;
+                    }
+
                     OnServerModeEnabled();
                 }
                 else
@@ -2748,6 +2789,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         internal void OnServerModeDisabled()
         {
+            ReleaseCache();
+            _logger.Info("[TagCache] Server-Side Tag Cache disabled; in-memory cache released (snapshot kept on disk for re-enable).");
+        }
+
+        /// <summary>
+        /// The release shared by the switch going off and the cache going idle
+        /// (see <see cref="OnServerModeDisabled"/>): save if dirty, then drop the
+        /// in-memory cache, queued ids and per-user access sets, under the
+        /// rebuild lock.
+        /// </summary>
+        private void ReleaseCache()
+        {
             _rebuildLock.Wait();
             try
             {
@@ -2771,6 +2824,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     {
                         _cacheReleased = true;
                         _cache = new ConcurrentDictionary<string, TagCacheEntry>();
+                        // The paged load's sorted key index holds the old dictionary: drop it
+                        // too, or the released entries stay in memory.
+                        _sortedKeys = null;
                         Interlocked.Exchange(ref _maxLastUpdated, 0);
                         ClearTombstones();
                         Interlocked.Increment(ref _mutationEpoch);
@@ -2783,8 +2839,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             {
                 _rebuildLock.Release();
             }
-
-            _logger.Info("[TagCache] Server-Side Tag Cache disabled; in-memory cache released (snapshot kept on disk for re-enable).");
         }
 
         /// <summary>
@@ -3202,6 +3256,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // resurrecting a timer after teardown.
             _disposed = true;
             StopScenesRefresh();
+            DisposeIdleTimer();
 
             if (ReferenceEquals(Instance, this))
             {

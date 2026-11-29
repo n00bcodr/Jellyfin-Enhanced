@@ -37,7 +37,7 @@ Sections of the tab:
 
 | Tab | What it holds |
 |---|---|
-| **Overview** | Which tag groups new users start with (select one to open it), the default look, the server tag cache (items cached, last change, **Rebuild cache**), Native Poster Tags and tag colours at a glance |
+| **Overview** | Which tag groups new users start with (select one to open it), the default look, the server tag cache (items cached and last change, or **Idle** while nothing reads it, and **Rebuild cache**), Native Poster Tags and tag colours at a glance |
 | **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows, **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
 | **Groups** | The **Tag groups** card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users; **Edit** opens its server settings (Quality's display and audio-language options under **Display behaviour** and **Audio language defaults**) |
 | **Rules** | The default [tag look rules](tags-layouts.md#rules-and-locked-items): a list with **Edit**, the same add/edit form as each user's own **Rules & locks** (one to five conditions, then the look), and **Edit as JSON**; and the [server-wide item looks](tags-layouts.md#one-items-look) with **Edit** and remove; **How user-locked looks work** explains users' own locks |

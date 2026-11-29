@@ -74,11 +74,18 @@ public class ApiMediaTagsPageTests
 
         SignIn(admin: true);
         var body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(controller.GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":true,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
 
         f.Plugin.Configuration.TagCacheServerMode = false;
         body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(controller.GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":false,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+
+        // On, with nothing that reads it (no tag type for the administrator or any user): idle.
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        cache.InitializeDemand(f.Core.Manager);
+        Assert.True(cache.TryEnterIdleAtStartup());
+        body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(controller.GetTagCacheSummary()).Value);
+        Assert.Equal("{\"enabled\":true,\"idle\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
     }
 
     [Fact]

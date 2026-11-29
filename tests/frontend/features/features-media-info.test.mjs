@@ -39,6 +39,18 @@ test('audio language for a selected version reads the top-level streams when its
  const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');h.window.ApiClient.ajax=async()=>({Items:[{Type:'Movie',MediaStreams:[{Type:'Video',Language:'und'},{Type:'Audio',Language:'eng'}],MediaSources:[{Id:'a'}]}]});
  h.api.displayAudioLanguages('item',h.container,'a');await h.settle();assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['eng']);
 });
+test('audio languages ask tag-data for no quality summary, for a series, its first episode and a selected version',async t=>{
+ const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');const urls=[];
+ // The harness drops query parameters: keep them, to see what each request asks for.
+ h.window.ApiClient.getUrl=(path,params)=>`${path}?${new URLSearchParams(params||{})}`;
+ h.window.ApiClient.ajax=async({url})=>{urls.push(url);return urls.length===1?{Items:[{Id:'show',Type:'Series',FirstEpisode:{Id:'pilot'}}]}:{Items:[{Id:'pilot',Type:'Episode',MediaStreams:[{Type:'Audio',Language:'ja'}]}]};};
+ h.api.displayAudioLanguages('show',h.container);await h.settle();await h.settle();
+ assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['ja']);
+ assert.equal(urls.length,2);
+ for(const url of urls){assert.match(url,/^\/JellyfinEnhanced\/tag-data\//);assert.equal(new URLSearchParams(url.split('?')[1]).get('qualitySummary'),'false');}
+ h.container.replaceChildren();h.api.displayAudioLanguages('movie',h.container,'b');await h.settle();await h.settle();
+ const version=new URLSearchParams(urls[2].split('?')[1]);assert.equal(version.get('mediaSourceId'),'b');assert.equal(version.get('qualitySummary'),'false');
+});
 test('old-user audio languages cannot repopulate cache after user switch',async t=>{
  const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');const pending=deferred();let calls=0;h.window.ApiClient.ajax=()=>{calls++;return calls===1?pending.promise:Promise.resolve({Items:[{Type:'Movie',MediaStreams:[{Type:'Audio',Language:'fr'}]}]});};
  h.api.displayAudioLanguages('item',h.container);h.switchUser();pending.resolve({Items:[{Type:'Movie',MediaStreams:[{Type:'Audio',Language:'en'}]}]});await h.settle();h.container.replaceChildren();h.api.displayAudioLanguages('item',h.container);await h.settle();assert.equal(calls,2);assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['fr']);

@@ -460,6 +460,9 @@
 
     /**
      * Fetches one item through Enhanced's region-aware tag-data projection.
+     * Without the Series/Season quality summary, which these chips never read
+     * and which walks every episode's media when the server tag cache holds
+     * no entry for the container (cache off or idle).
      * @param {string} userId The user ID.
      * @param {string} itemId The item ID.
      * @param {string|null} [mediaSourceId=null] Optional selected media source.
@@ -471,7 +474,7 @@
                 type: 'POST',
                 url: ApiClient.getUrl(
                     `/JellyfinEnhanced/tag-data/${userId}`,
-                    mediaSourceId ? { mediaSourceId } : {}
+                    mediaSourceId ? { mediaSourceId, qualitySummary: false } : { qualitySummary: false }
                 ),
                 data: JSON.stringify([itemId]),
                 contentType: 'application/json',

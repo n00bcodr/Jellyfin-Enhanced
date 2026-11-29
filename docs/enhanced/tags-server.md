@@ -11,14 +11,14 @@ The server cache prepares tags for supported items in included libraries, so eac
 1. Leave **Server-side tag cache** on (Media Tags admin tab → **Server**). Choose library exclusions if needed.
 2. After changing exclusions, or after a plugin update that changes tag computation, click **Rebuild cache** there (or on the **Overview** tab).
 3. Confirm the full rebuild. The Overview shows **Rebuilding** until it is done, keeps showing it if you reload the page meanwhile, and says so when the rebuild finishes.
-4. Check server logs for progress and completion. The existing cache keeps serving while the new one builds in the background.
+4. Check server logs for progress and completion. The existing cache keeps serving while the new one builds in the background. An idle cache has nothing loaded to serve, so browsers that ask during that rebuild wait up to 45 seconds and then use the batch route until it finishes.
 
 ![Server tag cache duration and library exclusions](../images/admin/tag-cache.webp)
 *Browser fallback controls appear only with the server tag cache off.*
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Server-Side Tag Cache** | On | Loads, builds, and maintains the server cache; off uses per-page batch fallback |
+| **Server-Side Tag Cache** | On | Loads, builds, and maintains the server cache while anything reads it (see Idle below); off uses per-page batch fallback |
 | **Exclude libraries from the tag cache** | Off | Reveals library selection for omitting libraries from precomputation |
 | **Libraries to exclude** | Empty | Selects libraries to skip on the next full rebuild; an empty selection excludes nothing |
 | **Tags Cache Duration (days)** | 30 | Lifetime of browser fallback entries and People Tags facts, not the server cache's refresh schedule; range 1–365 |
@@ -45,7 +45,7 @@ Without a stored copy (private browsing, storage blocked or full), a library of 
 ??? info "Cache lifecycle and excluded libraries"
     When poster review chips are enabled, visible review averages travel with the filtered cache data.
 
-    At startup, JE restores `tag-cache.json` from `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/`. If no usable cache is available, it queues **Refresh Tag Cache** to build one. Library item additions, updates, and removals keep entries current. A series edit that changes its scores, age rating or genres also updates the seasons and episodes that take them from it (re-reading their metadata, not their media), on the same update or reconcile; native posters built while the cache is off drop those children's remembered entries at once. The scheduled task normally reconciles changes rather than recomputing every item. Its default daily trigger is 03:00.
+    At startup, JE restores `tag-cache.json` from `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/` (unless the cache is idle, see below). If no usable cache is available, it queues **Refresh Tag Cache** to build one. Library item additions, updates, and removals keep entries current. A series edit that changes its scores, age rating or genres also updates the seasons and episodes that take them from it (re-reading their metadata, not their media), on the same update or reconcile; native posters built while the cache is off drop those children's remembered entries at once. The scheduled task normally reconciles changes rather than recomputing every item. Its default daily trigger is 03:00.
 
     Excluded libraries do not lose access or forcibly lose their web tags. Cards without a server entry can use per-page batch fallback. Exclusions also bypass the normal cache-update audio-language synchronization path; the standalone language-sync task can still process those items.
 
@@ -56,6 +56,8 @@ Without a stored copy (private browsing, storage blocked or full), a library of 
     Turning server mode off releases the in-memory cache and stops loading, building, monitoring, and scheduled refresh work. The saved snapshot remains on disk. Clients pick up the switch on their next load.
 
     Re-enabling from the dashboard restores the snapshot and catches up on missed changes in the background, without a restart.
+
+    **Idle.** With the switch on but nothing that reads the cache in use (no poster tag type on as an administrator default or in any user's own settings, Native Poster Tags and the audio language tag sync off), the cache stays idle: the server does not load, build or maintain it, the daily **Refresh Tag Cache** only checks whether something now reads it, and the Overview shows **Idle**. The route still answers (a `404` still means only that the switch is off). The cache comes back as soon as something could read it: an administrator or a user turning a tag type on, turning on Native Poster Tags or the audio language sync, a browser asking for the cache, or **Rebuild cache**. It then restores the snapshot and catches up on what changed while idle, as re-enabling does; a browser's first request waits for that, up to 45 seconds, so its answer is complete. With a snapshot this takes about a second on a mid-size library. Without a usable one (nothing has read the cache since JE was installed, or a JE update changed the cache's format) the catch-up is a full build, and a request still waiting after 45 seconds uses the batch route until the build finishes. Logo and scene lookups run after the catch-up and reach browsers as an update, as they do when those groups are turned on with the cache loaded. MDBList scores not yet fetched are fetched then too, as the nightly refresh would fetch them. When the last reader goes away, the cache stays loaded for ten more minutes, saves anything unsaved and goes idle.
 
     If you edit the configuration file by hand instead, restart Jellyfin and run **Refresh Tag Cache** to catch up.
 

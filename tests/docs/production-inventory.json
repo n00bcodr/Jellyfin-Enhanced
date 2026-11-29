@@ -899,6 +899,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheIdle.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheInheritance.cs",
       "category": "Services"
     },
@@ -10715,6 +10719,10 @@
     },
     {
       "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheIdle.cs"
+    },
+    {
+      "literal": "settings.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheLogos.cs"
     },
     {
@@ -11040,10 +11048,10 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 502,
+    "files": 503,
     "routes": 225,
     "configuration_properties": 794,
-    "storage_references": 91,
+    "storage_references": 92,
     "scheduled_tasks": 17,
     "locales": 33
   }

@@ -420,6 +420,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 Services.TagCacheService.Instance?.QueueServerModeTransition();
             }
 
+            // A tag type, native poster tags or the audio language sync may have
+            // been turned on (the idle cache comes back) or the last one off.
+            Services.TagCacheService.Instance?.OnAdminSettingsChanged();
+
             // The Logos switch, modes, region or maximum may have changed what cache entries carry.
             Services.TagCacheService.Instance?.OnLogoSettingsChanged();
             Services.TagCacheService.Instance?.OnScenesSettingsChanged();

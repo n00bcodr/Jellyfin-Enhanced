@@ -9655,6 +9655,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return Ok(new
             {
                 enabled,
+                // On, but not loaded: nothing reads it (see TagCacheService.IsIdle).
+                idle = enabled && _tagCacheService.IsIdle,
                 entries = enabled ? _tagCacheService.Count : 0,
                 lastModified = enabled ? _tagCacheService.LastModified : 0,
                 rebuilding = enabled && _tagCacheService.IsRebuilding,
@@ -9773,7 +9775,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9785,6 +9787,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 return authorizationResult;
             }
+
+            // An idle cache (nothing showed poster tags) comes back for this
+            // reader: wait for its load and catch-up so this answer is complete.
+            // Returns at once when the cache is live.
+            await _tagCacheService.EnsureLiveForReadAsync(HttpContext?.RequestAborted ?? CancellationToken.None).ConfigureAwait(false);
 
             // Version/timestamp come from the same generation capture as the
             // cache contents (see GetCacheForUser): a cursor newer than the
@@ -10130,7 +10137,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             Guid userId,
             [FromBody] string[] ids,
             [FromQuery] string? mediaSourceId = null,
-            [FromQuery] bool latestEpisode = false)
+            [FromQuery] bool latestEpisode = false,
+            [FromQuery] bool qualitySummary = true)
         {
             var authorizationResult = AuthorizeUserAccess(userId, out var user);
             if (authorizationResult != null)
@@ -10765,7 +10773,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     SdhSubtitleLanguages = sdhSubtitleLanguages,
                     Scenes = _tagCacheService.GetScenes(item),
                     FirstEpisode = firstEpisodeData,
-                    QualitySummary = isContainer ? _tagCacheService.GetQualitySummaryForUser(item, user) : null,
+                    // Without a cache entry for the container (cache off, idle or excluded) this reads every
+                    // episode's media; callers that never show it (the details page's audio languages) opt out.
+                    QualitySummary = isContainer && qualitySummary ? _tagCacheService.GetQualitySummaryForUser(item, user) : null,
                     DateCreated = Services.TagCacheService.ToUnixMilliseconds(item.DateCreated),
                     PremiereDate = TagDataPremiereDate(item),
                     LatestEpisodeAdded = episodeFacts.LatestAdded,
