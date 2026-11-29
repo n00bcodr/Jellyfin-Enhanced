@@ -1125,7 +1125,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// full build that replaces it without a usable snapshot: the caller queues them once the
         /// catch-up is done, outside the rebuild lock (the wake from idle, so its first reader, library
         /// changes and configuration saves do not wait on TMDB or MDBList).</param>
-        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, bool deferLookups = false)
+        /// <param name="fromIdle">The wake from idle's catch-up (see <see cref="CatchUpAfterIdle"/>): with many items
+        /// saved since the snapshot's marker it runs the full build instead (see <see cref="WakeBuildsInFull"/>), and a
+        /// pass that found nothing saved and changed nothing leaves the snapshot on disk as it is.</param>
+        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, bool deferLookups = false, bool fromIdle = false)
         {
             var reconciliationStartedUtc = DateTime.UtcNow;
             var previousTicks = Interlocked.Read(ref _lastReconciledUtcTicks);
@@ -1166,6 +1169,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 MinDateLastSaved = changedSinceUtc
             });
 
+            // A wake from a snapshot far behind the library (it grew while the cache was idle, or a large scan
+            // ran since the last reconcile) runs the full build's paged, parallel pass instead of rebuilding the
+            // saved items one at a time (see WakeBuildsInFull). Each saved item is at least one entry to rebuild,
+            // so their count alone can already settle it, before they are read.
+            if (fromIdle && WakeBuildsInFull(changedIds.Count, 0))
+            {
+                _logger.Info($"[TagCache] {changedIds.Count} items saved since then, of {_cache.Count} cached entries; running a full build instead");
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
+                return;
+            }
+
             // Series/Season go after everything else and share one per-episode
             // memo with it (see BuildFullCacheCore): after a sweeping change this
             // reads each episode's streams once instead of up to three times.
@@ -1204,6 +1218,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Air dates advance independently of Jellyfin's saved-item timestamps.
             foreach (var id in DueStatusContainers()) containersToRebuild.Add(id);
+
+            // Then with the series and seasons the saved items bring along, now that they are read (nothing has
+            // been changed yet).
+            if (fromIdle && WakeBuildsInFull(itemsToRebuild.Count, containersToRebuild.Count))
+            {
+                _logger.Info($"[TagCache] {itemsToRebuild.Count} items and {containersToRebuild.Count} series and seasons to rebuild of {_cache.Count} cached entries; running a full build instead");
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
+                return;
+            }
+
             var idsToRebuild = itemsToRebuild.Concat(containersToRebuild).ToList();
             var episodeScans = new EpisodeScanMemo { Pending = idsToRebuild.ToHashSet() };
             // Everything from here mutates the published dictionary in place
@@ -1366,7 +1390,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             Interlocked.Exchange(ref _lastReconciledUtcTicks, reconciliationStartedUtc.Ticks);
             progress?.Report(100);
             LogLanguageCacheUse(languageCacheAtStart);
-            SaveToDisk();
+            // A wake that found no item saved since the marker and changed nothing leaves the snapshot as it is: it
+            // holds these entries already, and the next reconcile, starting from its older marker, reads the same
+            // items it would from this pass's (none was saved in between). Anything unsaved, or an earlier save that
+            // failed, still saves.
+            if (!fromIdle || changed || changedIds.Count > 0 || _dirty || Volatile.Read(ref _collectionMembersDirty) != 0) SaveToDisk();
             // A collection's own save time does not move when only a member changes: queue
             // the collections of the members rebuilt, swept or repaired above. Members with no
             // entry of their own (in an excluded library) are not among the items read above:

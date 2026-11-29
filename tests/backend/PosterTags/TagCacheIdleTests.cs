@@ -60,6 +60,9 @@ public class TagCacheIdleTests
     {
         public readonly List<BaseItem> Items = new();
         public readonly Mock<ILibraryManager> Mock = new();
+
+        /// <summary>Runs before every id query answers (a test can hold one there).</summary>
+        public Action<InternalItemsQuery>? BeforeIdQuery;
         public readonly Movie First = new() { Id = Guid.NewGuid(), Name = "First", Genres = ["Drama"], Sources = Tracks("eng"), DateLastSaved = Long };
         public readonly Movie Second = new() { Id = Guid.NewGuid(), Name = "Second", Genres = ["Comedy"], Sources = Tracks("fre"), DateLastSaved = Long };
         public readonly MediaBrowser.Controller.Entities.TV.Series Show;
@@ -85,7 +88,11 @@ public class TagCacheIdleTests
                 return selected.Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue).ToArray();
             }
 
-            Mock.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToArray());
+            Mock.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
+            {
+                BeforeIdQuery?.Invoke(q);
+                return Select(q).Select(i => i.Id).ToArray();
+            });
             Mock.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToArray());
             Mock.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Items.SingleOrDefault(i => i.Id == id));
             Mock.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>())).Returns((Guid id) => Items.SingleOrDefault(i => i.Id == id));
@@ -101,11 +108,18 @@ public class TagCacheIdleTests
         private readonly Microsoft.Extensions.Logging.ILogger<BaseItem>? _previousLogger = BaseItem.Logger;
         private readonly List<IDisposable> _owned = [];
 
-        public Server(bool snapshot = true)
+        /// <param name="snapshot">Leave a snapshot written by a live cache.</param>
+        /// <param name="filler">Movies added to the library before that snapshot, so a few saves are a small share of it.</param>
+        public Server(bool snapshot = true, int filler = 0)
         {
             Config.TagCacheServerMode = true;
             BaseItem.LibraryManager = Library.Mock.Object;
             BaseItem.Logger = NullLogger<BaseItem>.Instance;
+            for (var i = 0; i < filler; i++)
+            {
+                Library.Items.Add(new Movie { Id = Guid.NewGuid(), Name = $"Filler {i}", Genres = ["Drama"], Sources = Tracks(i % 2 == 0 ? "eng" : "ger"), DateLastSaved = Long });
+            }
+
             if (!snapshot) return;
             using var live = NewCache();
             live.BuildFullCache(null, CancellationToken.None);
@@ -335,6 +349,336 @@ public class TagCacheIdleTests
         Assert.False(caughtUp.ContainsKey(library.Second.Id.ToString("N")));
         Assert.Contains("spa", caughtUp[library.Show.Id.ToString("N")].AudioLanguages!);
         Assert.Contains("spa", caughtUp[library.Season.Id.ToString("N")].AudioLanguages!);
+    }
+
+    private static string SnapshotPath(Server server) => Path.Combine(server.Fixture.Core.ConfigRoot, "tag-cache.json");
+
+    /// <summary>The snapshot's version, cursor and reconcile marker, as the next load reads them.</summary>
+    private static (long Version, long LastModified, long Marker) SnapshotHeader(Server server)
+    {
+        using var json = JsonDocument.Parse(File.ReadAllBytes(SnapshotPath(server)));
+        var root = json.RootElement;
+        return (root.GetProperty("Version").GetInt64(), root.GetProperty("LastModified").GetInt64(), root.GetProperty("LastReconciledUtcTicks").GetInt64());
+    }
+
+    /// <summary>Sets the snapshot's reconcile marker back to <paramref name="marker"/>, entries untouched.</summary>
+    private static void SetSnapshotMarker(Server server, DateTime marker)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(SnapshotPath(server)))!;
+        root["LastReconciledUtcTicks"] = marker.Ticks;
+        File.WriteAllText(SnapshotPath(server), root.ToJsonString());
+    }
+
+    /// <summary>
+    /// The ids among <paramref name="ids"/> read again one at a time the way the delta reconcile rebuilds an
+    /// item (<c>GetItemById&lt;BaseItem&gt;</c>; the logo and scenes republish after a wake read them with the plain overload).
+    /// </summary>
+    private static Guid[] ReadOneByOne(Library library, IEnumerable<Guid> ids)
+    {
+        var wanted = ids.ToHashSet();
+        return library.Mock.Invocations
+            .Where(call => call.Method.Name == nameof(ILibraryManager.GetItemById) && call.Method.IsGenericMethod
+                && call.Arguments.Count == 1 && call.Arguments[0] is Guid id && wanted.Contains(id))
+            .Select(call => (Guid)call.Arguments[0]).Distinct().ToArray();
+    }
+
+    [Fact]
+    public async Task AWakeFromASnapshotWhoseMarkerPredatesMostOfTheLibraryRunsOneFullBuild()
+    {
+        // The snapshot's entries are current, but its reconcile marker predates the saves of every item (a live
+        // cache follows changes without moving the marker, and an idle one has no nightly reconcile), and the
+        // library grew while the cache was idle: most of it was saved since the marker. The wake builds the
+        // cache once, in pages and in parallel, instead of reading every saved item again one by one, and
+        // ends where a fresh build ends.
+        using var server = new Server(filler: 40);
+        var library = server.Library;
+        var snapshot = SnapshotHeader(server);
+        SetSnapshotMarker(server, Long.AddDays(-1));
+        var now = DateTime.UtcNow;
+        var added = Enumerable.Range(0, 20).Select(i => new Movie { Id = Guid.NewGuid(), Name = $"Added {i}", Genres = ["Horror"], Sources = Tracks("jpn"), DateLastSaved = now }).ToList();
+        library.Items.AddRange(added);
+        library.Pilot.Sources = Tracks("eng", "spa");
+        library.Pilot.DateLastSaved = now;
+        library.Items.Remove(library.Second);
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+        library.Mock.Invocations.Clear();
+
+        var wake = DateTime.UtcNow;
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        Assert.Empty(ReadOneByOne(library, added.Select(movie => movie.Id).Append(library.Pilot.Id)));
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.False(cache.IsIdle);
+        Assert.False(cache.IsRebuilding);
+
+        // One new generation: a client holding the snapshot's version loads the cache again in full.
+        Assert.Equal(snapshot.Version + 1, cache.Version);
+        var caughtUp = Entries(cache);
+        AssertSameEntries(server.FreshBuild(), caughtUp);
+        Assert.Equal(65, caughtUp.Count);
+        Assert.Contains("spa", caughtUp[library.Show.Id.ToString("N")].AudioLanguages!);
+        Assert.False(caughtUp.ContainsKey(library.Second.Id.ToString("N")));
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        Assert.Equal(65, cache.GetCacheForUser(viewer, out var version, out _).Count);
+        Assert.Equal(cache.Version, version);
+
+        // The snapshot on disk is that generation, its marker at the wake.
+        var saved = SnapshotHeader(server);
+        Assert.Equal(cache.Version, saved.Version);
+        Assert.True(saved.Marker >= wake.Ticks, "the marker moved to the wake");
+        var reloaded = server.NewCache();
+        reloaded.LoadFromDisk();
+        AssertSameEntries(caughtUp, Entries(reloaded));
+    }
+
+    [Fact]
+    public async Task ALargeCatchUpAnswersTheFirstReadBeforeTheLogoLookupsAndEndsWithTheirLogos()
+    {
+        // Logo tags turned on for the first time on an idle install whose snapshot is far behind the library:
+        // the wake's full build defers the TMDB lookups as the delta does, the first read gets the built cache
+        // without waiting for them, and the cache ends as a fresh build with the looked-up logos has it.
+        using var server = new Server(filler: 40);
+        var library = server.Library;
+        library.First.Studios = ["Warner Bros Pictures"];
+        library.First.ProviderIds = new(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = "603" };
+        server.NewCache().BuildFullCache(null, CancellationToken.None);
+        var snapshot = SnapshotHeader(server);
+        SetSnapshotMarker(server, Long.AddDays(-1));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (logos, dir) = GatedLogos(gate.Task);
+        try
+        {
+            var cache = server.Start(logos);
+            cache.WakeReadWait = TimeSpan.FromSeconds(10);
+            Assert.True(cache.IsIdle);
+            var added = new Movie { Id = Guid.NewGuid(), Name = "Added", Genres = ["Horror"], Sources = Tracks("jpn"), DateLastSaved = DateTime.UtcNow };
+            library.Items.Add(added);
+
+            var config = server.Config;
+            config.LogoTagsEnabled = true;
+            config.TMDB_API_KEY = "fixture-key";
+            server.Fixture.Plugin.UpdateConfiguration(config);
+            await cache.EnsureLiveForReadAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(gate.Task.IsCompleted);
+            Assert.Equal(snapshot.Version + 1, cache.Version);
+            Assert.True(cache.TryGetEntry(added.Id, out _), "caught up before the lookups");
+            Assert.True(cache.TryGetEntry(library.First.Id, out var before));
+            Assert.DoesNotContain(before.Logos ?? [], logo => logo.Name == "Netflix");
+
+            gate.SetResult();
+            await Until(() => cache.TryGetEntry(library.First.Id, out var entry) && entry.Logos?.Any(logo => logo.Name == "Netflix") == true, "the looked-up logo published");
+            await TransitionsDone(cache);
+            await cache.LogoWorkQueue;
+            AssertSameEntries(server.FreshBuild(logos), Entries(cache));
+        }
+        finally
+        {
+            gate.TrySetResult();
+            logos.Dispose();
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALargeCatchUpStoppedByTheSwitchOrShutdownPublishesNothingAndTheNextWakeCatchesUp(bool shutdown)
+    {
+        // The switch turned off, or the server stopping, while the wake's full build runs: the build stops at
+        // its next page, publishes and saves nothing, queues no lookups, and the marker stays where it was, so
+        // the next wake catches up on the same saves.
+        using var server = new Server(filler: 40);
+        var library = server.Library;
+        SetSnapshotMarker(server, Long.AddDays(-1));
+        var before = File.ReadAllBytes(SnapshotPath(server));
+        library.Pilot.Sources = Tracks("eng", "spa");
+        library.Pilot.DateLastSaved = DateTime.UtcNow;
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+
+        // Held at the full build's first id query (every movie and episode, with no save-time filter).
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim();
+        library.BeforeIdQuery = q =>
+        {
+            if (q.MinDateLastSaved != null || q.IncludeItemTypes?.Contains(Jellyfin.Data.Enums.BaseItemKind.Movie) != true
+                || q.IncludeItemTypes.Contains(Jellyfin.Data.Enums.BaseItemKind.Series)) return;
+            reached.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+        var read = cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(cache.IsRebuilding);
+        if (shutdown) cache.Dispose();
+        else server.Config.TagCacheServerMode = false;
+        library.BeforeIdQuery = null;
+        release.Set();
+        await read.WaitAsync(TimeSpan.FromSeconds(5));
+        await TransitionsDone(cache).WaitAsync(TimeSpan.FromSeconds(5));
+        await cache.LogoWorkQueue.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(cache.IsRebuilding);
+        Assert.Equal(before, File.ReadAllBytes(SnapshotPath(server)));
+        if (shutdown) return;
+
+        // The switch on again, and a reader: the same saves are caught up.
+        cache.QueueServerModeTransition();
+        await TransitionsDone(cache);
+        Assert.Equal(0, cache.Count);
+        server.Config.TagCacheServerMode = true;
+        cache.QueueServerModeTransition();
+        await TransitionsDone(cache);
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.Contains("spa", Entries(cache)[library.Show.Id.ToString("N")].AudioLanguages!);
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+    }
+
+    [Theory]
+    // The 50k benchmark's slow wake: 42,000 movies and episodes and 3,600 series and seasons, 394 s as a delta.
+    [InlineData(42000, 3600, 50445, true)]
+    // A third of the cache in movies alone, or 128 series and seasons whatever the library's size.
+    [InlineData(16815, 0, 50445, true)]
+    [InlineData(16000, 0, 50445, false)]
+    [InlineData(0, 128, 50445, true)]
+    [InlineData(0, 127, 50445, false)]
+    [InlineData(10000, 60, 50445, true)]
+    // A day of ordinary changes, and nothing at all.
+    [InlineData(40, 6, 50445, false)]
+    [InlineData(0, 0, 50445, false)]
+    [InlineData(2, 2, 106, false)]
+    public void TheWakeEstimatesTheDeltaAgainstOneFullBuild(int items, int containers, int cached, bool fullBuild)
+    {
+        Assert.Equal(fullBuild, TagCacheService.DeltaCostsAFullBuild(items, containers, cached));
+    }
+
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(130, true)]
+    public async Task TheSeriesAndSeasonsASmallShareOfSavedItemsBringAlongCanMakeTheWakeBuildInFull(int seasons, bool fullBuild)
+    {
+        // A series added while idle with one episode in each of many seasons: few saved items for the cache's
+        // size, but every season and the series is a container rebuild with its own episode queries.
+        using var server = new Server(filler: 1000);
+        var library = server.Library;
+        var snapshot = SnapshotHeader(server);
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+        var now = DateTime.UtcNow;
+        var show = new MediaBrowser.Controller.Entities.TV.Series { Id = Guid.NewGuid(), Name = "Long Show", Genres = ["Drama"], DateLastSaved = now };
+        library.Items.Add(show);
+        for (var number = 1; number <= seasons; number++)
+        {
+            var season = new MediaBrowser.Controller.Entities.TV.Season { Id = Guid.NewGuid(), Name = $"Season {number}", ParentId = show.Id, SeriesId = show.Id, IndexNumber = number, DateLastSaved = now };
+            library.Items.Add(season);
+            library.Items.Add(new Episode { Id = Guid.NewGuid(), Name = $"S{number}E1", ParentId = season.Id, SeasonId = season.Id, SeriesId = show.Id, IndexNumber = 1, ParentIndexNumber = number, Sources = Tracks("eng"), DateLastSaved = now });
+        }
+
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.Equal(fullBuild ? snapshot.Version + 1 : snapshot.Version, cache.Version);
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+    }
+
+    [Fact]
+    public async Task AFewItemsSavedWhileIdleAreStillCaughtUpOneByOneAsADelta()
+    {
+        // A small share of the library saved since the marker: the delta reconcile, as before. Clients holding
+        // the snapshot get the changes and the removal as a delta of the same version.
+        using var server = new Server(filler: 100);
+        var library = server.Library;
+        var snapshot = SnapshotHeader(server);
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+        var now = DateTime.UtcNow;
+        var added = new Movie { Id = Guid.NewGuid(), Name = "Added", Genres = ["Horror"], Sources = Tracks("jpn"), DateLastSaved = now };
+        library.Items.Add(added);
+        library.Pilot.Sources = Tracks("eng", "spa");
+        library.Pilot.DateLastSaved = now;
+        library.Items.Remove(library.Second);
+        library.Mock.Invocations.Clear();
+
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        Assert.Equal(new[] { added.Id, library.Pilot.Id }.Order(), ReadOneByOne(library, [added.Id, library.Pilot.Id]).Order());
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.Equal(snapshot.Version, cache.Version);
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var delta = cache.GetCacheForUser(viewer, out var version, out _, out _, out var removed, snapshot.LastModified, null);
+        Assert.Equal(snapshot.Version, version);
+        Assert.Equal(new[] { added.Id, library.Pilot.Id, library.Season.Id, library.Show.Id }.Select(id => id.ToString("N")).Order(), delta.Keys.Order());
+        Assert.Equal(new[] { library.Second.Id.ToString("N") }, removed);
+    }
+
+    [Fact]
+    public async Task AWakeThatFindsNothingSavedLeavesTheSnapshotAsItIsAndTheNextWakeStillCatchesUp()
+    {
+        using var server = new Server(filler: 100);
+        var library = server.Library;
+        var before = File.ReadAllBytes(SnapshotPath(server));
+        var written = File.GetLastWriteTimeUtc(SnapshotPath(server));
+        var cache = server.Start();
+        cache.IdleGrace = TimeSpan.FromMilliseconds(100);
+        Assert.True(cache.IsIdle);
+
+        // Nothing was saved while idle: the wake changes nothing and writes nothing.
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.Equal(106, cache.Count);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(SnapshotPath(server)));
+        Assert.Equal(before, File.ReadAllBytes(SnapshotPath(server)));
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+
+        // Idle again; an episode is remuxed. The next wake reconciles from the marker the snapshot kept.
+        await Until(() => cache.IsIdle, "idle after the grace");
+        await TransitionsDone(cache);
+        Assert.Equal(before, File.ReadAllBytes(SnapshotPath(server)));
+        library.Finale.Sources = Tracks("eng", "ger");
+        library.Finale.DateLastSaved = DateTime.UtcNow;
+        var wake = DateTime.UtcNow;
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+        Assert.Contains("ger", Entries(cache)[library.Season.Id.ToString("N")].AudioLanguages!);
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
+
+        // That wake found a saved item: it writes the snapshot, with its marker.
+        Assert.True(SnapshotHeader(server).Marker >= wake.Ticks, "the marker moved to the wake that found a change");
+    }
+
+    [Fact]
+    public async Task WithTheAudioLanguageSyncTurnedOnALargeCatchUpStillWritesTheTagsOfEverySavedTitle()
+    {
+        // The delta reconcile writes the audio language tags of every saved movie and series it rebuilds, a full
+        // build none: turning the sync on brings an idle cache back, and that wake keeps the delta however much
+        // was saved.
+        using var server = new Server();
+        var library = server.Library;
+        var written = new System.Collections.Concurrent.ConcurrentBag<Guid>();
+        library.Mock.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>()))
+            .Callback((BaseItem item, BaseItem _, ItemUpdateType _, CancellationToken _) => written.Add(item.Id)).Returns(Task.CompletedTask);
+        var now = DateTime.UtcNow;
+        var added = Enumerable.Range(0, 10).Select(i => new Movie { Id = Guid.NewGuid(), Name = $"Added {i}", Genres = ["Horror"], Sources = Tracks("jpn"), DateLastSaved = now }).ToList();
+        library.Items.AddRange(added);
+        var cache = server.Start();
+        Assert.True(cache.IsIdle);
+
+        var config = server.Config;
+        config.AudioLanguageTagSyncEnabled = true;
+        server.Fixture.Plugin.UpdateConfiguration(config);
+        Assert.False(cache.IsIdle);
+        await cache.RequestLive("test");
+        await TransitionsDone(cache);
+        await cache.LogoWorkQueue;
+
+        Assert.Equal(added.Select(movie => movie.Id).Order(), written.Distinct().Order());
+        Assert.All(added, movie => Assert.NotEmpty(movie.Tags));
+        AssertSameEntries(server.FreshBuild(), Entries(cache));
     }
 
     [Fact]

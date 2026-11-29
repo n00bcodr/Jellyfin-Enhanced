@@ -26,6 +26,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         internal TimeSpan WakeReadWait { get; set; } = TimeSpan.FromSeconds(45);
 
+        /// <summary>
+        /// The number of series and seasons whose rebuilds cost the delta reconcile about one full build
+        /// of the whole cache (see <see cref="WakeBuildsInFull"/>). Each runs its own episode query, and a
+        /// season also a sibling query for its episodes. Jellyfin answers both by filtering every episode's
+        /// ancestor rows, so their cost grows with the library, as the full build's does. On a 50,445-entry
+        /// library they took about 98 ms each and the full build 14 s, so the two meet near 145.
+        /// </summary>
+        internal const int WakeFullBuildContainers = 128;
+
+        /// <summary>
+        /// Movies, episodes and collections to rebuild cost the delta about one full build once they are one
+        /// in this many cached entries: about 0.85 ms each on that library (read again by id, then their
+        /// streams), on one thread, against 0.28 ms per entry for the full build.
+        /// </summary>
+        internal const int WakeFullBuildItemShare = 3;
+
         private const string UserSettingsFile = "settings.json";
 
         // Guards _idle together with _wakeEpoch and _wakeTask: a wake and an idle transition
@@ -299,7 +315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _rebuildLock.Wait();
             try
             {
-                ReconcileCacheCore(null, CancellationToken.None, deferLookups: true);
+                ReconcileCacheCore(null, CancellationToken.None, deferLookups: true, fromIdle: true);
                 if (ShouldAbortCacheWork || _cacheReleased) return;
                 published = true;
                 _logger.Info($"[TagCache] Live again after idle: {_cache.Count} entries in {sw.Elapsed.TotalSeconds:F1}s");
@@ -312,6 +328,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             if (published) QueueLookupsAfterWake();
         }
+
+        /// <summary>
+        /// Whether a wake's catch-up runs the full build instead of the delta reconcile it was about to run:
+        /// when the delta's estimated cost, <paramref name="items"/> against a third of the cache plus
+        /// <paramref name="containers"/> against <see cref="WakeFullBuildContainers"/>, reaches one full
+        /// build. The delta rebuilds one entry at a time on one thread, each read again by id, and every
+        /// series and season with its own episode and sibling queries. The full build reads in pages, builds
+        /// each page on several workers and files every container's episodes from one ordered query (see
+        /// <see cref="BuildContainerEpisodeIndex"/>), and ends with the entries the delta would. Never with
+        /// the audio language sync on: the delta also writes the audio language tags of each movie and
+        /// series it rebuilds (see <see cref="SyncAudioLanguageTags"/>), a full build writes none.
+        /// </summary>
+        /// <param name="items">Movies, episodes and collections the delta would rebuild.</param>
+        /// <param name="containers">Series and seasons it would rebuild (those saved, those of saved episodes, those due).</param>
+        /// <returns>True for the full build.</returns>
+        private bool WakeBuildsInFull(int items, int containers) =>
+            JellyfinEnhanced.Instance?.Configuration?.AudioLanguageTagSyncEnabled != true
+            && DeltaCostsAFullBuild(items, containers, _cache.Count);
+
+        /// <summary>
+        /// The estimate behind <see cref="WakeBuildsInFull"/>: <paramref name="items"/> against
+        /// <paramref name="cached"/> / <see cref="WakeFullBuildItemShare"/>, plus <paramref name="containers"/>
+        /// against <see cref="WakeFullBuildContainers"/>, reaches one.
+        /// </summary>
+        /// <param name="items">Movies, episodes and collections to rebuild.</param>
+        /// <param name="containers">Series and seasons to rebuild.</param>
+        /// <param name="cached">Entries in the cache.</param>
+        /// <returns>True when the delta would cost about a full build or more.</returns>
+        internal static bool DeltaCostsAFullBuild(long items, long containers, long cached) =>
+            (items * WakeFullBuildItemShare * WakeFullBuildContainers) + (containers * cached) >= cached * WakeFullBuildContainers;
 
         /// <summary>
         /// The upstream lookups a wake's catch-up deferred, run the way a settings change on a live
