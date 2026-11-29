@@ -1288,9 +1288,10 @@
             const hasUnrequested = await checker(tvDetails, signal);
             if (signal.aborted) return;
             if (!hasUnrequested) {
-                // Dedupe negative results too. Each call to checker() runs an
-                // HTTP request to /JellyfinEnhanced/jellyseerr/request, so we
-                // don't want to repeat it on every viewshow for the same item.
+                // Dedupe negative results too. Each call to checker() runs a
+                // Jellyfin season lookup and, unless that already rules every
+                // season out, an HTTP request to /JellyfinEnhanced/jellyseerr/request,
+                // so we don't want to repeat it on every viewshow for the same item.
                 // cleanup() clears this set on real navigation.
                 processedRequestMoreItems.add(itemId);
                 console.debug(`${requestMoreLogPrefix} No unrequested seasons for "${tvDetails.name || tvDetails.title}"`);

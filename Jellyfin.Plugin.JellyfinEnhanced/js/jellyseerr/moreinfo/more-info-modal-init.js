@@ -318,6 +318,10 @@ function closeCurrentModal() {
         if (state.currentModal._cleanupEscapeListener) {
             state.currentModal._cleanupEscapeListener();
         }
+        // Cancel the actions' pending season check (Request More)
+        if (state.currentModal._abortSeasonCheck) {
+            state.currentModal._abortSeasonCheck();
+        }
         state.currentModal.classList.remove('active');
         // A replacement can open during the exit animation. Remove only the
         // modal this close owns, never the replacement stored in currentModal.

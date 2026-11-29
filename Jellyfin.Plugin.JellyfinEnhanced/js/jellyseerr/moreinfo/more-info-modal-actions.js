@@ -363,6 +363,8 @@ function drawActions(data, mediaType) {
     if (requestedByMount) requestedByMount.innerHTML = '';
 
     const myToken = ++_renderActionsToken;
+    // This render replaces the last one's actions: cancel its season check.
+    state.currentModal._abortSeasonCheck?.();
     renderRequestedBy(requestedByMount, data.mediaInfo);
     JE.internals.spoilerGuard?.appendSeerrToggle?.(secondaryMount, data, mediaType);
 
@@ -483,8 +485,14 @@ function drawActions(data, mediaType) {
                 maybeRenderMoreInfoQuotaChip(actionMount, 'tv');
                 return;
             }
-            internal.checkForUnrequestedSeasons(data).then(hasUnrequestedSeasons => {
-                if (myToken !== _renderActionsToken) return;
+            // Cancelled by the next render or when the modal closes (dismissed,
+            // replaced, or another account signed in), so it never starts
+            // Seerr's request list for actions no one will see.
+            const seasonCheck = new AbortController();
+            state.currentModal._abortSeasonCheck = () => seasonCheck.abort();
+            if (state.currentModal._isClosing) seasonCheck.abort();
+            internal.checkForUnrequestedSeasons(data, seasonCheck.signal).then(hasUnrequestedSeasons => {
+                if (myToken !== _renderActionsToken || seasonCheck.signal.aborted) return;
                 if (hasUnrequestedSeasons && actionMount) {
                     const requestMoreButton = internal.buildTvRequestMoreButton(data, show4kTv, canRequest4k);
                     if (requestMoreButton) actionMount.appendChild(requestMoreButton);

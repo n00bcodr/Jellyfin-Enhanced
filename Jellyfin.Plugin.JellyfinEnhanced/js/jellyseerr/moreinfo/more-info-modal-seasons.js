@@ -12,6 +12,13 @@
     const logPrefix = '🪼 Jellyfin Enhanced: Jellyseerr More Info:';
     const escapeHtml = JE.escapeHtml;
     const MediaStatus = JE.seerrStatus.MEDIA;
+    const RequestStatus = JE.seerrStatus.REQUEST;
+    // How long checkForUnrequestedSeasons waits for Jellyfin's seasons, once
+    // that lookup has started, before it reads Seerr's request list without
+    // them (ms; time queued behind the core client's other requests comes on
+    // top). A lookup that never answers must not hold back the list, whose
+    // failure answers the check.
+    const SEASON_LOOKUP_HEAD_START_MS = 3000;
 
     /**
      * Validates that a string starts with an ISO date format (YYYY-MM-DD).
@@ -272,6 +279,125 @@ async function enrichSeasonCardsWithJellyfinLinks(data, modal = state.currentMod
 }
 
 /**
+ * Folds season statuses into a per-season map, the way checkForUnrequestedSeasons
+ * combines request and library statuses: a status replaces an empty entry, and
+ * otherwise only a lower one.
+ * @param {Object<string, number|undefined>} statusMap - Season number to merged status; updated in place.
+ * @param {Array<{seasonNumber: number, status: (number|undefined)}>} seasons - Seasons to fold in, in order.
+ */
+function mergeSeasonStatuses(statusMap, seasons) {
+    for (const season of seasons) {
+        const seasonNum = season.seasonNumber;
+        const status = season.status;
+        if (!statusMap[seasonNum] || status > statusMap[seasonNum]) {
+            statusMap[seasonNum] = status;
+        }
+    }
+}
+
+/**
+ * Whether any of the show's seasons is requestable for a given merged status map.
+ * @param {Array<{seasonNumber: number}>} tmdbSeasons - Regular seasons with episodes.
+ * @param {Object<string, number|undefined>} statusMap - Season number to merged status.
+ * @param {string|null} jellyfinMediaId - The series' Jellyfin id from Seerr, if any.
+ * @param {Object<number, boolean>|null} jellyfinSeasonPresenceMap - Seasons Jellyfin has, or null when unknown.
+ * @returns {boolean} True if at least one season can be requested.
+ */
+function hasRequestableSeason(tmdbSeasons, statusMap, jellyfinMediaId, jellyfinSeasonPresenceMap) {
+    for (const tmdbSeason of tmdbSeasons) {
+        const rawStatus = statusMap[tmdbSeason.seasonNumber];
+        const effectiveStatus = JE.seerrStatus.effectiveMediaStatus(
+            rawStatus, jellyfinMediaId, jellyfinSeasonPresenceMap, tmdbSeason.seasonNumber
+        );
+        if (JE.seerrStatus.isRequestable(effectiveStatus)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Whether the show's Seerr requests could still make a season requestable, given
+ * only its library statuses and Jellyfin's seasons. A request gives a season one of
+ * Seerr's request statuses (1-5), merged before the library's. However many
+ * requests there are, each season ends as it would with no request or with a
+ * single one of those statuses, so trying each covers every possible request list.
+ * @param {Array<{seasonNumber: number}>} tmdbSeasons - Regular seasons with episodes.
+ * @param {Array|null|undefined} mediaSeasons - Seerr's mediaInfo.seasons.
+ * @param {string|null} jellyfinMediaId - The series' Jellyfin id from Seerr, if any.
+ * @param {Object<number, boolean>|null} jellyfinSeasonPresenceMap - Seasons Jellyfin has, or null when unknown.
+ * @returns {boolean} False only when no request list could make any season requestable.
+ */
+function requestsCouldMakeSeasonRequestable(tmdbSeasons, mediaSeasons, jellyfinMediaId, jellyfinSeasonPresenceMap) {
+    for (const requestStatus of [undefined, ...Object.values(RequestStatus)]) {
+        const statusMap = {};
+        if (requestStatus !== undefined) {
+            mergeSeasonStatuses(statusMap, tmdbSeasons.map(s => ({ seasonNumber: s.seasonNumber, status: requestStatus })));
+        }
+        if (mediaSeasons) mergeSeasonStatuses(statusMap, mediaSeasons);
+        if (hasRequestableSeason(tmdbSeasons, statusMap, jellyfinMediaId, jellyfinSeasonPresenceMap)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * A season presence map in which Jellyfin has every one of the show's seasons.
+ * @param {Array<{seasonNumber: number}>} tmdbSeasons - Regular seasons with episodes.
+ * @returns {Object<number, boolean>} Season number to true for each season.
+ */
+function allSeasonsPresent(tmdbSeasons) {
+    const allPresent = {};
+    for (const tmdbSeason of tmdbSeasons) allPresent[tmdbSeason.seasonNumber] = true;
+    return allPresent;
+}
+
+/**
+ * Whether Jellyfin's seasons could change the answer for a merged status map.
+ * They can only turn an Available season into a requestable one (missing from
+ * Jellyfin), so they decide exactly when the answer differs between Jellyfin
+ * having none of the seasons and having all of them.
+ * @param {Array<{seasonNumber: number}>} tmdbSeasons - Regular seasons with episodes.
+ * @param {Object<string, number|undefined>} statusMap - Season number to merged status.
+ * @param {string|null} jellyfinMediaId - The series' Jellyfin id from Seerr, if any.
+ * @returns {boolean} True when the answer depends on which seasons Jellyfin has.
+ */
+function seasonPresenceCouldDecide(tmdbSeasons, statusMap, jellyfinMediaId) {
+    return hasRequestableSeason(tmdbSeasons, statusMap, jellyfinMediaId, {})
+        !== hasRequestableSeason(tmdbSeasons, statusMap, jellyfinMediaId, allSeasonsPresent(tmdbSeasons));
+}
+
+/**
+ * Reads which seasons Jellyfin has for a series, as the current user sees it.
+ * @param {string} jellyfinMediaId - The series' Jellyfin id.
+ * @param {AbortSignal} [signal] - Cancels the lookup.
+ * @param {number} [timeoutMs] - Gives up after this long; no limit when omitted.
+ * @returns {Promise<Object<number, boolean>|null>} Season number to true for each season
+ *   Jellyfin has, or null when unknown (no user, or the lookup failed, timed out or was cancelled).
+ */
+async function fetchJellyfinSeasonPresence(jellyfinMediaId, signal, timeoutMs) {
+    let jellyfinSeasonPresenceMap = null;
+    try {
+        const userId = ApiClient.getCurrentUserId?.();
+        if (userId) {
+            const resp = await JE.core.api.fetch(ApiClient.getUrl(`/Users/${userId}/Items`, {
+                ParentId: jellyfinMediaId,
+                IncludeItemTypes: 'Season',
+                Recursive: false,
+                Fields: 'IndexNumber'
+            }), { skipRetry: true, signal, timeoutMs });
+            jellyfinSeasonPresenceMap = {};
+            for (const s of (resp?.Items || [])) {
+                const idx = Number(s?.IndexNumber);
+                if (Number.isFinite(idx) && idx >= 0) jellyfinSeasonPresenceMap[idx] = true;
+            }
+        }
+    } catch (_) {}
+    return jellyfinSeasonPresenceMap;
+}
+
+/**
  * Check if a TV show has any unrequested seasons by querying the request endpoint
  * @param {object} data - The TV show data from Jellyseerr
  * @param {AbortSignal} [signal] - Cancels the lookups (a details page left
@@ -286,6 +412,47 @@ async function checkForUnrequestedSeasons(data, signal) {
     const tmdbId = data.id;
 
     try {
+        // Check if any TMDB season is unrequested. Status 0/undefined and 1
+        // (Unknown) mean it has never been requested. Status 7 (Deleted) means
+        // a prior request was removed and the season can be re-requested.
+        // Status 5 (Available) can be stale: Seerr keeps showing a season as
+        // available after it was deleted from the library. The show-level check
+        // (!jellyfinMediaId) only catches full-show deletions; for partial
+        // deletions (one missing season in an otherwise-present show) the show
+        // still has a jellyfinMediaId so the old check misses them. Query
+        // Jellyfin directly to get the authoritative per-season presence map.
+        const jellyfinMediaId = data.mediaInfo?.jellyfinMediaId || null;
+        const mediaSeasons = data.mediaInfo && data.mediaInfo.seasons;
+        let jellyfinSeasonPresenceMap = null;
+
+        // The request list (up to 500 requests, not cached by the server) can
+        // only raise a season's merged status, and Jellyfin's seasons can only
+        // turn an Available season into a requestable one. When no request
+        // could leave any season requestable, the answer is false whatever the
+        // list holds, so it is not downloaded. Whether a request could:
+        // - not even with Jellyfin lacking every season (every season blocked,
+        //   say): no, so answer false and ask neither;
+        // - even with Jellyfin having every season: yes, so read the list first,
+        //   as before, and Jellyfin's seasons after it if they decide;
+        // - otherwise (a show the library already has in full, say) Jellyfin's
+        //   seasons settle it: read them first, but wait no longer than
+        //   SEASON_LOOKUP_HEAD_START_MS once the lookup starts, so a hung lookup
+        //   can't hold back the list. Without them (none in time, or the
+        //   lookup failed) assume Jellyfin lacks them all.
+        // Never the other way round: true always needs the list, and a failed
+        // download answers false below.
+        if (!requestsCouldMakeSeasonRequestable(tmdbSeasons, mediaSeasons, jellyfinMediaId, {})) {
+            return false;
+        }
+        if (jellyfinMediaId
+            && !requestsCouldMakeSeasonRequestable(tmdbSeasons, mediaSeasons, jellyfinMediaId, allSeasonsPresent(tmdbSeasons))) {
+            jellyfinSeasonPresenceMap = await fetchJellyfinSeasonPresence(jellyfinMediaId, signal, SEASON_LOOKUP_HEAD_START_MS);
+            if (signal?.aborted) return false; // cancelled by the caller
+            if (!requestsCouldMakeSeasonRequestable(tmdbSeasons, mediaSeasons, jellyfinMediaId, jellyfinSeasonPresenceMap ?? {})) {
+                return false;
+            }
+        }
+
         // Query the request endpoint to get ALL requests for this show. Through
         // the core client (single attempt, like ApiClient.ajax) so the caller's
         // signal really cancels the request instead of only its result.
@@ -298,70 +465,27 @@ async function checkForUnrequestedSeasons(data, signal) {
             for (const request of response.results) {
                 if (request.type === 'tv' && request.media && request.media.tmdbId === tmdbId) {
                     if (request.seasons) {
-                        for (const season of request.seasons) {
-                            const seasonNum = season.seasonNumber;
-                            const status = season.status;
-                            if (!statusMap[seasonNum] || status > statusMap[seasonNum]) {
-                                statusMap[seasonNum] = status;
-                            }
-                        }
+                        mergeSeasonStatuses(statusMap, request.seasons);
                     }
                 }
             }
         }
 
         // Also check mediaInfo.seasons for available seasons
-        if (data.mediaInfo && data.mediaInfo.seasons) {
-            for (const season of data.mediaInfo.seasons) {
-                const seasonNum = season.seasonNumber;
-                const status = season.status;
-                if (!statusMap[seasonNum] || status > statusMap[seasonNum]) {
-                    statusMap[seasonNum] = status;
-                }
-            }
+        if (mediaSeasons) {
+            mergeSeasonStatuses(statusMap, mediaSeasons);
         }
 
-        // Check if any TMDB season is unrequested. Status 0/undefined and 1
-        // (Unknown) mean it has never been requested. Status 7 (Deleted) means
-        // a prior request was removed and the season can be re-requested.
-        // Status 5 (Available) can be stale: Seerr keeps showing a season as
-        // available after it was deleted from the library. The show-level check
-        // (!jellyfinMediaId) only catches full-show deletions; for partial
-        // deletions (one missing season in an otherwise-present show) the show
-        // still has a jellyfinMediaId so the old check misses them. Query
-        // Jellyfin directly to get the authoritative per-season presence map.
-        const jellyfinMediaId = data.mediaInfo?.jellyfinMediaId || null;
-        let jellyfinSeasonPresenceMap = null;
-        if (jellyfinMediaId) {
-            try {
-                const userId = ApiClient.getCurrentUserId?.();
-                if (userId) {
-                    const resp = await JE.core.api.fetch(ApiClient.getUrl(`/Users/${userId}/Items`, {
-                        ParentId: jellyfinMediaId,
-                        IncludeItemTypes: 'Season',
-                        Recursive: false,
-                        Fields: 'IndexNumber'
-                    }), { skipRetry: true, signal });
-                    jellyfinSeasonPresenceMap = {};
-                    for (const s of (resp?.Items || [])) {
-                        const idx = Number(s?.IndexNumber);
-                        if (Number.isFinite(idx) && idx >= 0) jellyfinSeasonPresenceMap[idx] = true;
-                    }
-                }
-            } catch (_) {}
+        // When Jellyfin's seasons decide the answer, read them after the list
+        // (again, if they were read above), so a season added to or removed
+        // from Jellyfin while it loaded counts. Otherwise any Jellyfin answer,
+        // or none, gives the same result.
+        if (jellyfinMediaId && seasonPresenceCouldDecide(tmdbSeasons, statusMap, jellyfinMediaId)) {
+            jellyfinSeasonPresenceMap = await fetchJellyfinSeasonPresence(jellyfinMediaId, signal);
+            if (signal?.aborted) return false; // cancelled by the caller
         }
 
-        for (const tmdbSeason of tmdbSeasons) {
-            const rawStatus = statusMap[tmdbSeason.seasonNumber];
-            const effectiveStatus = JE.seerrStatus.effectiveMediaStatus(
-                rawStatus, jellyfinMediaId, jellyfinSeasonPresenceMap, tmdbSeason.seasonNumber
-            );
-            if (JE.seerrStatus.isRequestable(effectiveStatus)) {
-                return true;
-            }
-        }
-
-        return false;
+        return hasRequestableSeason(tmdbSeasons, statusMap, jellyfinMediaId, jellyfinSeasonPresenceMap);
     } catch (error) {
         if (signal?.aborted) return false; // cancelled by the caller, not a failure
         console.error(`[More Info Modal] Error checking unrequested seasons:`, error);
