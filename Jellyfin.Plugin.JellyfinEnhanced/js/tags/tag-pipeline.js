@@ -55,6 +55,12 @@
     let cacheGeneration = 0;         // bumped whenever memory is replaced or dropped
     let storeGate = null;            // Promise while a restored copy awaits confirmation; lookups wait on it
     let openStoreGate = null;        // resolves storeGate
+    // { promise, expired, release } while restoreStoredCache() reads the stored copy's record and memory is
+    // empty: lookups wait for its decision instead of sending their cards to the batch route, then are
+    // answered from the copy once confirmed, or the batch route as before. RESTORE_GATE_MS bounds the
+    // whole wait of the lookups it held, the copy's confirmation included (see lookupAfterRestore).
+    let restoreGate = null;
+    const RESTORE_GATE_MS = 750;
     const deltaIds = new Set();      // ids memory holds from a delta (newer than the stored copy until persisted)
     // Spoiler Guard rider digest ({state, generation}): the `stripState` of the last delta memory applied, under
     // which memory holds every guarded entry. Sent back as `knownStrip` only for that memory generation, so the
@@ -210,9 +216,16 @@
      * @returns {Promise<void>}
      */
     async function lookupItemFacts(ids) {
-        const generation = cacheGeneration;
         const epoch = JE.session?.getEpoch?.();
-        await lookupServerEntries(ids);
+        // A restore still deciding bumps the generation as it installs the copy: take the generation
+        // after its decision, or a restore would read as a replacement and nothing would be fetched.
+        let held = null;
+        while (restoreGate) {
+            held = restoreGate;
+            await held.promise;
+        }
+        const generation = cacheGeneration;
+        await (held ? lookupAfterRestore(ids, held) : lookupServerEntries(ids));
         if (generation !== cacheGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
         const missing = [...new Set(ids)].filter(id => !peekItemFacts(id));
         const userId = ApiClient.getCurrentUserId();
@@ -521,6 +534,7 @@
         readAhead = null;
         persistGeneration++;
         releaseStoreGate();
+        releaseRestoreGate();
     }
 
     /**
@@ -534,6 +548,52 @@
         storeGate = null;
         openStoreGate = null;
         if (open) open();
+    }
+
+    /**
+     * Hold lookups while a restore reads the stored copy's record: it releases
+     * this gate once it decides, and so does RESTORE_GATE_MS passing (a slow
+     * or stuck IndexedDB) or dropServerCache(). The same bound also ends the
+     * wait of the lookups it held for the copy's confirmation: `expired`
+     * resolves once it passes, unless the copy was confirmed or dropped first.
+     * @returns {{promise: Promise<void>, expired: Promise<void>, release: (confirmation?: Promise<void>|null) => void}} The new gate.
+     */
+    function openRestoreGate() {
+        releaseRestoreGate();
+        let open;
+        let expire;
+        let timer = null;
+        const end = () => {
+            if (timer !== null) clearTimeout(timer);
+            timer = null;
+        };
+        const gate = {
+            promise: new Promise((resolve) => { open = resolve; }),
+            expired: new Promise((resolve) => { expire = resolve; }),
+            release(confirmation) {
+                open();
+                // A restored copy awaiting confirmation: the bound runs on until it is confirmed or dropped.
+                if (confirmation && timer !== null) confirmation.then(end);
+                else end();
+            },
+        };
+        timer = setTimeout(() => { timer = null; expire(); releaseRestoreGate(gate); }, RESTORE_GATE_MS);
+        restoreGate = gate;
+        return gate;
+    }
+
+    /**
+     * Let lookups waiting for a restore's decision proceed. Always opens the
+     * given gate; clears the current one only when it is that gate, so a late
+     * decision or timer never releases a newer restore's gate.
+     * @param {{promise: Promise<void>, expired: Promise<void>, release: (confirmation?: Promise<void>|null) => void}} [gate] - Omitted: the current gate.
+     * @param {Promise<void>|null} [confirmation] - The restored copy's storeGate, when the decision restored one.
+     * @returns {void}
+     */
+    function releaseRestoreGate(gate = restoreGate, confirmation = null) {
+        if (!gate) return;
+        if (gate === restoreGate) restoreGate = null;
+        gate.release(confirmation);
     }
 
     /**
@@ -660,6 +720,14 @@
         const scope = cacheScope();
         if (!scope) return false;
         const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+        // Nothing in memory answers a lookup until this decides: hold lookups
+        // (scans of the cards already on the page) for the decision rather
+        // than send their cards to the batch route and redraw them from the copy.
+        // Not while the renderers keep their localStorage copies beside the
+        // server cache (turning the server cache off turns that on, and turning
+        // it on again leaves it on): those draw such cards at once, without a request.
+        const gate = serverCache || JE.pluginConfig?.EnableTagsLocalStorageFallback === true ? null : openRestoreGate();
+        let confirmation = null;
         try {
             const meta = await store.getMeta(scope);
             // Other users' copies go in the background (queued ahead of any
@@ -680,12 +748,14 @@
             const clearStamp = JE.pluginConfig?.ClearLocalStorageTimestamp || 0;
             if (clearStamp > (meta.clearStamp || 0)) {
                 console.log(`${logPrefix} Server triggered cache clear; dropping the stored copy`);
+                if (gate) releaseRestoreGate(gate);
                 await store.clearScope(scope);
                 return false;
             }
             // Written under an older entry shape (missing fields a renderer reads).
             if (meta.schema !== STORED_ENTRY_SCHEMA) {
                 console.log(`${logPrefix} Stored copy has entry schema ${meta.schema ?? 'none'}, expected ${STORED_ENTRY_SCHEMA}; dropping it`);
+                if (gate) releaseRestoreGate(gate);
                 await store.clearScope(scope);
                 return false;
             }
@@ -705,11 +775,16 @@
             // strip revision and version (fetchDelta releases the gate).
             releaseStoreGate();
             storeGate = new Promise((resolve) => { openStoreGate = resolve; });
+            confirmation = storeGate;
             console.log(`${logPrefix} Server cache restored from IndexedDB: ${meta.count} items (v${meta.version}), awaiting confirmation`);
             return true;
         } catch (err) {
             console.warn(`${logPrefix} Could not read the stored server cache:`, err);
             return false;
+        } finally {
+            // Decided: lookups held for it go on, to the copy's confirmation when
+            // one was restored (for what is left of the bound; see lookupAfterRestore).
+            if (gate) releaseRestoreGate(gate, confirmation);
         }
     }
 
@@ -1725,6 +1800,26 @@
     }
 
     /**
+     * Answer a lookup that waited for a restore's decision. A copy it restored
+     * renders nothing until confirmed, which can take a whole replacement
+     * download (the copy was outdated) or never come (the delta hangs): a
+     * lookup held since before the decision waits for that only until the
+     * gate's bound passes, then answers with nothing, so its cards take the
+     * batch route as they would have without the hold. Anything else is
+     * answered like any other lookup.
+     * @param {string[]} ids
+     * @param {{expired: Promise<void>}} gate - The restore gate the lookup waited for.
+     * @param {() => (string[]|null)} [upcoming] - As for lookupServerEntries (scan slices only).
+     * @returns {Map<string, object>|Promise<Map<string, object>>}
+     */
+    function lookupAfterRestore(ids, gate, upcoming) {
+        const confirming = storeGate;
+        if (restoreGate || !confirming) return lookupServerEntries(ids, upcoming);
+        return Promise.race([confirming.then(() => true), gate.expired.then(() => false)])
+            .then((confirmed) => (confirmed ? lookupServerEntries(ids, upcoming) : new Map()));
+    }
+
+    /**
      * Server cache entries for a set of item ids: from memory, then from the
      * stored copy for ids memory hasn't seen. Ids without an entry are absent
      * from the result. Returns the Map itself when no IndexedDB read is needed
@@ -1738,6 +1833,11 @@
      * @returns {Map<string, object>|Promise<Map<string, object>>}
      */
     function lookupServerEntries(ids, upcoming) {
+        // A restore still deciding whether there is a copy to read from.
+        if (restoreGate) {
+            const gate = restoreGate;
+            return gate.promise.then(() => lookupAfterRestore(ids, gate, upcoming));
+        }
         // A restored copy renders nothing until the delta confirms it.
         if (storeGate) return storeGate.then(() => lookupServerEntries(ids, upcoming));
         const found = new Map();

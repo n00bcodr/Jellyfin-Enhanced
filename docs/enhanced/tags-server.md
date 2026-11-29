@@ -68,7 +68,7 @@ Turn off **Server-side tag cache** to reveal **Keep a tag cache in each browser*
 ![Tag cache settings with the server-side cache turned off](../images/admin/tag-cache-legacy.webp)
 
 ??? info "Browser storage and fallback details"
-    The first web load downloads the server payload and saves an IndexedDB copy scoped to that server and user. Later loads restore that copy and request changes since the saved cursor. Tags wait for confirmation that the stored version and access/Spoiler Guard revision still match. A rebuild or changed filtering replaces the copy, including changes made from another device. Navigation also checks for updates, with requests spaced during rapid browsing.
+    The first web load downloads the server payload and saves an IndexedDB copy scoped to that server and user. Later loads restore that copy and request changes since the saved cursor. Tags wait for confirmation that the stored version and access/Spoiler Guard revision still match. Cards that appear while the browser is still opening its copy wait as well, for at most three quarters of a second in all; any the copy has not answered by then ask the server for their tags as before. Where browsers also keep their local storage tag cache (left on after the server cache was last turned off), those cards draw from it at once instead. A rebuild or changed filtering replaces the copy, including changes made from another device. Navigation also checks for updates, with requests spaced during rapid browsing.
 
     A copy written before the entry format last changed (version 11 added the library) is not restored; the browser downloads the cache again.
 
