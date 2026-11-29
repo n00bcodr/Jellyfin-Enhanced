@@ -266,6 +266,77 @@ public class ApiAssetTests
     }
 
     [Fact]
+    public void BundleKeepsOneMarkerLineAndOneWrapperLineAroundEachModule()
+    {
+        // Pins the line layout the source-map offsets rely on, whatever the wrapper looks like:
+        // the four prologue lines, then per module a marker line, an opening line, the file's own
+        // lines and a closing line, then the array close and the sourceMappingURL line.
+        using var fixture = new CoreFixture();
+        var bundle = ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger);
+        var lines = Encoding.UTF8.GetString(bundle.Script).Split('\n');
+        using var map = JsonDocument.Parse(bundle.SourceMap);
+        var sections = map.RootElement.GetProperty("sections").EnumerateArray().ToArray();
+        var paths = ClientScriptBundle.GetComponentScripts();
+        Assert.Equal("window.__JE_BUNDLE_MODULES = [", lines[3]);
+        var expected = 4;
+        for (var i = 0; i < paths.Count; i++)
+        {
+            expected += 2;
+            Assert.Equal(expected, sections[i].GetProperty("offset").GetProperty("line").GetInt32());
+            Assert.Equal($"/* ---- js/{paths[i]} ---- */", lines[expected - 2]);
+            expected += sections[i].GetProperty("map").GetProperty("mappings").GetString()!.Split(';').Length + 1;
+        }
+        Assert.Equal(new[] { "];", "//# sourceMappingURL=bundle.js.map?v=regression-version", string.Empty }, lines.Skip(expected));
+    }
+
+    [Fact]
+    public void BundleWrapsEachModuleInAParenthesisedFunctionSoV8CompilesItWithTheScript()
+    {
+        // "(function () {" is V8's likely-called hint: the wrapper and its module IIFE are compiled
+        // eagerly with the script instead of lazily at call time (see ClientScriptBundle).
+        using var fixture = new CoreFixture();
+        var groups = ClientScriptBundle.GetComponentGroups();
+        var ids = groups.Select(g => g.Id).ToArray();
+        var scripts = new[]
+        {
+            ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger),
+            ClientScriptBundle.GetGroupBundle("regression-version", ids, true, fixture.Logger)
+        };
+        foreach (var bundle in scripts)
+        {
+            var lines = Encoding.UTF8.GetString(bundle.Script).Split('\n');
+            using var map = JsonDocument.Parse(bundle.SourceMap);
+            var sections = map.RootElement.GetProperty("sections").EnumerateArray().ToArray();
+            Assert.Equal(ClientScriptBundle.GetComponentScripts().Count, sections.Length);
+            foreach (var section in sections)
+            {
+                var line = section.GetProperty("offset").GetProperty("line").GetInt32();
+                var lineCount = section.GetProperty("map").GetProperty("mappings").GetString()!.Split(';').Length;
+                Assert.Equal($"/* ---- js/{section.GetProperty("map").GetProperty("file").GetString()} ---- */", lines[line - 2]);
+                Assert.Equal("(function () {", lines[line - 1]);
+                Assert.Equal("}),", lines[line + lineCount]);
+            }
+        }
+    }
+
+    [Fact]
+    public void ModuleMissingFromTheAssemblyBecomesAParenthesisedFunctionThatReportsIt()
+    {
+        using var fixture = new CoreFixture();
+        var writerType = typeof(ClientScriptBundle).GetNestedType("ScriptWriter", System.Reflection.BindingFlags.NonPublic)!;
+        var writer = Activator.CreateInstance(writerType, 1024)!;
+        writerType.GetMethod("AppendModule")!.Invoke(writer, new object[] { typeof(ClientScriptBundle).Assembly, "enhanced/not-embedded.js", fixture.Logger });
+        var text = Encoding.UTF8.GetString((byte[])writerType.GetMethod("ToBytes")!.Invoke(writer, null)!);
+        Assert.Equal(
+            "/* ---- js/enhanced/not-embedded.js (missing) ---- */\n"
+            + "(function () { console.error(\"🪼 Jellyfin Enhanced: Failed to load script 'enhanced/not-embedded.js' (not found in bundle)\"); }),\n",
+            text);
+        // Two lines and no source-map section, as before: the stub maps to no original file.
+        Assert.Equal(2, (int)writerType.GetProperty("Line")!.GetValue(writer)!);
+        Assert.Empty((System.Collections.IEnumerable)writerType.GetProperty("Sections")!.GetValue(writer)!);
+    }
+
+    [Fact]
     public void AdminSchemaScriptAndStylesheetAreServedAsOneConcatenatedFileEach()
     {
         using var fixture = new CoreFixture();

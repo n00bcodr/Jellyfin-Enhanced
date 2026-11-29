@@ -24,7 +24,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     /// Bundle format: a prologue publishing window.__JE_BUNDLE_TOTAL (module
     /// count) and window.__JE_BUNDLE_PROGRESS = 0, then one array,
     /// window.__JE_BUNDLE_MODULES, holding one function per file:
-    ///   /* ---- js/&lt;path&gt; ---- */\nfunction () {\n&lt;file content&gt;\n},\n
+    ///   /* ---- js/&lt;path&gt; ---- */\n(function () {\n&lt;file content&gt;\n}),\n
     /// The client runs the functions in order, yielding to the event loop every
     /// few milliseconds, so evaluating 150+ modules never blocks jellyfin-web's
     /// own rendering for one long task (a single flat script would), and a module
@@ -33,6 +33,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     /// component module is a single IIFE expression statement (no top-level
     /// declarations, directives, `this` or `arguments`); the file content keeps
     /// its own lines, so the line-identity source map still applies.
+    ///
+    /// The parentheses around each function are V8's eager-compilation hint
+    /// (Chromium, Edge, Android WebView and the TV browsers): V8 compiles the
+    /// function, and the module IIFE inside it, as part of compiling the script.
+    /// By default it only pre-parses a bare function in an array there, then
+    /// parses and compiles it again on the main thread when the loader calls
+    /// it. Compiling with the script runs off the main thread only when the
+    /// browser streams the script (Chromium builds with a streaming size
+    /// threshold, about 30 KB, compile a smaller group bundle on the main thread
+    /// when it is evaluated). The eagerly compiled functions reach the code
+    /// cache only when Chromium produces one, right after the top level of a
+    /// repeat load has run; bare functions are compiled after that point, unless
+    /// compile hints Chromium stored on an earlier load make V8 compile them
+    /// eagerly. Other engines ignore the parentheses. They sit on the lines of
+    /// the function keyword and its closing brace, so every line offset is the
+    /// same as without them.
     ///
     /// The source map is an index map ("sections"), one line-identity section per
     /// file pointing at the original /JellyfinEnhanced/js/&lt;path&gt; URL, so stack
@@ -392,10 +408,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             /// <summary>
-            /// Appends one manifest module wrapped in a function (an array element),
-            /// recording its source-map section. A path that is not an embedded
-            /// resource becomes a function that reports the load error, mirroring
-            /// the per-file loader, which logs it and carries on with the next one.
+            /// Appends one manifest module wrapped in a parenthesised function (an
+            /// array element; see the class notes), recording its source-map
+            /// section. A path that is not an embedded resource becomes a function
+            /// that reports the load error, mirroring the per-file loader, which
+            /// logs it and carries on with the next one.
             /// </summary>
             public void AppendModule(Assembly assembly, string path, Logger logger)
             {
@@ -414,11 +431,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     logger.Warning($"Component bundle: '{path}' is listed in js/component-scripts.json but is not an embedded resource; skipping.");
                     Append($"/* ---- js/{path} (missing) ---- */\n");
-                    Append($"function () {{ console.error(\"🪼 Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }},\n");
+                    Append($"(function () {{ console.error(\"🪼 Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }}),\n");
                     return;
                 }
 
-                Append($"/* ---- js/{path} ---- */\nfunction () {{\n");
+                Append($"/* ---- js/{path} ---- */\n(function () {{\n");
                 var start = Line;
                 Append(content);
                 if (!content.EndsWith('\n'))
@@ -427,7 +444,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
 
                 Sections.Add(new Section { Path = path, Line = start, LineCount = Line - start });
-                Append("},\n");
+                Append("}),\n");
             }
 
             public byte[] ToBytes() => Encoding.UTF8.GetBytes(_text.ToString());

@@ -38,7 +38,7 @@ Components consume a value once, shortly after bootstrap, through `JE.takePrefet
 
 ### Bundle and development mode
 
-`Services/ClientScriptBundle.cs` serves the component modules as one script. It wraps each manifest file in a function, so the loader can run the modules one at a time.
+`Services/ClientScriptBundle.cs` serves the component modules as one script. It wraps each manifest file in a function, so the loader can run the modules one at a time. Each function is in parentheses, `(function () { … })`, a hint that makes V8-based browsers compile it eagerly with the script instead of when the loader calls it. That compile runs off the main thread only when the browser streams the script (some Chromium builds stream only scripts above about 30 KB), and the compiled functions go into the code cache only when the browser writes one, which Chromium does on a repeat load of the same bundle URL within 72 hours. The parentheses share lines with the function keyword and its closing brace, so line numbers are unchanged.
 
 - `GET /JellyfinEnhanced/bundle.js?g=core,tags` serves the named groups. The script has one statement per group, `window.__JE_BUNDLES["<id>"] = { total, modules: [...] }`, in the order of the groups file (`core` first), each group's modules in manifest order. An unknown, repeated or malformed group list returns `404`.
 - `GET /JellyfinEnhanced/bundle.js` without `g` serves the whole manifest as before: one array, `window.__JE_BUNDLE_MODULES`.

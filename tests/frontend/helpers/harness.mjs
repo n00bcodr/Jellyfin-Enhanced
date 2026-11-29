@@ -15,7 +15,7 @@ function moduleSource(file) {
   if (!sources.has(file)) {
     let source = readFileSync(file, 'utf8');
     if (process.env.JE_COVERAGE_DIR) source = createInstrumenter().instrumentSync(source, file);
-    sources.set(file, `[function () {\n${source}\n}][0]();\n//# sourceURL=${file}`);
+    sources.set(file, `[(function () {\n${source}\n})][0]();\n//# sourceURL=${file}`);
   }
   return sources.get(file);
 }

@@ -30,6 +30,23 @@ public class ApiBundleGroupTests
     }
 
     [Fact]
+    public void BundleRouteServesEveryModuleInAParenthesisedFunction()
+    {
+        // The line after each module's marker opens its wrapper; the parentheses are V8's
+        // likely-called hint (see ClientScriptBundle), in the whole bundle and in group bundles.
+        using var fixture = new ApiPluginFixture();
+        var controller = ApiAssetTests.Controller(fixture.Core);
+        var everyGroup = string.Join(',', ClientScriptBundle.GetComponentGroups().Select(g => g.Id));
+        foreach (var result in new[] { controller.GetScriptBundle(), controller.GetScriptBundle(everyGroup) })
+        {
+            var lines = Encoding.UTF8.GetString(Assert.IsType<FileContentResult>(result).FileContents).Split('\n');
+            var wrappers = lines.Where((_, i) => i > 0 && lines[i - 1].StartsWith("/* ---- js/", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(ClientScriptBundle.GetComponentScripts().Count, wrappers.Length);
+            Assert.All(wrappers, line => Assert.Equal("(function () {", line));
+        }
+    }
+
+    [Fact]
     public void BootstrapCarriesTheGroupsFileAsWritten()
     {
         using var fixture = new ApiPluginFixture();
