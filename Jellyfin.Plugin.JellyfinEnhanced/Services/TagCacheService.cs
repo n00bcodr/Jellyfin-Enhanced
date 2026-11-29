@@ -5123,8 +5123,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Episodes the sort ranks equal (e.g. two versions of one episode,
             // stored as separate items) have no order of their own in the id
-            // query. A container's scan loaded its items with their image,
-            // provider and user-data rows joined in, and Entity Framework orders
+            // query. A container's scan loads its items with their provider
+            // rows joined in (TagEpisodeSelector's scan options keep that join
+            // for this reason), and Entity Framework orders
             // such a query by the item key after the requested keys, so within
             // its page the scan returned them by id (as stored: the GUID's
             // string form, which orders the same in either letter case). Do the
