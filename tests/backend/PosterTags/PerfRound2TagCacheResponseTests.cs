@@ -475,6 +475,279 @@ public class PerfRound2TagCacheResponseTests
         Assert.Equal(!guard, expected[endpoint.Episode.ToString("N")].Contains("Episode secret", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A library Alice reads in three pages of 100 under a Spoiler Guard on the endpoint's series and one movie:
+    /// the series itself, two seasons (one after every other key), unwatched episodes (one before every other
+    /// key), a watched episode, an episode she cannot see and the movie; next to an unguarded series, and
+    /// entries her projection clones (the series' latest-episode and status facts and the season's quality
+    /// come from the episode she cannot see; a collection match).
+    /// </summary>
+    private sealed class GuardedLibrary : IDisposable
+    {
+        public readonly Guid HiddenEpisode = Guid.NewGuid(), FirstEpisode = new("00000000-0000-0000-0000-0000000000e1"), WatchedEpisode = Guid.NewGuid(),
+            Season = Guid.NewGuid(), LastSeason = new("ffffffff-ffff-ffff-ffff-ffffffffff52"), Movie = Guid.NewGuid(),
+            OtherSeries = Guid.NewGuid(), OtherEpisode = Guid.NewGuid(), CollectionMovie = Guid.NewGuid();
+        public readonly Guid[] Movies = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToArray();
+        public readonly Endpoint Endpoint;
+
+        public GuardedLibrary()
+        {
+            Endpoint = new Endpoint(e =>
+            {
+                var series = e.SeriesId.ToString("N");
+                var items = Movies.ToDictionary(id => id.ToString("N"), _ => new TagCacheEntry { Type = "Movie", Genres = ["Drama"], LastUpdated = 120 });
+                items[series] = new() { Type = "Series", Genres = ["Series secret"], LatestEpisodeAdded = 5000, LatestEpisodeId = HiddenEpisode.ToString("N"), StatusEpisodeIds = [HiddenEpisode.ToString("N")], LastUpdated = 110 };
+                items[Season.ToString("N")] = new() { Type = "Season", SeriesId = series, AudioLanguages = ["ja"], QualityEpisodeIds = [e.Episode.ToString("N"), HiddenEpisode.ToString("N")], LastUpdated = 130 };
+                items[LastSeason.ToString("N")] = new() { Type = "Season", SeriesId = series, Genres = ["Last season secret"], LastUpdated = 130 };
+                items[HiddenEpisode.ToString("N")] = new() { Type = "Episode", SeriesId = series, Genres = ["Hidden secret"], LastUpdated = 140 };
+                items[FirstEpisode.ToString("N")] = new() { Type = "Episode", SeriesId = series, Genres = ["First episode secret"], LastUpdated = 140 };
+                items[WatchedEpisode.ToString("N")] = new() { Type = "Episode", SeriesId = series, Genres = ["Watched secret"], LastUpdated = 140 };
+                items[Movie.ToString("N")] = new() { Type = "Movie", Genres = ["Movie secret"], LastUpdated = 140 };
+                items[OtherSeries.ToString("N")] = new() { Type = "Series", Genres = ["Open series"], LastUpdated = 140 };
+                items[OtherEpisode.ToString("N")] = new() { Type = "Episode", SeriesId = OtherSeries.ToString("N"), Genres = ["Open episode"], LastUpdated = 140 };
+                items[CollectionMovie.ToString("N")] = new() { Type = "Movie", CustomTags = [CustomTagRuleSet.MatchCollection + ":Favourites"], LastUpdated = 140 };
+                return items;
+            });
+            Endpoint.AliceAccess = [Endpoint.First, Endpoint.Episode, Endpoint.SeriesId, Season, LastSeason, FirstEpisode, WatchedEpisode, Movie, OtherSeries, OtherEpisode, CollectionMovie, .. Movies];
+            Endpoint.AlicePlayed.Add(WatchedEpisode);
+            var config = Endpoint.Fixture.Plugin.Configuration;
+            config.SpoilerBlurEnabled = true;
+            config.SpoilerStripTags = true;
+            var state = new UserSpoilerBlur();
+            state.Series[Endpoint.SeriesId.ToString("N")] = new();
+            state.Movies[Movie.ToString("N")] = new();
+            Endpoint.Fixture.Core.Manager.SaveUserConfiguration(Endpoint.Alice.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, state);
+        }
+
+        /// <summary>Every page of Alice's paged full load (limit 100), as tag-pipeline.js reads them: each body, its keys and the library calls made while serving it.</summary>
+        public async Task<List<(string Body, List<string> Keys, List<IInvocation> Calls)>> ReadPages()
+        {
+            var pages = new List<(string Body, List<string> Keys, List<IInvocation> Calls)>();
+            string? after = null;
+            do
+            {
+                Endpoint.Library.Invocations.Clear();
+                var page = await Endpoint.Read(Endpoint.Alice, after: after, limit: 100);
+                Assert.Equal(200, page.Status);
+                var calls = Endpoint.Library.Invocations.ToList();
+                using var json = JsonDocument.Parse(page.Body);
+                var keys = json.RootElement.GetProperty("items").EnumerateObject().Select(p => p.Name).ToList();
+                after = json.RootElement.TryGetProperty("next", out var next) ? next.GetString() : null;
+                pages.Add((page.Body, keys, calls));
+            }
+            while (after != null && pages.Count < 20);
+            return pages;
+        }
+
+        public void Dispose() => Endpoint.Dispose();
+    }
+
+    /// <summary>The ids whose played state the library was asked for (the strip's bounded IsPlayed query).</summary>
+    private static IEnumerable<Guid> PlayedQueryIds(IEnumerable<IInvocation> calls) => calls
+        .Where(c => c.Method.Name == nameof(ILibraryManager.GetItemIds) && c.Arguments[0] is InternalItemsQuery { IsPlayed: true })
+        .SelectMany(c => ((InternalItemsQuery)c.Arguments[0]).ItemIds);
+
+    /// <summary>The ids the library was asked to resolve to items.</summary>
+    private static IEnumerable<Guid> ItemLookups(IEnumerable<IInvocation> calls) => calls
+        .Where(c => c.Method.Name == nameof(ILibraryManager.GetItemById) && c.Arguments.Count > 0 && c.Arguments[0] is Guid)
+        .Select(c => (Guid)c.Arguments[0]);
+
+    [Fact]
+    public async Task EveryPageOfAGuardedPagedLoadCarriesTheFilterOfTheFullLoadAndTheDelta()
+    {
+        // Every guarded kind, at both ends of the key order and between them, one entry Alice cannot see, one
+        // already watched, and entries her projection clones: each page carries exactly the filterRevision and
+        // filterBase of a one-shot full load and of the catch-up delta (the client restarts a load whose pages
+        // disagree, and replaces its copy when a delta's filter differs), and each entry as the full load has it.
+        using var library = new GuardedLibrary();
+        var endpoint = library.Endpoint;
+        var full = await endpoint.Read(endpoint.Alice);
+        var delta = await endpoint.Read(endpoint.Alice, since: 10_000, known: FilterRevision(full.Body));
+        Assert.Equal(FilterRevision(full.Body), FilterRevision(delta.Body));
+        Assert.Equal(FilterBase(full.Body), FilterBase(delta.Body));
+        Assert.DoesNotContain("First episode secret", full.Body);
+        Assert.DoesNotContain("Last season secret", full.Body);
+        Assert.DoesNotContain("Movie secret", full.Body);
+        Assert.Contains("Watched secret", full.Body);
+        Assert.Contains("Open episode", full.Body);
+        using var fullJson = JsonDocument.Parse(full.Body);
+        var expected = fullJson.RootElement.GetProperty("items").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText());
+
+        var pages = await library.ReadPages();
+        Assert.Equal(3, pages.Count);
+        Assert.Equal(library.FirstEpisode.ToString("N"), pages[0].Keys[0]);
+        Assert.Equal(library.LastSeason.ToString("N"), pages[^1].Keys[^1]);
+        foreach (var page in pages)
+        {
+            Assert.Equal(FilterRevision(full.Body), FilterRevision(page.Body));
+            Assert.Equal(FilterBase(full.Body), FilterBase(page.Body));
+            using var json = JsonDocument.Parse(page.Body);
+            foreach (var item in json.RootElement.GetProperty("items").EnumerateObject()) Assert.Equal(expected[item.Name], item.Value.GetRawText());
+        }
+        Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), pages.SelectMany(p => p.Keys));
+
+        // Which entries are guarded is part of the filter on every path alike: the guarded episode Alice could
+        // not see becomes visible.
+        endpoint.AliceAccess = [.. endpoint.AliceAccess, library.HiddenEpisode];
+        endpoint.Cache.InvalidateUserAccess();
+        var widened = await endpoint.Read(endpoint.Alice);
+        Assert.NotEqual(FilterBase(full.Body), FilterBase(widened.Body));
+        Assert.All(await library.ReadPages(), page =>
+        {
+            Assert.Equal(FilterRevision(widened.Body), FilterRevision(page.Body));
+            Assert.Equal(FilterBase(widened.Body), FilterBase(page.Body));
+        });
+
+        // Watching an episode changes what is stripped, not the filter: its page now carries it whole.
+        endpoint.AlicePlayed.Add(library.FirstEpisode);
+        var watched = await endpoint.Read(endpoint.Alice);
+        Assert.Equal(FilterRevision(widened.Body), FilterRevision(watched.Body));
+        Assert.Contains("First episode secret", watched.Body);
+        var watchedPages = await library.ReadPages();
+        Assert.All(watchedPages, page => Assert.Equal(FilterRevision(watched.Body), FilterRevision(page.Body)));
+        Assert.Contains("First episode secret", watchedPages[0].Body);
+    }
+
+    [Fact]
+    public async Task APagedLoadStripsOnlyItsOwnPageAndAsksAboutEachGuardedEntryOnce()
+    {
+        // The filter needs only which entries are guarded, so serving a page looks up played state and seasons
+        // for that page's guarded entries alone, never for the whole library's: over the whole load each
+        // guarded episode and movie Alice can see is asked about once.
+        using var library = new GuardedLibrary();
+        var endpoint = library.Endpoint;
+        // (The series itself is still looked up by any page that strips one of its episodes or seasons: its age
+        // rating replaces theirs.)
+        var seasons = new[] { library.Season, library.LastSeason };
+        var pages = await library.ReadPages();
+        Assert.Equal(3, pages.Count);
+        foreach (var page in pages)
+        {
+            var onPage = page.Keys.ToHashSet(StringComparer.Ordinal);
+            Assert.All(PlayedQueryIds(page.Calls), id => Assert.Contains(id.ToString("N"), onPage));
+            Assert.All(ItemLookups(page.Calls).Where(seasons.Contains), id => Assert.Contains(id.ToString("N"), onPage));
+        }
+        Assert.Equal(
+            new[] { endpoint.Episode, library.FirstEpisode, library.WatchedEpisode, library.Movie }.Order(),
+            pages.SelectMany(p => PlayedQueryIds(p.Calls)).Order());
+        // The seasons are still resolved on their own pages, where they are stripped.
+        Assert.Contains(library.LastSeason, ItemLookups(pages[^1].Calls));
+    }
+
+    [Fact]
+    public void TheStripFingerprintNamesTheStripFlagsAndTheSortedGuardedKeys()
+    {
+        // The strip fingerprint is hashed into filterRevision and filterBase: any change to its form makes every
+        // browser download its whole copy again, so the form is pinned.
+        using var endpoint = new Endpoint();
+        var config = endpoint.Fixture.Plugin.Configuration;
+        config.SpoilerBlurEnabled = true;
+        config.SpoilerStripTags = true;
+        config.SpoilerStripRatings = false;
+        config.SpoilerReplaceTitle = true;
+        var state = new UserSpoilerBlur();
+        var series = endpoint.SeriesId.ToString("N");
+        state.Series[series] = new();
+        var policy = SpoilerTagDataStripper.CreatePolicy(config, state)!;
+        var resolver = new SpoilerUserResolver(endpoint.Fixture.Core.Manager, endpoint.Library.Object, endpoint.Fixture.Core.Logger, null!);
+        var stripper = new SpoilerTagDataStripper(endpoint.Library.Object, Mock.Of<IUserDataManager>(), resolver);
+        string a = "a" + new string('0', 31), b = "b" + new string('0', 31), open = "c" + new string('0', 31);
+        var items = new Dictionary<string, TagCacheEntry>
+        {
+            [b] = new() { Type = "Episode", SeriesId = series, Genres = ["Secret"] },
+            [open] = new() { Type = "Movie", Genres = ["Drama"] },
+            [a] = new() { Type = "Season", SeriesId = series },
+        };
+        Assert.Equal($"naming2|c1|g1r0t1|{a},{b}", stripper.StripTagCache(policy, endpoint.Alice, items));
+    }
+
+    [Fact]
+    public void AUsersProjectionOfAnEntryNeverChangesItsTypeOrSeriesId()
+    {
+        // A paged load reads which entries are guarded (key, Type and SeriesId) from the stored entries, a full
+        // load and a delta from the user's projection of them, and all three must agree. Every projection clones
+        // the entry for the user (latest-episode and status facts from a hidden episode, part-hidden quality
+        // episodes, collection matches, Leaving facts, ratings and awards without their source) and keeps both.
+        var hidden = Guid.NewGuid();
+        Dictionary<string, TagCacheEntry> stored = [];
+        using var endpoint = new Endpoint(e =>
+        {
+            var series = e.SeriesId.ToString("N");
+            TagCacheEntry[] entries =
+            [
+                new() { Type = "Series", LatestEpisodeAdded = 5000, LatestEpisodeId = hidden.ToString("N"), LastUpdated = 100 },
+                new() { Type = "Season", SeriesId = series, StatusEpisodeIds = [hidden.ToString("N")], LatestEpisodeAired = 900, LastUpdated = 100 },
+                new() { Type = "Season", SeriesId = series, AudioLanguages = ["ja"], QualityEpisodeIds = [e.Episode.ToString("N"), hidden.ToString("N")], LastUpdated = 100 },
+                new() { Type = "Episode", SeriesId = series, CustomTags = [CustomTagRuleSet.MatchCollection + ":Favourites"], LastUpdated = 100 },
+                new() { Type = "Episode", SeriesId = series, Leaving = new TagLeaving { Collections = "c" }, LastUpdated = 100 },
+                new() { Type = "Episode", SeriesId = series, Ratings = new TagSourceRatings { Imdb = 8.1 }, LastUpdated = 100 },
+                new() { Type = "Episode", SeriesId = series, Awards = new TagAwards { OscarWinner = true }, LastUpdated = 100 },
+                new() { Type = "Movie", CustomTags = [CustomTagRuleSet.MatchCollection + ":Favourites"], Ratings = new TagSourceRatings { Imdb = 7.0 }, LastUpdated = 100 },
+            ];
+            stored = entries.ToDictionary(_ => Guid.NewGuid().ToString("N"));
+            return new(stored) { [hidden.ToString("N")] = new() { Type = "Episode", SeriesId = series, LastUpdated = 100 } };
+        });
+        endpoint.Fixture.Plugin.Configuration.AwardsTagsEnabled = false;
+        endpoint.AliceAccess = [endpoint.First, endpoint.Episode, .. stored.Keys.Select(Guid.Parse)];
+        var projected = endpoint.Cache.GetCacheForUser(endpoint.Alice, out _, out _);
+        Assert.Equal(stored.Count, stored.Keys.Count(projected.ContainsKey));
+        foreach (var (key, entry) in stored)
+        {
+            var mine = projected[key];
+            Assert.NotEqual(JsonSerializer.Serialize(entry), JsonSerializer.Serialize(mine));
+            Assert.Equal((entry.Type, entry.SeriesId), (mine.Type, mine.SeriesId));
+        }
+    }
+
+    [Fact]
+    public async Task APagedLoadStripsACollectionMovieItsRevisionCountsAsGuardedWhenALaterScopeLookupFails()
+    {
+        // Alice guards a movie only through a collection, among more opted-in collections than the scope memo
+        // keeps, so every scope lookup walks them. While a page is served, the lookup made to read which entries
+        // are guarded succeeds and the next one throws (a transient library error), and any later one succeeds:
+        // the page still strips the movie (as base did, which looked it up a third time), and carries the
+        // revision of a full load, which counts the movie as guarded (base's revision lost it in this sequence).
+        var boxed = Guid.NewGuid();
+        using var endpoint = new Endpoint(_ => new() { [boxed.ToString("N")] = new() { Type = "Movie", Genres = ["Boxed secret"], LastUpdated = 140 } });
+        // The collection's movie is the only movie Alice can see, so every scope lookup is one for it.
+        endpoint.AliceAccess = [boxed, endpoint.Episode];
+        var box = new MediaBrowser.Controller.Entities.Movies.BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { ItemId = boxed }] };
+        int boxLookups = 0, failingLookup = 0;
+        endpoint.Library.Setup(x => x.GetItemById(box.Id)).Returns(() => ++boxLookups == failingLookup ? throw new InvalidOperationException("transient") : box);
+        // Jellyfin 10.11 resolves a member by id, 12 in one query for all of them.
+        var member = new MediaBrowser.Controller.Entities.Movies.Movie { Id = boxed, Name = "Boxed" };
+        endpoint.Library.Setup(x => x.GetItemById(boxed)).Returns(member);
+        endpoint.Library.Setup(x => x.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds != null && q.ItemIds.Contains(boxed)))).Returns(new List<BaseItem> { member });
+        var config = endpoint.Fixture.Plugin.Configuration;
+        config.SpoilerBlurEnabled = true;
+        config.SpoilerStripTags = true;
+        var state = new UserSpoilerBlur();
+        state.Collections[box.Id.ToString("N")] = new();
+        for (var i = 0; i < 64; i++) state.Collections[Guid.NewGuid().ToString("N")] = new();
+        endpoint.Fixture.Core.Manager.SaveUserConfiguration(endpoint.Alice.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, state);
+        // Jellyfin resolves a collection's members through the static library manager.
+        var previous = BaseItem.LibraryManager;
+        BaseItem.LibraryManager = endpoint.Library.Object;
+        try
+        {
+            var full = await endpoint.Read(endpoint.Alice);
+            Assert.True(boxLookups > 0);
+            Assert.DoesNotContain("Boxed secret", full.Body);
+
+            boxLookups = 0;
+            failingLookup = 2;
+            var page = await endpoint.Read(endpoint.Alice, limit: 100);
+            Assert.Equal(200, page.Status);
+            Assert.Contains(boxed.ToString("N"), page.Body);
+            Assert.DoesNotContain("Boxed secret", page.Body);
+            Assert.Equal(FilterRevision(full.Body), FilterRevision(page.Body));
+        }
+        finally
+        {
+            BaseItem.LibraryManager = previous;
+        }
+    }
+
     [Fact]
     public async Task TheVisibleIdsNeverNameAnItemTheUserCannotSee()
     {

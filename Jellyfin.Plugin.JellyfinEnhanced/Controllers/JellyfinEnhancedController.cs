@@ -9861,15 +9861,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // the delta and strip paths.
             // A paged full load (`limit`, then `after` = the previous page's `next`): one bounded page of the
             // same generation. Its strip fingerprint covers every guarded entry, as a delta's does, so every
-            // page and the catch-up delta carry the same filterRevision.
+            // page and the catch-up delta carry the same filterRevision. The fingerprint depends only on which
+            // entries are guarded (keys, Type and SeriesId, which no projection changes), so it is computed from
+            // the guarded keys; only the page's own entries are stripped, and a movie those keys count as guarded
+            // stays guarded there (its collection lookup is not repeated, so it cannot fail in between).
             if (!since.HasValue && limit is > 0)
             {
                 var pageItems = _tagCacheService.GetCachePageForUser(user, string.IsNullOrEmpty(after) ? null : after, Math.Clamp(limit.Value, 100, 5000), out var pageVersion, out var pageTimestamp, out var pageAccess, out var next);
                 if (spPolicy != null)
                 {
-                    var guarded = _tagCacheService.GetCacheForUser(user, out _, out _, out _, long.MaxValue, guardedRider ?? ((key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null));
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, guarded);
-                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems);
+                    var guardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null);
+                    stripFingerprint = Services.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, guardedKeys);
+                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, guardedKeys);
                 }
 
                 return Respond(pageVersion, pageTimestamp, pageAccess, JsonSerializer.SerializeToUtf8Bytes(pageItems, jsonOptions), pageItems.Count, null, next);

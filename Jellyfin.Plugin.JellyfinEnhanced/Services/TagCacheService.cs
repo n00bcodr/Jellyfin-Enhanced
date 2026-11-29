@@ -2223,7 +2223,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 || entry.Leaving?.Collections != null
                 || (entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
 
-        /// <summary>One entry as a user with <paramref name="accessibleSet"/> may see it (every per-user projection, in order).</summary>
+        /// <summary>
+        /// One entry as a user with <paramref name="accessibleSet"/> may see it (every per-user projection, in order).
+        /// No projection changes Type or SeriesId: a paged full load reads its guarded keys from the stored entries
+        /// (<see cref="GetAccessibleKeysWhere"/>).
+        /// </summary>
         private TagCacheEntry ProjectForUser(string key, TagCacheEntry entry, HashSet<string> accessibleSet, IReadOnlyDictionary<string, TagCacheEntry> cache)
         {
             var visible = WithVisibleLeaving(WithVisibleCustomTags(entry, Guid.TryParse(key, out var itemId) ? itemId : Guid.Empty, accessibleSet), accessibleSet);
@@ -2293,6 +2297,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             return keys.ToArray();
+        }
+
+        /// <summary>
+        /// The keys of every entry <paramref name="user"/> may see in the current generation whose stored entry
+        /// <paramref name="predicate"/> accepts, unordered (ordinal set); empty when the cache is not live. The
+        /// predicate sees the shared entry before any per-user projection (which never changes its Type or
+        /// SeriesId), and nothing is projected, cloned or returned but the keys: a paged full load reads its
+        /// Spoiler Guard fingerprint's guarded keys here instead of fetching and stripping every guarded entry
+        /// on each page, and its page strip then treats those keys as guarded.
+        /// </summary>
+        /// <param name="user">The user whose access set filters the keys.</param>
+        /// <param name="predicate">Which entries to name, given the key and the stored entry.</param>
+        /// <returns>The matching keys.</returns>
+        public HashSet<string> GetAccessibleKeysWhere(JUser user, Func<string, TagCacheEntry, bool> predicate)
+        {
+            var generation = CaptureGeneration(out var live);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (!live) return keys;
+            var accessibleSet = ResolveUserAccess(user).Ids;
+            foreach (var kvp in generation.Cache)
+            {
+                if (accessibleSet.Contains(kvp.Key) && predicate(kvp.Key, kvp.Value)) keys.Add(kvp.Key);
+            }
+
+            return keys;
         }
 
         /// <summary>

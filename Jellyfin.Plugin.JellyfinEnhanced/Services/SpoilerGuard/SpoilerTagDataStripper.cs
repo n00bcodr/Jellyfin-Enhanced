@@ -146,7 +146,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// Which guarded kind (Episode/Season/Movie/Series) a tag-cache entry is under this user's Spoiler
-        /// Guard, or null when it isn't guarded. <paramref name="key"/> is the item id in N format.
+        /// Guard, or null when it isn't guarded. <paramref name="key"/> is the item id in N format. Reads only the
+        /// key, Type and SeriesId, which no per-user projection changes, so a paged full load asks it of the
+        /// stored entries (<see cref="TagCacheFingerprint"/>) and gets the answer a projected entry would.
         /// </summary>
         public string? GetGuardedKind(UserSpoilerBlur state, string key, TagCacheEntry? e)
         {
@@ -183,12 +185,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         /// <summary>
+        /// The GET /tag-cache strip fingerprint (part of filterRevision and filterBase): the effective strip flags
+        /// and the ordinally sorted keys of the user's guarded entries (<see cref="GetGuardedKind"/> not null).
+        /// <see cref="StripTagCache"/> returns it for the entries it walked; a paged full load computes it from
+        /// the keys alone, so every page, a one-shot full load and a delta carry the same value.
+        /// </summary>
+        /// <param name="policy">The user's policy.</param>
+        /// <param name="guardedKeys">The guarded keys (item ids in N format), in any order, each once.</param>
+        /// <returns>The fingerprint.</returns>
+        public static string TagCacheFingerprint(SpoilerTagStripPolicy policy, IEnumerable<string> guardedKeys)
+        {
+            var revisionKeys = new List<string>(guardedKeys);
+            revisionKeys.Sort(StringComparer.Ordinal);
+            // "c1": the tag strip covers Custom tag matches too, so copies stored before it are replaced.
+            return $"naming2|c1|g{(policy.StripGenres ? 1 : 0)}r{(policy.StripRatings ? 1 : 0)}t{(policy.SanitizeTitleStreams ? 1 : 0)}|{string.Join(',', revisionKeys)}";
+        }
+
+        /// <summary>
         /// GET /tag-cache strip: replaces every guarded, not-exempt entry of <paramref name="items"/> with a
         /// stripped clone. Played state is looked up in ONE bounded query instead of a UserData read per entry.
         /// Returns a fingerprint of the effective strip flags and the set of guarded entries (the client replaces
         /// its stored copy, rather than applying a delta, when it changes).
         /// </summary>
-        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items)
+        /// <param name="policy">The user's policy.</param>
+        /// <param name="user">The user whose played state exempts entries.</param>
+        /// <param name="items">The entries to strip, replaced in place by stripped clones.</param>
+        /// <param name="knownGuarded">Keys this request already counted as guarded in the fingerprint it sends (a
+        /// paged full load's guarded keys), or null. A movie among them is guarded without asking its collection
+        /// scope again, so a lookup failing now cannot leave a movie the response's revision names unstripped.</param>
+        /// <returns>The fingerprint of the guarded entries of <paramref name="items"/>.</returns>
+        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items, IReadOnlySet<string>? knownGuarded = null)
         {
             var spState = policy.State;
             var stripRatingsEnabled = policy.StripRatings;
@@ -209,7 +235,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var guardedKinds = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var kvp in items)
             {
-                var kind = GetGuardedKind(spState, kvp.Key, kvp.Value);
+                // Only a movie's answer comes from a lookup that can fail (its collection scope); every other kind
+                // is read from the entry and the guard lists.
+                var kind = kvp.Value?.Type == "Movie" && knownGuarded?.Contains(kvp.Key) == true
+                    ? "Movie"
+                    : GetGuardedKind(spState, kvp.Key, kvp.Value);
                 if (kind == null) continue;
                 guardedKinds[kvp.Key] = kind;
                 if (!Guid.TryParse(kvp.Key, out var cGuid)) continue;
@@ -263,10 +293,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
             var playedIds = LoadPlayedIdsForTagStrip(user, playedCandidates);
 
-            var revisionKeys = guardedKinds.Keys.ToList();
-            revisionKeys.Sort(StringComparer.Ordinal);
-            // "c1": the tag strip covers Custom tag matches too, so copies stored before it are replaced.
-            var fingerprint = $"naming2|c1|g{(policy.StripGenres ? 1 : 0)}r{(policy.StripRatings ? 1 : 0)}t{(policy.SanitizeTitleStreams ? 1 : 0)}|{string.Join(',', revisionKeys)}";
+            var fingerprint = TagCacheFingerprint(policy, guardedKinds.Keys);
 
             foreach (var kvp in items.ToList())
             {
