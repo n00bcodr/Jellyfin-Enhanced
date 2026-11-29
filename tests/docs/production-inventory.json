@@ -943,6 +943,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheStringCanonicalizer.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagLogoService.cs",
       "category": "Services"
     },
@@ -11088,7 +11092,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 513,
+    "files": 514,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

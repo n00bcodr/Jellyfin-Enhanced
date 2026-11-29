@@ -881,6 +881,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _buildingCache = null;
             }
 
+            // Every hydrated stream brought its own copies of the same codecs, languages and titles: share them
+            // before the new generation is published.
+            ShareRepeatedStrings(newCache, "built", cancellationToken);
+
             // Final gate before publishing (the loop check can't run when the
             // setting flips after the last page). The swap below happens while
             // this thread holds _rebuildLock and OnServerModeDisabled also runs
@@ -892,6 +896,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _logger.Info("[TagCache] Full build aborted (setting disabled or server shutting down); nothing published.");
                 return;
             }
+
+            // The pages check the token only before each page: a refresh cancelled after the last one (during the
+            // pass above) publishes and saves nothing, like one cancelled mid-build.
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Atomic reference swap — readers see old or new cache, never partial.
             // Flag, swap AND version/timestamp under _saveLock: a stale-armed save
@@ -2935,6 +2943,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
+        /// <summary>
+        /// Give the entries of a cache about to be published (a snapshot just read, a full build's new dictionary)
+        /// one instance of each repeated string (see <see cref="TagCacheStringCanonicalizer"/>). Values stay equal,
+        /// so every response, snapshot and ETag is unchanged. Throws only to cancel: any other failure leaves some
+        /// references replaced and the rest as they were, all equal, and the publish goes ahead. Not used by the
+        /// flush, reconcile or on-demand paths, which change entries in the live cache.
+        /// </summary>
+        /// <param name="items">The unpublished entries.</param>
+        /// <param name="pass">"loaded" or "built", for the log.</param>
+        /// <param name="cancellationToken">The build's token (none for a load).</param>
+        /// <exception cref="OperationCanceledException">The build was cancelled during the pass.</exception>
+        private void ShareRepeatedStrings(IReadOnlyCollection<KeyValuePair<string, TagCacheEntry>> items, string pass, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var distinct = TagCacheStringCanonicalizer.Canonicalize(items, cancellationToken);
+                _logger.Debug($"[TagCache] Shared repeated strings of {items.Count} {pass} entries ({distinct} distinct strings) in {sw.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A cancelled build publishes nothing, as when it is cancelled between pages.
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[TagCache] Could not share repeated strings of the {pass} cache: {ex.Message}");
+            }
+        }
+
         private void LoadFromDiskCore()
         {
             NoteLogoBaseline();
@@ -2967,6 +3005,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         _logger.Info($"[TagCache] On-disk cache schema v{data.SchemaVersion} != current v{CurrentCacheSchemaVersion}; discarding {data.Items.Count} entries and rebuilding on next scan.");
                         return;
                     }
+                    // JSON gives every value its own string: share them while nothing else holds the entries.
+                    ShareRepeatedStrings(data.Items, "loaded", CancellationToken.None);
                     // Re-gate right before publishing: deserializing a large
                     // snapshot takes long enough for the admin to flip the
                     // setting off mid-load, and publishing then would park the

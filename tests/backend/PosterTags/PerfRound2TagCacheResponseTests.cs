@@ -375,6 +375,34 @@ public class PerfRound2TagCacheResponseTests
     }
 
     [Fact]
+    public async Task ALoadedSnapshotServesTheSameBytesAsEntriesHoldingTheirOwnStrings()
+    {
+        // A snapshot's repeated strings are shared as it loads (TagCacheStringCanonicalizer). Replacing every entry
+        // with a copy read from the same JSON, so each holds its own strings again, serves the same items and ETag.
+        Guid series = Guid.NewGuid(), season = Guid.NewGuid(), first = Guid.NewGuid(), second = Guid.NewGuid();
+        var show = TagCacheStringSharingTests.Show(series, season, first, second);
+        using var endpoint = new Endpoint(_ => show);
+        endpoint.AliceAccess = [endpoint.First, series, season, first, second];
+        var loaded = await endpoint.Read(endpoint.Alice);
+        foreach (var id in new[] { series, season, first, second })
+        {
+            endpoint.Cache.PutEntry(id, JsonSerializer.Deserialize<TagCacheEntry>(JsonSerializer.Serialize(show[id.ToString("N")]))!);
+        }
+
+        var own = await endpoint.Read(endpoint.Alice);
+        static Dictionary<string, string> Items(string body)
+        {
+            using var json = JsonDocument.Parse(body);
+            return json.RootElement.GetProperty("items").EnumerateObject().ToDictionary(item => item.Name, item => item.Value.GetRawText());
+        }
+        var expected = Items(own.Body);
+        Assert.Equal(5, expected.Count);
+        Assert.Equal(expected, Items(loaded.Body));
+        Assert.Contains("\"Codec\":\"hevc\"", loaded.Body, StringComparison.Ordinal);
+        Assert.Equal(own.ETag, loaded.ETag);
+    }
+
+    [Fact]
     public async Task AnAccessOnlyDeltaResendsTheVisibleEntriesWhoseFactsDependOnAccess()
     {
         // The series' latest-episode date and the season's quality summary come from an episode Alice can
