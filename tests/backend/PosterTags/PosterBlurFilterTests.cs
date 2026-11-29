@@ -52,6 +52,7 @@ public class PosterBlurFilterTests
         private readonly ILibraryManager? previousLibrary=BaseItem.LibraryManager;
         public readonly SpoilerBlurImageFilter Filter;
         public readonly UserIdentityCache Identities;
+        public readonly ImageBlurService Renders;
         private readonly SpoilerNextUnwatchedService next;
         public Fixture(bool guarded=true)
         {
@@ -70,7 +71,8 @@ public class PosterBlurFilterTests
             var resolver=new SpoilerUserResolver(Plugin.Core.Manager,Library.Object,Plugin.Core.Logger,identity);
             next=new SpoilerNextUnwatchedService(Library.Object,Users.Object,UserData.Object,Plugin.Core.Logger);
             Identities=new UserIdentityCache(Users.Object);
-            Filter=new SpoilerBlurImageFilter(Library.Object,Users.Object,UserData.Object,Chapters.Object,resolver,new ImageBlurService(Plugin.Core.Logger),next,Identities,Plugin.Core.Logger);
+            Renders=new ImageBlurService(Plugin.Core.Logger);
+            Filter=new SpoilerBlurImageFilter(Library.Object,Users.Object,UserData.Object,Chapters.Object,resolver,Renders,next,Identities,Plugin.Core.Logger);
         }
         /// <summary>Saves a guard state for another user, who can then share an IP with the fixture user.</summary>
         public Guid AddUser(UserSpoilerBlur state)
@@ -102,10 +104,41 @@ public class PosterBlurFilterTests
             state.Collections[boxSet.Id.ToString("N")]=new(); Assert.False(state.Movies.ContainsKey(movie.Id.ToString("N")));
             Plugin.Core.Manager.SaveUserConfiguration(key,"spoilerblur.json",state); SpoilerUserResolver.InvalidateUser(key); return movie;
         }
+        /// <summary>Gives the guarded episode's series a Backdrop (its episodes' hide-mode parent art), and optionally a Primary (its seasons'), and returns the Backdrop's path.</summary>
+        public string AddSeriesBackdrop(byte[] bytes,byte[]? primary=null)
+        {
+            var path=Path.Combine(Plugin.Core.Root,"series-backdrop.png");File.WriteAllBytes(path,bytes);
+            var images=new List<ItemImageInfo>{new(){Path=path,Type=MediaBrowser.Model.Entities.ImageType.Backdrop}};
+            if(primary!=null) { var primaryPath=Path.Combine(Plugin.Core.Root,"series-primary.png");File.WriteAllBytes(primaryPath,primary);images.Add(new(){Path=primaryPath,Type=MediaBrowser.Model.Entities.ImageType.Primary}); }
+            var series=new Series{Id=Episode.SeriesId,ImageInfos=images.ToArray()};
+            Library.Setup(l=>l.GetItemById(Episode.SeriesId)).Returns(series);return path;
+        }
+        /// <summary>Adds a season of the guarded series; none of its episodes is watched.</summary>
+        public Season AddSeason(int index)
+        {
+            var season=new Season{Id=Guid.NewGuid(),SeriesId=Episode.SeriesId,IndexNumber=index};
+            Library.Setup(l=>l.GetItemById(season.Id)).Returns(season);BaseItem.LibraryManager=Library.Object;return season;
+        }
+        /// <summary>Adds another unwatched episode of the guarded series.</summary>
+        public Episode AddEpisode()
+        {
+            var episode=new Episode{Id=Guid.NewGuid(),SeriesId=Episode.SeriesId,ParentIndexNumber=1,IndexNumber=3};
+            Library.Setup(l=>l.GetItemById(episode.Id)).Returns(episode);return episode;
+        }
+        /// <summary>Adds a BoxSet with its own Primary art whose linked children are <paramref name="movies"/>.</summary>
+        public BoxSet AddCollection(byte[] art,params Movie[] movies)
+        {
+            var id=Guid.NewGuid();var path=Path.Combine(Plugin.Core.Root,"collection-"+id.ToString("N")+".png");File.WriteAllBytes(path,art);
+            var boxSet=new BoxSet{Id=id,LinkedChildren=movies.Select(m=>new LinkedChild{ItemId=m.Id}).ToArray(),ImageInfos=[new ItemImageInfo{Path=path,Type=MediaBrowser.Model.Entities.ImageType.Primary}]};
+            Library.Setup(l=>l.GetItemById(id)).Returns(boxSet);
+            foreach(var movie in movies) Library.Setup(l=>l.GetItemList(It.Is<InternalItemsQuery>(q=>q.ItemIds.Contains(movie.Id)))).Returns(new BaseItem[]{movie});
+            BaseItem.LibraryManager=Library.Object;return boxSet;
+        }
         /// <summary>Runs a trickplay tile request (Videos/{id}/Trickplay/{width}/{index}.jpg); with an ip it is anonymous and resolved by session-on-IP.</summary>
-        public Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> RunTrickplay(IActionResult original,Guid item,IPAddress? ip=null,Action<HttpContext>? arrange=null)
-            => Run(original,controller:"Trickplay",action:"GetTrickplayTileImage",item:item,ip:ip,arrange:arrange);
-        public async Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> Run(IActionResult original,string type="Primary",string method="GET",string controller="Image",string action="GetItemImage",Guid? viewer=null,string query="",Guid? item=null,IPAddress? ip=null,Action<HttpContext>? arrange=null)
+        public Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> RunTrickplay(IActionResult original,Guid item,IPAddress? ip=null,Action<HttpContext>? arrange=null,IDictionary<string,object?>? args=null,Guid? viewer=null)
+            => Run(original,controller:"Trickplay",action:"GetTrickplayTileImage",item:item,ip:ip,arrange:arrange,args:args,viewer:viewer);
+        /// <summary>Runs one image request through the filter; <paramref name="args"/> adds or replaces bound action arguments (route-bound ones included).</summary>
+        public async Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> Run(IActionResult original,string type="Primary",string method="GET",string controller="Image",string action="GetItemImage",Guid? viewer=null,string query="",Guid? item=null,IPAddress? ip=null,Action<HttpContext>? arrange=null,IDictionary<string,object?>? args=null)
         {
             var http=new DefaultHttpContext(); var response=new ResponseFeature(); http.Features.Set<IHttpResponseFeature>(response); arrange?.Invoke(http);
             http.Request.Method=method; http.Request.QueryString=new QueryString(query);
@@ -117,6 +150,7 @@ public class PosterBlurFilterTests
             var arguments=controller=="Trickplay"
                 ? new Dictionary<string,object?>{{"itemId",item??Movie.Id},{"width",320},{"index",0}}
                 : new Dictionary<string,object?>{{"itemId",item??Movie.Id},{"imageType",type},{"imageIndex",0}};
+            if(args!=null) foreach(var (name,value) in args) arguments[name]=value;
             var executing=new ActionExecutingContext(ac,[],arguments,new object());
             var executed=new ActionExecutedContext(ac,[],new object()){Result=original};
             await Filter.OnActionExecutionAsync(executing,()=>{http.Response.Headers.CacheControl="public, max-age=31536000";http.Response.Headers.ETag="original";http.Response.Headers.LastModified="yesterday";return Task.FromResult(executed);});
@@ -472,4 +506,230 @@ public class PosterBlurFilterTests
     }
 #endif
 
+    // Render cache keys (hide-mode parent art and blurred renders).
+    private static FileContentResult Png(int width,int height,bool inverse=false)=>new(PosterBlurTests.Source(width,height,inverse),"image/png");
+    private static byte[] Output(ActionExecutedContext executed)=>Assert.IsType<FileContentResult>(executed.Result).FileContents;
+    private static int Width(ActionExecutedContext executed){using var image=SKBitmap.Decode(Output(executed));return image.Width;}
+    // Solid-colour PNG stored without compression, so one size always encodes to the same length whatever the colour.
+    private static byte[] Solid(SKColor color,int width=160,int height=90)
+    {
+        using var bitmap=new SKBitmap(width,height);bitmap.Erase(color);using var pixmap=bitmap.PeekPixels();
+        using var data=pixmap.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.NoFilters,0));Assert.NotNull(data);return data.ToArray();
+    }
+    // The output is the given parent colour (not the checkerboard original) at the given size.
+    private static void ShowsParent(SKColor color,ActionExecutedContext executed,int width,int height)
+    {
+        using var image=SKBitmap.Decode(Output(executed));Assert.Equal(width,image.Width);Assert.Equal(height,image.Height);
+        var(red,blue)=(image.Pixels.Average(p=>(double)p.Red),image.Pixels.Average(p=>(double)p.Blue));
+        Assert.True(color==SKColors.Blue?blue>200&&red<60:red>200&&blue<60,$"mean red {red}, blue {blue} is not {color}");
+    }
+    // What a fresh blur of these bytes at the fixture's intensity renders: the filter's output when nothing cached applies.
+    private static byte[] FreshBlur(Fixture f,byte[] bytes)=>new ImageBlurService(f.Plugin.Core.Logger).Blur(bytes,f.Plugin.Plugin.Configuration.SpoilerBlurIntensity,null)!;
+    private static void SetReadable(string path,bool readable)
+    {
+        if(!OperatingSystem.IsWindows()) File.SetUnixFileMode(path,readable?UnixFileMode.UserRead|UnixFileMode.UserWrite:UnixFileMode.None);
+    }
+    private static void Overwrite(string path,byte[] bytes,bool keepIdentity)
+    {
+        var modified=File.GetLastWriteTimeUtc(path);File.WriteAllBytes(path,bytes);File.SetLastWriteTimeUtc(path,keepIdentity?modified:modified.AddMinutes(1));
+    }
+    private static UserSpoilerBlur GuardingSeries(Guid seriesId){var state=new UserSpoilerBlur();state.Series[seriesId.ToString("N")]=new();return state;}
+    private static UserSpoilerBlur GuardingMovie(Guid movieId){var state=new UserSpoilerBlur();state.Movies[movieId.ToString("N")]=new();return state;}
+
+    // Hide mode (the default): an unwatched episode's image, scene and trickplay surfaces show the series backdrop at the original's size.
+    [Theory]
+    [InlineData("Primary",96,54)][InlineData("Thumb",64,36)][InlineData("Chapter",120,68)]
+    public async Task Hide_mode_episode_images_show_the_series_backdrop_at_the_originals_size(string type,int width,int height)
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";f.AddSeriesBackdrop(Solid(SKColors.Blue));
+        var(executed,http)=await f.Run(Png(width,height),type,item:f.Episode.Id);ShowsParent(SKColors.Blue,executed,width,height);Private(http,type=="Chapter");
+        var(tile,tileHttp)=await f.RunTrickplay(Png(320,180),f.Episode.Id);ShowsParent(SKColors.Blue,tile,320,180);Private(tileHttp);
+    }
+    // Missing, deleted or empty parent art still falls back to a blur of the original.
+    [Theory]
+    [InlineData("no-series")][InlineData("deleted")][InlineData("empty")]
+    public async Task Hide_mode_without_usable_series_backdrop_falls_back_to_blur(string kind)
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";
+        if(kind!="no-series") { var path=f.AddSeriesBackdrop(Solid(SKColors.Blue)); if(kind=="deleted") File.Delete(path); else File.WriteAllBytes(path,[]); }
+        var bytes=PosterBlurTests.Source();var(executed,http)=await f.Run(new FileContentResult(bytes,"image/png"),item:f.Episode.Id);Blurred(bytes,Output(executed));Private(http);
+    }
+    // One shared render must still keep every request's own size.
+    [Fact]
+    public async Task Hide_mode_parent_art_keeps_each_requests_size()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";f.AddSeriesBackdrop(Solid(SKColors.Blue));var other=f.AddEpisode();
+        var(a,_)=await f.Run(Png(96,54),item:f.Episode.Id);var(b,_)=await f.Run(Png(64,36),item:other.Id);var(c,_)=await f.Run(Png(96,54),item:f.Episode.Id,query:"?fillWidth=96");
+        ShowsParent(SKColors.Blue,a,96,54);ShowsParent(SKColors.Blue,b,64,36);ShowsParent(SKColors.Blue,c,96,54);
+    }
+    // The render depends only on the backdrop and the size, so other episodes, other users (whatever JE decorations their tags
+    // carry) and trickplay sheets of that size reuse it without reading the backdrop again. The backdrop is rewritten in place
+    // with its length and modification time kept only so a fresh read would show.
+    [Fact]
+    public async Task Hide_mode_parent_art_is_shared_across_episodes_users_and_tiles_without_rereading_the_backdrop()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";var path=f.AddSeriesBackdrop(Solid(SKColors.Blue));
+        var other=f.AddEpisode();var viewer=f.AddUser(GuardingSeries(f.Episode.SeriesId));
+        var(first,_)=await f.Run(Png(96,54),item:f.Episode.Id,query:"?tag=sb-1111aaaa-0123abcd-jeu0123456789ab&fillWidth=96");
+        ShowsParent(SKColors.Blue,first,96,54);
+        var red=Solid(SKColors.Red);Assert.Equal(new FileInfo(path).Length,red.Length);Overwrite(path,red,keepIdentity:true);
+        var(second,http)=await f.Run(Png(96,54,inverse:true),item:other.Id,viewer:viewer,query:"?tag=sb-2222bbbb-fedcba98-jeuba9876543210&fillWidth=96&quality=90");
+        Assert.Same(Output(first),Output(second));Private(http);
+        var(tile,_)=await f.RunTrickplay(Png(96,54),other.Id,args:new Dictionary<string,object?>{{"index",7}});Assert.Same(Output(first),Output(tile));
+    }
+    // A replaced parent image (new modification time) is used on the next request instead of the earlier render.
+    [Fact]
+    public async Task Hide_mode_parent_art_follows_a_replaced_series_backdrop()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";var path=f.AddSeriesBackdrop(Solid(SKColors.Blue));
+        var(first,_)=await f.Run(Png(96,54),item:f.Episode.Id);ShowsParent(SKColors.Blue,first,96,54);
+        Overwrite(path,Solid(SKColors.Red),keepIdentity:false);
+        var(second,_)=await f.Run(Png(96,54),item:f.Episode.Id);ShowsParent(SKColors.Red,second,96,54);
+    }
+    // A miss reads the backdrop only while it is still the version (length and modification time) its cache key names. When an
+    // image update replaces it between that check and the read, the request shows the new image, as a plain read of the file
+    // did, and the render is cached under the new version only: the original restored with its old length and time is read
+    // again instead of answering with the replacement.
+    [Fact]
+    public async Task Hide_mode_parent_art_replaced_between_check_and_read_is_cached_under_its_own_version()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";var blue=Solid(SKColors.Blue);var path=f.AddSeriesBackdrop(blue);
+        var modified=File.GetLastWriteTimeUtc(path);var red=Solid(SKColors.Red);Assert.Equal(blue.Length,red.Length);
+        f.Filter.BeforeParentReadForTest=p=>{f.Filter.BeforeParentReadForTest=null;Overwrite(p,red,keepIdentity:false);};
+        var(replaced,http)=await f.Run(Png(96,54),item:f.Episode.Id);ShowsParent(SKColors.Red,replaced,96,54);Private(http);
+        File.WriteAllBytes(path,blue);File.SetLastWriteTimeUtc(path,modified);
+        var(restored,_)=await f.Run(Png(96,54),item:f.Episode.Id);ShowsParent(SKColors.Blue,restored,96,54);
+        var(again,_)=await f.Run(Png(96,54,inverse:true),item:f.Episode.Id);Assert.Same(Output(restored),Output(again));
+    }
+    // A repeated request for the same original (a trickplay sheet the scrubber loads again, a full-size image) finds its
+    // cached parent art without decoding the original again; another original of that size is decoded once and shares it.
+    [Fact]
+    public async Task Hide_mode_repeated_original_finds_parent_art_without_decoding_it_again()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";f.AddSeriesBackdrop(Solid(SKColors.Blue));
+        var decodes=0;f.Renders.ReferenceDecodedForTest=()=>decodes++;var sheet=PosterBlurTests.Source(320,180);
+        var(first,_)=await f.RunTrickplay(new FileContentResult(sheet,"image/png"),f.Episode.Id);ShowsParent(SKColors.Blue,first,320,180);Assert.Equal(1,decodes);
+        var(again,http)=await f.RunTrickplay(new FileContentResult(sheet.ToArray(),"image/png"),f.Episode.Id);Assert.Same(Output(first),Output(again));Private(http);Assert.Equal(1,decodes);
+        var(other,_)=await f.RunTrickplay(Png(320,180,inverse:true),f.Episode.Id,args:new Dictionary<string,object?>{{"index",1}});Assert.Same(Output(first),Output(other));Assert.Equal(2,decodes);
+    }
+    // The backdrop is opened on every request, as reading it was before there was a cache to check first: while it can't be
+    // opened (Jellyfin holds it while saving a new image, or the server lost read access) the request falls back to blur even
+    // though a render of it is cached, and the cached render is used again once it can be opened.
+    [Theory]
+    [InlineData("locked")][InlineData("unreadable")]
+    public async Task Hide_mode_parent_art_that_cannot_be_opened_falls_back_to_blur_even_when_cached(string kind)
+    {
+        // Permissions don't apply to a privileged process, and Windows has no Unix modes; the locked case still runs there.
+        if(kind=="unreadable"&&(OperatingSystem.IsWindows()||Environment.IsPrivilegedProcess)) return;
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";var path=f.AddSeriesBackdrop(Solid(SKColors.Blue));
+        var(first,_)=await f.Run(Png(96,54),item:f.Episode.Id);ShowsParent(SKColors.Blue,first,96,54);
+        var bytes=PosterBlurTests.Source(96,54);
+        if(kind=="locked")
+        {
+            using var saving=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);
+            var(locked,http)=await f.Run(new FileContentResult(bytes,"image/png"),item:f.Episode.Id);Assert.Equal(FreshBlur(f,bytes),Output(locked));Private(http);
+        }
+        else
+        {
+            SetReadable(path,false);
+            try { var(denied,http)=await f.Run(new FileContentResult(bytes,"image/png"),item:f.Episode.Id);Assert.Equal(FreshBlur(f,bytes),Output(denied));Private(http); }
+            finally { SetReadable(path,true); }
+        }
+        var(again,_)=await f.Run(Png(96,54),item:f.Episode.Id);Assert.Same(Output(first),Output(again));
+    }
+    // A collection-only movie's parent is picked from the requesting user's own opted-in collections: two users opting into
+    // different collections of the same movie each see their own collection's art, never the other's cached render.
+    [Fact]
+    public async Task Hide_mode_collection_art_stays_per_users_collection()
+    {
+        using var f=new Fixture(guarded:false);f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";
+        var movie=new Movie{Id=Guid.NewGuid()};f.Library.Setup(l=>l.GetItemById(movie.Id)).Returns(movie);
+        var blue=f.AddCollection(Solid(SKColors.Blue),movie);var red=f.AddCollection(Solid(SKColors.Red),movie);
+        var own=new UserSpoilerBlur();own.Collections[blue.Id.ToString("N")]=new();f.Plugin.Core.Manager.SaveUserConfiguration(f.UserId.ToString("N"),"spoilerblur.json",own);SpoilerUserResolver.InvalidateUser(f.UserId.ToString("N"));
+        var otherState=new UserSpoilerBlur();otherState.Collections[red.Id.ToString("N")]=new();var other=f.AddUser(otherState);
+        var(mine,_)=await f.Run(Png(60,90),item:movie.Id);var(theirs,_)=await f.Run(Png(60,90),item:movie.Id,viewer:other);
+        ShowsParent(SKColors.Blue,mine,60,90);ShowsParent(SKColors.Red,theirs,60,90);
+    }
+    // An S2+ season with nothing watched shows the series Primary, and an episode the series Backdrop, even when both
+    // originals have the same size and whichever is requested first.
+    [Fact]
+    public async Task Hide_mode_season_poster_shows_the_series_primary_and_its_episodes_the_backdrop()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";f.AddSeriesBackdrop(Solid(SKColors.Blue),primary:Solid(SKColors.Red,60,90));
+        var season=f.AddSeason(2);
+        var(poster,http)=await f.Run(Png(60,90),item:season.Id);ShowsParent(SKColors.Red,poster,60,90);Private(http);
+        var(episode,_)=await f.Run(Png(60,90),item:f.Episode.Id);ShowsParent(SKColors.Blue,episode,60,90);
+        var(again,_)=await f.Run(Png(60,90),item:season.Id);ShowsParent(SKColors.Red,again,60,90);
+    }
+    // Blur output is Blur(Jellyfin's bytes, intensity), and Jellyfin's bytes don't depend on who asks, so users share the render
+    // of identical bytes whatever JE decorations their tags carry (cache-bust prefix, poster-tag variant, per-user marker),
+    // whether the tag comes from the query or from bound arguments. Other bytes, or another intensity, is another render.
+    [Fact]
+    public async Task Blurred_renders_are_shared_across_users_and_tag_decorations_of_identical_bytes()
+    {
+        using var f=new Fixture();var viewer=f.AddUser(GuardingMovie(f.Movie.Id));
+        var(first,_)=await f.Run(Png(64,32),query:"?tag=sb-1111aaaa-0123abcd-jet0123456789abcdef0123456-jeu0123456789ab&maxWidth=64");
+        var(second,http)=await f.Run(Png(64,32),viewer:viewer,args:new Dictionary<string,object?>{{"tag","sb-2222bbbb-0123abcd-jeuba9876543210"},{"maxWidth",64}},query:"?tag=sb-2222bbbb-0123abcd-jeuba9876543210&maxWidth=64");
+        Assert.Same(Output(first),Output(second));Private(http);
+        var(other,_)=await f.Run(Png(32,16),viewer:viewer,query:"?tag=sb-2222bbbb-0123abcd-jeuba9876543210&maxWidth=64");Assert.Equal(32,Width(other));
+        f.Plugin.Plugin.Configuration.SpoilerBlurIntensity=10;var bytes=PosterBlurTests.Source(64,32);
+        var(intensity,_)=await f.Run(new FileContentResult(bytes,"image/png"),query:"?tag=0123abcd&maxWidth=64");Assert.Equal(FreshBlur(f,bytes),Output(intensity));
+    }
+    // A blur or stock card is cached under a digest of the bytes Jellyfin served, so it always matches the bytes the request
+    // read. Jellyfin encodes a new resized image in place, into the file it serves, and serves that path to requests that
+    // arrive meanwhile: a read of a half-written file must not hand its render to the next user once the file is whole. A
+    // file rewritten with its length and modification time kept, or another format Jellyfin negotiated for an identical
+    // request, also gets a render of its own bytes, while identical bytes are shared across users.
+    [Theory]
+    [InlineData("blur")][InlineData("hide")]
+    public async Task Blurred_renders_follow_the_bytes_jellyfin_served(string mode)
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode=mode;var viewer=f.AddUser(GuardingMovie(f.Movie.Id));
+        var path=Path.Combine(f.Plugin.Core.Root,"resized.png");var(blue,red)=(Solid(SKColors.Blue,64,32),Solid(SKColors.Red,64,32));
+        Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> Get(string file,string type,Guid? user=null)
+            => f.Run(new PhysicalFileResult(file,type),viewer:user,query:user==null?"?tag=sb-1111aaaa-0123abcd-jeu0123456789ab&maxWidth=64":"?tag=sb-2222bbbb-0123abcd-jeuba9876543210&maxWidth=64");
+        File.WriteAllBytes(path,blue[..(blue.Length/2)]);
+        var(partial,http)=await Get(path,"image/png");Private(http);
+        File.WriteAllBytes(path,blue);
+        var(whole,_)=await Get(path,"image/png",viewer);Assert.Equal(FreshBlur(f,blue),Output(whole));Assert.NotEqual(Output(partial),Output(whole));
+        var(shared,_)=await Get(path,"image/png");Assert.Same(Output(whole),Output(shared));
+        Overwrite(path,red,keepIdentity:true);
+        var(rewritten,_)=await Get(path,"image/png",viewer);Assert.Equal(FreshBlur(f,red),Output(rewritten));
+        using var bitmap=new SKBitmap(64,32);bitmap.Erase(SKColors.Blue);using var image=SKImage.FromBitmap(bitmap);using var encoded=image.Encode(SKEncodedImageFormat.Webp,90);
+        var webp=encoded.ToArray();var webpPath=Path.Combine(f.Plugin.Core.Root,"resized.webp");File.WriteAllBytes(webpPath,webp);
+        var(negotiated,_)=await Get(webpPath,"image/webp",viewer);Assert.Equal(FreshBlur(f,webp),Output(negotiated));
+    }
+    // A stock card (hide mode's last step when the blur fails) is not cached, as in blur mode: the render key is shared by every
+    // user who gets these bytes, so a card cached after a passing failure would stand in for their blur.
+    [Fact]
+    public async Task Hide_mode_stock_card_is_not_cached_under_the_shared_key()
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode="hide";var viewer=f.AddUser(GuardingMovie(f.Movie.Id));
+        var(first,http)=await f.Run(new FileContentResult([1,2,3],"image/png"));var(second,_)=await f.Run(new FileContentResult([1,2,3],"image/png"),viewer:viewer);
+        Assert.Equal(Output(first),Output(second));Assert.NotSame(Output(first),Output(second));Private(http);
+    }
+    // Every argument that shapes Jellyfin's bytes keeps its own render, because it changes those bytes: query-bound indicators,
+    // blur and colours, GetItemImage2's route-bound size and tag, and a trickplay sheet's media source. A shared entry must never
+    // hand one user's progress overlay, or another size or version, to someone else.
+    [Theory]
+    [InlineData("?percentPlayed=10","?percentPlayed=50")][InlineData("?unplayedCount=1","?unplayedCount=2")][InlineData("?blur=5","?blur=10")]
+    [InlineData("?backgroundColor=000000","?backgroundColor=ffffff")][InlineData("?foregroundLayer=a","?foregroundLayer=b")][InlineData("?percentPlayed=10","")]
+    public async Task Output_shaping_query_arguments_keep_their_own_render(string a,string b)
+    {
+        using var f=new Fixture();var(first,_)=await f.Run(Png(64,32),query:a);var(second,_)=await f.Run(Png(32,16),query:b);
+        Assert.Equal(64,Width(first));Assert.Equal(32,Width(second));
+    }
+    [Fact]
+    public async Task Route_bound_and_trickplay_arguments_keep_their_own_render()
+    {
+        using var f=new Fixture();
+        static Dictionary<string,object?> Route(int size,string tag)=>new(){{"maxWidth",size},{"maxHeight",size},{"tag",tag},{"format",MediaBrowser.Model.Drawing.ImageFormat.Jpg},{"percentPlayed",0d},{"unplayedCount",0}};
+        var(a,_)=await f.Run(Png(64,32),action:"GetItemImage2",args:Route(64,"0123abcd"));var(b,_)=await f.Run(Png(32,16),action:"GetItemImage2",args:Route(32,"0123abcd"));
+        var(c,_)=await f.Run(Png(48,24),action:"GetItemImage2",args:Route(64,"feedbeef"));
+        Assert.Equal(64,Width(a));Assert.Equal(32,Width(b));Assert.Equal(48,Width(c));
+        var(tileA,_)=await f.RunTrickplay(Png(64,32),f.Episode.Id,args:new Dictionary<string,object?>{{"mediaSourceId",Guid.NewGuid()}});
+        var(tileB,_)=await f.RunTrickplay(Png(32,16),f.Episode.Id,args:new Dictionary<string,object?>{{"mediaSourceId",Guid.NewGuid()}});
+        var(tileC,_)=await f.RunTrickplay(Png(48,24),f.Episode.Id,args:new Dictionary<string,object?>{{"index",1}});
+        Assert.Equal(64,Width(tileA));Assert.Equal(32,Width(tileB));Assert.Equal(48,Width(tileC));
+    }
 }

@@ -652,11 +652,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            // Cache key incorporates the blur mode so toggling between "blur"
-            // and "hide" doesn't serve stale entries from the wrong mode.
+            // Cache key incorporates the blur mode (so toggling between "blur"
+            // and "hide" doesn't serve stale entries from the wrong mode) and
+            // the intensity; RenderCacheKey adds a digest of the bytes Jellyfin
+            // serves, the render's only other input.
             var spoilerMode = string.Equals(pluginConfig.SpoilerBlurMode, "hide", StringComparison.OrdinalIgnoreCase)
                 ? "hide" : "blur";
-            var cacheKey = BuildItemCacheKey(item, imageType, context, pluginConfig.SpoilerBlurIntensity)
+            var cacheKey = pluginConfig.SpoilerBlurIntensity.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + ":" + spoilerMode;
 
             var executed = await next().ConfigureAwait(false);
@@ -915,54 +917,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        // Query params Jellyfin's image controller uses to shape the
-        // output (resize / re-encode). Two clients requesting the same
-        // episode at different sizes must NOT share the same cached
-        // blurred bytes — a TV asking for 720p must not receive a
-        // 300px-encoded thumb cached for the web client.
-        private static readonly string[] _sizeShapingParams =
-        {
-            "maxWidth", "maxHeight", "fillWidth", "fillHeight",
-            "width", "height", "quality", "format",
-        };
-
-        private static string BuildItemCacheKey(BaseItem item, string imageType, ActionExecutingContext context, int sigma)
-        {
-            string? tag = null;
-            string? index = null;
-            var query = context.HttpContext.Request.Query;
-            if (query.TryGetValue("tag", out var t)) tag = t.ToString();
-            if (context.ActionArguments.TryGetValue("imageIndex", out var idx) && idx != null)
-                index = idx.ToString();
-
-            // Trickplay tiles bind their size + tile position as ROUTE
-            // arguments (GetTrickplayTileImage(itemId, width, index)), not
-            // query params, so _sizeShapingParams (which scans the query
-            // string) and `imageIndex` both miss them. Without folding these
-            // in, every tile-sheet width and every tile of an item would
-            // collapse onto one cache entry and serve the wrong blurred tile.
-            var routeKey = new System.Text.StringBuilder();
-            if (context.ActionArguments.TryGetValue("width", out var w) && w != null)
-                routeKey.Append("w=").Append(w).Append(';');
-            if (context.ActionArguments.TryGetValue("index", out var i) && i != null)
-                routeKey.Append("i=").Append(i).Append(';');
-
-            // Include the size-shaping query params so different output
-            // sizes get distinct cache entries. Use the FULL param name in
-            // the key — using just the first letter caused maxWidth=300
-            // and maxHeight=300 to collide on `m300;`.
-            var sizeKey = new System.Text.StringBuilder();
-            foreach (var p in _sizeShapingParams)
-            {
-                if (query.TryGetValue(p, out var v))
-                {
-                    sizeKey.Append(p).Append('=').Append(v.ToString()).Append(';');
-                }
-            }
-
-            return $"{item.Id:N}|{imageType}|{index ?? "_"}|{tag ?? "_"}|{sigma}|{routeKey}{sizeKey}";
-        }
-
         // Per-(user, season) "any episode watched?" cache. Home-page rows can
         // request the same season's Primary + Backdrop + Thumb in quick
         // succession; without caching we'd hit the library DB three times for
@@ -1169,7 +1123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            var parentBytes = TryGetParentArtBytes(item, userState, originalBytes, cacheKey + ":pp");
+            var parentBytes = TryGetParentArtBytes(item, userState, originalBytes);
             if (parentBytes != null && parentBytes.Length > 0)
             {
                 executed.Result = new FileContentResult(parentBytes, "image/jpeg");
@@ -1184,7 +1138,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // has content rather than rendering as a flat dark "broken"
             // tile. Visually consistent with what the user would see in
             // blur-mode for the same item.
-            var blurred = _blurService.Blur(originalBytes, sigma, cacheKey);
+            var blurred = _blurService.Blur(originalBytes, sigma, RenderCacheKey(cacheKey, originalBytes));
             if (blurred != null)
             {
                 executed.Result = new FileContentResult(blurred, "image/jpeg");
@@ -1193,7 +1147,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            var stock = _blurService.StockCard(originalBytes, cacheKey);
+            // Not cached (null key), as in blur mode: the blur may have failed
+            // for a passing reason (memory), and the render key is shared by
+            // every user who gets these bytes, so a cached dark card would
+            // stand in for their blur until evicted.
+            var stock = _blurService.StockCard(originalBytes, null);
             if (stock == null)
             {
                 // Skia render failed on a flat-fill — practically unreachable
@@ -1229,8 +1187,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private byte[]? TryGetParentArtBytes(
             MediaBrowser.Controller.Entities.BaseItem item,
             UserSpoilerBlur userState,
-            byte[] originalBytes,
-            string cacheKey)
+            byte[] originalBytes)
         {
             try
             {
@@ -1272,25 +1229,57 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
                 var imgInfo = parent.GetImageInfo(parentImageType, 0);
                 if (imgInfo == null || string.IsNullOrEmpty(imgInfo.Path)) return null;
-                if (!System.IO.File.Exists(imgInfo.Path)) return null;
+                var path = imgInfo.Path;
+                if (!File.Exists(path)) return null;
 
-                // Cache via the same LRU as StockCard — same cacheKey
-                // shape so successive identical requests are free.
-                var fileBytes = System.IO.File.ReadAllBytes(imgInfo.Path);
-                if (fileBytes == null || fileBytes.Length == 0) return null;
+                // Open the parent file on every request, as reading it did
+                // before there was a cache to check first: a file the server
+                // can't open (unreadable, or locked while Jellyfin saves a new
+                // image) still falls back to blur even when a render of it is
+                // cached. Its length and modification time come from the open
+                // handle, which is closed straight away; a miss reads the file
+                // again (ReadParentFile).
+                var version = OpenParentFileVersion(path);
 
                 // Resize to roughly match the original dimensions so the
                 // card layout doesn't shift. Use the original's probe
                 // dimensions; cap at MaxDecodeEdgePx via ImageBlurService.
                 //
-                // The resize cache key MUST include the chosen parent id +
-                // image type: for a collection-opted movie the parent is
-                // picked from the requesting user's Collections, so the same
-                // movie/size/mode key can resolve to DIFFERENT collection art
-                // for two users. Without this, user B (movie in Collection B)
-                // could be served user A's Collection A art from the cache.
-                var parentArtKey = cacheKey + ":" + parentId.ToString("N") + ":" + parentImageType;
-                return _blurService.ResizeToMatch(fileBytes, originalBytes, parentArtKey);
+                // The output depends only on the parent file and the target
+                // size (the service appends it), so the key names the parent
+                // art alone, not the requested item, user, tag or route: every
+                // episode of a series, every user and every trickplay sheet at
+                // the same size shares one render, and the cache is checked
+                // before the full-size parent file is read. Path, length and
+                // mtime identify the file, so a replaced parent image is picked
+                // up on the next request.
+                //
+                // The key MUST include the chosen parent id + image type: for a
+                // collection-opted movie the parent is picked from the
+                // requesting user's Collections, so the same movie can resolve
+                // to DIFFERENT collection art for two users. Without this, user
+                // B (movie in Collection B) could be served user A's Collection
+                // A art from the cache.
+                //
+                // A miss reads only the version the key names, so an image
+                // update that replaces the file between the check above and
+                // the read can't leave the new image cached under the old
+                // version. Such a read gives null; the request then looks once
+                // more under the file's current version and shows that, as a
+                // plain read of the file would have.
+                for (var attempt = 0; ; attempt++)
+                {
+                    if (version.Length == 0) return null;
+                    var parentArtKey = "pa|" + parentId.ToString("N") + "|" + parentImageType
+                        + "|" + path + "|" + version.Length + "|" + version.Modified.Ticks;
+                    var expected = version;
+                    var art = _blurService.ResizeSourceToMatch(() => ReadParentFile(path, expected), originalBytes, parentArtKey);
+                    if (art != null || attempt > 0) return art;
+
+                    var current = OpenParentFileVersion(path);
+                    if (current == version) return null;
+                    version = current;
+                }
             }
             catch (Exception ex)
             {
@@ -1299,6 +1288,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     $"Spoiler Guard: parent-art fallback failed for item {item?.Id}: {ex.Message}");
                 return null;
             }
+        }
+
+        // Tests only: runs on a parent-art miss just before the parent file
+        // is opened for reading, to replace the file between the version
+        // check and the read.
+        internal Action<string>? BeforeParentReadForTest { get; set; }
+
+        // Length and modification time of the parent image at path, from a
+        // handle opened as File.ReadAllBytes opens it and closed straight
+        // away. Throws when the file can't be opened.
+        private static (long Length, DateTime Modified) OpenParentFileVersion(string path)
+        {
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return FileVersion(handle);
+        }
+
+        private static (long Length, DateTime Modified) FileVersion(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+            => (RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle));
+
+        // Reads the parent image at path if it is still the version (length
+        // and modification time) its cache key names, checked before and
+        // after the read on the handle the bytes come through. Null when it
+        // was replaced or changed meanwhile, so the bytes of another version
+        // are never cached under this one's key. The handle is open only for
+        // the read, as File.ReadAllBytes's was.
+        private byte[]? ReadParentFile(string path, (long Length, DateTime Modified) expected)
+        {
+            BeforeParentReadForTest?.Invoke(path);
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (FileVersion(handle) != expected) return null;
+
+            var bytes = new byte[expected.Length];
+            var read = 0;
+            while (read < bytes.Length)
+            {
+                var n = RandomAccess.Read(handle, bytes.AsSpan(read), read);
+                if (n == 0) return null;
+                read += n;
+            }
+
+            return FileVersion(handle) == expected ? bytes : null;
         }
 
         private async Task ReplaceWithBlurredAsync(ActionExecutedContext executed, int sigma, string cacheKey, string imageType = "")
@@ -1320,7 +1350,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            var blurred = _blurService.Blur(originalBytes, sigma, cacheKey);
+            var blurred = _blurService.Blur(originalBytes, sigma, RenderCacheKey(cacheKey, originalBytes));
             if (blurred == null)
             {
                 // Blur failed, and we already consumed the source stream during
@@ -1380,6 +1410,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     return (null, null);
             }
         }
+
+        // Render-cache key for the blur of one original: the request's mode
+        // and intensity key plus a SHA-256 digest of the bytes Jellyfin
+        // served. The render is a function of those bytes and the intensity
+        // alone, so every user, watched state and JE tag decoration
+        // that gets the same bytes shares one entry, while anything that
+        // changes the bytes gets its own: another size, format (Jellyfin
+        // negotiates it per client), drawn indicator, image version or media
+        // source, a replaced image, or a read of a file Jellyfin was still
+        // writing.
+        private static string RenderCacheKey(string cacheKey, byte[] original)
+            => cacheKey + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original));
 
         private void MaybeWarnShapeMismatch(IActionResult result)
         {
