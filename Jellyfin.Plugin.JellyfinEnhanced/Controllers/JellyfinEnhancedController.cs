@@ -917,6 +917,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 _userIdCache.Clear();
             }
+
+            // Requests from here on start their own Downloads request-list fetch.
+            Interlocked.Increment(ref _downloadsRequestsGeneration);
         }
 
         public static void ClearAllSeerrCachesOnConfigChange()
@@ -3963,7 +3966,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             continue;
                         }
 
-                        var json = JsonDocument.Parse(content!);
+                        using var json = JsonDocument.Parse(content!);
 
                         if (!json.RootElement.TryGetProperty("results", out var results))
                         {
@@ -12673,11 +12676,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (string.IsNullOrEmpty(jellyseerrUserId))
                 return (true, null);
 
-            var userRequests = await GetJellyseerrRequestsForUser(jellyseerrUserId);
+            var userRequests = await GetJellyseerrRequestsForDownloadsAsync(jellyfinUserId, jellyseerrUserId, config);
             if (userRequests == null || userRequests.Count == 0)
                 return (true, null);
 
             return (false, new HashSet<(int, string)>(userRequests.Select(r => (r.TmdbId, r.MediaType))));
+        }
+
+        // Downloads request-list fetches still running, keyed by generation, Jellyfin user and Seerr
+        // user. A poll sends queue and history together, so the second joins the first's fetch. An
+        // entry lives only while its fetch runs; ClearUserCaches bumps the generation.
+        private static readonly ConcurrentDictionary<string, Lazy<Task<List<WatchlistItem>?>>> _downloadsRequestsInFlight = new(StringComparer.Ordinal);
+        private static long _downloadsRequestsGeneration;
+
+        /// <summary>
+        /// The Seerr requests that scope a non-admin's Downloads rows. A caller that arrives while a
+        /// fetch for the same Jellyfin user, Seerr user and generation is still running shares it, so
+        /// the queue and history requests of one poll cost one Seerr list query. A finished fetch is
+        /// never reused, and with the Seerr cache disabled every caller fetches its own.
+        /// </summary>
+        /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
+        /// <param name="jellyseerrUserId">Their linked Seerr user id.</param>
+        /// <param name="config">The plugin configuration for this request.</param>
+        /// <returns>The user's own requests, or null when no Seerr URL gave a usable answer.</returns>
+        private Task<List<WatchlistItem>?> GetJellyseerrRequestsForDownloadsAsync(string jellyfinUserId, string jellyseerrUserId, PluginConfiguration config)
+        {
+            if (config.JellyseerrDisableCache)
+                return GetJellyseerrRequestsForUser(jellyseerrUserId);
+
+            var generation = Interlocked.Read(ref _downloadsRequestsGeneration).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var key = string.Concat(generation, ":", jellyfinUserId, ":", jellyseerrUserId);
+            var mine = new Lazy<Task<List<WatchlistItem>?>>(() => GetJellyseerrRequestsForUser(jellyseerrUserId), LazyThreadSafetyMode.ExecutionAndPublication);
+            var leader = _downloadsRequestsInFlight.GetOrAdd(key, mine);
+            var task = leader.Value;
+            if (ReferenceEquals(leader, mine))
+            {
+                _ = task.ContinueWith(
+                    _ => _downloadsRequestsInFlight.TryRemove(new KeyValuePair<string, Lazy<Task<List<WatchlistItem>?>>>(key, mine)),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            else if (task.IsCompleted)
+            {
+                // Finished just before its entry was removed: this caller arrived after the fetch.
+                return GetJellyseerrRequestsForUser(jellyseerrUserId);
+            }
+
+            return task;
         }
 
         // Merged, unfiltered (all-instances) results are cached process-wide for a short TTL

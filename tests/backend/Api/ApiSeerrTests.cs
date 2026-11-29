@@ -25,6 +25,8 @@ public class ApiSeerrTests
         public Func<HttpRequestMessage, HttpResponseMessage> Reply { get; set; } = _ => IntegrationTransport.Response("{\"id\":99}");
         // When set, answers instead of Reply, for upstream calls that have to stay open for a while.
         public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? ReplyAsync { get; set; }
+        // Awaited before Reply, so a test can keep a call open while others arrive.
+        public Func<HttpRequestMessage, Task> Hold { get; set; } = _ => Task.CompletedTask;
         public IntegrationTransport Transport { get; }
         public JellyfinEnhancedController Controller { get; }
         private readonly object[] services;
@@ -47,6 +49,7 @@ public class ApiSeerrTests
                     new { id = 27, jellyfinUserId = UserId.ToString("N"), permissions = (int)Permissions },
                     new { id = 38, jellyfinUserId = OtherUserId.ToString("N"), permissions = (int)Permissions }
                 } }));
+                await Hold(request);
                 return ReplyAsync != null ? await ReplyAsync(request, ct) : Reply(request);
             });
             var users = Mock.Of<IUserManager>();
@@ -1263,5 +1266,195 @@ public class ApiSeerrTests
         f.Controller.HttpContext.RequestAborted = CancellationToken.None;
         Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
         Assert.Equal(2, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+    }
+
+    // A non-admin's Downloads rows are scoped to their own Seerr requests. In these Seerr answers user 27
+    // (f.UserId) requested series 1433 ("Mine") unless a test says otherwise, and user 38 (f.OtherUserId)
+    // requested series 999 ("Theirs"); Sonarr has a queue row and a history row for each.
+    private const string DownloadsRequestList = "/api/v1/request?take=500&skip=0&sort=added";
+
+    private static string SeerrRequests(int mine = 1433) => JsonSerializer.Serialize(new { results = new object[] {
+        new { id = 1, requestedBy = new { id = 27 }, media = new { tmdbId = mine, mediaType = "tv" } },
+        new { id = 2, requestedBy = new { id = 38 }, media = new { tmdbId = 999, mediaType = "tv" } } } });
+
+    private const string SonarrQueue = "{\"records\":["
+        + "{\"id\":1,\"series\":{\"title\":\"Mine\",\"tmdbId\":1433,\"tvdbId\":71663},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":1,\"title\":\"A\"},\"status\":\"downloading\",\"size\":100,\"sizeleft\":50},"
+        + "{\"id\":2,\"series\":{\"title\":\"Theirs\",\"tmdbId\":999,\"tvdbId\":7},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":2,\"title\":\"B\"},\"status\":\"downloading\",\"size\":100,\"sizeleft\":50}]}";
+
+    private const string SonarrHistory = "{\"records\":["
+        + "{\"eventType\":\"downloadFolderImported\",\"date\":\"2026-11-02T00:00:00Z\",\"downloadId\":\"a\",\"series\":{\"title\":\"Mine\",\"tmdbId\":1433,\"tvdbId\":71663},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":1,\"title\":\"A\"}},"
+        + "{\"eventType\":\"downloadFolderImported\",\"date\":\"2026-11-01T00:00:00Z\",\"downloadId\":\"b\",\"series\":{\"title\":\"Theirs\",\"tmdbId\":999,\"tvdbId\":7},\"episode\":{\"seasonNumber\":1,\"episodeNumber\":2,\"title\":\"B\"}}]}";
+
+    private static SeerrFixture DownloadsSeerr(Func<string>? requests = null)
+    {
+        var f = new SeerrFixture();
+        var list = requests ?? (() => SeerrRequests());
+        f.Plugin.Plugin.Configuration.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Sonarr", Url = "http://sonarr.invalid", ApiKey = "test-secret", Enabled = true } });
+        f.Reply = request => request.RequestUri!.PathAndQuery == DownloadsRequestList ? IntegrationTransport.Response(list())
+            : request.RequestUri.AbsolutePath == "/api/v3/queue" ? IntegrationTransport.Response(SonarrQueue)
+            : request.RequestUri.AbsolutePath == "/api/v3/history" ? IntegrationTransport.Response(SonarrHistory)
+            : IntegrationTransport.Response("{}", 404);
+        return f;
+    }
+
+    private static string?[] Titles(IActionResult result) => Rows(result, "items").EnumerateArray().Select(r => r.GetProperty("title").GetString()).ToArray();
+
+    private static string?[] RequestListUsers(SeerrFixture f) => f.Calls.Where(c => c.Path == DownloadsRequestList).Select(c => c.User).ToArray();
+
+    /// <summary>Holds every Downloads request-list call open until <see cref="Release"/>, and says when the given number have arrived.</summary>
+    private sealed class RequestListGate
+    {
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource[] arrived;
+        private int count;
+        public RequestListGate(SeerrFixture f, int calls = 2)
+        {
+            arrived = Enumerable.Range(0, calls).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+            f.Hold = request =>
+            {
+                if (request.RequestUri!.PathAndQuery != DownloadsRequestList) return Task.CompletedTask;
+                var n = Interlocked.Increment(ref count);
+                if (n <= arrived.Length) arrived[n - 1].TrySetResult();
+                return release.Task;
+            };
+        }
+        public Task Signal(int n) => arrived[n - 1].Task;
+        public Task Arrived(int n) => Signal(n).WaitAsync(TimeSpan.FromSeconds(10));
+        public void Release() => release.TrySetResult();
+    }
+
+    // One poll sends queue and history together: the second joins the fetch the first started.
+    [Fact]
+    public async Task OnePollsQueueAndHistoryShareOneSeerrRequestListFetch()
+    {
+        using var f = DownloadsSeerr();
+        var gate = new RequestListGate(f);
+        var queue = f.NewController(f.UserId).GetDownloadQueue();
+        await gate.Arrived(1);
+        var history = f.NewController(f.UserId).GetDownloadHistory();
+        // Time for the history request to reach Seerr if it was going to ask on its own.
+        await Task.WhenAny(gate.Signal(2), Task.Delay(200));
+        gate.Release();
+
+        Assert.Equal(new[] { "Mine" }, Titles(await queue));
+        Assert.Equal(new[] { "Mine" }, Titles(await history));
+        Assert.Equal(new[] { "27" }, RequestListUsers(f));
+    }
+
+    // Preservation: nothing is kept once a fetch finishes, so every poll asks Seerr again and sees new requests.
+    [Fact]
+    public async Task EveryPollAsksSeerrAgainAndSeesChangedRequests()
+    {
+        var mine = 1433;
+        using var f = DownloadsSeerr(() => SeerrRequests(mine));
+        Assert.Equal(new[] { "Mine" }, Titles(await f.NewController(f.UserId).GetDownloadQueue()));
+        Assert.Equal(new[] { "Mine" }, Titles(await f.NewController(f.UserId).GetDownloadHistory()));
+        mine = 999;
+        Assert.Equal(new[] { "Theirs" }, Titles(await f.NewController(f.UserId).GetDownloadQueue()));
+        Assert.Equal(new[] { "Theirs" }, Titles(await f.NewController(f.UserId).GetDownloadHistory()));
+        Assert.Equal(new[] { "27", "27", "27", "27" }, RequestListUsers(f));
+    }
+
+    // Preservation: two users polling at once each get their own fetch and their own rows.
+    [Fact]
+    public async Task UsersPollingAtOnceEachFetchTheirOwnRequests()
+    {
+        using var f = DownloadsSeerr();
+        var gate = new RequestListGate(f);
+        var mine = f.NewController(f.UserId).GetDownloadQueue();
+        await gate.Arrived(1);
+        var theirs = f.NewController(f.OtherUserId).GetDownloadHistory();
+        await gate.Arrived(2);
+        gate.Release();
+
+        Assert.Equal(new[] { "Mine" }, Titles(await mine));
+        Assert.Equal(new[] { "Theirs" }, Titles(await theirs));
+        Assert.Equal(new[] { "27", "38" }, RequestListUsers(f));
+    }
+
+    // Preservation: with the Seerr cache disabled, every request fetches its own list, as before.
+    [Fact]
+    public async Task WithTheSeerrCacheDisabledEachRequestFetchesItsOwnList()
+    {
+        using var f = DownloadsSeerr();
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = true;
+        var gate = new RequestListGate(f);
+        var queue = f.NewController(f.UserId).GetDownloadQueue();
+        await gate.Arrived(1);
+        var history = f.NewController(f.UserId).GetDownloadHistory();
+        await gate.Arrived(2);
+        gate.Release();
+
+        Assert.Equal(new[] { "Mine" }, Titles(await queue));
+        Assert.Equal(new[] { "Mine" }, Titles(await history));
+        Assert.Equal(new[] { "27", "27" }, RequestListUsers(f));
+    }
+
+    // A config save or user import clears the user caches: a request after it does not join a fetch from before it.
+    [Fact]
+    public async Task ARequestAfterAUserCacheClearDoesNotJoinAnEarlierFetch()
+    {
+        using var f = DownloadsSeerr();
+        var gate = new RequestListGate(f);
+        var queue = f.NewController(f.UserId).GetDownloadQueue();
+        await gate.Arrived(1);
+        JellyfinEnhancedController.ClearUserCaches();
+        var history = f.NewController(f.UserId).GetDownloadHistory();
+        await gate.Arrived(2);
+        gate.Release();
+
+        Assert.Equal(new[] { "Mine" }, Titles(await queue));
+        Assert.Equal(new[] { "Mine" }, Titles(await history));
+        Assert.Equal(new[] { "27", "27" }, RequestListUsers(f));
+    }
+
+    // Preservation: a failed fetch shows nothing (not the unfiltered queue) and is not remembered.
+    [Fact]
+    public async Task AFailedRequestListShowsNothingAndTheNextPollAsksAgain()
+    {
+        var status = 500;
+        using var f = DownloadsSeerr();
+        f.Reply = request => request.RequestUri!.PathAndQuery == DownloadsRequestList
+            ? IntegrationTransport.Response(status == 200 ? SeerrRequests() : "{\"message\":\"down\"}", status)
+            : request.RequestUri.AbsolutePath == "/api/v3/queue" ? IntegrationTransport.Response(SonarrQueue)
+            : IntegrationTransport.Response(SonarrHistory);
+        var gate = new RequestListGate(f, calls: 1);
+        var queue = f.NewController(f.UserId).GetDownloadQueue();
+        await gate.Arrived(1);
+        var history = f.NewController(f.UserId).GetDownloadHistory();
+        gate.Release();
+        Assert.Empty(Titles(await queue));
+        Assert.Empty(Titles(await history));
+
+        status = 200;
+        Assert.Equal(new[] { "Mine" }, Titles(await f.NewController(f.UserId).GetDownloadQueue()));
+        Assert.Equal(new[] { "Mine" }, Titles(await f.NewController(f.UserId).GetDownloadHistory()));
+    }
+
+    // Preservation: every gate in front of the fetch still decides alone, without asking Seerr for the list.
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("filter-off")]
+    [InlineData("history-admin-only")]
+    [InlineData("unlinked")]
+    [InlineData("seerr-off")]
+    public async Task DownloadsGatesStillDecideBeforeTheRequestList(string gate)
+    {
+        using var f = DownloadsSeerr();
+        var config = f.Plugin.Plugin.Configuration;
+        var user = gate == "unlinked" ? Guid.NewGuid() : f.UserId;
+        if (gate == "filter-off") config.DownloadsFilterByUserRequests = false;
+        if (gate == "history-admin-only") config.DownloadsHistoryAdminOnly = true;
+        if (gate == "seerr-off") config.JellyseerrEnabled = false;
+        string?[] expectedQueue = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : gate == "history-admin-only" ? ["Mine"] : [];
+        string?[] expectedHistory = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : [];
+
+        Assert.Equal(expectedQueue, Titles(await f.NewController(user, admin: gate == "admin").GetDownloadQueue()));
+        var history = await f.NewController(user, admin: gate == "admin").GetDownloadHistory();
+        Assert.Equal(expectedHistory, Titles(history));
+        Assert.Equal(gate != "history-admin-only", Rows(history, "visible").GetBoolean());
+        // Only the queue asks for the list when history is admin-only; history answers before it.
+        string?[] expectedLists = gate == "history-admin-only" ? ["27"] : [];
+        Assert.Equal(expectedLists, RequestListUsers(f));
     }
 }
