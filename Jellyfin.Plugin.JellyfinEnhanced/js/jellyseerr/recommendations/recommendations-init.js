@@ -8,6 +8,10 @@
   JE.internals = JE.internals || {};
   const P = (JE.internals.recommendationsPage = JE.internals.recommendationsPage || {});
 
+  // The page's styles, injected as its modules load (recommendations-styles.js
+  // injected only its global icon rule when it loaded).
+  P.injectTileStyles();
+
   const logPrefix = '🪼 Jellyfin Enhanced: Recommendations:';
   const state = P.state;
   const sidebar = P.sidebar;

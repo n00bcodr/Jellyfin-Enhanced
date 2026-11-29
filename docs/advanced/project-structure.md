@@ -14,7 +14,7 @@ This section follows the client from loader injection through initialization and
 
 `Services/ScriptInjectionStartupFilter.cs` injects the loader into web responses. `GET /JellyfinEnhanced/script` serves `js/plugin.js`; it is separate from the component bundle. `JellyfinEnhanced.csproj` embeds `js/**`, and `GetScript` in `Controllers/JellyfinEnhancedController.cs` serves individual resources at `/JellyfinEnhanced/js/{path}`.
 
-The ordered module list lives in `js/component-scripts.json`: 198 component modules, with paths relative to `js/`. Entries starting with `//` are ordering notes. `js/component-groups.json` splits those modules into groups that load together; see [Component groups](#component-groups).
+The ordered module list lives in `js/component-scripts.json`: 203 component modules, with paths relative to `js/`. Entries starting with `//` are ordering notes. `js/component-groups.json` splits those modules into groups that load together; see [Component groups](#component-groups).
 
 **Modules execute in manifest order.** Place a module after every producer whose exports it reads at load time. A consumer loaded too early can capture `undefined`. A page runs only the groups it needs, so a module also has to be in a group that loads with, or after, every group it reads from.
 
@@ -93,11 +93,13 @@ After a group loaded on demand starts (a prefetch excepted), the loader adds and
 
 **JE pages.** Hidden Content, Catch Up, Recommendations, Requests, Calendar, Activity, Leaving Soon and the Bookmarks library each load when their feature is enabled and one of these holds:
 
-- The page is not delivered as a Home tab (neither JE's own Home tab nor Custom Tabs) and has its own address: Bookmarks, Hidden Content, Recommendations, Requests and Calendar. Such a page adds its own sidebar link and takes over its address as it starts, so it loads at boot.
+- The page has its own address and is delivered by Plugin Pages: Bookmarks, Hidden Content, Recommendations, Requests and Calendar. Its own start-up works out whether the Plugin Pages link is there and acts standalone when it is not, so it loads at boot. The server does not send Recommendations' Plugin Pages setting, so Recommendations loads at boot whenever the Plugin Pages plugin is installed (or the boot could not tell).
 - The address is the page's own (`#/bookmarks`, `#/hidden-content`, `#/recommendations`, `#/downloads`, `#/calendar`).
-- The address is a Plugin Pages page that names it. A Plugin Pages address that names none of JE's pages loads them all.
+- The address is a Plugin Pages page that names it. A Plugin Pages address that names none of JE's pages loads them all, except the pages delivered standalone (below), which Plugin Pages does not show.
 - The address is Home with `jeTab=<id>` naming its tab. For Recommendations, a category address on Home (`jeCategory=`) also counts.
 - The Home tab holding the page's placeholder is the active one.
+
+A page with its own address that is delivered standalone, behind its sidebar link (no Home tab, not Plugin Pages; for Recommendations, no Plugin Pages plugin), loads when it is opened. Until then its entry group (`<page>-entry`) stands in for it from boot: the page's CSS module, injected when and where the page's start-up injected it, and a `*-entry.js` module that, at the moment the page's start-up ran, adds the same sidebar link in the same place, with the same sidebar watcher, and intercepts the page's address the same way. Clicking the link, or a hash change or Back/Forward to the page's address (which the stand-in intercepts, as the page did), loads the page through `JE.loader.openPage` and shows it, unless another page was opened or the address changed while it loaded. The pointer or focus reaching the link starts the load in idle time (`JE.loader.prefetch`); opening the page lifts that pacing. Other ways of reaching the address load the page through the address rule above, and its own start-up then shows it: Recommendations, which never intercepted its address (its page, or a category over Home), and an address set with `history.pushState`. The entry group also loads with its page in every other delivery, and its stand-in does nothing once the page has run. Recommendations keeps only its global icon rule at boot; the rest of its CSS comes with the page, after the Seerr group's. The Seerr group's two stylesheets that also style other pages (`seerr-styles`) still load at boot while Recommendations stands in, as they did when it booted the Seerr group, so the later sheets keep coming after them; and the Bookmarks link then goes in as its stand-in loads, ahead of Recommendations' link and the stage-6 pages' links, where the library's start-up put it while the Seerr group was still loading. The Bookmarks library also loads when a Bookmarks placeholder in a tab becomes active (a Custom Tabs tab made by hand), and `bookmarks` still loads at boot when the signed-in user has TV bookmarks saved without their episode, which its start-up completes.
 
 So that JE's own Home tabs are in the tab strip from the first Home render, the loader registers them itself as soon as `core` has run, with the same id, title, icon and placeholder the page's `*-custom-tab` module registers.
 
@@ -117,25 +119,31 @@ The groups, in the order they run:
 | `player` | Playback controls, OSD playback, auto-skip, subtitle sync, the OSD rating and the pause screen. | | On the video page; when a `<video>` starts loading or playing on any page; or when a player shortcut function is called. |
 | `player-badge` | The rating badge shown when playback starts. | | At boot, when the badge is enabled, so it hears the first `playing` event. |
 | `hidden-content` | Hidden Content filtering, buttons, dialogs and panel. | | At boot, when Hidden Content is enabled. Never waits for a page, so it acts before content paints. |
-| `hidden-content-page` | The Hidden Content management page and its tab. | `hidden-content` | JE page rule above; also with `settings` when Hidden Content is enabled. |
+| `hidden-content-page-entry` | The Hidden Content page's CSS and its stand-in (`hidden-content-page-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `hidden-content-page`. |
+| `hidden-content-page` | The Hidden Content management page and its tab. | `hidden-content`, `hidden-content-page-entry` | JE page rule above; also with `settings` when Hidden Content is enabled. |
 | `catchup` | The Catch Up page. | | JE page rule above (no standalone delivery). |
 | `settings` | The settings panel. | `tags`, `tag-direct-play`, `tag-poster-colours`, `tag-people` | When `JE.showEnhancedPanel()` is first called, and on the plugin's admin configuration page, whose Media Tags tab uses the panel's preview. |
-| `bookmarks` | Bookmark store and the player's bookmark markers. | | On the video page or once a video has started, when Bookmarks are enabled; also with `bookmarks-library`. |
-| `bookmarks-library` | The Bookmarks library page. | `bookmarks` | JE page rule above. |
+| `bookmarks` | Bookmark store and the player's bookmark markers. | | On the video page or once a video has started, when Bookmarks are enabled; also with `bookmarks-library`, and at boot when the library is delivered standalone and the user has TV bookmarks saved without their episode. |
+| `bookmarks-library-entry` | The Bookmarks library's CSS and its stand-in (`bookmarks-library-entry.js`). | | At boot, when the library is delivered standalone (the stock setting); otherwise with `bookmarks-library`. |
+| `bookmarks-library` | The Bookmarks library page. | `bookmarks`, `bookmarks-library-entry` | JE page rule above. |
 | `elsewhere` | Streaming providers on details pages. | | On an item's details page, when Elsewhere is enabled. |
 | `reviews` | Reviews on details pages. | | On an item's details page, when any review source is enabled. |
 | `awards` | Awards on details pages. | | On an item's details page, when awards are shown. |
 | `mdblist` | MDBList ratings on details pages. | | On an item's details page, when MDBList ratings are enabled and shown on details pages. |
 | `content-warnings` | Content warnings (Does the Dog Die). | | On an item's details page, when content warnings are enabled. |
 | `seerr-api` | Seerr API client, request manager and status helpers. | | At boot, when Seerr is enabled. When Seerr search results are on, it also makes the one-time Seerr account check at boot. |
-| `seerr` | Seerr search results, cards, request dialogs, details-page rows and links and issue reporting. Also the More Info parts every Seerr page needs (its styles, data and seasons check, and an `open` that loads the modal first) and what the discovery sections need before they load (`discovery/discovery-entry.js`, `discovery/discovery-address.js`). | `seerr-api` | When Seerr is enabled, on search, details and list pages; or when `JE.jellyseerrMoreInfo.open` or `JE.jellyseerrIssueReporter.showReportModal` is called from elsewhere (More Info's call also loads `seerr-more-info` in the same request). |
+| `seerr-styles` | The Seerr group's two stylesheets injected as it loads (`ui-styles.js`, `more-info-modal-styles.js`), which also style the Requests page's download rows and Spoiler Guard's More Info toggle. | | With `seerr`; and at boot while the Recommendations page is delivered standalone. |
+| `seerr` | Seerr search results, cards, request dialogs, details-page rows and links and issue reporting. Also the More Info parts every Seerr page needs (data and seasons check, and an `open` that loads the modal first; its styles come with `seerr-styles`) and what the discovery sections need before they load (`discovery/discovery-entry.js`, `discovery/discovery-address.js`). | `seerr-api`, `seerr-styles` | When Seerr is enabled, on search, details and list pages; or when `JE.jellyseerrMoreInfo.open`, `JE.jellyseerrIssueReporter.showReportModal` or `JE.jellyseerrModal.ensureLoaded` is called from elsewhere (More Info's call also loads `seerr-more-info` in the same request). |
 | `seerr-more-info` | The More Info modal: badges, render, TV and general actions, initialization. | `seerr` | As a prefetch in idle time once a page with `seerr` has settled (`more-info-entry.js` asks for it), or at once when `JE.jellyseerrMoreInfo.open` is called before that. |
 | `seerr-discovery` | The discovery sections (genre, studio or network, tag, person and collection) and their filters, menus and styles. | `seerr` | When Seerr is enabled, on a genre's, studio's or tag's list page whose section is on; on a Person or BoxSet details page whose section is on, once `discovery-entry.js` has looked the item up (it asks for the group); with `recommendations`. |
-| `recommendations` | The Recommendations page. | `seerr`, `seerr-discovery` | JE page rule above. |
+| `recommendations-entry` | The Recommendations page's CSS module (its global icon rule at once, the rest when the page loads) and its stand-in (`recommendations-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `recommendations`. |
+| `recommendations` | The Recommendations page. | `seerr`, `seerr-discovery`, `recommendations-entry` | JE page rule above. |
 | `arr-links` | Sonarr, Radarr and Bazarr links on details pages. | | At boot, when \*arr links are enabled and the user is an administrator. |
 | `arr-tag-links` | \*arr tags shown as links on details pages. | | On an item's details page, when \*arr tags are shown as links. |
-| `requests-page` | The Requests / Downloads page. | | JE page rule above. |
-| `calendar-page` | The Calendar page. | | JE page rule above. |
+| `requests-page-entry` | The Requests page's CSS and its stand-in (`requests-page-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `requests-page`. |
+| `requests-page` | The Requests / Downloads page. | `requests-page-entry` | JE page rule above. |
+| `calendar-page-entry` | The Calendar page's CSS and its stand-in (`calendar-page-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `calendar-page`. |
+| `calendar-page` | The Calendar page. | `calendar-page-entry` | JE page rule above. |
 | `dashboard` | Coloured activity icons, plugin icons and links, plugin revision lists. | | On dashboard and configuration pages (addresses starting with `dashboard`, `configurationpage` or `settings`). |
 | `theme-selector` | The theme selector. | | At boot, when enabled. |
 | `active-streams` | The Active Streams header widget. | | At boot, when enabled. |
@@ -151,6 +159,8 @@ The groups, in the order they run:
 | `needed()` | The groups the current page, configuration and user need. |
 | `state()` | Each group asked for so far: `loading` or `ready`. |
 | `settled()` | Resolves when nothing is loading, prefetches included. |
+| `openPage(id, resolveShow)` | Opens a JE page that loads on demand: calls the function `resolveShow()` returns at once when the page's group has run, otherwise loads the group first and calls it unless another page was opened this way meanwhile or the address changed. Resolves with whether it was called. A load of the group already under way stops waiting for idle time. |
+| `prefetch(id)` | Starts loading a page's group in idle time, ahead of an expected open, unless it was asked for or its last load failed and the retry pause has not passed. |
 | `catalog()` | The rules above as data: groups with their exports and `exportGroups`, start-up calls and pages. Tests compare it with the groups file. |
 
 `JE.initialized` covers only the groups the page needed at boot. Code or automation that needs a feature which loads on demand should `await JE.loader.ensure(['<group>'])` or `JE.loader.settled()` instead of waiting for its `JE` property to appear.
@@ -371,8 +381,8 @@ These indexes group client modules and relevant supporting server files by web f
 | `native-tabs.js` | Registry for JE Home tabs. Reconciles positions against live tabs and other plugins' claimed indexes, and handles stable `jeTab=<id>` deep links. |
 | `themer.js`, `ui-styles.js` | Theme detection, panel styling and responsive injected UI. |
 | `translations.js` | Dedicated translation loader/cache, outside the component manifest. `js/locales/en.json` is the English string reference. |
-| `bookmarks/` | `bookmarks.js` handles playback bookmark creation with ++b++, timeline markers and navigation. Seven `bookmarks-library-*` modules cover styles, page, rendering, item management, modals, replacements and initialization, including orphan cleanup, duplicate detection and time-offset adjustment. |
-| `hiddencontent/` | Sixteen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's state, admin operations, cards, rendering, navigation and mounting. |
+| `bookmarks/` | `bookmarks.js` handles playback bookmark creation with ++b++, timeline markers and navigation. Eight `bookmarks-library-*` modules cover styles, the stand-in used before the library loads (entry), page, rendering, item management, modals, replacements and initialization, including orphan cleanup, duplicate detection and time-offset adjustment. |
+| `hiddencontent/` | Seventeen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's stand-in before it loads (entry), state, admin operations, cards, rendering, navigation and mounting. |
 | `homeremoval/` | `features-remove-home.js` and `features-remove-multiselect.js`: Continue Watching / Next Up removal and multi-select. |
 | `itemdetails/` | `features-details-media-info.js`, `features-release-dates.js`, `features-details-page.js`: media information, file sizes, audio languages, release dates and detail-page orchestration. |
 | `player/` | `playback.js` supplies speed, seeking and track cycling; `osd-playback.js` reads the position and seeks through jellyfin-web's OSD for players without a `<video>` (Jellyfin Desktop's mpv); `auto-skip.js` consumes its player state for media-segment skipping; `subtitles.js` handles styles/presets; `pausescreen.js` supplies the pause overlay; `osd-rating.js` shows Jellyfin community/critic scores; `playback-rating-badge.js` supplies the playback-start age-rating/genre card; `subtitle-sync.js` syncs subtitles to a chosen line: it lists the playing subtitle track's lines (the server's `Stream.js` JSON) to search, jump to, or sync through jellyfin-web's subtitle offset control (`JE.setSubtitleOffset` in `playback.js`). |
@@ -415,7 +425,7 @@ Administrator settings under **Pages**:
 | `seamless-scroll.js` | Shared buffer-fill scrolling and deduplication for search, discovery and category pages, with prefetching and failure backoff. Pauses for manual continuation after 40 consecutive empty pages. Also builds a batch's off-screen cards in short slices (`appendInSlices`, `cardsInView`) and holds the retry row's CSS. |
 | `discovery/` | `discovery-base.js` owns lifecycle, pagination, aborts, gating, filtering and rendering. `discovery-filter-utils.js` supplies the section header (type tabs, sort button), shared filters and cards; `genre-discovery.js`, `network-discovery.js`, `person-discovery.js`, `tag-discovery.js`, `collection-discovery.js` provide feed specs. `discovery-section.js` builds and places the section, its placeholders and retry row, and joins it to the page (sticky header, jump line); `discovery-menu.js` is the Jellyfin-style action sheet the sort and Filters buttons open; `discovery-filters.js` holds the further filters' logic and their lists; `discovery-filter-panel.js` is the Filters button, its menu, the set-filters line and the empty note; `discovery-address.js` reads and writes the filters (and the Recommendations category) in the page's address; `discovery-entry.js` loads with every Seerr page: it holds the address parsers, the managed fetch and TMDB genre lists, keeps the navigation records the sections' stale-page check starts from, and loads the `seerr-discovery` group on Person and BoxSet pages; `discovery-roles.js` writes a person's role line on each card; `discovery-busy.js` dims a list and marks the control while it reloads; `discovery-styles.js` holds the section's CSS. |
 | `moreinfo/` | Eight `more-info-modal-*` modules: styles, data, seasons, badges, render, TV actions, general actions and initialization. `more-info-entry.js` publishes the Request More check and an `open` that loads the modal's own modules (`seerr-more-info`) first, and loads them in idle time. |
-| `recommendations/` | Eight `recommendations-*` modules: styles, catalog, data, render, page, category, initialization and tab mounting. Discovery rows, studio/network tiles and category pages live here. |
+| `recommendations/` | Nine `recommendations-*` modules: styles, the stand-in used before the page loads (entry), catalog, data, render, page, category, initialization and tab mounting. Discovery rows, studio/network tiles and category pages live here. |
 | `ui/` | Ten `ui-*` modules: icons, styles, popover, badges, cards, buttons, quota, results, request modals and season modal. |
 
 See [Seerr Features](../seerr/seerr-features.md) for permissions and integration requirements.
@@ -424,7 +434,7 @@ See [Seerr Features](../seerr/seerr-features.md) for permissions and integration
 
 `arr-links.js` adds administrator detail links to Sonarr, Radarr and Bazarr; `arr-tag-links.js` turns synced *arr tags into filtered links.
 
-`arr/calendar/` has seven modules: `calendar-page-styles.js`, `calendar-page-data.js`, `calendar-page-render-events.js`, `calendar-page-render-views.js`, `calendar-page-actions.js`, `calendar-page-init.js`, `calendar-custom-tab.js`.
+`arr/calendar/` has eight modules: `calendar-page-styles.js`, `calendar-page-entry.js` (the page's stand-in before it loads), `calendar-page-data.js`, `calendar-page-render-events.js`, `calendar-page-render-views.js`, `calendar-page-actions.js`, `calendar-page-init.js`, `calendar-custom-tab.js`.
 
 Calendar combines Radarr, Sonarr and Shoko data. Shoko retrieval lives in the main controller, with Jellyfin posters and deep-link handling in the calendar modules; there is no separate `ShokoService.cs`. Shoko is configured when both URL and API key are present. Check it alone and alongside *arr sources when changing calendar behavior. See [*arr Settings](../arr/arr-settings.md) for setup.
 
@@ -442,7 +452,7 @@ Administrator settings under [**\*arr** → **Shoko**](../open-in-jellyfin.md?ta
 | **Parodies** | Off | Includes parodies (`ShokoShowParodies`). |
 | **Other** | Off | Includes other episode types (`ShokoShowOther`). |
 
-`arr/requests/` has eight modules: `requests-page-styles.js`, `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`. They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
+`arr/requests/` has nine modules: `requests-page-styles.js`, `requests-page-entry.js` (the page's stand-in before it loads), `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`. They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
 
 ### Web tags: `js/tags/`
 

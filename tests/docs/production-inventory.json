@@ -995,6 +995,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-init.js",
       "category": "js"
     },
@@ -1020,6 +1024,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-entry.js",
       "category": "js"
     },
     {
@@ -1187,6 +1195,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-init.js",
       "category": "js"
     },
@@ -1292,6 +1304,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-entry.js",
       "category": "js"
     },
     {
@@ -1688,6 +1704,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-entry.js",
       "category": "js"
     },
     {
@@ -11056,7 +11076,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 505,
+    "files": 510,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

@@ -141,14 +141,22 @@
             ]
         },
         {
+            "id": "hidden-content-page-entry",
+            "note": "The Hidden Content page's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
+            "modules": [
+                "enhanced/hiddencontent/hidden-content-page-entry.js",
+                "enhanced/hiddencontent/hidden-content-page-styles.js"
+            ]
+        },
+        {
             "id": "hidden-content-page",
             "after": [
-                "hidden-content"
+                "hidden-content",
+                "hidden-content-page-entry"
             ],
             "note": "The Hidden Content management page.",
             "modules": [
                 "enhanced/hiddencontent/hidden-content-page-state.js",
-                "enhanced/hiddencontent/hidden-content-page-styles.js",
                 "enhanced/hiddencontent/hidden-content-page-admin.js",
                 "enhanced/hiddencontent/hidden-content-page-cards.js",
                 "enhanced/hiddencontent/hidden-content-page-render.js",
@@ -202,13 +210,21 @@
             ]
         },
         {
+            "id": "bookmarks-library-entry",
+            "note": "The Bookmarks library's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
+            "modules": [
+                "enhanced/bookmarks/bookmarks-library-styles.js",
+                "enhanced/bookmarks/bookmarks-library-entry.js"
+            ]
+        },
+        {
             "id": "bookmarks-library",
             "after": [
-                "bookmarks"
+                "bookmarks",
+                "bookmarks-library-entry"
             ],
             "note": "The Bookmarks library page.",
             "modules": [
-                "enhanced/bookmarks/bookmarks-library-styles.js",
                 "enhanced/bookmarks/bookmarks-library-page.js",
                 "enhanced/bookmarks/bookmarks-library-render.js",
                 "enhanced/bookmarks/bookmarks-library-items.js",
@@ -262,15 +278,23 @@
             ]
         },
         {
+            "id": "seerr-styles",
+            "note": "The two stylesheets the Seerr group injects as it loads (search results, cards and the season dialog; the More Info dialog), which also style other JE pages. Loaded with the Seerr group, and at boot while the Recommendations page is delivered standalone, which booted the Seerr group before it loaded on demand: the sheets keep their place ahead of those injected later.",
+            "modules": [
+                "jellyseerr/ui/ui-styles.js",
+                "jellyseerr/moreinfo/more-info-modal-styles.js"
+            ]
+        },
+        {
             "id": "seerr",
             "after": [
-                "seerr-api"
+                "seerr-api",
+                "seerr-styles"
             ],
             "note": "Seerr search, cards, request dialogs, details-page rows and links, issue reporting, the More Info parts every Seerr page needs (its styles, data and seasons check, a stand-in open) and what the discovery sections need before they load. Loaded on search, details and list pages, and on the first call that opens one of its dialogs.",
             "modules": [
                 "jellyseerr/jellyseerr.js",
                 "jellyseerr/ui/ui-icons.js",
-                "jellyseerr/ui/ui-styles.js",
                 "jellyseerr/ui/ui-popover.js",
                 "jellyseerr/ui/ui-badges.js",
                 "jellyseerr/ui/ui-cards.js",
@@ -280,7 +304,6 @@
                 "jellyseerr/ui/ui-request-modals.js",
                 "jellyseerr/ui/ui-season-modal.js",
                 "jellyseerr/modal.js",
-                "jellyseerr/moreinfo/more-info-modal-styles.js",
                 "jellyseerr/moreinfo/more-info-modal-data.js",
                 "jellyseerr/moreinfo/more-info-modal-seasons.js",
                 "jellyseerr/moreinfo/more-info-entry.js",
@@ -330,14 +353,22 @@
             ]
         },
         {
+            "id": "recommendations-entry",
+            "note": "The Recommendations page's CSS (its global icon rule at once, the rest when the page loads) and its stand-in while the page is delivered standalone: the sidebar link, until the page loads when it is opened. Loaded at boot then, and always with the page.",
+            "modules": [
+                "jellyseerr/recommendations/recommendations-styles.js",
+                "jellyseerr/recommendations/recommendations-entry.js"
+            ]
+        },
+        {
             "id": "recommendations",
             "after": [
                 "seerr",
-                "seerr-discovery"
+                "seerr-discovery",
+                "recommendations-entry"
             ],
             "note": "The Recommendations page.",
             "modules": [
-                "jellyseerr/recommendations/recommendations-styles.js",
                 "jellyseerr/recommendations/recommendations-catalog.js",
                 "jellyseerr/recommendations/recommendations-data.js",
                 "jellyseerr/recommendations/recommendations-render.js",
@@ -362,10 +393,20 @@
             ]
         },
         {
-            "id": "requests-page",
-            "note": "The Requests / Downloads page.",
+            "id": "requests-page-entry",
+            "note": "The Requests page's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
             "modules": [
                 "arr/requests/requests-page-styles.js",
+                "arr/requests/requests-page-entry.js"
+            ]
+        },
+        {
+            "id": "requests-page",
+            "after": [
+                "requests-page-entry"
+            ],
+            "note": "The Requests / Downloads page.",
+            "modules": [
                 "arr/requests/requests-page-data.js",
                 "arr/requests/requests-page-render-helpers.js",
                 "arr/requests/requests-page-render-cards.js",
@@ -376,10 +417,20 @@
             ]
         },
         {
-            "id": "calendar-page",
-            "note": "The Calendar page.",
+            "id": "calendar-page-entry",
+            "note": "The Calendar page's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
             "modules": [
                 "arr/calendar/calendar-page-styles.js",
+                "arr/calendar/calendar-page-entry.js"
+            ]
+        },
+        {
+            "id": "calendar-page",
+            "after": [
+                "calendar-page-entry"
+            ],
+            "note": "The Calendar page.",
+            "modules": [
                 "arr/calendar/calendar-page-data.js",
                 "arr/calendar/calendar-page-render-events.js",
                 "arr/calendar/calendar-page-render-views.js",

@@ -59,6 +59,8 @@ RemoveContinueWatchingEnabled StatusTagsDirectPlay StatusTagsEnabled StatusTagsL
 export const POSTER_TAG_TYPES = ['QualityTagsEnabled', 'GenreTagsEnabled', 'RatingTagsEnabled', 'AgeRatingTagsEnabled', 'StatusTagsEnabled',
   'AwardsTagsEnabled', 'CustomTagsEnabled', 'LanguageTagsEnabled', 'LogoTagsEnabled'];
 const on = keys => Object.fromEntries(keys.map(key => [key, true]));
+/** The pages with their own address (plugin.js FEATURE_PAGES `entry`), and Seerr for Recommendations. */
+const STANDALONE_PAGES = ['BookmarksEnabled', 'HiddenContentEnabled', 'RecommendationsPageEnabled', 'DownloadsPageEnabled', 'CalendarPageEnabled', 'JellyseerrEnabled'];
 
 /** The measured scenarios: a cold load of Home with this public config and saved user settings. */
 export function scenarios() {
@@ -67,7 +69,10 @@ export function scenarios() {
     allFeaturesOn: { config: publicConfigFrom({ ...defaults, ...on(LAB_CONFIG_ON) }),
       settings: { ...on(LAB_USER_ON), ...on(POSTER_TAG_TYPES), PeopleTagsEnabled: true, IsAdmin: true } },
     defaults: { config: publicConfigFrom(defaults), settings: {} },
-    tagsOnly: { config: publicConfigFrom(defaults), settings: on(POSTER_TAG_TYPES) }
+    tagsOnly: { config: publicConfigFrom(defaults), settings: on(POSTER_TAG_TYPES) },
+    // Every JE page with its own address delivered standalone, behind its sidebar link (the stock delivery), with Seerr
+    // on: each page's entry group loads at boot, the pages themselves (and Recommendations' Seerr group) when opened.
+    standalonePages: { config: publicConfigFrom({ ...defaults, ...on(STANDALONE_PAGES) }), settings: {} }
   };
 }
 

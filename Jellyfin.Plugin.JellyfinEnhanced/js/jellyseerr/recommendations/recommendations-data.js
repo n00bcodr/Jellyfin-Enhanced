@@ -10,12 +10,9 @@
 
   const logPrefix = '🪼 Jellyfin Enhanced: Recommendations:';
 
-  // Resolved once at load, exactly as the pre-split module did: the sidebar
-  // node and whether the Plugin Pages link for this page already exists.
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"]'
-  );
+  // The sidebar node and whether the Plugin Pages link for this page already
+  // exists (P.sidebar, P.pluginPagesExists) are resolved once by
+  // recommendations-entry.js as it loads, as the pre-split module did.
 
   const state = {
     pageVisible: false,
@@ -205,8 +202,6 @@
   }
 
   P.logPrefix = logPrefix;
-  P.sidebar = sidebar;
-  P.pluginPagesExists = pluginPagesExists;
   P.state = state;
   P.fetchWithManagedRequest = fetchWithManagedRequest;
   P.FILTER_MODULE = FILTER_MODULE;

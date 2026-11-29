@@ -1,8 +1,52 @@
 // /js/jellyseerr/recommendations/recommendations-styles.js
 // Recommendations Page — tile and category-page styles (split from recommendations.js).
+// This module loads at boot while the page is delivered standalone (in the
+// recommendations-entry group; the page itself loads when it is opened), and with the
+// page otherwise. Its one rule that reaches outside the page, the global
+// .je-msym-rounded icon rule, is injected as this module loads, where the whole sheet
+// used to be. The rest is injected by the page's modules as they load
+// (P.injectTileStyles), so it still comes after the Seerr group's CSS, which loads
+// with the page and which it overrides at equal specificity.
 (function () {
   "use strict";
 
+  const JE = window.JellyfinEnhanced;
+  JE.internals = JE.internals || {};
+  const P = (JE.internals.recommendationsPage = JE.internals.recommendationsPage || {});
+
+  /**
+   * Injects the page's global icon rule (JE's rounded Material Symbols), which
+   * other features' icons pick up as well.
+   */
+  function injectIconStyles() {
+    if (document.getElementById('je-recommendations-icon-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'je-recommendations-icon-styles';
+    style.textContent = `
+      .je-msym-rounded {
+        font-family: 'JE Material Symbols Rounded';
+        font-weight: normal;
+        font-style: normal;
+        font-size: 24px;
+        line-height: 1;
+        letter-spacing: normal;
+        text-transform: none;
+        display: inline-block;
+        white-space: nowrap;
+        word-wrap: normal;
+        direction: ltr;
+        -webkit-font-feature-settings: 'liga';
+        -moz-font-feature-settings: 'liga';
+        font-feature-settings: 'liga';
+        -webkit-font-smoothing: antialiased;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  /**
+   * Injects the page's own styles: tiles, rows, filters and the category page.
+   */
   function injectTileStyles() {
     if (document.getElementById('je-recommendations-tile-styles')) return;
     const style = document.createElement('style');
@@ -113,23 +157,6 @@
       .je-scroll-btn:hover {
         background: rgba(79, 70, 229, 0.9);
         transform: scale(1.08);
-      }
-      .je-msym-rounded {
-        font-family: 'JE Material Symbols Rounded';
-        font-weight: normal;
-        font-style: normal;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: normal;
-        text-transform: none;
-        display: inline-block;
-        white-space: nowrap;
-        word-wrap: normal;
-        direction: ltr;
-        -webkit-font-feature-settings: 'liga';
-        -moz-font-feature-settings: 'liga';
-        font-feature-settings: 'liga';
-        -webkit-font-smoothing: antialiased;
       }
       .je-scroll-btn .je-msym-rounded { font-size: 28px; }
       @media (hover: hover) {
@@ -393,5 +420,6 @@
     document.head.appendChild(style);
   }
 
-  injectTileStyles();
+  injectIconStyles();
+  P.injectTileStyles = injectTileStyles;
 })();

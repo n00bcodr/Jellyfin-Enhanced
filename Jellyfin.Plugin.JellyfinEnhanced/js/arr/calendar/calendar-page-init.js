@@ -20,10 +20,10 @@
   // Feature-scoped resource registry (interval fallback, unsubscribe fns).
   const lifecycle = JE.core.lifecycle.register('arr-calendar-page');
 
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.CalendarPage"]'
-  );
+  // Resolved once by calendar-page-entry.js as it loaded (at boot while the page
+  // is delivered standalone, with the page otherwise), as this module did.
+  const sidebar = P.sidebar;
+  const pluginPagesExists = P.pluginPagesExists;
 
   const logPrefix = '🪼 Jellyfin Enhanced: Calendar Page:';
 

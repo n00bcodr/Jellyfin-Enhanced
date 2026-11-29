@@ -532,6 +532,10 @@
         }
     }
 
+    // Whether the Plugin Pages plugin is installed: null until the boot has
+    // checked (applyDeliveryPluginFlags), and while it could not tell.
+    let pluginPagesInstalled = null;
+
     /**
      * Clears the UseCustomTabs / UsePluginPages config flags when the delivery
      * plugin they depend on is not installed. Settings persist after uninstall,
@@ -542,6 +546,7 @@
      */
     function applyDeliveryPluginFlags(hasCustomTabs, hasPluginPages) {
         JE.hasCustomTabs = hasCustomTabs;
+        pluginPagesInstalled = hasPluginPages;
         if (!hasCustomTabs) {
             JE.pluginConfig.BookmarksUseCustomTabs = false;
             JE.pluginConfig.CalendarUseCustomTabs = false;
@@ -746,7 +751,8 @@
      *   function marked `jeLoaderStep` is a step of the loader's own, not counted).
      * @param {string[]} names - The modules' paths (for error messages).
      * @param {boolean|(() => boolean)} idle - Wait for browser idle time between slices (boot, and a page the user went to) instead of only yielding;
-     *   a function is asked before each slice (a prefetch someone has started waiting for stops waiting for idle time).
+     *   a function is asked before each slice (a prefetch someone has started waiting for, or a page opened
+     *   meanwhile (see openPage), stops waiting for idle time).
      * @returns {Promise<void>}
      */
     async function runBundleModules(modules, names, idle) {
@@ -817,6 +823,9 @@
     // The pause doubles with each failure in a row (5 s, 10 s, ... up to a minute).
     const groupRetryAfter = Object.create(null);
     const groupRetryCount = Object.create(null);
+    // Group id -> true while a page the user opened waits for it (openPage): a batch
+    // holding it stops waiting for idle time between slices, even if it began as a prefetch.
+    const groupUrgent = Object.create(null);
     const GROUP_RETRY_DELAY_MS = 5000;
     const GROUP_RETRY_MAX_DELAY_MS = 60000;
     let groupRetryTimer = 0;
@@ -1031,7 +1040,10 @@
             modules = [];
             names = [];
             bundleGroups = [];
-            await runBundleModules(list, paths, idle);
+            // `idle` is a function for a prefetch (ensureGroups): both it and a page opened
+            // meanwhile (openPage) can end the idle-time waits.
+            const idleNow = typeof idle === 'function' ? idle : () => idle;
+            await runBundleModules(list, paths, idle && (() => idleNow() && !ids.some(id => groupUrgent[id])));
             for (const id of running) groupStates[id] = 'ready';
         };
         // JE's own Home tabs are registered between "core" and every other
@@ -1223,9 +1235,15 @@
         ['dashboard', 'initializeActivityIcons', (c) => c.ColoredActivityIconsEnabled],
         ['dashboard', 'initializePluginIcons', (c) => c.PluginIconsEnabled],
         ['active-streams', 'activeStreams.initialize', (c) => c.ActiveStreamsEnabled],
+        // A page delivered standalone loads when it is opened; until then its entry
+        // group adds the sidebar link and takes over its address, at the moment the
+        // page's own start-up did. Each entry does nothing once its page has loaded.
         ['requests-page', 'initializeDownloadsPage', (c) => c.DownloadsPageEnabled],
+        ['requests-page-entry', 'internals.requestsPage.initializeEntry', (c) => c.DownloadsPageEnabled],
         ['calendar-page', 'initializeCalendarPage', (c) => c.CalendarPageEnabled],
+        ['calendar-page-entry', 'internals.calendarPage.initializeEntry', (c) => c.CalendarPageEnabled],
         ['hidden-content-page', 'initializeHiddenContentPage', (c) => c.HiddenContentEnabled],
+        ['hidden-content-page-entry', 'internals.hiddenContentPage.initializeEntry', (c) => c.HiddenContentEnabled],
         // Seerr search used to make this check as it started, on every page: it
         // caches the user's Seerr status for the session and shows the one-time
         // "not linked / unreachable" notice. Search now loads on its own pages,
@@ -1311,20 +1329,24 @@
      * address. `tab` is the Home tab JE registers for the page ([id, title key,
      * fallback title, icon]: exactly what the page's own *-custom-tab module
      * registers), `marker` the class of the placeholder a tab holds for it,
-     * `pluginPage` the page's Plugin Pages address (lower case). The order is
+     * `pluginPage` the page's Plugin Pages address (lower case). `entry` is
+     * the group that stands in for a page with `routes` delivered standalone
+     * until it is opened (see isEntryDelivered). `anyPlaceholder`: the page
+     * renders into its placeholder whatever the delivery (a Custom Tabs tab
+     * made by hand, without the page's Custom Tabs setting). The order is
      * the order the tabs are registered in, which is the order they appear in:
      * the order the pages' own modules register them in the single bundle.
      */
     const FEATURE_PAGES = [
-        { group: 'hidden-content-page', flag: 'HiddenContentEnabled', delivery: 'HiddenContent', tab: ['hidden-content', 'hidden_content_manage_title', 'Hidden Content', 'remove_red_eye'], marker: 'jellyfinenhanced hidden-content', routes: ['hidden-content'], pluginPage: 'hiddencontentpage' },
+        { group: 'hidden-content-page', flag: 'HiddenContentEnabled', delivery: 'HiddenContent', tab: ['hidden-content', 'hidden_content_manage_title', 'Hidden Content', 'remove_red_eye'], marker: 'jellyfinenhanced hidden-content', routes: ['hidden-content'], pluginPage: 'hiddencontentpage', entry: 'hidden-content-page-entry' },
         { group: 'catchup', flag: 'CatchUpEnabled', delivery: 'CatchUp', tab: ['catchup', 'catchup_title', 'Catch Up', 'style'], marker: 'jellyfinenhanced catchup', pluginPage: 'catchuppage' },
-        { group: 'recommendations', flag: 'RecommendationsPageEnabled', delivery: 'Recommendations', tab: ['recommendations', 'recommendations_title', undefined, 'auto_awesome'], marker: 'jellyfinenhanced recommendations', routes: ['recommendations'], pluginPage: 'recommendationspage' },
-        { group: 'requests-page', flag: 'DownloadsPageEnabled', delivery: 'Downloads', tab: ['requests', 'requests_requests', 'Requests', 'download'], marker: 'jellyfinenhanced requests', routes: ['downloads'], pluginPage: 'downloadspage' },
-        { group: 'calendar-page', flag: 'CalendarPageEnabled', delivery: 'Calendar', tab: ['calendar', 'calendar_title', 'Calendar', 'calendar_month'], marker: 'jellyfinenhanced calendar', routes: ['calendar'], pluginPage: 'calendarpage' },
+        { group: 'recommendations', flag: 'RecommendationsPageEnabled', delivery: 'Recommendations', tab: ['recommendations', 'recommendations_title', undefined, 'auto_awesome'], marker: 'jellyfinenhanced recommendations', routes: ['recommendations'], pluginPage: 'recommendationspage', entry: 'recommendations-entry' },
+        { group: 'requests-page', flag: 'DownloadsPageEnabled', delivery: 'Downloads', tab: ['requests', 'requests_requests', 'Requests', 'download'], marker: 'jellyfinenhanced requests', routes: ['downloads'], pluginPage: 'downloadspage', entry: 'requests-page-entry' },
+        { group: 'calendar-page', flag: 'CalendarPageEnabled', delivery: 'Calendar', tab: ['calendar', 'calendar_title', 'Calendar', 'calendar_month'], marker: 'jellyfinenhanced calendar', routes: ['calendar'], pluginPage: 'calendarpage', entry: 'calendar-page-entry' },
         { group: 'activity-page', flag: 'ActivityFeedEnabled', delivery: 'ActivityFeed', tab: ['activity', 'activity_title', 'Activity', 'history'], marker: 'jellyfinenhanced activity', pluginPage: 'activitypage' },
         { group: 'leavingsoon-page', flag: 'LeavingSoonPageEnabled', delivery: 'LeavingSoonPage', tab: ['leavingsoon', 'leavingsoon_title', 'Leaving Soon', 'auto_delete'], marker: 'jellyfinenhanced leavingsoon', pluginPage: 'leavingsoonpage' },
         // Last: the Bookmarks library registers its tab from a timer once its data is ready, after the others.
-        { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', null, 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage' }
+        { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', null, 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage', entry: 'bookmarks-library-entry', anyPlaceholder: true }
     ];
     const markerSelector = (page) => '.' + page.marker.split(' ').join('.');
     /** Whether a page is delivered as a Home tab (JE's own or the Custom Tabs plugin's). */
@@ -1334,11 +1356,32 @@
     };
 
     /**
+     * Whether a page with its own address is delivered standalone, behind its
+     * sidebar link: no Home tab and not Plugin Pages. Its entry group then
+     * stands in for it from boot (the sidebar link, and taking over the
+     * page's address, at the moment the page's own start-up did) and the page
+     * loads when the user opens it. The server does not send Recommendations'
+     * Plugin Pages setting, so while the Plugin Pages plugin is (or may be)
+     * installed, Recommendations may be one of its pages and loads at boot as
+     * it always has.
+     * @param {typeof FEATURE_PAGES[number]} page
+     * @returns {boolean}
+     */
+    function isEntryDelivered(page) {
+        const config = JE.pluginConfig || {};
+        if (!page.entry || !config[page.flag] || isTabbedPage(page)) return false;
+        if (page.group === 'recommendations') return pluginPagesInstalled === false;
+        return !config[`${page.delivery}UsePluginPages`];
+    }
+
+    /**
      * Whether one of JE's pages has to be loaded now: it is enabled and either
-     * it is delivered standalone (its own start-up adds the sidebar link and
-     * takes over its address, so it loads at boot as it always has), or the
-     * address is the page's own, or its Plugin Pages address, or names its Home
-     * tab, or the tab holding its placeholder is the active one.
+     * it has its own address and is delivered by Plugin Pages (its own
+     * start-up works out at load time whether the Plugin Pages link is there,
+     * and acts standalone when it is not, so it loads at boot as it always
+     * has), or the address is the page's own, or its Plugin Pages address, or
+     * names its Home tab, or the tab holding its placeholder is the active one.
+     * Delivered standalone, a page loads when it is opened (isEntryDelivered).
      * @param {typeof FEATURE_PAGES[number]} page
      * @param {{ path: string, query: string }} route
      * @returns {boolean}
@@ -1346,14 +1389,15 @@
     function pageNeeded(page, route) {
         const config = JE.pluginConfig || {};
         if (!config[page.flag]) return false;
-        if (page.routes && !isTabbedPage(page)) return true;
+        if (page.routes && !isTabbedPage(page) && !isEntryDelivered(page)) return true;
         if (page.routes && page.routes.includes(route.path)) return true;
         if (route.path.indexOf('userpluginsettings') === 0) {
             // Plugin Pages shows the page at an address that carries its URL
             // (/JellyfinEnhanced/calendarPage). An address that names none of
-            // JE's pages is one this code does not know how to read: load them all.
+            // JE's pages is one this code does not know how to read: load them all,
+            // except the pages delivered standalone, which Plugin Pages does not show.
             const address = safeDecode(route.query).toLowerCase();
-            return address.includes('jellyfinenhanced/') ? address.includes(`jellyfinenhanced/${page.pluginPage}`) : true;
+            return address.includes('jellyfinenhanced/') ? address.includes(`jellyfinenhanced/${page.pluginPage}`) : !isEntryDelivered(page);
         }
         if (isHomeRoute(route)) {
             const query = safeDecode(route.query);
@@ -1369,6 +1413,36 @@
         const page = FEATURE_PAGES.find(entry => entry.group === group);
         return (route) => pageNeeded(page, route);
     };
+    /** A page's entry group: needed while the page is delivered standalone (its page group loads it too, by "after"). */
+    const entryRule = (group) => {
+        const page = FEATURE_PAGES.find(entry => entry.group === group);
+        return () => isEntryDelivered(page);
+    };
+
+    // Standalone Bookmarks used to load enhanced/bookmarks/bookmarks.js at boot, with
+    // the library, and its start-up fills in the season and episode numbers of TV
+    // bookmarks saved before they were kept (backfillEpisodeMetadata). The library now
+    // loads when it is opened; bookmarks.js still loads at boot when the signed-in
+    // user has such a bookmark, so that fix-up runs when it always has. Decided once,
+    // for the user signed in once the boot has recovered from a user switch during it
+    // (the start-up ran once, at stage 6, for that user).
+    let bookmarkBackfillAtBoot = null;
+
+    /**
+     * Whether bookmarks.js has to load at boot for its legacy TV bookmark fix-up:
+     * the library is delivered standalone and the user has a TV bookmark without
+     * an episode number (the same test as backfillEpisodeMetadata's).
+     * @returns {boolean}
+     */
+    function bookmarkBackfillWanted() {
+        if (bookmarkBackfillAtBoot === null) {
+            const page = FEATURE_PAGES.find(entry => entry.group === 'bookmarks-library');
+            const bookmarks = JE.userConfig && JE.userConfig.bookmark ? JE.userConfig.bookmark.bookmarks : null;
+            bookmarkBackfillAtBoot = isEntryDelivered(page) && !!bookmarks && typeof bookmarks === 'object'
+                && Object.values(bookmarks).some(bm => !!bm && bm.mediaType === 'tv' && !!bm.itemId && (bm.episodeNumber === null || bm.episodeNumber === undefined));
+        }
+        return bookmarkBackfillAtBoot;
+    }
     /** A group all of whose features start through stage 6, on details pages only. */
     const onDetails = (group) => (route) => isDetailsRoute(route) && groupHasEnabledFeature(group);
 
@@ -1412,8 +1486,10 @@
         },
         // Listens for the first "playing" event, which can come before the video page.
         'player-badge': { needed: () => !!(JE.pluginConfig || {}).ShowPlaybackRatingBadge },
-        'bookmarks': { needed: (route) => !!(JE.pluginConfig || {}).BookmarksEnabled && playerWanted(route) },
+        'bookmarks': { needed: (route) => !!(JE.pluginConfig || {}).BookmarksEnabled && (playerWanted(route) || bookmarkBackfillWanted()) },
+        'bookmarks-library-entry': { needed: entryRule('bookmarks-library') },
         'bookmarks-library': { needed: pageRule('bookmarks-library') },
+        'hidden-content-page-entry': { needed: entryRule('hidden-content-page') },
         'hidden-content-page': { needed: pageRule('hidden-content-page') },
         'catchup': { needed: pageRule('catchup') },
         'settings': {
@@ -1434,6 +1510,11 @@
         // Sonarr/Radarr setup as it starts, so it keeps starting at boot.
         'arr-links': { needed: () => !!(JE.pluginConfig || {}).ArrLinksEnabled && userSetting('isAdmin') },
         'seerr-api': { needed: () => !!(JE.pluginConfig || {}).JellyseerrEnabled },
+        // Seerr's own stylesheets also style the Requests page's download rows and Spoiler
+        // Guard's More Info toggle, by load order. A standalone Recommendations page booted
+        // the Seerr group, so they came before every sheet injected from stage 6 on; it now
+        // loads on demand, and these two still load at boot then (with Seerr otherwise).
+        'seerr-styles': { needed: entryRule('recommendations') },
         'seerr': {
             needed: (route) => !!(JE.pluginConfig || {}).JellyseerrEnabled && isSeerrRoute(route),
             // Opened from outside its own pages: Home Screen Sections' discover
@@ -1452,8 +1533,11 @@
             needed: () => !!(JE.pluginConfig || {}).JellyseerrEnabled
                 && (isSeerrDiscoveryListPage() || !!(JE.discoveryEntry && JE.discoveryEntry.isSectionPage && JE.discoveryEntry.isSectionPage()))
         },
+        'recommendations-entry': { needed: entryRule('recommendations') },
         'recommendations': { needed: pageRule('recommendations') },
+        'requests-page-entry': { needed: entryRule('requests-page') },
         'requests-page': { needed: pageRule('requests-page') },
+        'calendar-page-entry': { needed: entryRule('calendar-page') },
         'calendar-page': { needed: pageRule('calendar-page') },
         'activity-page': { needed: pageRule('activity-page') },
         'leavingsoon-page': { needed: pageRule('leavingsoon-page') },
@@ -1665,6 +1749,19 @@
                 else loadNeededGroups();
             });
         }
+        // A page delivered standalone that renders into its placeholder whatever
+        // the delivery (the Bookmarks library, in a Custom Tabs tab made by hand
+        // without its Custom Tabs setting) watched such placeholders from boot:
+        // it loads when one becomes active.
+        const placeholders = FEATURE_PAGES.filter(page => componentGroups.byId[page.group] && page.anyPlaceholder && isEntryDelivered(page));
+        if (placeholders.length && JE.helpers && typeof JE.helpers.observeTabContainers === 'function' && typeof JE.helpers.isActiveTabContainer === 'function') {
+            const isActive = JE.helpers.isActiveTabContainer;
+            const watcher = JE.helpers.observeTabContainers('je-component-groups-placeholders', placeholders.map(markerSelector).join(', '), () => {
+                if (placeholders.every(page => groupStates[page.group])) watcher.teardown();
+                else if (placeholders.some(page => !groupStates[page.group]
+                    && Array.prototype.some.call(document.querySelectorAll(markerSelector(page)), (element) => isActive(element)))) loadNeededGroups();
+            });
+        }
 
         if (componentGroups.byId.player && !groupStates.player) {
             const onVideo = (event) => {
@@ -1679,6 +1776,59 @@
         return loadNeededGroups(); // what the resolved settings and the current address add
     }
 
+    // Counts the pages opened through openPage, so only the latest one shows.
+    let pageOpenToken = 0;
+
+    /**
+     * Opens one of JE's pages that loads on demand, as its sidebar link or its
+     * address asked for it: calls the page's own show function at once when
+     * the page has loaded, otherwise loads its group first and then calls it,
+     * unless the user has moved on meanwhile (another page was opened this way
+     * since, or the address changed). A load already under way (a prefetch, the
+     * address rule) stops waiting for idle time: someone is waiting for it.
+     * @param {string} id - The page's component group.
+     * @param {() => (Function|null|undefined)} resolveShow - Returns the page's show function once its modules have run.
+     * @returns {Promise<boolean>} Whether the page was asked to show.
+     */
+    function openPage(id, resolveShow) {
+        const token = ++pageOpenToken;
+        const ready = resolveShow();
+        if (typeof ready === 'function') {
+            ready();
+            return Promise.resolve(true);
+        }
+        const address = window.location.href;
+        groupUrgent[id] = true;
+        return ensureGroups([id]).then(() => {
+            delete groupUrgent[id];
+            if (token !== pageOpenToken || window.location.href !== address) return false;
+            const show = resolveShow();
+            if (typeof show !== 'function') {
+                console.warn(`🪼 Jellyfin Enhanced: The page in component group '${id}' could not be loaded.`);
+                return false;
+            }
+            show();
+            return true;
+        }).catch((e) => {
+            delete groupUrgent[id];
+            console.error(`🪼 Jellyfin Enhanced: Could not open the page in component group '${id}'.`, e);
+            return false;
+        });
+    }
+
+    /**
+     * Starts loading the group of a page the user is likely to open (the
+     * pointer or focus reached its link), in idle time, unless it has been asked
+     * for already or its last load failed and the retry pause has not passed
+     * (so an unreachable server is not asked again on every hover). Opening the
+     * page meanwhile (openPage) lifts the idle pacing.
+     * @param {string} id - The page's component group.
+     */
+    function prefetchGroup(id) {
+        if (!componentGroups || groupStates[id] || groupRetryAfter[id] > Date.now()) return;
+        ensureGroups([id], { pace: 'background' });
+    }
+
     /**
      * The component-group loader, for features and automation.
      * `ensure(ids, { pace, prefetch })` loads groups (resolves when they have run and
@@ -1686,8 +1836,10 @@
      * unless given: a caller whose work can wait for the page asks with 'boot'),
      * `state()` reports each group asked for so far
      * ('loading' or 'ready'), `needed()` lists what the current page needs,
-     * `settled()` resolves when nothing is loading, and `catalog()` describes
-     * the rules above as data (tests check them against the groups file).
+     * `settled()` resolves when nothing is loading, `openPage(id, resolveShow)`
+     * opens a page that loads on demand (see openPage), `prefetch(id)` starts
+     * loading one the user is about to open (see prefetchGroup), and `catalog()`
+     * describes the rules above as data (tests check them against the groups file).
      */
     JE.loader = {
         ensure: (ids, options) => ensureGroups(Array.isArray(ids) ? ids : [ids],
@@ -1695,11 +1847,13 @@
         state: () => Object.assign({}, groupStates),
         needed: () => neededGroups(),
         settled: () => Promise.all([groupQueue, ...Object.values(groupPrefetches).map(prefetch => prefetch.run)]).then(() => undefined),
+        openPage,
+        prefetch: prefetchGroup,
         catalog: () => ({
             groups: Object.keys(FEATURE_GROUPS).map(id => ({ id, exports: (FEATURE_GROUPS[id].exports || []).slice(),
                 exportGroups: Object.assign({}, FEATURE_GROUPS[id].exportGroups || {}) })),
             initializers: FEATURE_INITIALIZERS.map(([group, path]) => ({ group, path })),
-            pages: FEATURE_PAGES.map(page => ({ group: page.group, flag: page.flag, delivery: page.delivery, tab: page.tab.slice(), marker: page.marker }))
+            pages: FEATURE_PAGES.map(page => ({ group: page.group, flag: page.flag, delivery: page.delivery, tab: page.tab.slice(), marker: page.marker, entry: page.entry || null }))
         })
     };
 
@@ -2307,6 +2461,10 @@
                 for (const key of privateConfigKeys) delete JE.pluginConfig[key];
                 privateConfigKeys = [];
                 await reloadUserScopedData(liveUserId, recoveryCurrent);
+                // The first plan decided the Bookmarks fix-up from the previous
+                // user's bookmarks; the next plan decides it for this one, as
+                // stage 6 (which ran it) comes after this recovery.
+                bookmarkBackfillAtBoot = null;
                 // If ANOTHER switch happened during this recovery, the
                 // je:user-changed re-bootstrap owns the repair — this stale
                 // recovery must not touch the globals further.

@@ -41,6 +41,8 @@ test('the Recommendations Filters pill, filled while a filter is set, takes no c
   }
   await page.evaluate(() => {
     const JE = window.JellyfinEnhanced, bar = document.getElementById('bar');
+    // The page's own CSS, which recommendations-init.js injects as the page's modules load.
+    JE.internals.recommendationsPage.injectTileStyles();
     JE.discoveryFilter.setFilters('theme-recommendations', { score: ['7', ''] });
     bar.append(JE.discoveryFilter.createFiltersButton(bar, 'theme-recommendations', 'feed', () => {}, { place: () => document.body }));
   });
