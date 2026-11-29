@@ -54,9 +54,14 @@
     }, 100);
   }
 
-  /** The container inside the active (non-hidden) home page, never a stale cached copy. */
-  function findActiveContainer() {
-    var all = document.querySelectorAll('.jellyfinenhanced.leavingsoon');
+  /**
+   * The container inside the active (non-hidden) home page, never a stale cached copy.
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
+   * @returns {HTMLElement|null}
+   */
+  function findActiveContainer(matches) {
+    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.leavingsoon');
     for (var i = all.length - 1; i >= 0; i--) {
       if (window.JellyfinEnhanced.helpers.isActiveTabContainer(all[i])) return all[i];
     }
@@ -78,7 +83,11 @@
   function watchForContainer(JE) {
     var wasOnHomePage = false;
 
-    function tryMount() {
+    /**
+     * @param {NodeList|Event} [matches] - The tab watcher's query of the
+     *   placeholders; a hashchange passes its event instead.
+     */
+    function tryMount(matches) {
       var onHome = isOnHomePage();
       if (!onHome) {
         if (wasOnHomePage) { JE.leavingSoonPage.stopPolling?.(); lastMountedContainer = null; }
@@ -88,7 +97,7 @@
       var justReturned = !wasOnHomePage;
       wasOnHomePage = true;
 
-      var container = findActiveContainer();
+      var container = findActiveContainer(matches);
       if (!container) {
         if (lastMountedContainer) JE.leavingSoonPage.stopPolling?.();
         lastMountedContainer = null;
@@ -103,7 +112,7 @@
 
     tryMount();
     window.addEventListener('hashchange', tryMount);
-    JE.helpers.observeTabContainers('leavingsoon-custom-tab', '.jellyfinenhanced.leavingsoon', tryMount);
+    JE.helpers.observeTabContainers('leavingsoon-custom-tab', '.jellyfinenhanced.leavingsoon', tryMount, { passMatches: true });
   }
 
   waitForPage(function (JE) { watchForContainer(JE); });

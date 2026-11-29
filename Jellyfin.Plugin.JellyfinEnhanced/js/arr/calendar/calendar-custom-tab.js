@@ -79,10 +79,12 @@
    *
    * Requires both the page and its enclosing tab to be active.
    *
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
    * @returns {HTMLElement|null}
    */
-  function findActiveContainer() {
-    var all = document.querySelectorAll('.jellyfinenhanced.calendar');
+  function findActiveContainer(matches) {
+    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.calendar');
     for (var i = all.length - 1; i >= 0; i--) {
       var el = all[i];
       if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
@@ -121,11 +123,15 @@
    * @param {Object} JE - The JellyfinEnhanced global object.
    */
   function watchForContainer(JE) {
-    function tryMount() {
+    /**
+     * @param {NodeList|Event} [matches] - The tab watcher's query of the
+     *   placeholders; a hashchange passes its event instead.
+     */
+    function tryMount(matches) {
       // Skip work entirely when not on the home page
       if (!isOnHomePage()) return;
 
-      var container = findActiveContainer();
+      var container = findActiveContainer(matches);
       if (!container) {
         lastMountedContainer = null;
         return;
@@ -146,7 +152,7 @@
     // .mainAnimatedPages when navigating to the admin dashboard — an observer
     // bound to the old element would become orphaned after returning to home
     // (issue 536). Routes to the shared multiplexed body observer.
-    JE.helpers.observeTabContainers('arr-calendar-custom-tab', '.jellyfinenhanced.calendar', tryMount);
+    JE.helpers.observeTabContainers('arr-calendar-custom-tab', '.jellyfinenhanced.calendar', tryMount, { passMatches: true });
   }
 
   waitForCalendar(function (JE) {

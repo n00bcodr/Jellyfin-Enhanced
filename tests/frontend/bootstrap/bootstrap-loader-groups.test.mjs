@@ -582,6 +582,87 @@ test('a page loads when the Home tab holding its placeholder becomes the active 
   assert.equal(boot.plugin.loader.state()['calendar-page'], 'ready');
 });
 
+/** JE's after-paint turns (the real body observer and tab watcher run in them). */
+const paints = async (boot, count = 4) => { for (let i = 0; i < count; i++) await new Promise(resolve => boot.plugin.core.dom.afterNextPaint(resolve)); };
+
+test('while Home tab pages are not loaded, a DOM change queries their placeholders once, not once per page and rule', async t => {
+  const boot = tabbed(t);
+  await boot.booted();
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent"><div class="jellyfinenhanced calendar"></div></div>';
+  boot.document.body.appendChild(page);
+  await paints(boot);
+  const counts = new Map();
+  const querySelectorAll = boot.document.querySelectorAll;
+  boot.document.querySelectorAll = function (selector) { counts.set(selector, (counts.get(selector) || 0) + 1); return querySelectorAll.call(this, selector); };
+  boot.document.body.appendChild(boot.document.createElement('span'));
+  await paints(boot);
+  const markers = [...boot.plugin.loader.catalog().pages].map(entry => '.' + entry.marker.split(' ').join('.'));
+  assert.equal(counts.get(markers.join(', ')), 1, 'the watcher\'s own query');
+  assert.deepEqual(markers.filter(marker => counts.has(marker)), [], 'no page rule queried its placeholder again');
+  assert.deepEqual(boot.asked, ['core,tags']);
+});
+
+test('a page without a Home tab flag still loads when its placeholder is in the active tab as the watcher runs for another page', async t => {
+  // The watcher's query covers only the tabbed pages' placeholders; every other page's rule queries its own.
+  const boot = tabbed(t, { publicConfig: { CalendarPageEnabled: true, CalendarUseNativeTab: true, ActivityFeedEnabled: true } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,tags']);
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent is-active"><div class="jellyfinenhanced activity"></div></div>';
+  boot.document.body.appendChild(page);
+  await until(() => boot.asked.length === 2);
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,tags', 'activity-page']);
+});
+
+test('a Home tab page whose load failed while its tab was left is retried after the pause once that tab is shown again', async t => {
+  let offline = true;
+  const hold = deferred();
+  // A second tabbed page that is never shown keeps the watcher running (it stops once every tabbed page was asked for).
+  const boot = tabbed(t, { publicConfig: { CalendarPageEnabled: true, CalendarUseNativeTab: true, DownloadsPageEnabled: true, DownloadsUseNativeTab: true },
+    expectedConsoleErrors: [/Failed to load script 'fake\/calendar-page-1\.js'/],
+    bundle: ids => (offline && ids && ids.includes('calendar-page') ? { fail: true, hold: hold.promise } : undefined),
+    file: name => (offline && name === 'fake/calendar-page-1.js' ? 'error' : 'ok') });
+  await boot.booted();
+  // Capture the loader's retry timers instead of waiting for them; every other timer runs as usual.
+  const timers = [];
+  const setTimeoutReal = boot.window.setTimeout;
+  boot.window.setTimeout = (callback, delay, ...rest) => (delay >= 4000 ? timers.push({ callback, delay }) : setTimeoutReal(callback, delay, ...rest));
+  const now = boot.window.Date.now;
+  let clock = 0;
+  boot.window.Date.now = () => now() + clock;
+  t.after(() => { boot.window.setTimeout = setTimeoutReal; boot.window.Date.now = now; });
+
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent is-active"><div class="jellyfinenhanced calendar"></div></div>';
+  boot.document.body.appendChild(page);
+  await until(() => boot.asked.length === 2);
+  // The user leaves the tab while its page is still being fetched; the fetch then fails.
+  page.firstElementChild.classList.remove('is-active');
+  await paints(boot);
+  hold.resolve();
+  await boot.plugin.loader.settled();
+  await flush(boot.window);
+  assert.equal(boot.plugin.loader.state()['calendar-page'], undefined);
+  assert.equal(timers.length, 0, 'not needed any more: no retry');
+  // Shown again inside the pause: not asked for at once, but retried when the pause is over.
+  page.firstElementChild.classList.add('is-active');
+  await paints(boot);
+  assert.deepEqual(boot.asked, ['core,tags', 'calendar-page']);
+  assert.equal(timers.length, 1);
+  offline = false;
+  const timer = timers.shift();
+  clock += timer.delay;
+  timer.callback();
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,tags', 'calendar-page', 'calendar-page']);
+  assert.equal(boot.plugin.loader.state()['calendar-page'], 'ready');
+});
+
 // A page with its own address and its entry group (the page's CSS and its stand-in while it is not loaded).
 const ENTRY_GROUPS = [
   { id: 'catchup', modules: ['fake/catchup-1.js'] },

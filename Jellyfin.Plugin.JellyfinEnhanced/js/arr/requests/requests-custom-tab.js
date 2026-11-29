@@ -80,10 +80,12 @@
    *
    * Requires both the page and its enclosing tab to be active.
    *
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
    * @returns {HTMLElement|null}
    */
-  function findActiveContainer() {
-    var all = document.querySelectorAll('.jellyfinenhanced.requests');
+  function findActiveContainer(matches) {
+    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.requests');
     for (var i = all.length - 1; i >= 0; i--) {
       var el = all[i];
       if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
@@ -120,7 +122,11 @@
     /** Whether we were on the home page on the last check. */
     var wasOnHomePage = false;
 
-    function tryMount() {
+    /**
+     * @param {NodeList|Event} [matches] - The tab watcher's query of the
+     *   placeholders; a hashchange passes its event instead.
+     */
+    function tryMount(matches) {
       var onHome = isOnHomePage();
 
       // Navigated away — stop polling and clear custom tab mode so the
@@ -142,7 +148,7 @@
       var justReturned = !wasOnHomePage;
       wasOnHomePage = true;
 
-      var container = findActiveContainer();
+      var container = findActiveContainer(matches);
       if (!container) {
         // Still on the home page, but our tab panel isn't the active one
         // (user switched to a sibling tab like Home/Favorites) -- stop
@@ -177,7 +183,7 @@
     // .mainAnimatedPages when navigating to the admin dashboard — an observer
     // bound to the old element would become orphaned after returning to home
     // (issue 536). Routes to the shared multiplexed body observer.
-    JE.helpers.observeTabContainers('arr-requests-custom-tab', '.jellyfinenhanced.requests', tryMount);
+    JE.helpers.observeTabContainers('arr-requests-custom-tab', '.jellyfinenhanced.requests', tryMount, { passMatches: true });
   }
 
   waitForDownloads(function (JE) {

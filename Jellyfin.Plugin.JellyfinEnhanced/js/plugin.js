@@ -1384,9 +1384,13 @@
      * Delivered standalone, a page loads when it is opened (isEntryDelivered).
      * @param {typeof FEATURE_PAGES[number]} page
      * @param {{ path: string, query: string }} route
+     * @param {{ pages: Array<typeof FEATURE_PAGES[number]>, elements: NodeList }|null} [placeholders] -
+     *   The markers of `pages` the Home tab watcher (watchGroupTriggers) has
+     *   just queried, handed down the synchronous pass it starts. Without
+     *   them, or for a page they do not cover, the page's marker is queried.
      * @returns {boolean}
      */
-    function pageNeeded(page, route) {
+    function pageNeeded(page, route, placeholders) {
         const config = JE.pluginConfig || {};
         if (!config[page.flag]) return false;
         if (page.routes && !isTabbedPage(page) && !isEntryDelivered(page)) return true;
@@ -1406,12 +1410,18 @@
             if (page.group === 'recommendations' && /(^|[?&#])jeCategory=/.test(query)) return true;
         }
         const isActive = JE.helpers && JE.helpers.isActiveTabContainer;
-        return typeof isActive === 'function'
-            && Array.prototype.some.call(document.querySelectorAll(markerSelector(page)), (element) => isActive(element));
+        if (typeof isActive !== 'function') return false;
+        const selector = markerSelector(page);
+        // The watcher's one query covers every marker in its own selector; a
+        // page outside it (no tab flag when the watcher started) still queries.
+        const markers = placeholders && placeholders.pages.includes(page)
+            ? Array.prototype.filter.call(placeholders.elements, (element) => element.matches(selector))
+            : document.querySelectorAll(selector);
+        return Array.prototype.some.call(markers, (element) => isActive(element));
     }
     const pageRule = (group) => {
         const page = FEATURE_PAGES.find(entry => entry.group === group);
-        return (route) => pageNeeded(page, route);
+        return (route, placeholders) => pageNeeded(page, route, placeholders);
     };
     /** A page's entry group: needed while the page is delivered standalone (its page group loads it too, by "after"). */
     const entryRule = (group) => {
@@ -1450,7 +1460,9 @@
      * When each group is needed, beyond "core" (always):
      *  - `needed(route)` is asked at boot, after every navigation, when a tab or
      *    video appears and after a user switch. The group loads the first time
-     *    it answers true, and then stays loaded.
+     *    it answers true, and then stays loaded. When the Home tab watcher
+     *    asks, it also passes the placeholders it has just queried (see
+     *    pageNeeded); only the page rules read them.
      *  - `with()` lists groups to load along with it that it is not "after" in
      *    js/component-groups.json because the need depends on the config.
      *  - `exports` are JE functions (dotted paths) that load the group when
@@ -1458,7 +1470,7 @@
      *  - `exportGroups` names, per export, further groups that call loads in
      *    the same request (the function's own modules are in a later group).
      * A group in js/component-groups.json without an entry here loads at boot.
-     * @type {Object<string, { needed?: (route: { path: string, query: string }) => boolean, with?: () => string[], exports?: string[], exportGroups?: Object<string, string[]> }>}
+     * @type {Object<string, { needed?: (route: { path: string, query: string }, placeholders?: object|null) => boolean, with?: () => string[], exports?: string[], exportGroups?: Object<string, string[]> }>}
      */
     const FEATURE_GROUPS = {
         // Poster tags are on every card surface, so they load at boot — but
@@ -1571,9 +1583,10 @@
 
     /**
      * The groups the current page, config and user need right now.
+     * @param {object|null} [placeholders] - The Home tab watcher's markers (see pageNeeded).
      * @returns {string[]}
      */
-    function neededGroups() {
+    function neededGroups(placeholders) {
         if (!componentGroups) return [];
         const route = currentRoute();
         return componentGroups.order.filter((id) => {
@@ -1581,7 +1594,7 @@
             const rule = FEATURE_GROUPS[id];
             if (!rule) return true;
             try {
-                return !!rule.needed && !!rule.needed(route);
+                return !!rule.needed && !!rule.needed(route, placeholders);
             } catch (e) {
                 console.error(`🪼 Jellyfin Enhanced: Could not decide whether component group '${id}' is needed; loading it.`, e);
                 return true;
@@ -1661,17 +1674,18 @@
      * Loads whatever the current page, config and user need and do not have
      * yet. Called on every navigation, when a Home tab or a video appears and
      * after a user switch; cheap when nothing is missing.
+     * @param {object|null} [placeholders] - The Home tab watcher's markers (see pageNeeded).
      * @returns {Promise<void>}
      */
-    function loadNeededGroups() {
+    function loadNeededGroups(placeholders) {
         const now = Date.now();
         // A group whose files could not be fetched at all is asked for again
         // after a pause, not on every page change in between (scheduleGroupRetry).
-        const due = neededGroups().filter(id => groupStates[id] || !groupRetryAfter[id] || groupRetryAfter[id] <= now);
+        const due = neededGroups(placeholders).filter(id => groupStates[id] || !groupRetryAfter[id] || groupRetryAfter[id] <= now);
         // Paced like boot: the modules of a page the user has just gone to
         // run in the gaps jellyfin-web leaves while it draws that page.
         const loading = ensureGroups(due, { pace: 'background' });
-        scheduleGroupRetry();
+        scheduleGroupRetry(placeholders);
         return loading;
     }
 
@@ -1680,12 +1694,13 @@
      * again when their pause is over, without waiting for another trigger. The
      * retry asks only for what the page still needs; if that fails too, the
      * batch schedules the next one, with a longer pause.
+     * @param {object|null} [placeholders] - The Home tab watcher's markers (see pageNeeded).
      */
-    function scheduleGroupRetry() {
+    function scheduleGroupRetry(placeholders) {
         if (groupRetryTimer) return;
         const now = Date.now();
         // Only groups the page still needs and that are not being loaded right now.
-        const waiting = neededGroups().filter(id => !groupStates[id] && groupRetryAfter[id] > now).map(id => groupRetryAfter[id]);
+        const waiting = neededGroups(placeholders).filter(id => !groupStates[id] && groupRetryAfter[id] > now).map(id => groupRetryAfter[id]);
         if (!waiting.length) return;
         groupRetryTimer = setTimeout(() => {
             groupRetryTimer = 0;
@@ -1751,10 +1766,12 @@
 
         const tabbed = FEATURE_PAGES.filter(page => componentGroups.byId[page.group] && (JE.pluginConfig || {})[page.flag] && isTabbedPage(page));
         if (tabbed.length && JE.helpers && typeof JE.helpers.observeTabContainers === 'function') {
-            const watcher = JE.helpers.observeTabContainers('je-component-groups', tabbed.map(markerSelector).join(', '), () => {
+            // The watcher hands over the markers it has just queried, so the
+            // rules of the pass it starts need not query each page's again.
+            const watcher = JE.helpers.observeTabContainers('je-component-groups', tabbed.map(markerSelector).join(', '), (matches) => {
                 if (tabbed.every(page => groupStates[page.group])) watcher.teardown();
-                else loadNeededGroups();
-            });
+                else loadNeededGroups(matches instanceof NodeList ? { pages: tabbed, elements: matches } : null);
+            }, { passMatches: true });
         }
         // A page delivered standalone that renders into its placeholder whatever
         // the delivery (the Bookmarks library, in a Custom Tabs tab made by hand

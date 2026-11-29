@@ -38,12 +38,14 @@
 
   /**
    * Render when section exists or bookmarks updated
+   * @param {NodeList} [matches] - The tab watcher's query of the
+   *   placeholders, when it is the caller.
    */
-  function renderIfSectionExists() {
+  function renderIfSectionExists(matches) {
     // Prevent re-entrant renders triggered by our own DOM mutations
     if (isRendering) return;
 
-    const container = findActiveBookmarksContainer();
+    const container = findActiveBookmarksContainer(matches);
     if (!container) {
       lastMountedContainer = null;
       return;
@@ -82,10 +84,12 @@
    * Find the bookmarks container inside the active (non-hidden) home page.
    * Returns null if no visible container exists -- never falls back to a
    * stale DOM-cached copy.
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
    * @returns {HTMLElement|null}
    */
-  function findActiveBookmarksContainer() {
-    const all = document.querySelectorAll('.sections.bookmarks');
+  function findActiveBookmarksContainer(matches) {
+    const all = matches instanceof NodeList ? matches : document.querySelectorAll('.sections.bookmarks');
     for (let i = all.length - 1; i >= 0; i--) {
       const el = all[i];
       if (JE.helpers.isActiveTabContainer(el)) return el;

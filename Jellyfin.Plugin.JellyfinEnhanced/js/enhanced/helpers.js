@@ -560,9 +560,15 @@
      * @param {string} id - Unique lifecycle/subscriber ID.
      * @param {string} selector - Selector for this feature's placeholders.
      * @param {Function} callback - Reconcile the currently active placeholder.
+     * @param {object} [options]
+     * @param {boolean} [options.passMatches] - Call `callback` with the NodeList
+     *   of `selector` this flush has just queried, so it need not query the
+     *   document again. It is current only during that call: use it before
+     *   changing the page, and never keep it.
      * @returns {object} Lifecycle handle with teardown().
      */
-    function observeTabContainers(id, selector, callback) {
+    function observeTabContainers(id, selector, callback, options) {
+        const passMatches = !!(options && options.passMatches);
         const lifecycle = JE.core.lifecycle.register(id);
         lifecycle.teardown();
         let pending = false;
@@ -572,7 +578,8 @@
             if (disposed || !pending) return;
             pending = false;
             const ancestors = new Set();
-            document.querySelectorAll(selector).forEach(element => {
+            const matches = document.querySelectorAll(selector);
+            matches.forEach(element => {
                 getTabAncestors(element).forEach(ancestor => ancestors.add(ancestor));
             });
             if (ancestors.size !== observed.size || [...ancestors].some(el => !observed.has(el))) {
@@ -583,7 +590,8 @@
                     observed.add(el);
                 });
             }
-            callback();
+            if (passMatches) callback(matches);
+            else callback();
         };
         const schedule = () => {
             if (pending || disposed) return;
