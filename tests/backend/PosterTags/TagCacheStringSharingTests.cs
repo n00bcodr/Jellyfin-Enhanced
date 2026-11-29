@@ -168,6 +168,41 @@ public class TagCacheStringSharingTests
     }
 
     [Fact]
+    public void ASnapshotThatStoresEachContributorListOnceLoadsWithTheListsSharingTheKeyStrings()
+    {
+        // The save stores each contributor list once (StatusLists); the next load must give those lists the same
+        // shared id strings as the rest of the entries, as a snapshot with the lists inside its entries gets.
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        Guid series = Guid.NewGuid(), season = Guid.NewGuid(), first = Guid.NewGuid(), second = Guid.NewGuid();
+        var path = WriteSnapshot(f, Show(series, season, first, second));
+        using (var writer = Service(f, new Mock<ILibraryManager>().Object))
+        {
+            writer.LoadFromDisk();
+            writer.SaveToDisk();
+        }
+
+        using (var saved = JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            Assert.True(saved.RootElement.TryGetProperty("StatusLists", out _), "the save writes the lists once");
+            Assert.DoesNotContain(nameof(TagCacheEntry.StatusEpisodeIds), saved.RootElement.GetProperty("Items").GetRawText());
+        }
+
+        using var cache = Service(f, new Mock<ILibraryManager>().Object);
+        cache.LoadFromDisk();
+        Assert.True(cache.TryGetEntry(series, out var s));
+        Assert.True(cache.TryGetEntry(first, out var a));
+        Assert.True(cache.TryGetEntry(second, out var b));
+        Assert.Equal([first.ToString("N"), second.ToString("N")], a.StatusEpisodeIds!);
+        Assert.Same(a.StatusEpisodeIds, b.StatusEpisodeIds);
+        Assert.Same(a.StatusEpisodeIds, s.StatusEpisodeIds);
+        // One id string: the episode's source id, the quality list naming it and the contributor list naming it.
+        Assert.Same(a.StreamData!.Streams![0].SourceId, a.StatusEpisodeIds![0]);
+        Assert.Same(s.QualityEpisodeIds![0], a.StatusEpisodeIds[0]);
+        Assert.Same(s.QualityEpisodeIds[1], a.StatusEpisodeIds[1]);
+    }
+
+    [Fact]
     public void LoadAndSaveKeepEverySnapshotEntryByteForByte()
     {
         using var f = new ApiPluginFixture();
@@ -189,9 +224,32 @@ public class TagCacheStringSharingTests
         cache.LoadFromDisk();
         cache.SaveToDisk();
 
-        var saved = RawItems(File.ReadAllText(path));
+        var savedText = File.ReadAllText(path);
+        var saved = RawItems(savedText);
         Assert.Equal(written.Keys.Order(), saved.Keys.Order());
-        foreach (var (key, raw) in written) Assert.Equal(raw, saved[key]);
+        // The save stores each contributor list once (StatusLists, with one StatusListRefs index per entry, -1 for
+        // none) instead of inside every entry. Every other property is saved byte for byte and in the same order,
+        // and each entry's list is the one its ref names, byte for byte.
+        using var savedJson = JsonDocument.Parse(savedText);
+        var lists = savedJson.RootElement.GetProperty("StatusLists");
+        var refs = savedJson.RootElement.GetProperty("StatusListRefs");
+        foreach (var (key, raw) in written)
+        {
+            using var writtenEntry = JsonDocument.Parse(raw);
+            using var savedEntry = JsonDocument.Parse(saved[key]);
+            Assert.Equal(
+                writtenEntry.RootElement.EnumerateObject().Where(p => p.Name != nameof(TagCacheEntry.StatusEpisodeIds)).Select(p => (p.Name, p.Value.GetRawText())),
+                savedEntry.RootElement.EnumerateObject().Select(p => (p.Name, p.Value.GetRawText())));
+            var index = refs.GetProperty(key).GetInt32();
+            if (writtenEntry.RootElement.TryGetProperty(nameof(TagCacheEntry.StatusEpisodeIds), out var list) && list.ValueKind != JsonValueKind.Null)
+            {
+                Assert.Equal(list.GetRawText(), lists[index].GetRawText());
+            }
+            else
+            {
+                Assert.Equal(-1, index);
+            }
+        }
     }
 
     /// <summary>

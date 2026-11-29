@@ -211,7 +211,7 @@ test('Recommendations: the stand-in loads at boot without the Seerr group; the l
   await until(() => boot.document.querySelector('.je-nav-recommendations-item'), 'no Recommendations link');
   click(boot, '.je-nav-recommendations-item');
   await until(() => shows(boot).length === 1, 'the page did not show');
-  assert.deepEqual(boot.asked.slice(1), ['seerr,recommendations']);
+  assert.deepEqual(boot.asked.slice(1), ['seerr,seerr-discovery,recommendations']);
 });
 
 test('a page delivered by Plugin Pages loads at boot and its stand-in adds nothing', async t => {
@@ -267,7 +267,7 @@ test('Recommendations standalone: the Seerr group\'s stylesheets still load at b
   await until(() => boot.document.querySelector('.je-nav-recommendations-item'), 'no Recommendations link');
   click(boot, '.je-nav-recommendations-item');
   await until(() => shows(boot).length === 1, 'the page did not show');
-  assert.deepEqual(boot.asked.slice(1), ['seerr,recommendations']);
+  assert.deepEqual(boot.asked.slice(1), ['seerr,seerr-discovery,recommendations']);
   assert.deepEqual(styleIds(boot).filter(id => atBoot.includes(id)), atBoot);
   assert.equal(boot.document.querySelectorAll('#je-more-info-modal-styles').length, 1);
 });
@@ -290,7 +290,8 @@ test('Recommendations with the Plugin Pages plugin installed loads at boot with 
     data: id => ({ UserId: id, Version: '1.2.3', PublicConfig: { ...publicConfig }, PrivateConfig: null,
       HasCustomTabs: false, HasPluginPages: true, UserSettings: { Settings: {} }, ComponentScripts: manifest, ComponentGroups: rawGroups() }) });
   await boot.booted();
-  assert.deepEqual(boot.asked, ['core,seerr-api,seerr-styles,seerr,recommendations-entry,recommendations']);
+  // Recommendations is after seerr-discovery (#2's split), which the whole Seerr group held before.
+  assert.deepEqual(boot.asked, ['core,seerr-api,seerr-styles,seerr,seerr-discovery,recommendations-entry,recommendations']);
   assert.ok(boot.plugin.recommendationsPage, 'the page is there for the Plugin Pages wrapper');
   assert.equal(boot.document.querySelector('.je-nav-recommendations-item'), null, 'the stand-in did not add a link (the simulated page adds none)');
 });

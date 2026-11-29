@@ -3692,6 +3692,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         _logger.Info($"[TagCache] On-disk cache schema v{data.SchemaVersion} != current v{CurrentCacheSchemaVersion}; discarding {data.Items.Count} entries and rebuilding on next scan.");
                         return;
                     }
+                    // Entries without their contributor lists would skip the per-user
+                    // Status filter, so a snapshot that can't restore them is discarded.
+                    // Restored before the strings are shared, so the lists a snapshot
+                    // stores once (StatusLists) hold the entry keys' strings too.
+                    if (!RestoreStatusLists(data))
+                    {
+                        _logger.Warning($"[TagCache] On-disk cache is missing contributor lists its entries name; discarding {data.Items.Count} entries and rebuilding on next scan.");
+                        return;
+                    }
+
                     // JSON gives every value its own string: share them while nothing else holds the entries.
                     ShareRepeatedStrings(data.Items, "loaded", CancellationToken.None);
                     // Re-gate right before publishing: deserializing a large
@@ -3704,13 +3714,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         return;
                     }
 
-                    // Entries without their contributor lists would skip the per-user
-                    // Status filter, so a snapshot that can't restore them is discarded.
-                    if (!RestoreStatusLists(data))
-                    {
-                        _logger.Warning($"[TagCache] On-disk cache is missing contributor lists its entries name; discarding {data.Items.Count} entries and rebuilding on next scan.");
-                        return;
-                    }
                     var loaded = new ConcurrentDictionary<string, TagCacheEntry>(data.Items);
                     var loadedMaxLastUpdated = MaxLastUpdated(loaded);
 

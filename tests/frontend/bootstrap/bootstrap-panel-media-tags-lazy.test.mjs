@@ -506,7 +506,7 @@ test('real groups: the panel\'s stand-in fetches only the shell; the Media Tags 
   await boot.booted();
   const before = boot.asked.length;
   assert.equal(await boot.plugin.showEnhancedPanel(), 'result:showEnhancedPanel');
-  assert.deepEqual(boot.asked.slice(before), ['hidden-content-page,settings']);
+  assert.deepEqual(boot.asked.slice(before), ['hidden-content-page-entry,hidden-content-page,settings']);
   await boot.plugin.loader.ensure(['settings-media-tags']);
   assert.deepEqual(boot.asked.slice(before + 1), ['tags,tag-direct-play,tag-poster-colours,tag-people,settings-media-tags']);
 

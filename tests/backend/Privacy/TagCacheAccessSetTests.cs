@@ -396,9 +396,11 @@ public class TagCacheAccessSetTests
         public readonly Mock<ILibraryManager> Library = new();
         public readonly Mock<IUserManager> Users = new();
         public readonly TagCacheService Cache;
-        public readonly JellyfinEnhancedController Controller;
+        /// <summary>The controller of the request in progress (a new one per request, see SignIn).</summary>
+        public JellyfinEnhancedController Controller { get; private set; }
         public int Queries;
         private readonly ServiceProvider _provider;
+        private readonly MaintenanceModeService _maintenance;
 
         public Server()
         {
@@ -420,14 +422,23 @@ public class TagCacheAccessSetTests
                 options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             });
             _provider = services.BuildServiceProvider();
-            var maintenance = new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), Fixture.Core.Paths.Object, Fixture.Core.Logger);
-            Controller = JE.Tests.ApiAssetTests.Controller(Fixture.Core, Users.Object, Cache, Library.Object, Mock.Of<IUserDataManager>(), Fixture.Core.Manager, maintenance);
+            _maintenance = new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), Fixture.Core.Paths.Object, Fixture.Core.Logger);
+            Controller = NewController();
         }
 
-        private void SignIn(User caller, bool admin) => Controller.ControllerContext = new ControllerContext
+        // ASP.NET creates a controller for each request, and the controller reads each user once per request
+        // (UserLookupMemo): every Read and Bootstrap is a request of its own, so it gets a new controller.
+        private JellyfinEnhancedController NewController() =>
+            JE.Tests.ApiAssetTests.Controller(Fixture.Core, Users.Object, Cache, Library.Object, Mock.Of<IUserDataManager>(), Fixture.Core.Manager, _maintenance);
+
+        private void SignIn(User caller, bool admin)
         {
-            HttpContext = new DefaultHttpContext { RequestServices = _provider, User = PrivacyPolicyTests.Principal(caller.Id, admin) }
-        };
+            Controller = NewController();
+            Controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { RequestServices = _provider, User = PrivacyPolicyTests.Principal(caller.Id, admin) }
+            };
+        }
 
         /// <summary>GET tag-cache as <paramref name="caller"/>; the response's filterRevision.</summary>
         public async Task<string> Read(User caller, Guid? route = null, long? since = null, string? known = null, bool admin = false)
@@ -437,7 +448,7 @@ public class TagCacheAccessSetTests
             http.Request.Method = "GET";
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = Controller.GetTagCache(route ?? caller.Id, since, known);
+            var result = await Controller.GetTagCache(route ?? caller.Id, since, known);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             Assert.Equal(200, http.Response.StatusCode);
             using var json = JsonDocument.Parse(stream.ToArray());

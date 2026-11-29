@@ -76,8 +76,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             entry.PartialAudioLanguages = Strings(entry.PartialAudioLanguages);
             entry.SubtitleLanguages = Strings(entry.SubtitleLanguages);
             entry.SdhSubtitleLanguages = Strings(entry.SdhSubtitleLanguages);
-            // The full build gives a season's episodes one contributor array, and the load interns equal ones after
-            // this pass; sharing by content keeps that, now with the key strings inside.
+            // The full build gives a season's episodes one contributor array, and the load interns equal ones before
+            // this pass (RestoreStatusLists); sharing by content keeps that, now with the key strings inside.
             entry.StatusEpisodeIds = ContributorList(entry.StatusEpisodeIds);
             entry.QualityEpisodeIds = Strings(entry.QualityEpisodeIds);
             entry.CustomTags = Strings(entry.CustomTags);
@@ -259,8 +259,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// <see cref="Strings"/> for a contributor list, looked up by reference first. The full build gives every episode
         /// of a season the same array, and hashing and comparing it again for each episode made the pass quadratic in the
-        /// season's length; this way a season costs one content lookup. A snapshot holds one array per entry, so its
-        /// lists go on to the content lookup.
+        /// season's length; this way a season costs one content lookup. A loaded snapshot's lists are interned before the
+        /// pass, so they share arrays the same way.
         /// </summary>
         [return: NotNullIfNotNull(nameof(values))]
         private string[]? ContributorList(string[]? values)

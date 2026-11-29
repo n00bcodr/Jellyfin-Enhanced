@@ -395,7 +395,7 @@ public class ApiAssetTests
         var text = Encoding.UTF8.GetString((byte[])writerType.GetMethod("ToBytes")!.Invoke(writer, null)!);
         Assert.Equal(
             "/* ---- js/enhanced/not-embedded.js (missing) ---- */\n"
-            + "(function () { console.error(\"🪼 Jellyfin Enhanced: Failed to load script 'enhanced/not-embedded.js' (not found in bundle)\"); }),\n",
+            + "(function () { console.error(\"\\uD83E\\uDEBC Jellyfin Enhanced: Failed to load script 'enhanced/not-embedded.js' (not found in bundle)\"); }),\n",
             text);
         // Two lines and no source-map section, as before: the stub maps to no original file.
         Assert.Equal(2, (int)writerType.GetProperty("Line")!.GetValue(writer)!);

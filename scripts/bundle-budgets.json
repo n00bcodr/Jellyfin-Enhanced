@@ -4,8 +4,8 @@
     "scenarios": {
       "allFeaturesOn": {
         "maxModules": 74,
-        "maxRawBytes": 2018000,
-        "maxGzipBytes": 506000
+        "maxRawBytes": 2116000,
+        "maxGzipBytes": 533000
       },
       "defaults": {
         "maxModules": 27,
@@ -14,8 +14,8 @@
       },
       "tagsOnly": {
         "maxModules": 48,
-        "maxRawBytes": 1610000,
-        "maxGzipBytes": 414000
+        "maxRawBytes": 1675000,
+        "maxGzipBytes": 432000
       },
       "standalonePages": {
         "maxModules": 49,
@@ -29,9 +29,9 @@
   },
   "measured": {
     "manifest": {
-      "modules": 201,
-      "rawBytes": 5370909,
-      "gzipBytes": 1281560
+      "modules": 203,
+      "rawBytes": 5504061,
+      "gzipBytes": 1316819
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -47,8 +47,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 1990452,
-        "gzipBytes": 500288
+        "rawBytes": 2053974,
+        "gzipBytes": 517393
       },
       "defaults": {
         "groups": [
@@ -56,8 +56,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 26,
-        "rawBytes": 504695,
-        "gzipBytes": 135696
+        "rawBytes": 510533,
+        "gzipBytes": 137314
       },
       "tagsOnly": {
         "groups": [
@@ -66,8 +66,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 46,
-        "rawBytes": 1563913,
-        "gzipBytes": 402000
+        "rawBytes": 1625427,
+        "gzipBytes": 418625
       },
       "standalonePages": {
         "groups": [
@@ -82,16 +82,16 @@
           "calendar-page-entry"
         ],
         "modules": 47,
-        "rawBytes": 898080,
-        "gzipBytes": 211228
+        "rawBytes": 910350,
+        "gzipBytes": 213990
       }
     },
-    "coreRawBytes": 477752,
+    "coreRawBytes": 483225,
     "largestOtherGroup": {
       "id": "player",
-      "rawBytes": 262195
+      "rawBytes": 264496
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3706
+    "allFeaturesOnShareOfManifestRaw": 0.3732
   },
   "history": [
     {
@@ -428,6 +428,104 @@
         "groupMaxRawBytes": 270000
       },
       "reason": "Adds the standalonePages scenario (every JE page with its own address on and delivered standalone, with Seerr on): the five entry groups boot, and seerr-styles (ui-styles.js and more-info-modal-styles.js, 83,421 raw bytes) so the Seerr group's sheets keep their place ahead of the stage-6 sheets as when Recommendations booted Seerr; the pages themselves and the rest of the Seerr group load when opened. Its limits are today's measured values plus about 3%. defaults and tagsOnly no longer boot the bookmarks and bookmarks-library groups (116,330 raw / 25,171 gzip-9 bytes and 6 modules less), so their limits are lowered to the new measured values plus about 3%; the other limits are unchanged."
+    },
+    {
+      "date": "2026-11-29",
+      "change": "Combined performance programme on main 8a5284ffd (branch perf/combined): 30 performance items in one tree, among them the tag pipeline changes (no rescans of its own tag nodes, the lean wire form, facet patches, access reconciles that re-send only what may be stale, the Spoiler Guard rider digest, cards on screen first, the IndexedDB read-ahead and the boot hold), the Seerr group split, pages on intent and the settings panel without the Media Tags hub",
+      "measured": {
+        "manifest": {
+          "modules": 203,
+          "rawBytes": 5504061,
+          "gzipBytes": 1316819
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2053974,
+            "gzipBytes": 517393
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 510533,
+            "gzipBytes": 137314
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1625427,
+            "gzipBytes": 418625
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 910350,
+            "gzipBytes": 213990
+          }
+        },
+        "coreRawBytes": 483225,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 264496
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3732
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 488000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 270000
+      },
+      "reason": "Every scenario boots the same groups and module count as before. allFeaturesOn and tagsOnly grow by the items' client code in groups they already boot: tags/tag-pipeline.js is 50,674 raw bytes larger than on main (the tags group 54,896 in all) and core 2,986, so allFeaturesOn measures 2,053,974 raw / 517,393 gzip-9 bytes and tagsOnly 1,625,427 / 418,625; tagsOnly's limit had been lowered by pages-on-intent from sizes measured before main's newer tag code. Their raw and gzip limits are today's measured values plus about 3%; module limits and every other limit are unchanged."
     }
   ]
 }

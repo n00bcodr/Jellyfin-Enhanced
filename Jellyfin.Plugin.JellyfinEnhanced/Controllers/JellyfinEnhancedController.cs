@@ -10211,9 +10211,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var pageItems = _tagCacheService.GetCachePageForUser(user, string.IsNullOrEmpty(after) ? null : after, Math.Clamp(limit.Value, 100, 5000), out var pageVersion, out var pageTimestamp, out var pageAccess, out var next);
                 if (spPolicy != null)
                 {
-                    var guardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null);
-                    stripFingerprint = Services.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, guardedKeys);
-                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, guardedKeys, movieScope: movieScope);
+                    var pageGuardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null);
+                    stripFingerprint = Services.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, pageGuardedKeys);
+                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, pageGuardedKeys, movieScope: movieScope);
                 }
 
                 return Respond(pageVersion, pageTimestamp, pageAccess, JsonSerializer.SerializeToUtf8Bytes(pageItems, jsonOptions), pageItems.Count, null, next);
@@ -10277,7 +10277,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var reconcile = since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal);
             if (reconcile)
             {
-                items = _tagCacheService.GetReconcileForUser(user, since.Value, guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
+                items = _tagCacheService.GetReconcileForUser(user, since.GetValueOrDefault(), guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
                 if (spPolicy != null)
                 {
                     guardedKeys?.Clear();

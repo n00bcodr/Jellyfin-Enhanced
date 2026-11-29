@@ -329,7 +329,7 @@ public class PrivacySpoilerCollectionScopeTests
             http.Request.Headers.Accept = "application/json";
             using var stream = new MemoryStream();
             http.Response.Body = stream;
-            var result = Controller.GetTagCache(Viewer.Id, since, null, after, limit);
+            var result = await Controller.GetTagCache(Viewer.Id, since, null, after, limit);
             await result.ExecuteResultAsync(new ActionContext(http, new RouteData(), new ActionDescriptor()));
             Assert.Equal(200, http.Response.StatusCode);
             using var json = JsonDocument.Parse(stream.ToArray());

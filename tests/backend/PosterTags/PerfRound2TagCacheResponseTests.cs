@@ -2368,12 +2368,13 @@ public class PerfRound2TagCacheResponseTests
 
     private static JsonObject ItemsOf(string body) => JsonNode.Parse(body)!["items"]!.AsObject();
 
-    /// <summary>The body around `items`, without the per-request servedAt.</summary>
-    private static string EnvelopeOf(string body)
+    /// <summary>The body around `items`, without the per-request servedAt (and, when asked, without the per-form stripState).</summary>
+    private static string EnvelopeOf(string body, bool withoutStripState = false)
     {
         var root = JsonNode.Parse(body)!.AsObject();
         root.Remove("items");
         root.Remove("servedAt");
+        if (withoutStripState) root.Remove("stripState");
         return root.ToJsonString();
     }
 
@@ -2544,7 +2545,20 @@ public class PerfRound2TagCacheResponseTests
         Assert.Equal(LeanOf(fullEntry).ToJsonString(), leanEntry.ToJsonString());
         Assert.Contains("\"Role\":\"secondary\"", leanEntry.ToJsonString());
         Assert.Contains("\"Revision\":\"0f1e2d3c4b5a\"", leanEntry.ToJsonString());
-        Assert.Equal(EnvelopeOf(full.Body), EnvelopeOf(lean.Body));
+        // A delta's Spoiler Guard rider digest (stripState) is over the guarded entries' bytes as each form
+        // sends them, so it is per form: each client names back the digest of the bytes it holds. The rest of
+        // the envelope is the same.
+        Assert.Equal(EnvelopeOf(full.Body, withoutStripState: true), EnvelopeOf(lean.Body, withoutStripState: true));
+        if (since == null)
+        {
+            Assert.Equal(EnvelopeOf(full.Body), EnvelopeOf(lean.Body));
+        }
+        else
+        {
+            Assert.NotNull(StripState(full.Body));
+            Assert.NotNull(StripState(lean.Body));
+            Assert.NotEqual(StripState(full.Body), StripState(lean.Body));
+        }
     }
 
     [Fact]
@@ -2600,5 +2614,79 @@ public class PerfRound2TagCacheResponseTests
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying != null) return Convert.ChangeType(1, underlying, System.Globalization.CultureInfo.InvariantCulture);
         return Activator.CreateInstance(type)!;
+    }
+
+    [Fact]
+    public async Task ALeanFacetDeltaForASpoilerGuardUserCarriesPatchesBesideItsPerFormRiderDigest()
+    {
+        // Three items on one delta: the lean form (#7), facet patches (#11) and the rider digest (#17), as the web
+        // client asks for them (lean=true&facets=1&knownStrip=). The guarded delta returns early, and it still
+        // writes the patches; the digest is over the lean bytes, so naming it back leaves the unchanged rider out.
+        var rider = Guid.NewGuid();
+        using var endpoint = new Endpoint(e => new()
+        {
+            [rider.ToString("N")] = new()
+            {
+                Type = "Episode", SeriesId = e.SeriesId.ToString("N"), Genres = ["Rider secret"], LastUpdated = 130,
+                StreamData = new TagStreamData { RunTimeTicks = 42, ItemName = "Rider title", Streams = [new TagMediaStream { Type = "Video", Codec = "hevc", Height = 2160, Width = 3840 }, new TagMediaStream { Type = "Subtitle", Codec = "srt", Language = "eng" }] },
+            },
+        });
+        endpoint.AliceAccess = [endpoint.First, endpoint.Episode, rider];
+        endpoint.GuardSeries();
+        endpoint.AlicePlayed.Add(rider);
+        var known = FilterRevision((await endpoint.Read(endpoint.Alice, lean: true)).Body);
+        // A facet-only republish of the open movie after the cursor, as RefreshLogos stores one.
+        var cache = (System.Collections.Concurrent.ConcurrentDictionary<string, TagCacheEntry>)typeof(TagCacheService)
+            .GetField("_cache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(endpoint.Cache)!;
+        var logos = cache[endpoint.First.ToString("N")].Clone();
+        logos.Logos = [new TagLogo { Kind = "studio", Name = "First Studio" }];
+        logos.LastUpdated = 300;
+        endpoint.Cache.PutEntry(endpoint.First, logos);
+        static JsonNode? PatchOf(string body, Guid id) => JsonNode.Parse(body)!["facets"]?[id.ToString("N")];
+
+        var first = await endpoint.Read(endpoint.Alice, since: 140, known: known, lean: true, facets: 1);
+        var state = StripState(first.Body);
+        Assert.NotNull(state);
+        Assert.Equal(new[] { endpoint.Episode, rider }.Select(id => id.ToString("N")).Order(StringComparer.Ordinal), Items(first.Body).Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("First Studio", (string?)PatchOf(first.Body, endpoint.First)?["Logos"]?[0]?["name"]);
+        Assert.DoesNotContain("Subtitle", first.Body);
+
+        // Named back: the rider stays out, the patch and the changed guarded episode still come, under the same digest.
+        var held = await endpoint.Read(endpoint.Alice, since: 140, known: known, lean: true, facets: 1, knownStrip: state);
+        Assert.Equal(new[] { endpoint.Episode.ToString("N") }, Items(held.Body).Keys.ToArray());
+        Assert.NotNull(PatchOf(held.Body, endpoint.First));
+        Assert.Equal(state, StripState(held.Body));
+        Assert.DoesNotContain("Episode secret", held.Body);
+
+        // The default form's digest is over other bytes (the subtitle stream), so it never vouches for the lean copy.
+        var defaultState = StripState((await endpoint.Read(endpoint.Alice, since: 140, known: known, facets: 1)).Body);
+        Assert.NotEqual(state, defaultState);
+        Assert.Contains(rider.ToString("N"), Items((await endpoint.Read(endpoint.Alice, since: 140, known: known, lean: true, facets: 1, knownStrip: defaultState)).Body).Keys);
+    }
+
+    [Fact]
+    public async Task ALeanFirstReadOfAnIdleCacheWakesItAndAnswersInTheLeanForm()
+    {
+        // The idle cache (#1) and the lean form (#7): the web client's first read of an idle cache asks lean=true. It
+        // waits for the wake and gets the lean body a live cache gives; a default read after it still gets the default.
+        var fixture = LeanWireFixture();
+        string live, liveDefault;
+        var always = new Endpoint(_ => fixture.Entries);
+        using (always)
+        {
+            always.AliceAccess = [always.First, .. fixture.Entries.Keys.Select(Guid.Parse)];
+            live = (await always.Read(always.Alice, lean: true)).Body;
+            liveDefault = (await always.Read(always.Alice)).Body;
+        }
+
+        Assert.NotEqual(Cached(live).Items, Cached(liveDefault).Items);
+        using var endpoint = new Endpoint(_ => fixture.Entries, idle: true, sameIdsAs: always);
+        endpoint.AliceAccess = [endpoint.First, .. fixture.Entries.Keys.Select(Guid.Parse)];
+        Assert.True(endpoint.Cache.IsIdle);
+        var first = await endpoint.Read(endpoint.Alice, lean: true);
+        Assert.Equal(200, first.Status);
+        Assert.False(endpoint.Cache.IsIdle);
+        Assert.Equal(Cached(live), Cached(first.Body));
+        Assert.Equal(Cached(liveDefault), Cached((await endpoint.Read(endpoint.Alice)).Body));
     }
 }

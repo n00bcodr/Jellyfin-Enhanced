@@ -43,26 +43,28 @@ test('the discovery sections are their own group, after seerr; the More Info mod
   for (const section of SECTIONS) assert.equal(ownerOf.get(section), 'seerr-discovery', section);
   for (const part of ['badges', 'render', 'actions-tv', 'actions', 'init']) assert.equal(ownerOf.get(`jellyseerr/moreinfo/more-info-modal-${part}.js`), 'seerr-more-info');
   // What every Seerr page keeps: More Info's styles (their place in the cascade), data and seasons check, and the two entries.
-  for (const path of ['jellyseerr/moreinfo/more-info-modal-styles.js', 'jellyseerr/moreinfo/more-info-modal-data.js', 'jellyseerr/moreinfo/more-info-modal-seasons.js',
+  // The More Info styles load with seerr from the seerr-styles group (#5), which seerr is after.
+  assert.equal(ownerOf.get('jellyseerr/moreinfo/more-info-modal-styles.js'), 'seerr-styles');
+  for (const path of ['jellyseerr/moreinfo/more-info-modal-data.js', 'jellyseerr/moreinfo/more-info-modal-seasons.js',
     MORE_INFO_ENTRY, 'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-address.js', ENTRY]) assert.equal(ownerOf.get(path), 'seerr', path);
   const byId = new Map(groups.map(group => [group.id, group]));
   assert.deepEqual(byId.get('seerr-discovery').after, ['seerr']);
   assert.deepEqual(byId.get('seerr-more-info').after, ['seerr']);
-  assert.deepEqual(byId.get('recommendations').after, ['seerr', 'seerr-discovery']);
+  assert.deepEqual(byId.get('recommendations').after, ['seerr', 'seerr-discovery', 'recommendations-entry']);
 });
 
 test('a Movie details page, search and a plain list load seerr alone: no discovery sections, no More Info modal yet', async t => {
   const boot = seerrBoot(t, { items: { m1: { Id: 'm1', Type: 'Movie' } } });
   await boot.booted();
   assert.deepEqual(boot.asked, ['core,seerr-api']);
-  assert.deepEqual(await boot.navigate('#/details?id=m1&serverId=s1').then(requests => requests.map(request => request.ids.join(','))), ['details,seerr']);
+  assert.deepEqual(await boot.navigate('#/details?id=m1&serverId=s1').then(requests => requests.map(request => request.ids.join(','))), ['details,seerr-styles,seerr']);
   await until(() => boot.lookups.includes('m1'), 'the details page\'s item was looked up');
   await boot.navigate('#/search.html?query=dune');
   await boot.navigate('#/list.html?parentId=p1&serverId=s1');
   await boot.navigate('#/list?genreId=');
   await boot.plugin.loader.settled();
   await flush(boot.window);
-  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr']);
+  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr-styles,seerr']);
   for (const section of SECTIONS) assert.ok(!boot.log.includes(section), `${section} did not run`);
 });
 
@@ -76,7 +78,7 @@ async function coldLoadsDiscovery(t, hash, config) {
 test('a genre\'s, studio\'s or tag\'s list page loads the sections with seerr in the boot request, when that section is on', async t => {
   const boot = seerrBoot(t, { url: 'http://jellyfin.test/web/index.html#/list.html?genreId=g1&serverId=s1' });
   await boot.booted();
-  assert.deepEqual(boot.asked, ['core,seerr-api,seerr,seerr-discovery'], 'one request, in the groups file\'s order');
+  assert.deepEqual(boot.asked, ['core,seerr-api,seerr-styles,seerr,seerr-discovery'], 'one request, in the groups file\'s order');
   assert.deepEqual(modulesRun(boot.log).filter(path => SECTIONS.includes(path)), SECTIONS.filter(path => manifest.indexOf(path) >= 0).sort((a, b) => manifest.indexOf(a) - manifest.indexOf(b)));
   assert.equal(await coldLoadsDiscovery(t, '#/list.html?genreId=g1', { JellyseerrShowGenreDiscovery: false }), false, 'genre section off');
   // The studio and network section is on by default (its client rule reads a missing setting as off).
@@ -168,7 +170,7 @@ test('a Person or BoxSet details page loads the sections once the shared item lo
   await boot.navigate('#/details?id=m1&serverId=s1');
   await until(() => boot.lookups.includes('m1'));
   await flush(boot.window);
-  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr']);
+  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr-styles,seerr']);
   const before = boot.log.length;
   await boot.navigate('#/details?id=p1&serverId=s1');
   await until(() => boot.asked.length === 3, 'the sections were asked for');
@@ -185,7 +187,7 @@ test('a Person or BoxSet details page loads the sections once the shared item lo
   const boxSet = seerrBoot(t, { items, url: 'http://jellyfin.test/web/index.html#/details?id=b1&serverId=s1' });
   await boxSet.booted();
   await until(() => boxSet.asked.length === 2, 'a cold BoxSet page asked for the sections');
-  assert.deepEqual(boxSet.asked, ['core,details,seerr-api,seerr', 'seerr-discovery'], 'after the boot request, never in it');
+  assert.deepEqual(boxSet.asked, ['core,details,seerr-api,seerr-styles,seerr', 'seerr-discovery'], 'after the boot request, never in it');
 });
 
 test('a Person or BoxSet page whose section is off, and a lookup answered after the viewer left, load nothing', async t => {
@@ -216,7 +218,7 @@ test('a Person or BoxSet page whose section is off, and a lookup answered after 
   person.resolve({ Id: 'p1', Type: 'Person' });
   await until(() => late.lookups.includes('m1'));
   await flush(late.window);
-  assert.deepEqual(late.asked, ['core,seerr-api', 'details,seerr'], 'the Person answer came after the viewer had moved on');
+  assert.deepEqual(late.asked, ['core,seerr-api', 'details,seerr-styles,seerr'], 'the Person answer came after the viewer had moved on');
 });
 
 test('the sweep of posters whose cards left the page runs on each navigation and user switch of a Seerr page without the sections', async t => {
@@ -267,7 +269,7 @@ test('More Info loads in idle time after a Seerr page has settled; the Request M
   assert.equal(typeof seen.open, 'function');
   assert.equal(seen.open.jeLazyGroup, undefined, 'a Seerr page has its own open, not the loader\'s stand-in');
   await until(() => boot.asked.includes('seerr-more-info'), 'the modal was loaded');
-  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr', 'seerr-more-info']);
+  assert.deepEqual(boot.asked, ['core,seerr-api', 'details,seerr-styles,seerr', 'seerr-more-info']);
   assert.equal(boot.requests[2].priority, 'low', 'at the boot bundle\'s pace: idle, low priority');
   await boot.plugin.loader.settled();
   assert.equal(await boot.plugin.jellyseerrMoreInfo.open(7, 'tv'), 'result:jellyseerrMoreInfo.open');
@@ -339,7 +341,7 @@ test('a More Info call from a page without seerr (Home Screen Sections, Hidden C
   assert.equal(boot.plugin.jellyseerrMoreInfo.open.jeLazyGroup, 'seerr', 'the loader\'s stand-in');
   assert.deepEqual(plain(boot.plugin.loader.catalog().groups.find(group => group.id === 'seerr').exportGroups), { 'jellyseerrMoreInfo.open': ['seerr-more-info'] });
   assert.equal(await boot.plugin.jellyseerrMoreInfo.open(5, 'movie'), 'result:jellyseerrMoreInfo.open');
-  assert.deepEqual(boot.asked, ['core,seerr-api', 'seerr,seerr-more-info']);
+  assert.deepEqual(boot.asked, ['core,seerr-api', 'seerr-styles,seerr,seerr-more-info']);
   assert.deepEqual(plain(boot.calls), [{ path: 'jellyseerrMoreInfo.open', args: [5, 'movie'] }]);
   await boot.plugin.loader.settled();
   await flush(boot.window);
