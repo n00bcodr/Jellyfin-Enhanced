@@ -643,6 +643,7 @@
     "jellyseerr_tags_placeholder": "Select tags",
     "jellyseerr_tags_remove": "Remove",
     "jellyseerr_auto_approve_notice": "This request will be approved automatically.",
+    "jellyseerr_anime_series_notice": "This series is an anime.",
     "jellyseerr_request_as": "Request As",
     "jellyseerr_modal_toast_options_missing": "{{icon:warning}} Please select all required options",
     "jellyseerr_modal_request_collection": "Request Collection",
