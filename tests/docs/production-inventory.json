@@ -247,6 +247,10 @@
       "category": "Helpers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrResponseCache.cs",
+      "category": "Helpers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrTagSignatureExtractor.cs",
       "category": "Helpers"
     },
@@ -11096,7 +11100,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 515,
+    "files": 516,
     "routes": 225,
     "configuration_properties": 794,
     "storage_references": 92,

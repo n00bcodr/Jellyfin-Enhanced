@@ -15,7 +15,7 @@ namespace JE.Tests;
 [Collection("Plugin singleton")]
 public class ApiSeerrTests
 {
-    private sealed class SeerrFixture : IDisposable
+    internal sealed class SeerrFixture : IDisposable
     {
         public ApiPluginFixture Plugin { get; } = new();
         public Guid UserId { get; } = Guid.NewGuid();
@@ -258,6 +258,60 @@ public class ApiSeerrTests
         Assert.Equal(unrelated, Assert.IsType<ContentResult>(await f.Controller.GetTvShow(1010)).Content);
         Assert.Equal(4, f.Calls.Count(c => c.Path == "/api/v1/tv/101/season/1"));
         Assert.Single(f.Calls, c => c.Path == "/api/v1/tv/1010");
+    }
+
+    // Which proxied Seerr reads the server keeps, and for whom. How the cache stores them must not change any of it.
+    [Fact]
+    public async Task ResponseCacheSharesOnlyPublicPathsSkipsMutableOnesAndFollowsTheSwitchAndConfigSaves()
+    {
+        using var f = new SeerrFixture();
+        var sequence = 0;
+        f.Reply = _ => IntegrationTransport.Response(JsonSerializer.Serialize(new { sequence = ++sequence }));
+        int Upstream(string path) => f.Calls.Count(c => c.Path == path);
+
+        // A public path is fetched once for everyone, a per-user one once per user.
+        var genres = Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content;
+        var movie = Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content;
+        Assert.Equal(movie, Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        f.SetUser(f.OtherUserId);
+        Assert.Equal(genres, Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content);
+        Assert.NotEqual(movie, Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal(1, Upstream("/api/v1/genres/tv"));
+        Assert.Equal(2, Upstream("/api/v1/movie/603"));
+
+        // Mutable per-user state is never kept.
+        await f.Controller.GetJellyseerrWatchlist(1);
+        await f.Controller.GetJellyseerrWatchlist(1);
+        Assert.Equal(2, Upstream("/api/v1/discover/watchlist?page=1"));
+
+        // A configuration save drops every kept response.
+        JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange();
+        Assert.NotEqual(genres, Assert.IsType<ContentResult>(await f.Controller.GetTmdbTvGenres()).Content);
+        Assert.Equal(2, Upstream("/api/v1/genres/tv"));
+
+        // With the cache switched off every read goes to Seerr.
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = true;
+        await f.Controller.GetTmdbTvGenres();
+        await f.Controller.GetTmdbTvGenres();
+        Assert.Equal(4, Upstream("/api/v1/genres/tv"));
+    }
+
+    [Fact]
+    public async Task OnlyVerifiedJsonSeerrAnswersAreKept()
+    {
+        using var f = new SeerrFixture();
+        var replies = new Queue<HttpResponseMessage>(new[]
+        {
+            IntegrationTransport.Response("{\"message\":\"missing\"}", 404),
+            IntegrationTransport.Response("<html>challenge</html>", 200, "text/html"),
+            IntegrationTransport.Response("{\"id\":603}")
+        });
+        f.Reply = _ => replies.Dequeue();
+        Assert.Equal(404, Status(await f.Controller.GetMovie(603)));
+        Assert.Equal(502, Status(await f.Controller.GetMovie(603)));
+        Assert.Equal("{\"id\":603}", Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal("{\"id\":603}", Assert.IsType<ContentResult>(await f.Controller.GetMovie(603)).Content);
+        Assert.Equal(3, f.Calls.Count(c => c.Path == "/api/v1/movie/603"));
     }
 
     [Fact]

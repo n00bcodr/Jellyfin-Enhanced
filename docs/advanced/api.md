@@ -726,7 +726,7 @@ Use the Seerr routes for discovery, requests, quotas, and issues. The route pref
 | **Auto import Jellyfin users to Seerr** | `false` | `JellyseerrAutoImportUsers`; lookup/status may import unlinked callers. |
 | **Blocked Users** | `""` | `JellyseerrImportBlockedUsers`; excludes selected users from lookup/import. |
 | **Disable server-side response cache** | `false` | `JellyseerrDisableCache`; bypasses normal response, user, and enrichment caches. |
-| **Response Cache TTL (min)** | `10` | `JellyseerrResponseCacheTtlMinutes`; minimum one minute. |
+| **Response Cache TTL (min)** | `10` | `JellyseerrResponseCacheTtlMinutes`; minimum one minute. The response cache holds at most 256 MB, oldest responses evicted first. |
 | **User ID Cache TTL (min)** | `30` | `JellyseerrUserIdCacheTtlMinutes`; minimum one minute. |
 | **Sync Seerr Watchlist → Jellyfin** | `false` | `SyncJellyseerrWatchlist`; required for manual watchlist sync. |
 | **Add requested media to Watchlist** | `false` | `AddRequestedMediaToWatchlist`; adds successfully requested media through the watchlist workflow. |

@@ -124,9 +124,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         // lookups that miss the user cache together (one page load) share it.
         internal static TimeSpan UserListBatchWindow { get; set; } = TimeSpan.FromMilliseconds(25);
 
-        // Cache for Seerr proxy responses (discovery/search endpoints)
-        private static readonly Dictionary<string, (string Content, DateTime CachedAt)> _responseCache = new();
-        private static readonly object _responseCacheLock = new();
+        // Cache for Seerr proxy responses (discovery/search/detail endpoints): expires
+        // in write order and holds at most SeerrResponseCache.DefaultMaxBytes.
+        // Settable so tests can give it their own clock and budget.
+        internal static Helpers.Jellyseerr.SeerrResponseCache SeerrResponses { get; set; } = new();
 
         // Throttle for manual user import
         private static DateTime _lastManualImport = DateTime.MinValue;
@@ -925,10 +926,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         public static void ClearAllSeerrCachesOnConfigChange()
         {
             ClearUserCaches();
-            lock (_responseCacheLock)
-            {
-                _responseCache.Clear();
-            }
+            SeerrResponses.Clear();
             lock (_tmdbEnrichmentCacheLock)
             {
                 _tmdbEnrichmentCache.Clear();
@@ -1082,15 +1080,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // for `/similar`, `/recommendations`, `/season/1`, etc).
                 var bareSuffix = $":/api/v1/{mediaType}/{mediaId}";
                 var subPathInfix = $":/api/v1/{mediaType}/{mediaId}/";
-                lock (_responseCacheLock)
-                {
-                    var keys = _responseCache.Keys
-                        .Where(k =>
-                            k.EndsWith(bareSuffix, StringComparison.Ordinal)
-                            || k.Contains(subPathInfix, StringComparison.Ordinal))
-                        .ToList();
-                    foreach (var k in keys) _responseCache.Remove(k);
-                }
+                SeerrResponses.RemoveWhere(k =>
+                    k.EndsWith(bareSuffix, StringComparison.Ordinal)
+                    || k.Contains(subPathInfix, StringComparison.Ordinal));
             }
             catch { /* best-effort eviction */ }
         }
@@ -1366,21 +1358,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 return ParentalBlockedResult();
             }
 
-            if (isCacheable)
+            if (isCacheable && SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var cachedContent))
             {
-                string? cachedContent = null;
-                lock (_responseCacheLock)
-                {
-                    if (_responseCache.TryGetValue(cacheKey, out var cached) &&
-                        DateTime.UtcNow - cached.CachedAt < GetResponseCacheTtl())
-                    {
-                        cachedContent = cached.Content;
-                    }
-                }
-                if (cachedContent != null)
-                {
-                    return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
-                }
+                return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
             }
 
             var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -1450,20 +1430,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         // pages from being cached as JSON for 10 min.
                         if (isCacheable)
                         {
-                            lock (_responseCacheLock)
-                            {
-                                _responseCache[cacheKey] = (json, DateTime.UtcNow);
-
-                                if (_responseCache.Count > 200 || _responseCache.Count % 50 == 0)
-                                {
-                                    var staleKeys = _responseCache
-                                        .Where(kv => DateTime.UtcNow - kv.Value.CachedAt > GetResponseCacheTtl())
-                                        .Select(kv => kv.Key)
-                                        .ToList();
-                                    foreach (var key in staleKeys)
-                                        _responseCache.Remove(key);
-                                }
-                            }
+                            SeerrResponses.Set(cacheKey, json, GetResponseCacheTtl);
                         }
                         // a successful POST /api/v1/request changes
                         // mediaInfo.requests on the corresponding /movie/{id}

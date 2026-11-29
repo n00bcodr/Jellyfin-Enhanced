@@ -591,6 +591,6 @@ Use these controls to investigate stale status or permissions.
 
 ??? info "How it works"
 
-    Both TTL inputs have a minimum of 1 minute and no HTML maximum. Disabling the cache increases upstream calls; it does not clear every browser cache. With the cache on, account lookups that miss the cache together share one read of Seerr's user list instead of each reading it: JE sends a read 25 ms after the first lookup asks, and lookups that start while a read is on its way share one new read, sent when that read ends (after one second at most). A lookup that started before a save or a user import does not cache its answer.
+    Both TTL inputs have a minimum of 1 minute and no HTML maximum. The response cache also holds at most 256 MB of responses; past that the oldest go first and are fetched from Seerr again when next needed, so a long TTL cannot grow it without limit. Disabling the cache increases upstream calls; it does not clear every browser cache. With the cache on, account lookups that miss the cache together share one read of Seerr's user list instead of each reading it: JE sends a read 25 ms after the first lookup asks, and lookups that start while a read is on its way share one new read, sent when that read ends (after one second at most). A lookup that started before a save or a user import does not cache its answer.
 
     Saving JE configuration clears its Seerr server caches. [Permission Audit](permission-audit.md) bypasses user lookup caching independently. A refresh control does not guarantee every cached layer has been cleared.
