@@ -1600,7 +1600,7 @@
     "discovery_filter_two_letters": "Saisissez au moins deux lettres.",
     "jellyseerr_tags_select": "Etiquettes",
     "jellyseerr_auto_approve_notice": "Cette demande sera approuvée automatiquement.",
-    "requests_approve": "Approve",
+    "requests_approve": "Approuver",
     "jellyseerr_tags_placeholder": "Sélectionner les étiquettes",
     "jellyseerr_tags_remove": "Supprimer",
     "requests_approve_with_options": "Approuver avec options",
