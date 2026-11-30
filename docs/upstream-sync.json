@@ -4499,6 +4499,32 @@
       ],
       "with": "8a5284ffd5df0d3f55c93259d031c619ee204993",
       "notes": "manifest.json is byte-identical to upstream's at 533279e9: the two catalog entries the release workflow added for 12.18.0.0 (the Jellyfin 12 and the Jellyfin 10.11 build). They are release data about artifacts upstream published, not code; their changelog also lists upstream's a66d70c5 and 3b6825ea, which are deferred here (rows 120 and 121). The rewrite builds for Jellyfin 12 only, and nothing is built or published by this commit."
+    },
+    {
+      "sha": "0b7039fc9da6b0ae69bfe89f4f018a7d9c0e420d",
+      "date": "2026-11-30T19:19:18+05:30",
+      "subject": "chore(ci)(deps): bump the github-actions group with 4 updates (#1118)",
+      "class": "deps",
+      "features": [],
+      "issues": [
+        "#1118"
+      ],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 4,
+        "deletions": 4
+      },
+      "paths": [
+        ".github/workflows/codeql.yml",
+        ".github/workflows/scorecards.yml",
+        ".github/workflows/security-scan.yml"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "7666b50022b9272441cdcd94995034067c00c888"
+      ],
+      "notes": "Applied as is (git show 0b7039fc | git apply --3way, clean): the same four action pins in the three workflows upstream changed: github/codeql-action init, analyze and upload-sarif 4.39.5 (915412ff, in codeql.yml and scorecards.yml) and trufflesecurity/trufflehog 3.100.1 (4ef51f69, in security-scan.yml). The two workflows only the rewrite has, rewrite-validation.yml and validate-manifest.yml, use neither action, so nothing else changes; git grep finds none of the old pins left under .github."
     }
   ]
 }
