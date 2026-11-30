@@ -57,7 +57,7 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "DISPLAY");
   var export1 = /* @__PURE__ */ sharedExport(shared2, "MEDIA");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "resolveDisplayStatus");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "resolve4kDisplayStatus");
 
   // client/src/features/seerr/core/display.ts
   function formatEtaText(downloadStatus, now) {
@@ -360,7 +360,7 @@
       popup.className = "jellyseerr-4k-popup";
       const button = document2.createElement("button");
       button.className = "jellyseerr-4k-popup-item";
-      const display4k = export11(item.mediaInfo ? item.mediaInfo.status4k : 1, false);
+      const display4k = export11(item.mediaInfo);
       if (display4k === export0.AVAILABLE) {
         button.innerHTML = `<span>${JE.t("jellyseerr_btn_available_4k")}</span>${icons().available}`;
         button.disabled = true;

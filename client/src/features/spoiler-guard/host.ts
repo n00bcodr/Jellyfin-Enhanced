@@ -52,7 +52,7 @@ export interface SpoilerSurface {
 export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
  session?: Session;
- pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerBlurStrictRefresh?: boolean; SpoilerStripReviews?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
+ pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerBlurStrictRefresh?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
  core: { lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } };
  takePrefetched?(key: 'SpoilerBlurSeries'): unknown;
  t(key: string): string; escapeHtml?(value: string): string; toast?(value: string): void;

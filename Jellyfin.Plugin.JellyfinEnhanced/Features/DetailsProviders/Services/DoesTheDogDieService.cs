@@ -39,7 +39,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private readonly Logger _logger;
 
         private readonly ConcurrentDictionary<string, DddCacheEntry> _cache = new();
-        private readonly ConcurrentDictionary<string, SemaphoreSlim> _inFlight = new();
+        // One gate per title with a fetch in flight. Refs counts the callers that hold or wait
+        // for the gate; it leaves the map only when the last one is done (under _inFlight's lock),
+        // so a waiter and a new caller always share the same gate (as MdblistService's).
+        private readonly Dictionary<string, TitleGate> _inFlight = new();
+
+        private sealed class TitleGate
+        {
+            public readonly SemaphoreSlim Semaphore = new(1, 1);
+            public int Refs;
+        }
         private readonly SemaphoreSlim _catalogGate = new(1, 1);
         private readonly object _saveLock = new();
         private DddCatalog? _catalog;
@@ -77,24 +86,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             var key = CacheKey(mediaType, tmdbId);
             if (_cache.TryGetValue(key, out var cached) && !IsExpired(cached)) return cached;
 
-            var gate = _inFlight.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync(ct).ConfigureAwait(false);
+            TitleGate gate;
+            lock (_inFlight)
+            {
+                if (!_inFlight.TryGetValue(key, out var existing))
+                {
+                    existing = new TitleGate();
+                    _inFlight[key] = existing;
+                }
+                gate = existing;
+                gate.Refs++;
+            }
             try
             {
-                if (_cache.TryGetValue(key, out cached) && !IsExpired(cached)) return cached;
+                await gate.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (_cache.TryGetValue(key, out cached) && !IsExpired(cached)) return cached;
 
-                var fetched = await FetchTitleAsync(mediaType, tmdbId, ct).ConfigureAwait(false);
-                _cache[key] = fetched;
-                // Expired entries go at once; past the cap, the oldest.
-                foreach (var entry in _cache.Where(e => IsExpired(e.Value)).ToList()) _cache.TryRemove(entry);
-                foreach (var entry in _cache.OrderBy(e => e.Value.FetchedAtUnixMs).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
-                ScheduleSave();
-                return fetched;
+                    var fetched = await FetchTitleAsync(mediaType, tmdbId, ct).ConfigureAwait(false);
+                    _cache[key] = fetched;
+                    // Expired entries go at once; past the cap, the oldest.
+                    foreach (var entry in _cache.Where(e => IsExpired(e.Value)).ToList()) _cache.TryRemove(entry);
+                    foreach (var entry in _cache.OrderBy(e => e.Value.FetchedAtUnixMs).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
+                    ScheduleSave();
+                    return fetched;
+                }
+                finally
+                {
+                    gate.Semaphore.Release();
+                }
             }
             finally
             {
-                gate.Release();
-                if (gate.CurrentCount == 1) _inFlight.TryRemove(key, out _);
+                lock (_inFlight)
+                {
+                    if (--gate.Refs == 0)
+                    {
+                        _inFlight.Remove(key);
+                        gate.Semaphore.Dispose();
+                    }
+                }
             }
         }
 
@@ -246,7 +278,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     FetchedAtUnixMs = now,
                 };
             }
-            catch (Exception ex)
+            // A caller that gave up must not cache a failure for every other viewer.
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 // Don't break the page over this; retry in an hour.
                 _logger.Warning($"[DoesTheDogDie] Lookup failed for {mediaType}:{tmdbId}: {ex.Message}");

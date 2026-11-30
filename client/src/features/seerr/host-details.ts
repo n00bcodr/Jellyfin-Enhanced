@@ -38,11 +38,12 @@ export interface SeerrStatusFacade {
         readonly AVAILABLE: string; readonly PENDING: string; readonly PROCESSING: string;
         readonly REQUESTED: string; readonly BLOCKED: string;
     };
-    isRequestable(status: number | undefined): boolean;
+    isRequestable(status: number | undefined, hasActiveDownloads?: boolean): boolean;
     hasStatus(status: number | undefined): boolean;
     effectiveMediaStatus(status: number | undefined, jellyfinId: string | null,
         presence?: Readonly<Record<number, boolean>> | null, seasonNumber?: number | null): number;
     resolveDisplayStatus(status: number | undefined, hasActiveDownloads?: boolean): string;
+    resolve4kDisplayStatus(mediaInfo: { status4k?: unknown; downloadStatus4k?: unknown } | null | undefined): string;
     getChipConfig(display: string): { labelKey: string; cssClass: string };
 }
 

@@ -46,9 +46,6 @@
   "client/src/features/bookmarks/library-render.ts": {
     "X1 install.renderBookmarksLibrary": 1
   },
-  "client/src/features/bookmarks/library-replacements.ts": {
-    "X1 install.showReplacementSelectionModal": 2
-  },
   "client/src/features/calendar/calendar-page-render-views.ts": {
     "X1 renderAgendaView": 1,
     "X1 renderDayView": 6,
@@ -256,7 +253,7 @@
     "X1 installUiPanelSettings.wireSettingsListeners.addSettingToggleListener": 1
   },
   "client/src/features/settings-panel/ui-panel-template.ts": {
-    "X1 installUiPanelTemplate.buildPanelHtml": 130,
+    "X1 installUiPanelTemplate.buildPanelHtml": 127,
     "X1 installUiPanelTemplate.buildPanelHtml.generatePresetHTML": 6
   },
   "client/src/features/settings-panel/ui-panel.ts": {

@@ -4063,6 +4063,442 @@
       "with": "a66d70c52fc9bf14637fcbc0dd99cc9f79edd76b",
       "reason": "Upstream's bot regenerates tests/docs/production-inventory.json for the route a66d70c5 adds (GET arr/requests/{requestId}/options); this tree regenerates its own inventory with that port, which is deferred.",
       "needs": "The port of a66d70c5 (branch sync/contract-a66d70c5), whose commit carries the regenerated inventory."
+    },
+    {
+      "sha": "b6bc98e001e87b6e864544f428410b69b62a1ac1",
+      "date": "2026-11-26T10:16:32Z",
+      "subject": "feat(player): auto-skip recaps, previews and commercials",
+      "class": "feature",
+      "features": [
+        "player",
+        "settings-panel",
+        "settings",
+        "admin",
+        "platform"
+      ],
+      "issues": [
+        "#1105"
+      ],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 28,
+        "insertions": 181,
+        "deletions": 54
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/per-user.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/auto-skip.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-settings.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/advanced/css-customization.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/bootstrap/ (7 files)",
+        "tests/frontend/features/features-osd-playback.test.mjs",
+        "tests/frontend/features/features-tag-styles.test.mjs",
+        "tests/poster/parity/PosterTagParity/Program.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "d260a61a09b1844cb94fc0f5422da4dbe63959d7"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p122.tests.txt",
+      "notes": "Re-implemented. Settings: AutoSkipRecap, AutoSkipPreview and AutoSkipCommercial (bool, off) in Configuration/PluginConfiguration.cs and UserConfiguration.cs, upstream's lines as is; the administrator defaults reach the page in the public bootstrap configuration (Transport/BootstrapConfig.cs, Features/Platform/JePlatformController.Bootstrap.cs, which serve what upstream's public-config hunk adds) and new users' defaults (Features/Settings/JeSettingsController.cs and Shared/Settings/SettingsDefaults.cs, upstream's two default-settings hunks); the generated contracts, per-user list (client/src/admin/config/per-user-props.ts, scripts/generate_per_user_props.py) and config-flag-groups.json are regenerated. Client: the auto-skip type gate (client/src/features/player/auto-skip.ts) maps each of the five types to its setting, as upstream's SEGMENT_TYPE_SETTINGS, with an own-property check so no other type is skipped. Upstream's skipToast is client/src/features/player/skip-toast.ts, used by the auto-skip engine and both paths of the Skip Intro/Outro shortcut (segment-controls.ts, the <video> and the OSD path); its keys are written out literally rather than built from the segment type, and a type without a name still shows this tree's translated toast_skipped where upstream writes an English 'Skipped'. Settings panel: the five Auto-Skip toggles are drawn from one template and wired in one loop (the panel's file-size ratchet and the escape and CSS guards would not take three more copies; the counts fell, and their baselines are lowered); the first toggle has no top margin and the rest a 16px one, the same spacing as upstream's five boxes. Admin page: upstream's three toggles in client/src/admin/config/sections/playback.ts, their Intro Skipper dependency lines (page/dependencies.ts), the What's New lexical index (sections-entry.ts), the overview card 'Auto-skip segments' (page/overview-cards.ts) and tests/fixtures/admin-config-baseline.json. en.json, css-customization.md, enhanced-features.md and enhanced-settings.md: upstream's hunks as is; api.md also lists the three fields in the user-settings defaults and the public-configuration field table, which upstream's does not. Upstream's api.md lines for GET arr/requests/{requestId}/options and the approve body belong to a66d70c5 (row 120, deferred) and are left out; its production-inventory hunk is regenerated here. Upstream's test changes (the toggle lists of the settings-panel bootstrap tests and of features-tag-styles, here also settings-panel-rewrite.test.mjs; PosterTagParity's defaults) applied; its features-osd-playback change (loading auto-skip.js for skipToast) is not needed, as this tree imports the helper. New tests, failing before the port: features-autoskip 'auto-skip skips a recap, preview or commercial only while its own setting is on, and names it' (drives JE.initializeAutoSkipObserver with real settings and segments) and features-osd-playback 'the skip shortcut names a recap, preview or commercial it skipped'."
+    },
+    {
+      "sha": "244f45b180b74cc2439713fde287f44c653a44e8",
+      "date": "2026-11-26T17:48:18Z",
+      "subject": "fix(mdblist): count title gate users so one title never has two lookups in flight (#1109)",
+      "class": "fix",
+      "features": [
+        "details-providers"
+      ],
+      "issues": [
+        "#1109"
+      ],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 99,
+        "deletions": 20
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/MdblistService.cs",
+        "tests/backend/Integrations/IntegrationMdblistTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "e302564d631b95a70e75bc3852b7ffa69e466080"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p123-125.tests.txt",
+      "notes": "Applied as is: upstream's MdblistService hunk at its path here (Features/DetailsProviders/Services/MdblistService.cs). The fetch body inside the new inner try keeps this tree's own lines (the cache cap and expiry sweep, MediaTagsApi.TagCache.PublishSourceRatings in place of upstream's TagCacheService.Instance); only the gate around it changes: a counted TitleGate per title that leaves the map when its last caller is done. Upstream's test IntegrationMdblistGateTests.MdblistNeverHasTwoLookupsForOneTitleInFlight applied as is in tests/backend/Features/DetailsProviders/IntegrationMdblistTests.cs; it failed on the main line (one overlapping lookup) and passes after. Not user-visible (a second request for one title while the first is in flight), so no lab parity run."
+    },
+    {
+      "sha": "9677de5d98dd08cb12291c063df47cfa10c815d5",
+      "date": "2026-11-26T18:03:52Z",
+      "subject": "fix(ddd): don't cache a cancelled lookup as a failure",
+      "class": "fix",
+      "features": [
+        "details-providers"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 35,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/DoesTheDogDieService.cs",
+        "tests/backend/Integrations/IntegrationDoesTheDogDieTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c73d7c8f6a4621eff3e7403fc9c501e4837326f9"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p123-125.tests.txt",
+      "notes": "Re-implemented in Features/DetailsProviders/Services/DoesTheDogDieService.cs. The cancellation half is upstream's line as is: FetchTitleAsync's catch-all no longer catches once the caller's token is cancelled, so a viewer leaving mid-lookup caches nothing and the cancellation reaches the caller. The gate half differs: upstream keeps every title's gate forever ('as in WikidataAwardsService'), but this tree drops idle per-title gates to keep memory bounded (59d6f63b, its DDD cache is capped too), so the port uses the counted gate upstream gave MdblistService the same day (244f45b1, row 123): a gate leaves the map only when its last holder or waiter is done, so no title has two lookups in flight and idle titles still leave. Tests: upstream's IntegrationDoesTheDogDieTests.ACancelledLookupIsNotCachedForTheNextViewer applied (tests/backend/Features/DetailsProviders/, namespace adjusted); it failed on the main line (nothing thrown, a failure cached). New: DoesTheDogDieNeverHasTwoLookupsForOneTitleInFlight, upstream's MDBList gate test for this service; it failed on the main line with only the cancellation line applied (one overlapping lookup) and passes with the counted gate. This tree's WikidataAwardsService also drops an idle gate and so can repeat a cancelled lookup beside a waiter; that is its documented trade-off (59d6f63b) and not changed here. Not user-visible beyond the warnings no longer missing for an hour after someone left the page mid-lookup, which the test shows; no lab parity run."
+    },
+    {
+      "sha": "e8ddf0982948c9e8d1ad9ccc87b553e29e9bb39d",
+      "date": "2026-11-26T18:07:29Z",
+      "subject": "fix(awards): answer a cancelled lookup with 499 instead of logging an error",
+      "class": "fix",
+      "features": [
+        "details-providers"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 4,
+        "deletions": 0
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "24750d2cb46e75afe41f0f66ef896a37fb91c980"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p123-125.tests.txt",
+      "notes": "Applied as is: upstream's catch clause in the awards action, here JeDetailsProvidersController.GetAwards (Features/DetailsProviders/JeDetailsProvidersController.cs): a lookup the browser gave up on is answered 499 and logs nothing, as this tree's MDBList ratings action already does. The route, verb and authorization are unchanged. New test ApiAwardsTests.ACancelledLookupIsAnswered499 (upstream's commit has none): failed on the main line (an ObjectResult 500), passes after."
+    },
+    {
+      "sha": "50bbf90cb7fefa9ec867e8fe6b3afd8dd73bd009",
+      "date": "2026-11-26T18:32:40Z",
+      "subject": "test(browser): add the new auto-skip toggles to the settings hub fixture",
+      "class": "test",
+      "features": [
+        "settings-panel"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 1,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/browser/helpers/settings-surfaces.cjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "d260a61a09b1844cb94fc0f5422da4dbe63959d7"
+      ],
+      "with": "b6bc98e001e87b6e864544f428410b69b62a1ac1",
+      "notes": "Upstream's follow-up to b6bc98e0: the browser tests' stand-in settings hub (tests/browser/helpers/settings-surfaces.cjs) gains the three new toggle ids, applied with the port of b6bc98e0 in the same commit."
+    },
+    {
+      "sha": "68e47c699533c1f58d1330779f23e3f097c1d3a1",
+      "date": "2026-11-27T20:02:40Z",
+      "subject": "Translations update from Hosted Weblate (#1107)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1107"
+      ],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 514,
+        "deletions": 34
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "d43377ee631fd5afd7eeded44dd8fdea5f262c77"
+      ],
+      "notes": "Applied as is (git show 68e47c69 | git apply --3way, clean): the 32 locale files under Jellyfin.Plugin.JellyfinEnhanced/js/locales other than en.json are byte for byte upstream's at 68e47c69. Each gains Weblate's prefill of the eight auto-skip strings of b6bc98e0 (row 122, ported in this run) and of seven strings of a66d70c5's request dialogs and Requests page (jellyseerr_tags_select, jellyseerr_tags_placeholder, jellyseerr_tags_remove, jellyseerr_auto_approve_notice, jellyseerr_request_as, requests_approve, requests_approve_with_options); a66d70c5 is deferred here (row 120), so those seven keys are not in this tree's en.json and nothing reads them yet, as with earlier keys that arrived before their port. Catalan and Turkish values are translated, the rest Weblate's English prefill. Two Turkish values are retranslated (feature_remove_continue_watching, bookmarks_library_empty_hint); no other value changes and no key goes, and every value keeps the {placeholders} of this tree's en.json."
+    },
+    {
+      "sha": "5d008a2446eed780a8a186c46d68a8fb3ea58f47",
+      "date": "2026-11-27T20:55:58Z",
+      "subject": "feat(spoiler): option to keep season posters visible",
+      "class": "feature",
+      "features": [
+        "spoiler-guard",
+        "admin",
+        "platform",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1110"
+      ],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 18,
+        "insertions": 115,
+        "deletions": 24
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerBlurImageFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerFieldStripFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerSeerrRedactor.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/spoilerguard/settings-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/spoiler-guard/spoiler-guard-features.md",
+        "docs/spoiler-guard/spoiler-guard-settings.md",
+        "tests/backend/Api/ApiConfigurationTests.cs",
+        "tests/backend/PosterTags/PosterBlurFilterTests.cs",
+        "tests/backend/Privacy/PrivacySeerrRedactionTests.cs",
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "9b32a432608f2f8fcfe72d1beb560fe48cb24573"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p128.tests.txt",
+      "notes": "Re-implemented; the server side is upstream's code at this tree's paths. Settings: SpoilerKeepSeasonPosters (admin, off) in Configuration/PluginConfiguration.cs and the per-user override SpoilerBlurUserPrefs.HideSeasonPosters in UserConfiguration.cs, upstream's lines; the prefs save in Features/SpoilerGuard/JeSpoilerGuardController.cs copies the new field (upstream's controller hunk), and the admin flag is served in the public bootstrap configuration (Transport/BootstrapConfig.cs, Features/Platform/JePlatformController.Bootstrap.cs, which serve upstream's public-config line). Server: upstream's SpoilerBlurImageFilter hunks as is (Features/SpoilerGuard/Services/): an unstarted season's Primary image passes when the admin keeps season posters or every in-scope candidate opted out, through AnyCandidateStillHides, which TrickplayProtectionApplies now shares; Thumb and the other image types stay protected. Upstream's SpoilerFieldStripFilter hunk (Shared/SpoilerGuard/) adds the season-poster choice to the season's image-tag cache-bust token, so a cached blurred poster is not reused; SpoilerSeerrRedactor (Shared/SpoilerGuard/) keeps an unstarted season's Seerr poster under the same rule, its Policy record gaining SeasonPoster beside this tree's Reviews field. A user's choice can only relax the admin's policy, as upstream. Client: the Season posters row in the Spoiler Guard settings tab (client/src/features/spoiler-guard/settings-tab.ts) after Tags, shown while the admin hides season posters, saved through the existing data-pref wiring; the admin page gains upstream's toggle (sections/display.ts), its load and save lines, its place among Enable Spoiler Guard's children (page/dependencies.ts), the What's New index line and tests/fixtures/admin-config-baseline.json. en.json, api.md, spoiler-guard-features.md and spoiler-guard-settings.md: upstream's hunks as is; config-flag-groups.json regenerated. Tests: upstream's PosterBlurFilterTests (two theories), PrivacySeerrRedactionTests.KeepSeasonPostersLeavesOnlyThePosterOfAnUnstartedSeason and the ApiConfigurationTests prefs round trip applied at their paths here; with only the two model properties added they failed on the main line (three theory cases, the redaction test, both round-trip cases) and pass after. New: features-spoiler-ui 'spoiler settings season-posters row sits after Tags, shows only while the admin hides season posters, and saves the opt-out', failed without the client change."
+    },
+    {
+      "sha": "3e0c238655cff70555473ff981b0e4b7f8e59ca5",
+      "date": "2026-11-27T22:40:00Z",
+      "subject": "feat(tags): more Custom tag icons and a visual icon picker",
+      "class": "feature",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 12,
+        "insertions": 350,
+        "deletions": 33
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Assets/PosterTags/icons.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/Assets/PosterTags/manifest.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/CustomTagRuleSet.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/custom-rules-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/custom.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/fonts/materialsymbolsoutlined-subset.woff2",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/customtags.js",
+        "docs/enhanced/tags-groups.md",
+        "scripts/build_poster_assets.py",
+        "scripts/material-symbols/subset.py",
+        "tests/frontend/features/features-custom-tags.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "8fef52624a4ed9c0f2941b86758ee345d6ceb6be"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/fonts/materialsymbolsoutlined-subset.woff2"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p129.tests.txt",
+      "notes": "Re-implemented. The 63 new icons (89 in all) join the three lists that must agree: CustomTagRuleSet.Icons (upstream's hunk as is), the runtime's ICONS in client/src/features/media-tags/types/custom/customtags.ts and the editor's in admin/custom-rules-model.ts. The icon dropdown becomes upstream's glyph grid in client/src/features/media-tags/admin/custom-rules-editor.ts: a button showing the chosen glyph opens a grid of every icon under the row (one grid open at a time, the chosen one pressed and focused), a click saves it and closes the grid, Escape closes it; labels and tooltips are upstream's. admin-tags.css (hand-written here too) takes upstream's hunk as is, and the Custom card's description is drawn once (admin/sections/custom.ts, upstream's je-ct-sr change). Assets: Assets/PosterTags/icons.json is upstream's byte for byte, regenerated here with the ported `scripts/build_poster_assets.py --icons-only` (fonttools 4.69.1 in a scratch venv); existing glyphs are unchanged, so no cached-output version moves. manifest.json gains upstream's customIcons list and the new icons.json record over this tree's own manifest. js/fonts/materialsymbolsoutlined-subset.woff2 is upstream's binary: the ported subset.py, run here, gives the same 128 glyphs, 4 bytes larger from a different compressor build. Both scripts read the icon list from the typed customtags.ts rather than the built js/tags/customtags.js, whose esbuild output uses double quotes their pattern would not match (the way this tree's build_poster_assets.py already reads its other tables); --check passes. docs/enhanced/tags-groups.md: upstream's hunk. Tests: upstream's features-custom-tags changes applied at tests/frontend/features/media-tags/; 'the icon picker shows glyphs, saves the one clicked and closes on Escape' failed on the main line and passes, and the list test now also checks native glyphs for every icon."
+    },
+    {
+      "sha": "06a03de3714f8b1d16c8a4623b1af38a734b62fc",
+      "date": "2026-11-27T22:54:36Z",
+      "subject": "fix(seerr): show a deleted title that is downloading again as processing",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 8,
+        "insertions": 67,
+        "deletions": 23
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-actions-tv.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-actions.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/seerr-status.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-buttons.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-popover.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-request-modals.js",
+        "tests/frontend/requests/request-submission.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "87fab6250beff3ed6e4f1328df5f17a78cade344"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p130.tests.txt",
+      "notes": "Re-implemented in the Seerr feature. client/src/features/seerr/core/status.ts: isRequestable takes upstream's hasActiveDownloads (a DELETED title with downloads is not requestable), resolveDisplayStatus shows DELETED with downloads as PROCESSING, and upstream's resolve4kDisplayStatus (the 4K slot's state; its downloads count only for a deleted title) joins the status facade (and its type in host-details.ts). Callers, as upstream's: the search/card movie button counts only the standard copy's downloads for a deleted title (core/ui/buttons.ts, where upstream has countsDownloads; a 4K download does not block requesting a deleted standard copy); the 4K arrows and popups of the cards (buttons.ts, popover.ts) and of More Info (details/moreinfo/actions-entry.ts, actions-tv-entry.ts) use resolve4kDisplayStatus; More Info's movie and show request checks pass the downloads of their copy (actions-entry.ts, where upstream's drawActions and buildMovieActions do); the collection dialog shows a deleted movie that is downloading as processing (core/ui/request-modals.ts). Chips and badges change through resolveDisplayStatus, as upstream. The More Info status chip nudge (position: relative; top: 0.2rem) is in details/moreinfo/more-info.css. Tests: upstream's three request-submission tests applied as is; the two that need the port failed on the main line and pass. New: pages-seerr-details-moreinfo 'a deleted movie that is downloading again offers no request in More Info; a 4K download does not block it' (upstream has no More Info test), failed on the main line. The rewrite's seerr-core-boundaries 'the status facade keeps every status mapping of the baseline' pinned the old mapping: its DELETED-with-downloads display now reads processing as upstream intends, and its isRequestable map passed the array index as the new second argument, so it now calls isRequestable(v) and states both new cases explicitly."
+    },
+    {
+      "sha": "c82129f09b67cb973611c0767951ad684a7352ef",
+      "date": "2026-11-28T13:04:07Z",
+      "subject": "fix(bookmarks): find replacements across the whole library and allow manual picks",
+      "class": "fix",
+      "features": [
+        "bookmarks"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 7,
+        "insertions": 234,
+        "deletions": 141
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-items.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-replacements.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/enhanced/enhanced-features.md",
+        "tests/frontend/features/features-bookmarks.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "32c660e1598e92adcc39e68555cff419d2db20b2"
+      ],
+      "evidence": "artifacts/restructure-plan/step-logs/upstream-sync-evidence/p131.tests.txt",
+      "notes": "Re-implemented in client/src/features/bookmarks/library-replacements.ts. This tree's search already paged through the whole library with ProviderIds (Items?userId=, 500 a page), so it keeps that where upstream asks for every item at once; the rest is upstream's: an episode bookmark (which stores its series' TMDB ID and its own TVDB ID) is matched through its show (series search, then Shows/{id}/Episodes for that season and episode), falling back to an episode with the same TVDB ID at that position (this tree's server-side ParentIndexNumber/IndexNumber filter kept); missing-episode placeholders (LocationType Virtual) are left out; a movie or other item matches on ProviderIds only (the UserData.Key check goes, as upstream). The Find Replacement button shows on every orphaned item (library-items.ts). The modal opens without a match, titled Find Replacement, with a title search (Movie, Series, Episode, Video, MusicVideo; 50 results); choosing a series lists its episodes with the bookmarked one first; only the newest search or list fills the results, as upstream, and nothing is drawn once the view moved on. Migration takes the item details a new bookmark would get (the state's fetchItemDetails, published as itemDetails on the bookmarks API, as upstream's JE.bookmarks.itemDetails), keeping the old TMDB/TVDB ID when the new item has none (null where upstream writes an empty string, as this tree's new bookmarks do). Difference from upstream: a failed ID search or hand search says so in the modal (new en.json key bookmark_search_failed) instead of showing 'No replacement found'. Styles: upstream's hunks in library.css; en.json gains bookmark_search_library; enhanced-features.md takes upstream's paragraph. Tests: upstream's four tests applied to tests/frontend/features/bookmarks/features-bookmarks.test.mjs with its new migrate/offer helpers; the whole-library one checks that a full page asks for the next (StartIndex 0 then 500) instead of upstream's 'no Limit'. New: 'a failed replacement search says so in the modal, and a hand search can still be made'. All failed on the main line (the three migration tests too, as the helpers now answer the item lookup the port makes) and pass. Two rewrite tests of the old search (features-bookmarks-rewrite: paging beyond 500, and the server-side season/episode filter) now drive the show-first flow and the TVDB fallback with the same intent; the dialog-close test in features-bookmarks-boundaries blocks the new item lookup (ApiClient.ajax) instead of getItem."
+    },
+    {
+      "sha": "9780164bfde6a8fb2743c85e059a6ab7368d36d1",
+      "date": "2026-11-28T13:15:08Z",
+      "subject": "Translated using Weblate (Turkish)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 16,
+        "deletions": 16
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/tr.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "9c3c972be8c6e832e8bec442324a4b7f8968bd77"
+      ],
+      "notes": "Applied as is (git show 9780164b | git apply --3way, clean): Jellyfin.Plugin.JellyfinEnhanced/js/locales/tr.json is byte for byte upstream's at 9780164b. Sixteen Turkish values change: fifteen are translated where they had the English prefill (the auto-skip strings of b6bc98e0, row 122, and the a66d70c5 strings of row 127) and jellyseerr_select_all_episodes is retranslated. No key is added or removed, and every value keeps the {placeholders} of this tree's en.json."
+    },
+    {
+      "sha": "af1ca7c66262a8e7f49277d4706d9de9407252af",
+      "date": "2026-11-28T13:22:40Z",
+      "subject": "Translations update from Hosted Weblate (#1111)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1111"
+      ],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 128,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "63be0f10c0dd5c03774f506410742bed2f18167e"
+      ],
+      "notes": "Applied as is (git show af1ca7c6 | git apply --3way, clean): the 32 locale files under Jellyfin.Plugin.JellyfinEnhanced/js/locales other than en.json are byte for byte upstream's at af1ca7c6. Each gains three keys of this run's ports, Weblate's English prefill except Turkish and Catalan: panel_settings_spoiler_guard_override_season_posters and its _desc (5d008a24, row 128) and bookmark_search_library (c82129f0, row 131). No value changes and no key goes; every value keeps the {placeholders} of this tree's en.json. This tree's own bookmark_search_failed (row 131) stays English-only until Weblate has it."
+    },
+    {
+      "sha": "8a5284ffd5df0d3f55c93259d031c619ee204993",
+      "date": "2026-11-28T16:50:50Z",
+      "subject": "v12.18.0.0",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": "12.18.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 2,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "4740a0721a45cd843fdae4e93e68adfa6aa93760"
+      ],
+      "notes": "AssemblyVersion and FileVersion 12.18.0.0, as upstream main. docs/advanced/api.md names the same version (upstream's still says 12.14.0.0)."
+    },
+    {
+      "sha": "533279e9d6a7fbb6f53e13ae565354e9003ebc05",
+      "date": "2026-11-30T10:20:47Z",
+      "subject": "v12.18.0.0 - Jellyfin Enhanced (synced from jellyfin-plugins)",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 16,
+        "deletions": 0
+      },
+      "paths": [
+        "manifest.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "4740a0721a45cd843fdae4e93e68adfa6aa93760"
+      ],
+      "with": "8a5284ffd5df0d3f55c93259d031c619ee204993",
+      "notes": "manifest.json is byte-identical to upstream's at 533279e9: the two catalog entries the release workflow added for 12.18.0.0 (the Jellyfin 12 and the Jellyfin 10.11 build). They are release data about artifacts upstream published, not code; their changelog also lists upstream's a66d70c5 and 3b6825ea, which are deferred here (rows 120 and 121). The rewrite builds for Jellyfin 12 only, and nothing is built or published by this commit."
     }
   ]
 }

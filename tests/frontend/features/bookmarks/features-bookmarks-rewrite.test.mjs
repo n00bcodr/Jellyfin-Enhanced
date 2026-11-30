@@ -140,26 +140,30 @@ test('player cleanup cancels pending injection and supports initialization again
  assert.equal(h.document.querySelectorAll('#jeBookmarkBtn').length,1);assert.equal(observers,2);
  h.JE.cleanupBookmarks();
 });
+// Since upstream c82129f0 an episode is found through its show: the show search pages, then the show's episodes are listed.
 test('replacement search pages beyond 500 records and never offers a series as an episode',async t=>{
  const h=setup(t);let calls=0;
  h.JE.core.api.fetch=async url=>{
   calls++;assert.match(url,/Fields=ProviderIds/);
-  if(calls===1)return {Items:Array.from({length:500},(_,i)=>({Id:'unrelated-'+i,Type:'Movie'}))};
-  assert.match(url,/StartIndex=500/);
-  return {Items:[{Id:'series',Type:'Series',ProviderIds:{Tmdb:'42'}},{Id:'wrong',Type:'Episode',ParentIndexNumber:1,IndexNumber:3,ProviderIds:{Tmdb:'42'}},{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:1,IndexNumber:2,ProviderIds:{Tmdb:'42'}}]};
+  if(calls===1)return {Items:Array.from({length:500},(_,i)=>({Id:'unrelated-'+i,Type:'Series'}))};
+  if(calls===2){assert.match(url,/StartIndex=500/);return {Items:[{Id:'series',Type:'Series',ProviderIds:{Tmdb:'42'}}]};}
+  assert.match(url,/\/Shows\/series\/Episodes\?/);
+  return {Items:[{Id:'wrong',Type:'Episode',ParentIndexNumber:1,IndexNumber:3},{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:1,IndexNumber:2}]};
  };
  h.load('replacements');
  await h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',seasonNumber:1,episodeNumber:2},bookmarks:[]},h.document.createElement('button'));
- assert.equal(calls,2);assert.equal(h.document.querySelectorAll('.replacement-option').length,1);assert.match(h.document.querySelector('.replacement-option').textContent,/Correct episode/);
+ assert.equal(calls,3);assert.equal(h.document.querySelectorAll('.replacement-option').length,1);assert.match(h.document.querySelector('.replacement-option').textContent,/Correct episode/);
 });
+// Since upstream c82129f0 the episode's own TVDB ID is the fallback when no show matches.
 test('replacement search for an episode asks the server only for that season and episode number',async t=>{
  const h=setup(t);const urls=[];
- h.JE.core.api.fetch=async url=>{urls.push(url);return {Items:[{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:3,IndexNumber:4,ProviderIds:{Tvdb:'77'}}]};};
+ h.JE.core.api.fetch=async url=>{urls.push(url);return {Items:new URL(url).searchParams.get('IncludeItemTypes')==='Episode'?[{Id:'correct',Name:'Correct episode',Type:'Episode',ParentIndexNumber:3,IndexNumber:4,ProviderIds:{Tvdb:'77'}}]:[]};};
  h.load('replacements');
  await h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',mediaType:'tv',tmdbId:'42',tvdbId:'77',seasonNumber:3,episodeNumber:4},bookmarks:[]},h.document.createElement('button'));
- assert.equal(urls.length,1);
+ assert.equal(urls.length,2);
+ assert.equal(new URL(urls[0]).searchParams.get('IncludeItemTypes'),'Series');
  // Jellyfin's legacy Users/{id}/Items route drops IndexNumber; Items?userId= applies it.
- const url=new URL(urls[0]),query=url.searchParams;
+ const url=new URL(urls[1]),query=url.searchParams;
  assert.deepEqual([url.pathname,query.get('userId')],['/Items','user-a']);
  assert.deepEqual([query.get('IncludeItemTypes'),query.get('ParentIndexNumber'),query.get('IndexNumber')],['Episode','3','4']);
  assert.equal(h.document.querySelectorAll('.replacement-option').length,1);

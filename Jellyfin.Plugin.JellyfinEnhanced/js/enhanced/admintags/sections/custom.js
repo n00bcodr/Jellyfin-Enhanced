@@ -56,7 +56,7 @@
         { id: "customTagRules", key: "CustomTagRules", type: "custom", label: "Custom tag rules" }
       ],
       render(ctx, body) {
-        body.innerHTML = `<p class="je-ta-hint" id="customTagRulesHelp">${ctx.tx("Match existing tags or collections to labels and icons. Up to 20 rules; labels up to 24 characters. Collections require the server cache.")}</p>` + (A.CUSTOM_HTML ?? "");
+        body.innerHTML = `<p class="je-ct-sr" id="customTagRulesHelp">${ctx.tx("Match existing tags or collections to labels and icons. Up to 20 rules; labels up to 24 characters. Collections require the server cache.")}</p>` + (A.CUSTOM_HTML ?? "");
         const create = A.createCustomTagRules;
         if (!create) {
           loadEditor = null;

@@ -263,8 +263,7 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         addSettingToggleListener('autoPauseToggle', 'autoPauseEnabled', 'feature_auto_pause');
         addSettingToggleListener('autoResumeToggle', 'autoResumeEnabled', 'feature_auto_resume');
         addSettingToggleListener('autoPipToggle', 'autoPipEnabled', 'feature_auto_pip');
-        addSettingToggleListener('autoSkipIntroToggle', 'autoSkipIntro', 'feature_auto_skip_intro');
-        addSettingToggleListener('autoSkipOutroToggle', 'autoSkipOutro', 'feature_auto_skip_outro');
+        for (const [type, feature] of [['Intro', 'feature_auto_skip_intro'], ['Outro', 'feature_auto_skip_outro'], ['Recap', 'panel_settings_auto_skip_recap'], ['Preview', 'panel_settings_auto_skip_preview'], ['Commercial', 'panel_settings_auto_skip_commercial']] as const) addSettingToggleListener(`autoSkip${type}Toggle`, `autoSkip${type}`, feature);
         addSettingToggleListener('randomButtonToggle', 'randomButtonEnabled', 'feature_random_button');
         addSettingToggleListener('randomUnwatchedOnly', 'randomUnwatchedOnly', 'feature_unwatched_only');
         addSettingToggleListener('randomScopeCurrentContainer', 'randomScopeCurrentContainer', 'feature_random_scope_current');

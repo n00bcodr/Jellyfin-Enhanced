@@ -162,6 +162,16 @@ export const bootstrapSchema = {
             }
           ]
         },
+        "HideSeasonPosters": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "HideSeriesDescriptions": {
           "anyOf": [
             {
@@ -233,6 +243,7 @@ export const bootstrapSchema = {
         "HideEpisodeDescriptions",
         "HideRatings",
         "HideReviews",
+        "HideSeasonPosters",
         "HideSeriesDescriptions",
         "HideTaglines",
         "HideTags",
@@ -1458,10 +1469,19 @@ export const bootstrapSchema = {
         "AutoResumeEnabled": {
           "type": "boolean"
         },
+        "AutoSkipCommercial": {
+          "type": "boolean"
+        },
         "AutoSkipIntro": {
           "type": "boolean"
         },
         "AutoSkipOutro": {
+          "type": "boolean"
+        },
+        "AutoSkipPreview": {
+          "type": "boolean"
+        },
+        "AutoSkipRecap": {
           "type": "boolean"
         },
         "AwardsTagsCertifiedFresh": {
@@ -2186,6 +2206,9 @@ export const bootstrapSchema = {
         "SpoilerBlurTrickplay": {
           "type": "boolean"
         },
+        "SpoilerKeepSeasonPosters": {
+          "type": "boolean"
+        },
         "SpoilerReplaceTitle": {
           "type": "boolean"
         },
@@ -2470,8 +2493,11 @@ export const bootstrapSchema = {
         "AutoPauseEnabled",
         "AutoPipEnabled",
         "AutoResumeEnabled",
+        "AutoSkipCommercial",
         "AutoSkipIntro",
         "AutoSkipOutro",
+        "AutoSkipPreview",
+        "AutoSkipRecap",
         "AwardsTagsCertifiedFresh",
         "AwardsTagsEmmy",
         "AwardsTagsEnabled",
@@ -2705,6 +2731,7 @@ export const bootstrapSchema = {
         "SpoilerBlurIntensity",
         "SpoilerBlurStrictRefresh",
         "SpoilerBlurTrickplay",
+        "SpoilerKeepSeasonPosters",
         "SpoilerReplaceTitle",
         "SpoilerStripCast",
         "SpoilerStripChapters",
@@ -3205,10 +3232,19 @@ export const bootstrapSchema = {
         "AutoResumeEnabled": {
           "type": "boolean"
         },
+        "AutoSkipCommercial": {
+          "type": "boolean"
+        },
         "AutoSkipIntro": {
           "type": "boolean"
         },
         "AutoSkipOutro": {
+          "type": "boolean"
+        },
+        "AutoSkipPreview": {
+          "type": "boolean"
+        },
+        "AutoSkipRecap": {
           "type": "boolean"
         },
         "AwardsTagsEnabled": {
@@ -3880,8 +3916,11 @@ export const bootstrapSchema = {
         "AutoPauseEnabled",
         "AutoPipEnabled",
         "AutoResumeEnabled",
+        "AutoSkipCommercial",
         "AutoSkipIntro",
         "AutoSkipOutro",
+        "AutoSkipPreview",
+        "AutoSkipRecap",
         "AwardsTagsEnabled",
         "AwardsTagsPosition",
         "CalendarDefaultViewMode",
@@ -4236,10 +4275,19 @@ export const bootstrapSchema = {
         "AutoResumeEnabled": {
           "type": "boolean"
         },
+        "AutoSkipCommercial": {
+          "type": "boolean"
+        },
         "AutoSkipIntro": {
           "type": "boolean"
         },
         "AutoSkipOutro": {
+          "type": "boolean"
+        },
+        "AutoSkipPreview": {
+          "type": "boolean"
+        },
+        "AutoSkipRecap": {
           "type": "boolean"
         },
         "AwardsTagsEnabled": {
@@ -4908,8 +4956,11 @@ export const bootstrapSchema = {
         "AutoPauseEnabled",
         "AutoPipEnabled",
         "AutoResumeEnabled",
+        "AutoSkipCommercial",
         "AutoSkipIntro",
         "AutoSkipOutro",
+        "AutoSkipPreview",
+        "AutoSkipRecap",
         "AwardsTagsEnabled",
         "AwardsTagsPosition",
         "CalendarDefaultViewMode",

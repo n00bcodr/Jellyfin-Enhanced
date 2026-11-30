@@ -6,6 +6,7 @@ import { featureContext, type FeatureContext } from '../../host/context';
 export interface Subscription { unsubscribe(): void }
 export interface PlayerSettings {
     longPress2xEnabled?: boolean; autoSkipIntro?: boolean; autoSkipOutro?: boolean; subtitleSyncButtonEnabled?: boolean;
+    autoSkipRecap?: boolean; autoSkipPreview?: boolean; autoSkipCommercial?: boolean;
     pauseScreenEnabled?: boolean; pauseScreenDelaySeconds?: number;
     disableCustomSubtitleStyles?: boolean; subtitleHorizontalPosition?: number; subtitleVerticalPosition?: number;
     selectedTextEffectPresetIndex?: number; selectedFontSizePresetIndex?: number; selectedFontFamilyPresetIndex?: number;

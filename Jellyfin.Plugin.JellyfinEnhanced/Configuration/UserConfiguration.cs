@@ -15,6 +15,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int PauseScreenDelaySeconds { get; set; } = 5;
         public bool AutoSkipIntro { get; set; }
         public bool AutoSkipOutro { get; set; }
+        public bool AutoSkipRecap { get; set; }
+        public bool AutoSkipPreview { get; set; }
+        public bool AutoSkipCommercial { get; set; }
         public bool DisableCustomSubtitleStyles { get; set; }
         public int SelectedStylePresetIndex { get; set; }
         public int SelectedFontSizePresetIndex { get; set; }
@@ -273,6 +276,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // false = show this user the scrubbing thumbnails while seeking
         // through a protected unwatched episode/movie.
         public bool? HideTrickplay { get; set; }
+        // Season posters of unstarted seasons (admin switch: SpoilerKeepSeasonPosters).
+        // false = show this user those posters.
+        public bool? HideSeasonPosters { get; set; }
         // Advanced per-category reveals (admin default: SpoilerAdvancedMode).
         // Unlike the per-field opt-outs above, `false` here is the STRICTER
         // choice: it opts this user out of the category reveals entirely,

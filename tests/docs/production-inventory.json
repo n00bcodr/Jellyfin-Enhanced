@@ -4781,6 +4781,30 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "AutoSkipRecap",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "AutoSkipPreview",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "AutoSkipCommercial",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "LongPress2xEnabled",
       "type": "bool",
       "initializer": null,
@@ -8077,6 +8101,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "SpoilerKeepSeasonPosters",
+      "type": "bool",
+      "initializer": "false",
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "SpoilerBlurTrickplay",
       "type": "bool",
       "initializer": "true",
@@ -8926,6 +8958,30 @@
     {
       "class": "JellyfinEnhancedUserSettings",
       "name": "AutoSkipOutro",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "AutoSkipRecap",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "AutoSkipPreview",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "AutoSkipCommercial",
       "type": "bool",
       "initializer": null,
       "constructor_assignment": null,
@@ -10094,6 +10150,14 @@
     {
       "class": "SpoilerBlurUserPrefs",
       "name": "HideTrickplay",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "SpoilerBlurUserPrefs",
+      "name": "HideSeasonPosters",
       "type": "bool?",
       "initializer": null,
       "constructor_assignment": null,
@@ -11350,7 +11414,7 @@
     "build_targets": 1,
     "files": 570,
     "routes": 228,
-    "configuration_properties": 791,
+    "configuration_properties": 799,
     "storage_references": 100,
     "scheduled_tasks": 17,
     "locales": 33

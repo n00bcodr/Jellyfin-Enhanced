@@ -79,7 +79,7 @@ export function readItem(value: unknown): Item {
  const providers = record(value.ProviderIds) ? value.ProviderIds : {};
  const tags = record(value.ImageTags) ? value.ImageTags : {};
  const user = record(value.UserData) ? value.UserData : {};
- return { Id: value.Id, Name: text('Name'), Type: text('Type'), SeriesId: text('SeriesId'), SeriesName: text('SeriesName'), ProductionYear: number('ProductionYear'),
+ return { Id: value.Id, Name: text('Name'), Type: text('Type'), LocationType: text('LocationType'), SeriesId: text('SeriesId'), SeriesName: text('SeriesName'), ProductionYear: number('ProductionYear'),
  ParentIndexNumber: number('ParentIndexNumber'), IndexNumber: number('IndexNumber'),
  ProviderIds: { Tmdb: typeof providers.Tmdb === 'string' ? providers.Tmdb : undefined, Tvdb: typeof providers.Tvdb === 'string' ? providers.Tvdb : undefined },
  ImageTags: {Primary: typeof tags.Primary === 'string' ? tags.Primary : undefined}, UserData: {Key: typeof user.Key === 'string' ? user.Key : undefined} };

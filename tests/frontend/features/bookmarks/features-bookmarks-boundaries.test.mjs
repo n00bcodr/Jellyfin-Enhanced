@@ -73,8 +73,10 @@ test('closing a replacement dialog during detail lookup prevents a later migrati
  h.JE.core.api.fetch=async()=>({Items:[{Id:'new',Name:'New',ProviderIds:{Tmdb:'42'}}]});
  await h.JE.internals.bookmarksLibrary.findAndOfferReplacement({details:{itemId:'old',tmdbId:'42',mediaType:'movie'},bookmarks:[{...h.JE.userConfig.bookmark.bookmarks.a,id:'a'}]},h.document.createElement('button'));
  const modal=h.document.querySelector('.je-bm-library-modal-overlay');
- modal.querySelector('.replacement-option').click(); h.window.ApiClient.getItem=()=>new Promise(r=>release=r);
+ // The migration looks the picked item up as a new bookmark's details are (upstream c82129f0).
+ const ajax=h.window.ApiClient.ajax; h.window.ApiClient.ajax=request=>request.type==='GET'?new Promise(r=>release=r):ajax(request);
+ modal.querySelector('.replacement-option').click();
  modal.querySelector('.je-bookmark-btn-submit').click(); await tick();
- modal.querySelector('.je-bm-library-modal-close').click(); release({Id:'new',Name:'New'}); await tick();
+ modal.querySelector('.je-bm-library-modal-close').click(); release({Items:[{Id:'new',Name:'New',Type:'Movie'}]}); await tick();
  assert.equal(writes,0); assert.ok(h.JE.userConfig.bookmark.bookmarks.a); assert.deepEqual(h.toasts,[]);
 });

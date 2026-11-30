@@ -676,7 +676,7 @@ function install(JE: BookmarkHost) {
     showModal: showBookmarkModal,
     updateMarkers: updateBookmarkMarkersForCurrentVideo,
     formatTimestamp,
-    syncBookmarks,
+    syncBookmarks, itemDetails: fetchItemDetails,
     cleanupOrphaned: cleanupOrphanedBookmarks,
     backfillEpisodeMetadata,
     adjustOffsets

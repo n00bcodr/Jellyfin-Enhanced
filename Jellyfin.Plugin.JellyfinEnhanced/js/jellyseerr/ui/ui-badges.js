@@ -53,7 +53,7 @@
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
   var export52 = /* @__PURE__ */ sharedExport(shared3, "getBadgeConfig");
-  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
+  var export12 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
 
   // client/src/features/seerr/core/runtime.ts
   var LOG_UI = "🪼 Jellyfin Enhanced: Seerr UI:";
@@ -129,7 +129,7 @@
         status = info.status || 1;
       }
       const downloads = export5(item);
-      const displayStatus = export11(status, downloads);
+      const displayStatus = export12(status, downloads);
       const config = export52(displayStatus);
       if (!config) {
         badge.style.display = "none";

@@ -108,6 +108,7 @@
       Id: value.Id,
       Name: text("Name"),
       Type: text("Type"),
+      LocationType: text("LocationType"),
       SeriesId: text("SeriesId"),
       SeriesName: text("SeriesName"),
       ProductionYear: number("ProductionYear"),
@@ -1506,6 +1507,7 @@
       updateMarkers: updateBookmarkMarkersForCurrentVideo,
       formatTimestamp: formatTimestamp2,
       syncBookmarks,
+      itemDetails: fetchItemDetails,
       cleanupOrphaned: cleanupOrphanedBookmarks,
       backfillEpisodeMetadata,
       adjustOffsets

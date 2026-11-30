@@ -6,20 +6,26 @@ const { JE, ApiClient, ctx } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'auto-skip');
 import { TICKS_PER_SECOND, MIN_SEGMENT_TICKS, parseTranscodeOffsetTicksFromSrc, createSessionItemResolver, createAutoSkipEngine } from './auto-skip-engine';
 import { installSubtitleSync } from './subtitle-sync/dialog';
+import { skipToast } from './skip-toast';
     // ── DOM glue ─────────────────────────────────────────────────────────────
 
+    /** The setting that turns auto-skip on for each segment type; any other type is never skipped on its own. */
+    const SEGMENT_TYPE_SETTINGS: Record<string, 'autoSkipIntro' | 'autoSkipOutro' | 'autoSkipRecap' | 'autoSkipPreview' | 'autoSkipCommercial'> = {
+        Intro: 'autoSkipIntro',
+        Outro: 'autoSkipOutro',
+        Recap: 'autoSkipRecap',
+        Preview: 'autoSkipPreview',
+        Commercial: 'autoSkipCommercial'
+    };
+
     /**
-     * Whether the user's settings enable auto-skip for a given segment type. Only
-     * the two types the settings model exposes (Intro/Outro) are covered — we do
-     * NOT invent settings for Recap/Preview/Commercial, which the native per-type
-     * actions own.
+     * Whether the user's settings enable auto-skip for a given segment type.
      * @param {string|undefined} type
      * @returns {boolean}
      */
     function segmentTypeEnabled(type: string | undefined) {
-        if (type === 'Intro') return !!JE.currentSettings?.autoSkipIntro;
-        if (type === 'Outro') return !!JE.currentSettings?.autoSkipOutro;
-        return false;
+        if (!type || !Object.prototype.hasOwnProperty.call(SEGMENT_TYPE_SETTINGS, type)) return false;
+        return !!JE.currentSettings?.[SEGMENT_TYPE_SETTINGS[type]!];
     }
 
     /**
@@ -34,15 +40,6 @@ import { installSubtitleSync } from './subtitle-sync/dialog';
     function segmentTypeEnabledFor(epoch: number, type: string | undefined) {
         if (JE.session && !JE.session.isCurrent(epoch)) return false;
         return segmentTypeEnabled(type);
-    }
-
-    /**
-     * Localized toast after an auto-skip. Constant keys, no interpolation.
-     * @param {MediaSegment} seg
-     */
-    function autoSkipToast(seg: MediaSegment) {
-        if (seg.Type === 'Intro') JE.toast(JE.t('toast_auto_skipped_intro'));
-        else if (seg.Type === 'Outro') JE.toast(JE.t('toast_auto_skipped_outro'));
     }
 
     /**
@@ -139,7 +136,7 @@ import { installSubtitleSync } from './subtitle-sync/dialog';
                     fallbackId: () => ctx.own.player?.getCurrentVideoItemId?.() || null,
                     probeNowPlayingId: () => probeNowPlayingItemId(userId)
                 }),
-                onSkipped: autoSkipToast,
+                onSkipped: (seg) => skipToast(JE, seg.Type, true),
                 getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || '')
             });
         }

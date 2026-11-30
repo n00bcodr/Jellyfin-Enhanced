@@ -48,3 +48,20 @@ test('session resolver coalesces source probes and discards old-source results',
  video.currentSrc='blob:second';resolve(video);first.resolve('old');await new Promise(done=>setImmediate(done));
  assert.equal(resolve(video),null);await new Promise(done=>setImmediate(done));assert.equal(resolve(video),'new');assert.equal(calls,2);
 });
+test('auto-skip skips a recap, preview or commercial only while its own setting is on, and names it (upstream b6bc98e0)',async t=>{
+ const ITEM='0123456789abcdef0123456789abcdef';const toasts=[];
+ const segments=[{Id:'r',Type:'Recap',StartTicks:10e7,EndTicks:20e7},{Id:'c',Type:'Commercial',StartTicks:30e7,EndTicks:40e7},{Id:'p',Type:'Preview',StartTicks:50e7,EndTicks:60e7},{Id:'u',Type:'Unknown',StartTicks:70e7,EndTicks:80e7}];
+ const h=createHarness({JE:{currentSettings:{autoSkipRecap:true,autoSkipPreview:true,autoSkipCommercial:false},t:(k,a)=>a?`${k}:${JSON.stringify(a)}`:k,toast:m=>toasts.push(m),
+  core:{api:{jf:async url=>{assert.equal(url,`/MediaSegments/${ITEM}`);return {Items:segments};}}}}});
+ t.after(()=>h.close());h.load('enhanced/player/auto-skip.js');
+ const video=h.document.createElement('video');Object.defineProperty(video,'duration',{value:100});Object.defineProperty(video,'currentSrc',{value:`/Videos/${ITEM}/stream.mp4`});
+ h.JE.internals.player={getVideo:()=>video,getCurrentVideoItemId:()=>null};
+ h.JE.initializeAutoSkipObserver();await new Promise(done=>setImmediate(done));
+ const tick=time=>{video.currentTime=time;video.dispatchEvent(new h.window.Event('timeupdate'));};
+ tick(15);assert.equal(video.currentTime,20);
+ tick(35);assert.equal(video.currentTime,35,'commercials stay while their setting is off');
+ tick(55);assert.equal(video.currentTime,60);
+ tick(75);assert.equal(video.currentTime,75,'a type with no setting is never skipped');
+ assert.deepEqual(toasts,['toast_auto_skipped_segment:{"segment":"segment_recap"}','toast_auto_skipped_segment:{"segment":"segment_preview"}']);
+ for(const type of ['constructor','toString','__proto__'])assert.equal(h.JE.internals.autoSkip.segmentTypeEnabled(type),false);
+});

@@ -471,6 +471,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                         HideCast = body.HideCast,
                         HideReviews = body.HideReviews,
                         HideTrickplay = body.HideTrickplay,
+                        HideSeasonPosters = body.HideSeasonPosters,
                         UseAdvancedCategories = body.UseAdvancedCategories,
                         SkipDisableConfirm = body.SkipDisableConfirm,
                     };

@@ -195,6 +195,16 @@
               }
             ]
           },
+          "HideSeasonPosters": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "HideSeriesDescriptions": {
             "anyOf": [
               {
@@ -266,6 +276,7 @@
           "HideEpisodeDescriptions",
           "HideRatings",
           "HideReviews",
+          "HideSeasonPosters",
           "HideSeriesDescriptions",
           "HideTaglines",
           "HideTags",
@@ -1491,10 +1502,19 @@
           "AutoResumeEnabled": {
             "type": "boolean"
           },
+          "AutoSkipCommercial": {
+            "type": "boolean"
+          },
           "AutoSkipIntro": {
             "type": "boolean"
           },
           "AutoSkipOutro": {
+            "type": "boolean"
+          },
+          "AutoSkipPreview": {
+            "type": "boolean"
+          },
+          "AutoSkipRecap": {
             "type": "boolean"
           },
           "AwardsTagsCertifiedFresh": {
@@ -2219,6 +2239,9 @@
           "SpoilerBlurTrickplay": {
             "type": "boolean"
           },
+          "SpoilerKeepSeasonPosters": {
+            "type": "boolean"
+          },
           "SpoilerReplaceTitle": {
             "type": "boolean"
           },
@@ -2503,8 +2526,11 @@
           "AutoPauseEnabled",
           "AutoPipEnabled",
           "AutoResumeEnabled",
+          "AutoSkipCommercial",
           "AutoSkipIntro",
           "AutoSkipOutro",
+          "AutoSkipPreview",
+          "AutoSkipRecap",
           "AwardsTagsCertifiedFresh",
           "AwardsTagsEmmy",
           "AwardsTagsEnabled",
@@ -2738,6 +2764,7 @@
           "SpoilerBlurIntensity",
           "SpoilerBlurStrictRefresh",
           "SpoilerBlurTrickplay",
+          "SpoilerKeepSeasonPosters",
           "SpoilerReplaceTitle",
           "SpoilerStripCast",
           "SpoilerStripChapters",
@@ -3238,10 +3265,19 @@
           "AutoResumeEnabled": {
             "type": "boolean"
           },
+          "AutoSkipCommercial": {
+            "type": "boolean"
+          },
           "AutoSkipIntro": {
             "type": "boolean"
           },
           "AutoSkipOutro": {
+            "type": "boolean"
+          },
+          "AutoSkipPreview": {
+            "type": "boolean"
+          },
+          "AutoSkipRecap": {
             "type": "boolean"
           },
           "AwardsTagsEnabled": {
@@ -3913,8 +3949,11 @@
           "AutoPauseEnabled",
           "AutoPipEnabled",
           "AutoResumeEnabled",
+          "AutoSkipCommercial",
           "AutoSkipIntro",
           "AutoSkipOutro",
+          "AutoSkipPreview",
+          "AutoSkipRecap",
           "AwardsTagsEnabled",
           "AwardsTagsPosition",
           "CalendarDefaultViewMode",
@@ -4269,10 +4308,19 @@
           "AutoResumeEnabled": {
             "type": "boolean"
           },
+          "AutoSkipCommercial": {
+            "type": "boolean"
+          },
           "AutoSkipIntro": {
             "type": "boolean"
           },
           "AutoSkipOutro": {
+            "type": "boolean"
+          },
+          "AutoSkipPreview": {
+            "type": "boolean"
+          },
+          "AutoSkipRecap": {
             "type": "boolean"
           },
           "AwardsTagsEnabled": {
@@ -4941,8 +4989,11 @@
           "AutoPauseEnabled",
           "AutoPipEnabled",
           "AutoResumeEnabled",
+          "AutoSkipCommercial",
           "AutoSkipIntro",
           "AutoSkipOutro",
+          "AutoSkipPreview",
+          "AutoSkipRecap",
           "AwardsTagsEnabled",
           "AwardsTagsPosition",
           "CalendarDefaultViewMode",
@@ -5373,6 +5424,9 @@
       autoPipEnabled: false,
       autoSkipIntro: false,
       autoSkipOutro: false,
+      autoSkipRecap: false,
+      autoSkipPreview: false,
+      autoSkipCommercial: false,
       selectedStylePresetIndex: 0,
       selectedFontSizePresetIndex: 2,
       selectedFontFamilyPresetIndex: 0,

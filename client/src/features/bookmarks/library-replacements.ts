@@ -1,4 +1,4 @@
-import { bookmarksHost, readItem, readItems, type BookmarkHost } from './host';
+import { bookmarksHost, readItems, type BookmarkHost } from './host';
 import { required } from './dom';
 import { createLifetime } from './lifetime';
 import type { Group, Item, Library } from './types';
@@ -21,106 +21,98 @@ function install(JE: BookmarkHost) {
 
   const escapeHtml = JE.escapeHtml;
 
-  /**
-   * Search Jellyfin for items matching a TMDB/TVDB ID
-   */
-  async function searchForReplacementItem(tmdbId: string | null | undefined, tvdbId: string | null | undefined, mediaType: string | undefined, seasonNumber: number | null = null, episodeNumber: number | null = null) {
-    const isCurrent = lifetime.current();
+  const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
+
+  /** Item types a user can pick by hand. A Series only opens its episode list. */
+  const PICKABLE_TYPES = 'Movie,Series,Episode,Video,MusicVideo';
+  const PAGE = 500;
+
+  /** The placeholders Jellyfin lists for missing episodes are no replacement. */
+  const isReal = (item: Item) => item.LocationType !== 'Virtual';
+
+  /** One page of a Jellyfin list endpoint. */
+  async function fetchItems(path: string, params: Record<string, string>): Promise<Item[]> {
     const apiClient = getApi();
-    if (!apiClient) return null;
-
-    const userId = apiClient.getCurrentUserId();
-
-    try {
-      // Search using Jellyfin's provider ID filtering. Movies/TV can be scoped
-      // to their known item types; other media (music videos, etc.) search
-      // across all types since the original Jellyfin type isn't preserved.
-      // An episode's replacement has its season and episode numbers: the server lists only those.
-      const episode = mediaType === 'tv' && seasonNumber != null && episodeNumber != null;
-      const itemTypes = episode ? 'Episode' : mediaType === 'tv' ? 'Series,Episode' : mediaType === 'movie' ? 'Movie' : null;
-      const position = episode ? `&ParentIndexNumber=${seasonNumber}&IndexNumber=${episodeNumber}` : '';
-
-      // Existing Jellyfin route (its legacy Users/{id}/Items twin drops IndexNumber), paged to avoid silently missing older replacements.
-      const items: Item[] = [];
-      const seen = new Set<string>();
-      for (let start = 0; ; start += 500) {
-        const url = `Items?userId=${encodeURIComponent(userId || '')}&Recursive=true${itemTypes ? `&IncludeItemTypes=${itemTypes}` : ''}${position}&Fields=ProviderIds&SortBy=DateCreated&SortOrder=Descending&Limit=500&StartIndex=${start}`;
-        const response = await JE.core.api.fetch(apiClient.getUrl(url));
-        if (!isCurrent()) return null;
-        const batch = readItems(response);
-        const unseen = batch.filter(item => !seen.has(item.Id));
-        for (const item of unseen) { seen.add(item.Id); items.push(item); }
-        if (batch.length < 500 || unseen.length === 0) break;
-      }
-
-      // Filter items by matching provider IDs
-      // Check both ProviderIds and UserData.Key (TMDB ID is often stored there)
-      const matches = items.filter(item => {
-        const providerIds = item.ProviderIds || {};
-        const userData = item.UserData || {};
-
-        let providerMatch = false;
-        if (tmdbId) {
-          // Check ProviderIds.Tmdb
-          if (providerIds.Tmdb === String(tmdbId)) providerMatch = true;
-          // Check UserData.Key for TMDB ID
-          if (userData.Key === String(tmdbId)) providerMatch = true;
-        }
-
-        if (!providerMatch && tvdbId) {
-          // Check ProviderIds.Tvdb
-          if (providerIds.Tvdb === String(tvdbId)) providerMatch = true;
-        }
-
-        if (!providerMatch) return false;
-
-        // A provider match can be any episode of the show; also require the episode
-        // number when known, so we don't offer an unrelated episode as a "replacement".
-        if (episodeNumber != null) {
-          return item.Type === 'Episode' && item.ParentIndexNumber === seasonNumber && item.IndexNumber === episodeNumber;
-        }
-
-        return true;
-      });
-
-      console.log(`🪼 Jellyfin Enhanced: Bookmarks Library: Found ${matches.length} matches for ${tmdbId ? 'TMDB:'+tmdbId : 'TVDB:'+tvdbId}`, matches);
-      return matches.length > 0 ? matches : null;
-    } catch (e) {
-      console.error('Failed to search for replacement:', e);
-      return null;
-    }
+    const query = new URLSearchParams({ userId: apiClient.getCurrentUserId() || '', ...params }).toString();
+    return readItems(await JE.core.api.fetch(apiClient.getUrl(`${path}?${query}`)));
   }
 
   /**
-   * Find replacement for orphaned item and offer migration
+   * Every library item the query matches, with provider IDs. Paged, so older items are not missed. The Items route:
+   * its legacy Users/{id}/Items twin drops IndexNumber.
+   */
+  async function queryLibrary(params: Record<string, string>): Promise<Item[]> {
+    const items: Item[] = [];
+    const seen = new Set<string>();
+    for (let start = 0; ; start += PAGE) {
+      const batch = await fetchItems('Items', { Recursive: 'true', Fields: 'ProviderIds', SortBy: 'DateCreated', SortOrder: 'Descending', ...params, Limit: String(PAGE), StartIndex: String(start) });
+      const unseen = batch.filter(item => !seen.has(item.Id));
+      for (const item of unseen) { seen.add(item.Id); items.push(item); }
+      if (batch.length < PAGE || unseen.length === 0) break;
+    }
+    return items.filter(isReal);
+  }
+
+  /** A show's episodes, with provider IDs. */
+  const getEpisodes = async (seriesId: string) =>
+    (await fetchItems(`Shows/${encodeURIComponent(seriesId)}/Episodes`, { Fields: 'ProviderIds' })).filter(isReal);
+
+  /**
+   * Search Jellyfin for items matching a bookmark's TMDB/TVDB ID. An episode bookmark stores its series' TMDB ID
+   * (and its own TVDB ID), so its show is found first and the episode looked up in it.
+   */
+  async function searchForReplacementItem({ tmdbId, tvdbId, mediaType, seasonNumber = null, episodeNumber = null }: Group['details']): Promise<Item[]> {
+    if (!tmdbId && !tvdbId) return [];
+
+    const matchesIds = (item: Item) =>
+      (!!tmdbId && item.ProviderIds?.Tmdb === String(tmdbId)) || (!!tvdbId && item.ProviderIds?.Tvdb === String(tvdbId));
+    const search = async (types: string, params: Record<string, string> = {}) =>
+      (await queryLibrary({ IncludeItemTypes: types, ...params })).filter(matchesIds);
+
+    if (mediaType === 'movie') return search('Movie');
+    // Other media (music videos, etc.) doesn't preserve the original Jellyfin type.
+    if (mediaType !== 'tv') return search(PICKABLE_TYPES);
+
+    const shows = await search('Series');
+    if (episodeNumber == null) return shows;
+
+    const isSameEpisode = (item: Item) => item.ParentIndexNumber === seasonNumber && item.IndexNumber === episodeNumber;
+    const matches: Item[] = [];
+    for (const show of shows) {
+      matches.push(...(await getEpisodes(show.Id)).filter(isSameEpisode));
+    }
+    if (matches.length > 0 || !tvdbId) return matches;
+
+    // The episode's own TVDB ID still finds it when the show's IDs have changed; the server lists only that position.
+    const position: Record<string, string> = seasonNumber != null ? { ParentIndexNumber: String(seasonNumber), IndexNumber: String(episodeNumber) } : {};
+    return (await search('Episode', position)).filter(isSameEpisode);
+  }
+
+  /**
+   * Find replacements for an orphaned item and offer migration. The modal opens even without a match, so the user
+   * can pick the item by hand; a failed search says so there.
    */
   async function findAndOfferReplacement(group: Group, triggerBtn: HTMLButtonElement) {
     const isCurrent = lifetime.current();
     triggerBtn.disabled = true;
 
-    const matches = await searchForReplacementItem(
-      group.details.tmdbId,
-      group.details.tvdbId,
-      group.details.mediaType,
-      group.details.seasonNumber ?? null,
-      group.details.episodeNumber ?? null
-    );
-
-    if (!isCurrent()) return;
-    if (!matches || matches.length === 0) {
-      if (isCurrent()) JE.toast(JE.t('bookmark_no_replacement'), 3000);
-      triggerBtn.disabled = false;
-      return;
+    let matches: Item[] | null;
+    try {
+      matches = await searchForReplacementItem(group.details);
+    } catch (e) {
+      console.error(`${logPrefix} Failed to search for replacement:`, e);
+      matches = null;
     }
 
+    if (!isCurrent()) return;
     showReplacementSelectionModal(group, matches);
     triggerBtn.disabled = false;
   }
 
   /**
-   * Show modal to select replacement item and migrate bookmarks
+   * Show modal to select replacement item and migrate bookmarks. `matches` is null when the ID search failed.
    */
-  function showReplacementSelectionModal(oldGroup: Group, replacementItems: Item[]) {
+  function showReplacementSelectionModal(oldGroup: Group, matches: Item[] | null) {
     const currentView = lifetime.current();
     const apiClient = getApi();
     if (!apiClient) return;
@@ -136,7 +128,7 @@ function install(JE: BookmarkHost) {
           <div class="je-bookmarks-modal-header">
             <span class="material-icons" aria-hidden="true" style="font-size: 48px; color: #4caf50; flex-shrink: 0;">find_replace</span>
             <div style="flex: 1;">
-              <h2 class="je-modal-title">Replacement Found</h2>
+              <h2 class="je-modal-title">${JE.t('bookmark_find_replacement')}</h2>
               <p class="je-modal-subtitle">Migrate ${oldGroup.bookmarks.length} bookmark(s) from the old item to a new version</p>
             </div>
           </div>
@@ -147,27 +139,15 @@ function install(JE: BookmarkHost) {
             <div class="je-modal-item-meta">TMDB: ${escapeHtml(oldGroup.details.tmdbId || 'N/A')} • Item ID: ${escapeHtml(oldGroup.details.itemId.substring(0,16))}...</div>
           </div>
 
+          <form class="je-replacement-search">
+            <input type="search" class="je-input" placeholder="${JE.t('bookmark_search_library')}" aria-label="${JE.t('bookmark_search_library')}">
+            <button type="submit" class="je-btn-action" title="${JE.t('bookmark_search_library')}">
+              <span class="material-icons" aria-hidden="true" style="font-size: 18px;">search</span>
+            </button>
+          </form>
+
           <div class="je-replacement-section-title">Select Replacement:</div>
-          <div class="je-replacement-options">
-            ${replacementItems.map((item, idx) => {
-              const posterUrl = apiClient.getImageUrl(item.Id, {
-                type: 'Primary',
-                maxWidth: 120,
-                tag: item.ImageTags?.Primary
-              });
-              return `
-                <div class="replacement-option" data-item-index="${idx}" style="display: flex; gap: 12px; background: rgba(76,175,80,0.05); border: 2px solid rgba(76,175,80,0.2); border-radius: 8px; padding: 12px; cursor: pointer; transition: all 0.2s; align-items: center;">
-                  ${posterUrl ? `<img src="${escapeHtml(posterUrl)}" style="width: 60px; height: 90px; object-fit: cover; border-radius: 6px; flex-shrink: 0;">` : '<div style="width: 60px; height: 90px; background: rgba(255,255,255,0.05); border-radius: 6px; flex-shrink: 0;"></div>'}
-                  <div style="flex: 1;">
-                    <div style="font-weight: 600; margin-bottom: 4px; color: #fff; font-size: 15px;">${escapeHtml(item.Name)}</div>
-                    <div style="font-size: 12px; color: #aaa; margin-bottom: 4px;">${item.ProductionYear || ''}</div>
-                    <div style="font-size: 11px; color: #888;">Item ID: ${escapeHtml(item.Id.substring(0,16))}...</div>
-                  </div>
-                  <span class="material-icons" aria-hidden="true" style="color: #4caf50; font-size: 28px; display: none; flex-shrink: 0;">check_circle</span>
-                </div>
-              `;
-            }).join('')}
-          </div>
+          <div class="je-replacement-options"></div>
         </div>
         <div class="je-modal-actions-padded">
           <button class="je-modal-btn-cancel-alt je-bookmark-btn-cancel">
@@ -176,7 +156,7 @@ function install(JE: BookmarkHost) {
           </button>
           <button class="je-modal-btn-submit je-bookmark-btn-submit" disabled>
             <span class="material-icons" aria-hidden="true" style="font-size: 18px;">swap_horiz</span>
-            <span>Migrate Bookmarks</span>
+            <span>${JE.t('bookmark_migrate')}</span>
           </button>
         </div>
       </div>
@@ -184,7 +164,66 @@ function install(JE: BookmarkHost) {
 
     document.body.appendChild(modal);
 
+    const options = required<HTMLElement>(modal, '.je-replacement-options');
+    const submitBtn = required<HTMLButtonElement>(modal, '.je-bookmark-btn-submit');
+    const searchInput = required<HTMLInputElement>(modal, '.je-replacement-search input');
+    searchInput.value = oldGroup.details.name || '';
+
+    let shownItems: Item[] = [];
     let selectedItem: Item | null = null;
+    // Only the newest search or episode list may fill the results.
+    let latestRequest = 0;
+
+    /** The choices, or what stands in for them: no match, or a failed lookup (null). */
+    function renderOptions(items: Item[] | null) {
+      shownItems = items ?? [];
+      selectedItem = null;
+      submitBtn.disabled = true;
+
+      if (!items || items.length === 0) {
+        options.innerHTML = `<div class="replacement-option-meta">${JE.t(items ? 'bookmark_no_replacement' : 'bookmark_search_failed')}</div>`;
+        return;
+      }
+
+      options.innerHTML = items.map((item, idx) => {
+        const posterUrl = apiClient.getImageUrl(item.Id, {
+          type: 'Primary',
+          maxWidth: 120,
+          tag: item.ImageTags?.Primary
+        });
+        const episode = item.Type === 'Episode'
+          ? `${item.SeriesName || ''} S${item.ParentIndexNumber ?? '?'}:E${item.IndexNumber ?? '?'}`
+          : '';
+        const meta = [episode, item.ProductionYear].filter(Boolean).join(' • ');
+        return `
+          <button type="button" class="replacement-option" data-item-index="${Number(idx)}">
+            ${posterUrl ? `<img src="${escapeHtml(posterUrl)}" alt="">` : '<div class="replacement-option-placeholder"></div>'}
+            <div class="replacement-option-info">
+              <div class="replacement-option-name">${escapeHtml(item.Name)}</div>
+              <div class="replacement-option-meta">${escapeHtml(meta)}</div>
+              <div class="replacement-option-meta">Item ID: ${escapeHtml(item.Id.substring(0, 16))}...</div>
+            </div>
+            <span class="material-icons replacement-option-check" aria-hidden="true">${item.Type === 'Series' ? 'chevron_right' : 'check_circle'}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    async function showResults(load: () => Promise<Item[]>) {
+      const request = ++latestRequest;
+      renderOptions([]);
+      options.textContent = '…';
+      let items: Item[] | null;
+      try {
+        items = await load();
+      } catch (e) {
+        console.error(`${logPrefix} Failed to search the library:`, e);
+        items = null;
+      }
+      if (request === latestRequest && isCurrent()) renderOptions(items);
+    }
+
+    renderOptions(matches);
 
     const closeDialog = lifetime.modal(modal);
 
@@ -194,54 +233,56 @@ function install(JE: BookmarkHost) {
       if (e.target === modal) closeDialog();
     });
 
-    // Selection handlers
-    modal.querySelectorAll<HTMLElement>('.replacement-option').forEach(option => {
-      option.addEventListener('click', () => {
-        if (!isCurrent()) return;
-        const idx = Number(option.dataset.itemIndex);
-        selectedItem = replacementItems[idx] ?? null;
+    required<HTMLFormElement>(modal, '.je-replacement-search').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!isCurrent()) return;
+      const term = searchInput.value.trim();
+      if (!term) return;
+      void showResults(async () => (await fetchItems('Items', { Recursive: 'true', SearchTerm: term, IncludeItemTypes: PICKABLE_TYPES, Limit: '50' })).filter(isReal));
+    });
 
-        modal.querySelectorAll<HTMLElement>('.replacement-option').forEach(opt => {
-          opt.style.borderColor = 'rgba(76,175,80,0.2)';
-          opt.style.background = 'rgba(76,175,80,0.05)';
-          required<HTMLElement>(opt, '.material-icons').style.display = 'none';
-        });
+    // Selection handler
+    options.addEventListener('click', (e) => {
+      if (!isCurrent()) return;
+      const option = e.target instanceof Element ? e.target.closest<HTMLElement>('.replacement-option') : null;
+      if (!option) return;
+      const item = shownItems[Number(option.dataset.itemIndex)];
+      if (!item) return;
 
-        option.style.borderColor = '#4caf50';
-        option.style.background = 'rgba(76,175,80,0.15)';
-        required<HTMLElement>(option, '.material-icons').style.display = 'block';
+      if (item.Type === 'Series') {
+        // Bookmarks belong to a playable file: list the episodes, the bookmarked one first.
+        const { seasonNumber, episodeNumber } = oldGroup.details;
+        const isSameEpisode = (ep: Item) => ep.ParentIndexNumber === seasonNumber && ep.IndexNumber === episodeNumber;
+        void showResults(async () => (await getEpisodes(item.Id)).sort((a, b) => Number(isSameEpisode(b)) - Number(isSameEpisode(a))));
+        return;
+      }
 
-        const submitBtn = required<HTMLButtonElement>(modal, '.je-bookmark-btn-submit');
-        submitBtn.disabled = false;
-        submitBtn.style.opacity = '1';
+      selectedItem = item;
+      options.querySelectorAll<HTMLElement>('.replacement-option').forEach(opt => {
+        opt.classList.toggle('selected', opt === option);
+        opt.setAttribute('aria-pressed', String(opt === option));
       });
+      submitBtn.disabled = false;
     });
 
     // Migrate handler
-    required<HTMLButtonElement>(modal, '.je-bookmark-btn-submit').addEventListener('click', async () => {
+    submitBtn.addEventListener('click', async () => {
       if (!isCurrent()) return;
       if (!selectedItem) return;
 
-      const btn = required<HTMLButtonElement>(modal, '.je-bookmark-btn-submit');
-      btn.disabled = true;
-      required<HTMLElement>(btn, 'span:last-child').textContent = 'Migrating...';
+      submitBtn.disabled = true;
+      required<HTMLElement>(submitBtn, 'span:last-child').textContent = 'Migrating...';
 
       try {
-        // Fetch full details for new item
-        const userId = apiClient.getCurrentUserId();
-        const fullItem = readItem(JE.helpers?.getItemCached
-          ? await JE.helpers.getItemCached(selectedItem.Id, { userId })
-          : await apiClient.getItem(userId, selectedItem.Id));
-
+        // The same item fields a new bookmark on that file would get.
+        const details = await ctx.own.bookmarks.itemDetails(selectedItem.Id);
         if (!isCurrent()) return;
+        if (!details) throw new Error('Could not load the selected item');
+
         const newDetails = {
-          itemId: fullItem.Id,
-          tmdbId: fullItem.ProviderIds?.Tmdb || oldGroup.details.tmdbId,
-          tvdbId: fullItem.ProviderIds?.Tvdb || oldGroup.details.tvdbId,
-          mediaType: oldGroup.details.mediaType,
-          name: fullItem.Name,
-          seasonNumber: fullItem.Type === 'Episode' ? (fullItem.ParentIndexNumber ?? null) : null,
-          episodeNumber: fullItem.Type === 'Episode' ? (fullItem.IndexNumber ?? null) : null
+          ...details,
+          tmdbId: details.tmdbId || oldGroup.details.tmdbId || null,
+          tvdbId: details.tvdbId || oldGroup.details.tvdbId || null
         };
 
         // Move the bookmarks to the new item (no offset). The old records are removed
@@ -249,7 +290,7 @@ function install(JE: BookmarkHost) {
         const synced = await ctx.own.bookmarks.syncBookmarks(oldGroup.bookmarks, newDetails, 0, { replaceOriginals: true });
         if (!isCurrent()) return;
 
-        if (isCurrent()) JE.toast(JE.t('bookmark_migrated').replace('{count}', String(synced.length)).replace('{name}', () => escapeHtml(fullItem.Name || '')), 4000);
+        if (isCurrent()) JE.toast(JE.t('bookmark_migrated').replace('{count}', String(synced.length)).replace('{name}', () => escapeHtml(details.name || '')), 4000);
 
         closeDialog();
 
@@ -261,8 +302,8 @@ function install(JE: BookmarkHost) {
       } catch (e) {
         console.error('Migration failed:', e);
         if (isCurrent()) JE.toast(JE.t('bookmark_migration_failed'), 3000);
-        btn.disabled = false;
-        required<HTMLElement>(btn, 'span:last-child').textContent = JE.t('bookmark_migrate');
+        submitBtn.disabled = false;
+        required<HTMLElement>(submitBtn, 'span:last-child').textContent = JE.t('bookmark_migrate');
       }
     });
 

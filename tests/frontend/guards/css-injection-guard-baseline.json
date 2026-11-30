@@ -68,7 +68,7 @@
     "X2 installUiPanelShortcutEditor.wireShortcutEditor.addIndicator": 1
   },
   "client/src/features/settings-panel/ui-panel-template.ts": {
-    "X2 installUiPanelTemplate.buildPanelHtml": 115,
+    "X2 installUiPanelTemplate.buildPanelHtml": 112,
     "X2 installUiPanelTemplate.buildPanelHtml.generatePresetHTML": 5
   },
   "client/src/features/settings-panel/ui-styles.ts": {

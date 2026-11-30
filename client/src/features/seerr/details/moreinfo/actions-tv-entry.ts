@@ -59,7 +59,7 @@ function buildTvActions(details: unknown, show4k = false, context: ActionContext
         openSeasonPicker(details, context, false);
     });
     attachFourKPopup(arrow, context, (option, close) => {
-        const display = seerrStatus.resolveDisplayStatus(state.status4k, false);
+        const display = seerrStatus.resolve4kDisplayStatus(record(media.mediaInfo));
         const { AVAILABLE, PENDING, PROCESSING, REQUESTED, BLOCKED } = seerrStatus.DISPLAY;
         if (display === AVAILABLE) {
             option.textContent = `4K ${t('jellyseerr_btn_available', 'Available')}`;

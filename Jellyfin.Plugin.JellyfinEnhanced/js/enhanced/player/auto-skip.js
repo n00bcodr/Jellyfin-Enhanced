@@ -1302,21 +1302,33 @@
     };
   }
 
+  // client/src/features/player/skip-toast.ts
+  function skipToast(JE2, type, auto) {
+    if (type === "Intro") JE2.toast(JE2.t(auto ? "toast_auto_skipped_intro" : "toast_skipped_intro"));
+    else if (type === "Outro") JE2.toast(JE2.t(auto ? "toast_auto_skipped_outro" : "toast_skipped_outro"));
+    else if (type === "Recap" || type === "Preview" || type === "Commercial") {
+      const segment = JE2.t(type === "Recap" ? "segment_recap" : type === "Preview" ? "segment_preview" : "segment_commercial");
+      JE2.toast(JE2.t(auto ? "toast_auto_skipped_segment" : "toast_skipped_segment", { segment }));
+    } else if (!auto) JE2.toast(JE2.t("toast_skipped"));
+  }
+
   // client/src/features/player/auto-skip.ts
   var { JE, ApiClient, ctx } = export0();
   var lifetime = export03(JE, "auto-skip");
+  var SEGMENT_TYPE_SETTINGS = {
+    Intro: "autoSkipIntro",
+    Outro: "autoSkipOutro",
+    Recap: "autoSkipRecap",
+    Preview: "autoSkipPreview",
+    Commercial: "autoSkipCommercial"
+  };
   function segmentTypeEnabled(type) {
-    if (type === "Intro") return !!JE.currentSettings?.autoSkipIntro;
-    if (type === "Outro") return !!JE.currentSettings?.autoSkipOutro;
-    return false;
+    if (!type || !Object.prototype.hasOwnProperty.call(SEGMENT_TYPE_SETTINGS, type)) return false;
+    return !!JE.currentSettings?.[SEGMENT_TYPE_SETTINGS[type]];
   }
   function segmentTypeEnabledFor(epoch, type) {
     if (JE.session && !JE.session.isCurrent(epoch)) return false;
     return segmentTypeEnabled(type);
-  }
-  function autoSkipToast(seg) {
-    if (seg.Type === "Intro") JE.toast(JE.t("toast_auto_skipped_intro"));
-    else if (seg.Type === "Outro") JE.toast(JE.t("toast_auto_skipped_outro"));
   }
   function parseItemIdFromVideosSrc(src) {
     const m = src.match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
@@ -1371,7 +1383,7 @@
           fallbackId: () => ctx.own.player?.getCurrentVideoItemId?.() || null,
           probeNowPlayingId: () => probeNowPlayingItemId(userId)
         }),
-        onSkipped: autoSkipToast,
+        onSkipped: (seg) => skipToast(JE, seg.Type, true),
         getPositionOffsetTicks: (video) => parseTranscodeOffsetTicksFromSrc(video.currentSrc || "")
       });
     }

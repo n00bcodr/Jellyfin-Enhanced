@@ -485,6 +485,16 @@
   }
   var osdPlayback = { activeOsdPage, parseRunningTime, positionSeconds, durationSeconds, itemKey, sameItem, isPaused, seekTo, seekToPercent };
 
+  // client/src/features/player/skip-toast.ts
+  function skipToast(JE2, type, auto) {
+    if (type === "Intro") JE2.toast(JE2.t(auto ? "toast_auto_skipped_intro" : "toast_skipped_intro"));
+    else if (type === "Outro") JE2.toast(JE2.t(auto ? "toast_auto_skipped_outro" : "toast_skipped_outro"));
+    else if (type === "Recap" || type === "Preview" || type === "Commercial") {
+      const segment = JE2.t(type === "Recap" ? "segment_recap" : type === "Preview" ? "segment_preview" : "segment_commercial");
+      JE2.toast(JE2.t(auto ? "toast_auto_skipped_segment" : "toast_skipped_segment", { segment }));
+    } else if (!auto) JE2.toast(JE2.t("toast_skipped"));
+  }
+
   // client/src/features/player/segment-controls.ts
   function installSegmentControls(context2, sessionItemId) {
     const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
@@ -579,13 +589,7 @@
           const target = Math.min(endSeconds, duration);
           if (target > pressVideo.currentTime) {
             pressVideo.currentTime = target;
-            if (seg.Type === "Intro") {
-              JE2.toast(JE2.t("toast_skipped_intro"));
-            } else if (seg.Type === "Outro") {
-              JE2.toast(JE2.t("toast_skipped_outro"));
-            } else {
-              JE2.toast(JE2.t("toast_skipped"));
-            }
+            skipToast(JE2, seg.Type, false);
             return;
           }
         }
@@ -626,13 +630,7 @@
         if (seg && seg.EndTicks !== void 0 && now !== null) {
           const target = Math.min(seg.EndTicks / TICKS_PER_SECOND, osdPlayback.durationSeconds() || Infinity);
           if (target > now && osdPlayback.seekTo(target)) {
-            if (seg.Type === "Intro") {
-              JE2.toast(JE2.t("toast_skipped_intro"));
-            } else if (seg.Type === "Outro") {
-              JE2.toast(JE2.t("toast_skipped_outro"));
-            } else {
-              JE2.toast(JE2.t("toast_skipped"));
-            }
+            skipToast(JE2, seg.Type, false);
             return;
           }
         }

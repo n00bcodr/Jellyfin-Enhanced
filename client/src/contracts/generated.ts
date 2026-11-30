@@ -118,8 +118,11 @@ export interface BootstrapPublicConfig {
   "AutoPauseEnabled": boolean;
   "AutoPipEnabled": boolean;
   "AutoResumeEnabled": boolean;
+  "AutoSkipCommercial": boolean;
   "AutoSkipIntro": boolean;
   "AutoSkipOutro": boolean;
+  "AutoSkipPreview": boolean;
+  "AutoSkipRecap": boolean;
   "AwardsTagsCertifiedFresh": boolean;
   "AwardsTagsEmmy": boolean;
   "AwardsTagsEnabled": boolean;
@@ -353,6 +356,7 @@ export interface BootstrapPublicConfig {
   "SpoilerBlurIntensity": number;
   "SpoilerBlurStrictRefresh": boolean;
   "SpoilerBlurTrickplay": boolean;
+  "SpoilerKeepSeasonPosters": boolean;
   "SpoilerReplaceTitle": boolean;
   "SpoilerStripCast": boolean;
   "SpoilerStripChapters": boolean;
@@ -432,8 +436,11 @@ export interface BootstrapSettings {
   "AutoPauseEnabled": boolean;
   "AutoPipEnabled": boolean;
   "AutoResumeEnabled": boolean;
+  "AutoSkipCommercial": boolean;
   "AutoSkipIntro": boolean;
   "AutoSkipOutro": boolean;
+  "AutoSkipPreview": boolean;
+  "AutoSkipRecap": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsPosition": string;
   "CalendarDefaultViewMode": string;
@@ -618,8 +625,11 @@ export interface JellyfinEnhancedUserSettings {
   "AutoPauseEnabled": boolean;
   "AutoPipEnabled": boolean;
   "AutoResumeEnabled": boolean;
+  "AutoSkipCommercial": boolean;
   "AutoSkipIntro": boolean;
   "AutoSkipOutro": boolean;
+  "AutoSkipPreview": boolean;
+  "AutoSkipRecap": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsPosition": string;
   "CalendarDefaultViewMode": string;
@@ -797,6 +807,7 @@ export interface SpoilerBlurUserPrefs {
   "HideEpisodeDescriptions": boolean | null;
   "HideRatings": boolean | null;
   "HideReviews": boolean | null;
+  "HideSeasonPosters": boolean | null;
   "HideSeriesDescriptions": boolean | null;
   "HideTaglines": boolean | null;
   "HideTags": boolean | null;

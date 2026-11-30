@@ -16,7 +16,7 @@ export interface Owner { bookmark?: BookmarkDocument; bookmarkRevision?: string 
 export type MediaTab = 'movie' | 'tv' | 'other';
 export interface Group { details: Details; bookmarks: IdentifiedBookmark[]; type?: MediaTab }
 export interface Item {
- Id: string; Name?: string | undefined; Type?: string | undefined; SeriesId?: string | undefined; SeriesName?: string | undefined;
+ Id: string; Name?: string | undefined; Type?: string | undefined; LocationType?: string | undefined; SeriesId?: string | undefined; SeriesName?: string | undefined;
  ParentIndexNumber?: number | undefined; IndexNumber?: number | undefined; ProductionYear?: number | undefined;
  ProviderIds?: { Tmdb?: string | undefined; Tvdb?: string | undefined } | undefined;
  ImageTags?: { Primary?: string | undefined } | undefined; UserData?: { Key?: string | undefined } | undefined;
@@ -30,6 +30,7 @@ export interface BookmarkApi {
  updateMarkers(): Promise<void>; formatTimestamp(seconds: number): string;
  syncBookmarks(old: IdentifiedBookmark[], details: Details, offset?: number, options?: { replaceOriginals?: boolean }): Promise<IdentifiedBookmark[]>;
  cleanupOrphaned(): Promise<{cleaned: number; errors: number}>; backfillEpisodeMetadata(): Promise<void>;
+ itemDetails(itemId: string): Promise<Details | null>;
  adjustOffsets(bookmarks: IdentifiedBookmark[], offset: number): Promise<number>;
 }
 export interface Library {

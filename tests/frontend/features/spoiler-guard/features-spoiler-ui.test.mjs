@@ -94,3 +94,19 @@ test('spoiler settings seek-preview row reflects and saves the per-user opt-out'
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(saved, [{ HideTrickplay: null, HideReviews: null }]);
 });
+
+test('spoiler settings season-posters row sits after Tags, shows only while the admin hides season posters, and saves the opt-out (upstream 5d008a24)', async t => {
+  const { ids } = settingsTab(t, {});
+  assert.equal(ids.indexOf('sbPrefHideSeasonPosters'), ids.indexOf('sbPrefHideTags') + 1);
+  assert.equal(ids.indexOf('sbPrefHideReviews'), ids.indexOf('sbPrefHideSeasonPosters') + 1);
+  assert.equal(settingsTab(t, { SpoilerKeepSeasonPosters: true }).ids.includes('sbPrefHideSeasonPosters'), false);
+  const { h, ctx, saved } = settingsTab(t, {}, { HideSeasonPosters: null });
+  const box = h.document.getElementById('sbPrefHideSeasonPosters');
+  assert.equal(box.checked, true);
+  h.JE.internals.spoilerGuard.wireSettings(ctx);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  box.checked = false;
+  box.dispatchEvent(new h.window.Event('change'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(saved, [{ HideSeasonPosters: false }]);
+});

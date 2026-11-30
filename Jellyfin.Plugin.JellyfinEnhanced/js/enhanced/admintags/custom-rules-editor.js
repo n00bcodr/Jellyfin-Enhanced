@@ -75,7 +75,70 @@
     "menu_book",
     "sports_soccer",
     "quiz",
-    "live_tv"
+    "live_tv",
+    "hd",
+    "4k",
+    "8k",
+    "high_quality",
+    "hdr_on",
+    "surround_sound",
+    "spatial_audio",
+    "headphones",
+    "volume_up",
+    "closed_caption",
+    "subtitles",
+    "translate",
+    "language",
+    "public",
+    "movie",
+    "videocam",
+    "album",
+    "stream",
+    "sensors",
+    "cloud",
+    "download",
+    "hard_drive",
+    "dns",
+    "link",
+    "star",
+    "bookmark",
+    "verified",
+    "workspace_premium",
+    "trophy",
+    "crown",
+    "diamond",
+    "thumb_up",
+    "fiber_new",
+    "local_fire_department",
+    "bolt",
+    "check_circle",
+    "visibility",
+    "visibility_off",
+    "lock",
+    "block",
+    "warning",
+    "flag",
+    "schedule",
+    "history",
+    "update",
+    "archive",
+    "delete",
+    "child_care",
+    "person",
+    "groups",
+    "pets",
+    "rocket_launch",
+    "swords",
+    "sports_esports",
+    "celebration",
+    "cake",
+    "ac_unit",
+    "forest",
+    "church",
+    "school",
+    "restaurant",
+    "flight",
+    "directions_car"
   ];
   function clean(value) {
     return String(value || "").replace(/[\p{White_Space}\p{Cc}]+/gu, " ").replace(/^ | $/g, "");
@@ -167,6 +230,18 @@
       client.ajax({ type: "GET", url: client.getUrl("Items", { UserId: userId, IncludeItemTypes: "BoxSet", Recursive: true, SortBy: "SortName", EnableImages: false, EnableUserData: false }), dataType: "json" }).then((r) => fill("customTagCollectionOptions", names(r, "Items", (i) => i && typeof i === "object" ? Reflect.get(i, "Name") : void 0))).catch(() => {
       });
     }
+    function iconName(name) {
+      return name ? name.replace(/_/g, " ") : tr("No icon");
+    }
+    function drawIcon(button, name) {
+      const face = document.createElement("span");
+      face.className = name ? "je-ct-glyph" : "je-ct-none";
+      face.setAttribute("aria-hidden", "true");
+      face.textContent = name || tr("None");
+      button.textContent = "";
+      button.appendChild(face);
+      button.title = iconName(name);
+    }
     function render() {
       const box = byId("customTagRuleRows");
       if (!box) return;
@@ -257,18 +332,73 @@
           changed();
         });
         cell("je-ct-label", label).parentNode?.appendChild(hint);
-        const icon = document.createElement("select");
-        icon.setAttribute("aria-label", tr("Rule {n} icon", { n }));
-        [""].concat(ICONS).forEach((name) => {
-          const option = document.createElement("option");
-          option.value = name;
-          option.textContent = name ? name.replace(/_/g, " ") : tr("No icon");
-          option.selected = (r.icon || "") === name;
-          icon.appendChild(option);
-        });
-        icon.addEventListener("change", () => {
-          r.icon = icon.value || null;
+        const icon = document.createElement("button");
+        icon.type = "button";
+        icon.className = "je-ct-icon-button";
+        const choices = document.createElement("span");
+        choices.className = "je-ct-icon-panel";
+        choices.id = "customTagRuleIcons" + index;
+        choices.setAttribute("role", "cell");
+        choices.setAttribute("aria-label", tr("Rule {n} icon choices", { n }));
+        choices.hidden = true;
+        icon.setAttribute("aria-controls", choices.id);
+        icon.setAttribute("aria-expanded", "false");
+        const showIcon = () => {
+          drawIcon(icon, r.icon);
+          icon.setAttribute("aria-label", tr("Rule {n} icon: {icon}", { n, icon: iconName(r.icon) }));
+        };
+        const closeIcons = () => {
+          choices.hidden = true;
+          icon.setAttribute("aria-expanded", "false");
+        };
+        const chooseIcon = (name) => {
+          r.icon = name || null;
+          showIcon();
+          closeIcons();
+          icon.focus();
           changed();
+          icon.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        showIcon();
+        icon.addEventListener("click", () => {
+          const opening = choices.hidden;
+          box.querySelectorAll(".je-ct-icon-panel").forEach((panel) => {
+            panel.hidden = true;
+          });
+          box.querySelectorAll(".je-ct-icon-button").forEach((button) => {
+            button.setAttribute("aria-expanded", "false");
+          });
+          if (!opening) return;
+          if (!choices.firstChild) {
+            [""].concat(ICONS).forEach((name) => {
+              const option = document.createElement("button");
+              option.type = "button";
+              option.dataset.icon = name;
+              drawIcon(option, name);
+              option.setAttribute("aria-label", iconName(name));
+              option.addEventListener("click", () => {
+                chooseIcon(name);
+              });
+              choices.appendChild(option);
+            });
+          }
+          let selected = null;
+          Array.from(choices.children).forEach((option) => {
+            if (!(option instanceof HTMLElement)) return;
+            const pressed = option.dataset.icon === (r.icon || "");
+            option.setAttribute("aria-pressed", String(pressed));
+            if (pressed) selected = option;
+          });
+          choices.hidden = false;
+          icon.setAttribute("aria-expanded", "true");
+          selected?.focus();
+        });
+        row.addEventListener("keydown", (e) => {
+          if (e.key !== "Escape" || choices.hidden) return;
+          e.preventDefault();
+          e.stopPropagation();
+          closeIcons();
+          icon.focus();
         });
         cell("je-ct-icon", icon);
         const remove = document.createElement("button");
@@ -284,6 +414,7 @@
           changed();
         });
         cell("je-ct-remove-cell", remove);
+        row.appendChild(choices);
         box.appendChild(row);
       });
       if (keep) {

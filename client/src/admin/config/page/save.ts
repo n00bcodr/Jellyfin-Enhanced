@@ -240,6 +240,7 @@ export function createSave(m: SaveDeps) {
                 'spoilerAutoEnableSeries', 'spoilerAutoEnableMovies',
                 'spoilerBlurStrictRefresh',
                 'spoilerKeepMoviePosters',
+                'spoilerKeepSeasonPosters',
                 'spoilerBlurTrickplay',
                 'spoilerAdvancedMode',
                 'spoilerNextEpisodeStripTitle', 'spoilerNextEpisodeStripOverview',

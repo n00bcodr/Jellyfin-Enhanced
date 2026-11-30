@@ -41,6 +41,7 @@
     getDisplayInfo: () => getDisplayInfo,
     hasStatus: () => hasStatus,
     isRequestable: () => isRequestable,
+    resolve4kDisplayStatus: () => resolve4kDisplayStatus,
     resolveDisplayStatus: () => resolveDisplayStatus
   });
   var MEDIA = Object.freeze({
@@ -70,8 +71,9 @@
     DELETED: "deleted",
     NONE: "none"
   });
-  function isRequestable(mediaStatus) {
-    return !mediaStatus || mediaStatus === MEDIA.UNKNOWN || mediaStatus === MEDIA.DELETED;
+  function isRequestable(mediaStatus, hasActiveDownloads = false) {
+    if (mediaStatus === MEDIA.DELETED) return !hasActiveDownloads;
+    return !mediaStatus || mediaStatus === MEDIA.UNKNOWN;
   }
   function hasStatus(mediaStatus) {
     return !!mediaStatus && mediaStatus !== MEDIA.UNKNOWN;
@@ -94,11 +96,17 @@
         return DISPLAY.PARTIAL;
       case MEDIA.BLOCKED:
         return DISPLAY.BLOCKED;
+      // Seerr keeps this status while the title downloads again, and shows it as processing.
       case MEDIA.DELETED:
-        return DISPLAY.DELETED;
+        return hasActiveDownloads ? DISPLAY.PROCESSING : DISPLAY.DELETED;
       default:
         return DISPLAY.NONE;
     }
+  }
+  function resolve4kDisplayStatus(mediaInfo) {
+    const status = typeof mediaInfo?.status4k === "number" ? mediaInfo.status4k : MEDIA.UNKNOWN;
+    const downloads = Array.isArray(mediaInfo?.downloadStatus4k) && mediaInfo.downloadStatus4k.length > 0;
+    return resolveDisplayStatus(status, status === MEDIA.DELETED && downloads);
   }
   function getButtonConfig(displayStatus) {
     switch (displayStatus) {
@@ -191,6 +199,7 @@
       hasStatus,
       effectiveMediaStatus,
       resolveDisplayStatus,
+      resolve4kDisplayStatus,
       getButtonConfig,
       getBadgeConfig,
       getDisplayInfo,

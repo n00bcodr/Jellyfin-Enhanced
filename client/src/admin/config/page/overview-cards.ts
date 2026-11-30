@@ -160,9 +160,9 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             feat('Age Rating on Playback Start', bool('showPlaybackRatingBadge'), 'playback', 'Enabled');
             feat('Long press for 2x speed', bool('longPress2xEnabled'), 'playback', 'Enabled (touch devices)');
             feat('Subtitle sync button', bool('subtitleSyncButtonEnabled'), 'playback', 'Enabled');
-            var autoSkip = bool('autoSkipIntro') || bool('autoSkipOutro');
+            var autoSkip = ['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'].some(function(t) { return bool('autoSkip' + t); });
             var autoSkipWarn = autoSkip && m.plugins.hasIntroSkipper !== true;
-            feat('Auto-skip Intro/Outro', autoSkip, 'playback',
+            feat('Auto-skip segments', autoSkip, 'playback',
                 autoSkipWarn ? 'Enabled but Intro Skipper plugin is missing' : 'Enabled',
                 autoSkipWarn);
             var tabSwitch = bool('autoPauseEnabled') || bool('autoResumeEnabled') || bool('autoPipEnabled');

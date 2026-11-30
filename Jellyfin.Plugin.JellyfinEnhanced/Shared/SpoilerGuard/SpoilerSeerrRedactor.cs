@@ -121,6 +121,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             bool CastAll,
             bool Poster,
             bool Backdrop,
+            bool SeasonPoster,
             bool Reviews,
             string Placeholder)
         {
@@ -729,6 +730,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // Series art passes the image filter. Movie art follows these two settings.
                 Poster: !isSeries && !cfg.SpoilerKeepMoviePosters,
                 Backdrop: !isSeries && cfg.SpoilerBlurArtwork,
+                SeasonPoster: SpoilerFieldStripFilter.ShouldStrip(!cfg.SpoilerKeepSeasonPosters, prefs?.HideSeasonPosters),
                 Reviews: SpoilerFieldStripFilter.ShouldStrip(cfg.SpoilerStripReviews, prefs?.HideReviews),
                 Placeholder: SpoilerFieldStripFilter.SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder));
         }
@@ -1048,7 +1050,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (policy.SeasonOverview) season.Remove("overview");
             if (policy.ReplaceTitle) season["name"] = $"Season {number}";
             if (policy.Dates) RemoveDateKeepingYear(season, keys.AirDate);
-            season.Remove(keys.Poster);
+            if (policy.SeasonPoster) season.Remove(keys.Poster);
         }
 
         // Seerr's TVDB mode fills these fields differently: a season's id is a TVDB id or the

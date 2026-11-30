@@ -55,7 +55,8 @@
   var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
   var export1 = /* @__PURE__ */ sharedExport(shared3, "MEDIA");
   var export6 = /* @__PURE__ */ sharedExport(shared3, "getButtonConfig");
-  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
+  var export11 = /* @__PURE__ */ sharedExport(shared3, "resolve4kDisplayStatus");
+  var export12 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
 
   // client/src/features/seerr/core/runtime.ts
   function groupInternals(JE) {
@@ -232,7 +233,7 @@
       button.disabled = false;
     }
     function decorateArrow(arrow, item) {
-      const display4k = export11(item.mediaInfo ? item.mediaInfo.status4k : 1, false);
+      const display4k = export11(item.mediaInfo);
       if (display4k === export02.AVAILABLE) {
         arrow.disabled = true;
         arrow.classList.add("jellyseerr-split-arrow-disabled", "jellyseerr-4k-available");
@@ -380,11 +381,11 @@
       bindViewOrigin(host, button);
       button.dataset.searchResultItem = JSON.stringify(item);
       const status = item.mediaInfo ? item.mediaInfo.status : 1;
-      const downloads = export5(item);
+      const downloads = status === export1.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : export5(item);
       if (JE.pluginConfig?.JellyseerrEnable4KRequests && !button.closest(".jellyseerr-button-group")) {
         const group = document2.createElement("div");
         group.className = "jellyseerr-button-group";
-        const config2 = export6(export11(status, downloads));
+        const config2 = export6(export12(status, downloads));
         const main = document2.createElement("button");
         bindViewOrigin(host, main);
         main.className = `jellyseerr-request-button jellyseerr-split-main ${config2.cssClass}`;
@@ -404,7 +405,7 @@
         }
         return;
       }
-      const config = export6(export11(status, downloads));
+      const config = export6(export12(status, downloads));
       const icon = config.iconKey ? icons()[config.iconKey] : "";
       if (config.showSpinner) {
         button.innerHTML = `${icon}<span>${JE.t(config.labelKey)}</span><span class="jellyseerr-button-spinner"></span>`;

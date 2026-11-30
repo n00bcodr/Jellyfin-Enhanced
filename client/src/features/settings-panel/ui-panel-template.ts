@@ -257,18 +257,12 @@ export function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelConte
                         <h3 class="je-pane-title">${JE.icon(JE.IconName.SKIP)} ${JE.t('panel_settings_auto_skip')}</h3>
                         <div style="font-size:12px; color:rgba(255,255,255,0.6); margin-left: 18px; margin-bottom: 10px;">${JE.t('panel_settings_auto_skip_depends')}</div>
                         <div style="padding: 0 16px 16px 16px;">
-                            <div style="margin-bottom: 16px; padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
+                            ${(['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'] as const).map((type, i) => `<div style="${i ? 'margin-top: 16px; ' : ''}padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
                                 <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
-                                    <input type="checkbox" id="autoSkipIntroToggle" ${JE.currentSettings.autoSkipIntro ? 'checked' : ''} style="width:18px; height:18px; accent-color:${toggleAccentColor}; cursor:pointer;">
-                                    <div><div style="font-weight:500;">${JE.t('panel_settings_auto_skip_intro')}</div></div>
+                                    <input type="checkbox" id="autoSkip${type}Toggle" ${JE.currentSettings[`autoSkip${type}`] ? 'checked' : ''} style="width:18px; height:18px; accent-color:${toggleAccentColor}; cursor:pointer;">
+                                    <div><div style="font-weight:500;">${JE.t(`panel_settings_auto_skip_${type.toLowerCase()}`)}</div></div>
                                 </label>
-                            </div>
-                            <div style="padding: 12px; background: ${presetBoxBackground}; border-radius: 6px; border-left: 3px solid ${toggleAccentColor};">
-                                <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
-                                    <input type="checkbox" id="autoSkipOutroToggle" ${JE.currentSettings.autoSkipOutro ? 'checked' : ''} style="width:18px; height:18px; accent-color:${toggleAccentColor}; cursor:pointer;">
-                                    <div><div style="font-weight:500;">${JE.t('panel_settings_auto_skip_outro')}</div></div>
-                                </label>
-                            </div>
+                            </div>`).join('')}
                         </div>
                     </section>
                     <section class="je-pane" data-pane="subtitles">

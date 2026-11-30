@@ -2,6 +2,7 @@ import type { PlayerContext, TrackKind } from './context';
 import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
 import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
 import { osdPlayback as osd, type OsdItem } from '../shared/osd-playback';
+import { skipToast } from './skip-toast';
 /**
  * @param sessionItemId The item this device's session plays, when its runtime matches the duration given
  *   (now-playing.ts; that script loads after this one, so it is looked up on each press).
@@ -145,13 +146,7 @@ export function installSegmentControls(context: PlayerContext, sessionItemId: (s
                 const target = Math.min(endSeconds, duration);
                 if (target > pressVideo.currentTime) {
                     pressVideo.currentTime = target;
-                    if (seg.Type === 'Intro') {
-                        JE.toast(JE.t('toast_skipped_intro'));
-                    } else if (seg.Type === 'Outro') {
-                        JE.toast(JE.t('toast_skipped_outro'));
-                    } else {
-                        JE.toast(JE.t('toast_skipped'));
-                    }
+                    skipToast(JE, seg.Type, false);
                     return;
                 }
             }
@@ -201,13 +196,7 @@ export function installSegmentControls(context: PlayerContext, sessionItemId: (s
             if (seg && seg.EndTicks !== undefined && now !== null) {
                 const target = Math.min(seg.EndTicks / TICKS_PER_SECOND, osd.durationSeconds() || Infinity);
                 if (target > now && osd.seekTo(target)) {
-                    if (seg.Type === 'Intro') {
-                        JE.toast(JE.t('toast_skipped_intro'));
-                    } else if (seg.Type === 'Outro') {
-                        JE.toast(JE.t('toast_skipped_outro'));
-                    } else {
-                        JE.toast(JE.t('toast_skipped'));
-                    }
+                    skipToast(JE, seg.Type, false);
                     return;
                 }
             }

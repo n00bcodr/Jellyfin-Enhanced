@@ -77,6 +77,22 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
             .catch(() => { /* suggestions only */ });
     }
 
+    /** An icon's readable name. */
+    function iconName(name: string | null | undefined): string {
+        return name ? name.replace(/_/g, ' ') : tr('No icon');
+    }
+
+    /** Put the glyph itself (or "None") on a button, its name as the tooltip. */
+    function drawIcon(button: HTMLButtonElement, name: string | null | undefined): void {
+        const face = document.createElement('span');
+        face.className = name ? 'je-ct-glyph' : 'je-ct-none';
+        face.setAttribute('aria-hidden', 'true');
+        face.textContent = name || tr('None');
+        button.textContent = '';
+        button.appendChild(face);
+        button.title = iconName(name);
+    }
+
     /** Redraw the rows from the state (keyboard focus stays on the same control of the same row). */
     function render(): void {
         const box = byId('customTagRuleRows');
@@ -156,16 +172,71 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
             checkLabel();
             label.addEventListener('input', () => { r.label = label.value; checkLabel(); changed(); });
             cell('je-ct-label', label).parentNode?.appendChild(hint);
-            const icon = document.createElement('select');
-            icon.setAttribute('aria-label', tr('Rule {n} icon', { n }));
-            [''].concat(ICONS).forEach((name) => {
-                const option = document.createElement('option');
-                option.value = name;
-                option.textContent = name ? name.replace(/_/g, ' ') : tr('No icon');
-                option.selected = (r.icon || '') === name;
-                icon.appendChild(option);
+            // The icon: a button showing the glyph, which opens a grid of all of them under the row.
+            const icon = document.createElement('button');
+            icon.type = 'button';
+            icon.className = 'je-ct-icon-button';
+            const choices = document.createElement('span');
+            choices.className = 'je-ct-icon-panel';
+            choices.id = 'customTagRuleIcons' + index;
+            choices.setAttribute('role', 'cell');
+            choices.setAttribute('aria-label', tr('Rule {n} icon choices', { n }));
+            choices.hidden = true;
+            icon.setAttribute('aria-controls', choices.id);
+            icon.setAttribute('aria-expanded', 'false');
+            const showIcon = () => {
+                drawIcon(icon, r.icon);
+                icon.setAttribute('aria-label', tr('Rule {n} icon: {icon}', { n, icon: iconName(r.icon) }));
+            };
+            const closeIcons = () => {
+                choices.hidden = true;
+                icon.setAttribute('aria-expanded', 'false');
+            };
+            const chooseIcon = (name: string) => {
+                r.icon = name || null;
+                showIcon();
+                closeIcons();
+                icon.focus();
+                changed();
+                // Like the other fields, for the card's own change listener.
+                icon.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            showIcon();
+            icon.addEventListener('click', () => {
+                const opening = choices.hidden;
+                // One grid at a time.
+                box.querySelectorAll<HTMLElement>('.je-ct-icon-panel').forEach((panel) => { panel.hidden = true; });
+                box.querySelectorAll('.je-ct-icon-button').forEach((button) => { button.setAttribute('aria-expanded', 'false'); });
+                if (!opening) return;
+                if (!choices.firstChild) {
+                    [''].concat(ICONS).forEach((name) => {
+                        const option = document.createElement('button');
+                        option.type = 'button';
+                        option.dataset.icon = name;
+                        drawIcon(option, name);
+                        option.setAttribute('aria-label', iconName(name));
+                        option.addEventListener('click', () => { chooseIcon(name); });
+                        choices.appendChild(option);
+                    });
+                }
+                let selected: HTMLElement | null = null;
+                Array.from(choices.children).forEach((option) => {
+                    if (!(option instanceof HTMLElement)) return;
+                    const pressed = option.dataset.icon === (r.icon || '');
+                    option.setAttribute('aria-pressed', String(pressed));
+                    if (pressed) selected = option;
+                });
+                choices.hidden = false;
+                icon.setAttribute('aria-expanded', 'true');
+                (selected as HTMLElement | null)?.focus();
             });
-            icon.addEventListener('change', () => { r.icon = icon.value || null; changed(); });
+            row.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape' || choices.hidden) return;
+                e.preventDefault();
+                e.stopPropagation();
+                closeIcons();
+                icon.focus();
+            });
             cell('je-ct-icon', icon);
             const remove = document.createElement('button');
             remove.type = 'button';
@@ -181,6 +252,7 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
                 changed();
             });
             cell('je-ct-remove-cell', remove);
+            row.appendChild(choices);
             box.appendChild(row);
         });
         if (keep) {

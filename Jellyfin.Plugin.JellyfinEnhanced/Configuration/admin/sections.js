@@ -294,6 +294,7 @@
           },
           tog("spoilerBlurArtwork", "Also hide the wide backdrop / fanart", "By default the protection covers posters, episode thumbs, and screenshots, but leaves the wide cinematic backdrop / fanart on detail pages alone (it's usually atmosphere, not plot). Turn this on if you want backdrops hidden too for maximum protection."),
           tog("spoilerKeepMoviePosters", "Keep movie posters visible", "When on, a protected movie's poster still shows in full, but the scene thumbnails inside the movie's detail page (chapters, screenshots) stay hidden. Useful if you find movie posters are usually marketing art that doesn't give plot away, while the chapter scene-thumbs inside the movie do. Doesn't affect TV shows."),
+          tog("spoilerKeepSeasonPosters", "Keep season posters visible", "When on, season posters of a protected show are shown normally, even for seasons you have not started. Episode thumbnails, descriptions and ratings stay hidden. Off by default because later-season artwork can give plot away; while off, users can still choose to see them in their own settings."),
           tog("spoilerBlurTrickplay", "Hide trickplay seek previews", "Protects the scrubbing thumbnails the player shows while you seek through an unwatched protected episode or movie. Sheets that end before your saved progress are still shown. Turn this off to always show seek previews. Users can also turn it off for themselves in their Spoiler Guard settings."),
           tog("spoilerBlurStrictRefresh", "Strict refresh mode (full page reload after toggle)", "After a user flips Spoiler Guard on or off, card images update on the page instantly. By default, on-page text (description, episode titles, ratings) only refreshes when they navigate next. Turn this on to also reload the whole page after a toggle so the text updates straight away, at the cost of a brief page flash. Most users prefer it off for the smoother feel."),
           { type: "group", title: "Auto-enable", open: true, items: [
@@ -702,6 +703,30 @@
             perUser: true,
             label: "Auto-skip Outro",
             desc: "Automatically skip detected outros (end credits). Requires the Intro Skipper plugin."
+          },
+          {
+            id: "autoSkipRecap",
+            prop: "AutoSkipRecap",
+            type: "toggle",
+            perUser: true,
+            label: "Auto-skip Recap",
+            desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper.'
+          },
+          {
+            id: "autoSkipPreview",
+            prop: "AutoSkipPreview",
+            type: "toggle",
+            perUser: true,
+            label: "Auto-skip Preview",
+            desc: "Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper."
+          },
+          {
+            id: "autoSkipCommercial",
+            prop: "AutoSkipCommercial",
+            type: "toggle",
+            perUser: true,
+            label: "Auto-skip Commercial",
+            desc: "Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper."
           }
         ]
       },
@@ -2699,6 +2724,7 @@
    *  { id: 'spoilerBlurIntensity', type: 'number' }
    *  { id: 'spoilerBlurArtwork', type: 'toggle' }
    *  { id: 'spoilerKeepMoviePosters', type: 'toggle' }
+   *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
    *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
    *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
    *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
@@ -2766,6 +2792,9 @@
    *  { id: 'pauseScreenEnabled', type: 'toggle' }
    *  { id: 'autoSkipIntro', type: 'toggle' }
    *  { id: 'autoSkipOutro', type: 'toggle' }
+   *  { id: 'autoSkipRecap', type: 'toggle' }
+   *  { id: 'autoSkipPreview', type: 'toggle' }
+   *  { id: 'autoSkipCommercial', type: 'toggle' }
    *  { id: 'disableCustomSubtitleStyles', type: 'toggle' }
    *  { id: 'subtitleSyncButtonEnabled', type: 'toggle' }
    *  { id: 'DefaultSubtitleStyle', type: 'select' }

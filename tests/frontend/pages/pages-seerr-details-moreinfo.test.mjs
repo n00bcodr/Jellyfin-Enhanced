@@ -327,6 +327,16 @@ test('a movie Seerr still calls available but the library lost can be requested 
   assert.equal(owned.modal.querySelector('.jellyseerr-request-button'), null);
 });
 
+test('a deleted movie that is downloading again offers no request in More Info; a 4K download does not block it (upstream 06a03de3)', async t => {
+  const downloading = moreInfoHarness(t, { details: async id => movie(id, { mediaInfo: { status: 7, status4k: 1, downloadStatus: [{ downloadId: 'a', size: 4, sizeLeft: 3 }] } }) });
+  await downloading.P.open(1, 'movie');
+  assert.equal(downloading.modal.querySelector('.jellyseerr-request-button'), null);
+
+  const only4k = moreInfoHarness(t, { details: async id => movie(id, { mediaInfo: { status: 7, status4k: 7, downloadStatus4k: [{ downloadId: 'b', size: 4, sizeLeft: 3 }] } }) });
+  await only4k.P.open(1, 'movie');
+  assert.ok(only4k.modal.querySelector('.jellyseerr-request-button'));
+});
+
 test('a movie requested through the advanced dialog updates the modal; its own request does not fetch again', async t => {
   let fetches = 0;
   const h = moreInfoHarness(t, { details: async id => { fetches++; return movie(id, fetches > 1 ? { mediaInfo: { status: 2 } } : {}); } });

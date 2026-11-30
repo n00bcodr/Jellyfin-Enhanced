@@ -1,7 +1,7 @@
 {
   "description": "Budget for what the plugin assembly, Jellyfin.Plugin.JellyfinEnhanced.dll, embeds (client assets, pages, tag assets). embeddedBytes: the summed length of its manifest resources as embedded (a packed one at its packed length). The DLL is these plus about 3.1 MB of code. The budget counts the resources, not the DLL file, because gate T runs with coverage and the file on disk is then the instrumented copy (0.65 MB longer); the resources are the same bytes either way. Checked by tests/backend/Api/PackedResourcesTests.cs (gate T). It is a ratchet: lowering the limit needs no reason; a history entry that raises it must give one. `limits` is always the last history entry's.",
   "limits": {
-    "embeddedBytes": 12459350
+    "embeddedBytes": 12536755
   },
   "history": [
     {
@@ -158,6 +158,17 @@
         "embeddedBytes": 12459350
       },
       "reason": "Raised by exactly what the port adds, so the headroom left before it stays as it was (1,502 bytes). The assembly embeds the changed client scripts with their minified twins and maps (enhanced/player/playback.js, enhanced/events.js, and the maps of enhanced/player/now-playing.js, playback-rating-badge.js and subtitles.js, which share the player's host types). Measured with PackedResourcesTests: 12,455,100 bytes on a808c5f3d (the base, the same embedded resources as 43104605, measured by the previous sync), 12,457,848 with the port (+2,748), from the test's own failure message on 289bd75ae."
+    },
+    {
+      "date": "2026-11-30",
+      "change": "upstream sync: ports of upstream b6bc98e0 to 533279e9 (12.18.0.0), branch sync/auto-20261130-1826",
+      "measured": {
+        "embeddedBytes": 12535253
+      },
+      "limits": {
+        "embeddedBytes": 12536755
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Most of it is the 63 new Custom tag icons (upstream 3e0c2386): the native poster glyph outlines, Assets/PosterTags/icons.json, grow from 23,726 to 68,877 bytes (+45,151) and the bundled Material Symbols Outlined subset from 6,156 to 13,364 bytes (+7,208). The rest is the three Weblate updates (32 locale files) and the changed client scripts with their minified twins and maps (player, settings panel, spoiler guard, media tags admin, Seerr, bookmarks, the admin page's sections and per-user list, the bootstrap contract reader). Measured with PackedResourcesTests: 12,457,848 bytes on d56be1273 (the base; the same embedded resources as 289bd75ae, measured by the previous sync), 12,535,253 with the ports (+77,405), from the test's own failure message on a5054e306."
     }
   ]
 }

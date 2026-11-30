@@ -36,9 +36,13 @@ export interface ButtonConfig { labelKey: string; cssClass: string; disabled: bo
 export interface LabelConfig { labelKey: string; cssClass: string }
 export interface BadgeConfig { icon: string; cssClass: string }
 
-/** A status that permits a new request: absent/0, UNKNOWN, or DELETED. */
-export function isRequestable(mediaStatus: number | null | undefined): boolean {
-    return !mediaStatus || mediaStatus === MEDIA.UNKNOWN || mediaStatus === MEDIA.DELETED;
+/**
+ * A status that permits a new request: absent/0, UNKNOWN, or DELETED. A DELETED title that is downloading again is
+ * in flight (Seerr keeps the status while the copy downloads), so it is not.
+ */
+export function isRequestable(mediaStatus: number | null | undefined, hasActiveDownloads = false): boolean {
+    if (mediaStatus === MEDIA.DELETED) return !hasActiveDownloads;
+    return !mediaStatus || mediaStatus === MEDIA.UNKNOWN;
 }
 /** Any status other than "never touched". */
 export function hasStatus(mediaStatus: number | null | undefined): boolean {
@@ -59,9 +63,19 @@ export function resolveDisplayStatus(status: number | null | undefined, hasActiv
         case MEDIA.PROCESSING: return hasActiveDownloads ? DISPLAY.PROCESSING : DISPLAY.REQUESTED;
         case MEDIA.PARTIALLY_AVAILABLE: return DISPLAY.PARTIAL;
         case MEDIA.BLOCKED: return DISPLAY.BLOCKED;
-        case MEDIA.DELETED: return DISPLAY.DELETED;
+        // Seerr keeps this status while the title downloads again, and shows it as processing.
+        case MEDIA.DELETED: return hasActiveDownloads ? DISPLAY.PROCESSING : DISPLAY.DELETED;
         default: return DISPLAY.NONE;
     }
+}
+/**
+ * The 4K slot's display state for the 4K request controls. Its downloads count only for a deleted title: the
+ * controls compare AVAILABLE as it is.
+ */
+export function resolve4kDisplayStatus(mediaInfo: { status4k?: unknown; downloadStatus4k?: unknown } | null | undefined): DisplayStatus {
+    const status = typeof mediaInfo?.status4k === 'number' ? mediaInfo.status4k : MEDIA.UNKNOWN;
+    const downloads = Array.isArray(mediaInfo?.downloadStatus4k) && mediaInfo.downloadStatus4k.length > 0;
+    return resolveDisplayStatus(status, status === MEDIA.DELETED && downloads);
 }
 export function getButtonConfig(displayStatus: string): ButtonConfig {
     switch (displayStatus) {
@@ -134,6 +148,6 @@ export function getChipConfig(displayStatus: string): LabelConfig {
 }
 
 export function createStatusFacade() {
-    return { MEDIA, REQUEST, DISPLAY, isRequestable, hasStatus, effectiveMediaStatus, resolveDisplayStatus,
+    return { MEDIA, REQUEST, DISPLAY, isRequestable, hasStatus, effectiveMediaStatus, resolveDisplayStatus, resolve4kDisplayStatus,
         getButtonConfig, getBadgeConfig, getDisplayInfo, getChipConfig };
 }

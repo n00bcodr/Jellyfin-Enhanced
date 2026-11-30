@@ -4,7 +4,7 @@ Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal sett
 
 To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.
 
-This reference covers the 228 method/path entries in plugin version **12.17.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
+This reference covers the 228 method/path entries in plugin version **12.18.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
 
 Paths in endpoint tables are relative to `/JellyfinEnhanced/`. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.
 
@@ -456,6 +456,9 @@ The table below gives the `UserSettings` **model defaults** used when properties
 | `PauseScreenDelaySeconds` | Integer | `5` |
 | `AutoSkipIntro` | Boolean | `false` |
 | `AutoSkipOutro` | Boolean | `false` |
+| `AutoSkipRecap` | Boolean | `false` |
+| `AutoSkipPreview` | Boolean | `false` |
+| `AutoSkipCommercial` | Boolean | `false` |
 | `DisableCustomSubtitleStyles` | Boolean | `false` |
 | `SelectedStylePresetIndex` | Integer | `0` |
 | `SelectedFontSizePresetIndex` | Integer | `0` |
@@ -1083,12 +1086,13 @@ The four dictionaries default to `{}` and use case-insensitive keys. Library key
   "HideCast": null,
   "HideReviews": null,
   "HideTrickplay": null,
+  "HideSeasonPosters": null,
   "UseAdvancedCategories": null,
   "SkipDisableConfirm": false
 }
 ```
 
-Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
+Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `HideSeasonPosters=false` shows unstarted season posters (`SpoilerKeepSeasonPosters` shows them to everyone). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
 
 POST replaces preferences rather than patching them; missing body returns `400`.
 
@@ -1550,7 +1554,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | Fields | JSON type |
     |---|---|
     | `TmdbEnabled`, `EnableCustomSplashScreen`, `ElsewhereEnabled`, `ElsewhereSeasonProviders`, `ElsewhereUseSeerrRegion`, `AutoPauseEnabled`, `AutoResumeEnabled`, `AutoPipEnabled`, `AutoSkipIntro` | Boolean |
-    | `AutoSkipOutro`, `LongPress2xEnabled`, `SubtitleSyncButtonEnabled`, `RandomButtonEnabled`, `RandomIncludeMovies`, `RandomIncludeShows`, `RandomUnwatchedOnly`, `RandomScopeCurrentContainer`, `ShowWatchProgress` | Boolean |
+    | `AutoSkipOutro`, `AutoSkipRecap`, `AutoSkipPreview`, `AutoSkipCommercial`, `LongPress2xEnabled`, `SubtitleSyncButtonEnabled`, `RandomButtonEnabled`, `RandomIncludeMovies`, `RandomIncludeShows`, `RandomUnwatchedOnly`, `RandomScopeCurrentContainer`, `ShowWatchProgress` | Boolean |
     | `ShowFileSizes`, `RemoveContinueWatchingEnabled`, `ShowAudioLanguages`, `ShowReviews`, `ShowUserReviews`, `ReviewsExpandedByDefault`, `HideReviewsFromHiddenUsers`, `HideReviewsFromDisabledUsers` | Boolean |
     | `ShowAwards`, `DoesTheDogDieEnabled`, `MdblistEnabled`, `MdblistRatingsEnabled`, `MdblistRatingsShowOnItemDetails`, `MdblistRatingsShowPercentSymbol`, `ShowReleaseDates`, `ShowUserRatingOnPosters`, `ShowUserRatingDash` | Boolean |
     | `PauseScreenEnabled`, `ShowPlaybackRatingBadge`, `NativePosterTagsEnabled`, `TagStyleWebActive`, `QualityTagsEnabled`, `ShowResolutionTag`, `ShowSourceTag`, `ShowEditionTag`, `ShowLowQualitySourceTag`, `ShowDynamicRangeTag` | Boolean |

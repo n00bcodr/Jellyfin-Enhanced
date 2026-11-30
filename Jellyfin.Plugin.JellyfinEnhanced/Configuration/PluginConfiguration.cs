@@ -63,6 +63,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             AutoPipEnabled = false;
             AutoSkipIntro = false;
             AutoSkipOutro = false;
+            AutoSkipRecap = false;
+            AutoSkipPreview = false;
+            AutoSkipCommercial = false;
             LongPress2xEnabled = false;
             SubtitleSyncButtonEnabled = false;
             RandomButtonEnabled = true;
@@ -512,6 +515,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             SpoilerAutoEnableLibraryIds = "";
             SpoilerBlurStrictRefresh = false;
             SpoilerKeepMoviePosters = true;
+            SpoilerKeepSeasonPosters = false;
             SpoilerBlurTrickplay = true;
             SpoilerOverviewPlaceholder = "Spoiler Guard activated";
 
@@ -621,6 +625,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool AutoPipEnabled { get; set; }
         public bool AutoSkipIntro { get; set; }
         public bool AutoSkipOutro { get; set; }
+        public bool AutoSkipRecap { get; set; }
+        public bool AutoSkipPreview { get; set; }
+        public bool AutoSkipCommercial { get; set; }
         public bool LongPress2xEnabled { get; set; }
 
         /// <summary>Default for the player's Subtitle Sync button (lists the subtitle lines to sync to, search or jump to).</summary>
@@ -1505,6 +1512,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // are usually curated marketing art, while chapter scene-thumbs (and
         // synopsis/cast) are the real spoiler vector. Off = hide posters too.
         public bool SpoilerKeepMoviePosters { get; set; } = true;
+        // True: season Primary posters of a listed series pass unblurred; episode
+        // images and season text/ratings still follow protection. Off by default
+        // because later-season art can itself give plot away.
+        public bool SpoilerKeepSeasonPosters { get; set; } = false;
         // True (default): trickplay seek-preview tile sheets of a listed, unwatched
         // episode/movie are protected (sheets that end before the saved resume
         // point still pass through). Off = seek previews always pass through

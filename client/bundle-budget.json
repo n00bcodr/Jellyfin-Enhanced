@@ -2,7 +2,7 @@
   "description": "Budget for the served component bundle, GET /JellyfinEnhanced/bundle.js (Features/Platform/Services/ClientScriptBundle.cs), as an identity (uncompressed) body. rawBytes: its length. gzipBytes: its length after gzip at level 9 (zlib level 9; `gzip -9 -n`, .NET CompressionLevel.SmallestSize). Checked by tests/backend/Api/BundleBudgetTests.cs (gate T) and `scripts/restructure-gates.sh size`. It is a ratchet: lowering a limit needs no reason; a history entry that raises either limit must give one. `limits` is always the last history entry's.",
   "limits": {
     "rawBytes": 2772818,
-    "gzipBytes": 761032
+    "gzipBytes": 762415
   },
   "history": [
     {
@@ -199,6 +199,19 @@
         "gzipBytes": 761032
       },
       "reason": "gzip-9 raised by exactly what the port adds, so the headroom left before it stays as it was (31 bytes); raw stays (its headroom covers the port). The bundle carries the player's long-press touch handling (a press only on the playing video surface, the touch tap replayed on release, the hold's move, release, cancel and trailing-click rules, and its pointer, blur and visibility listeners) and the release and cancel forwarding in the core event wiring. Measured with BundleBudgetTests (gate T's own measure): 2,755,895 raw / 760,625 gzip-9 bytes on a808c5f3d (the base, the same client output as 43104605, measured by the previous sync), 2,757,365 / 761,001 with the port (+1,470 / +376), the gzip from the test's own failure message on 289bd75ae and the raw with the raw limit set to 1 for one run."
+    },
+    {
+      "date": "2026-11-30",
+      "change": "upstream sync: ports of upstream b6bc98e0 to 533279e9 (12.18.0.0), branch sync/auto-20261130-1826",
+      "measured": {
+        "rawBytes": 2760915,
+        "gzipBytes": 762384
+      },
+      "limits": {
+        "rawBytes": 2772818,
+        "gzipBytes": 762415
+      },
+      "reason": "gzip-9 raised by exactly what the ports add, so the headroom left before them stays as it was (31 bytes); raw stays (its headroom covers the ports). The bundle carries the Recap, Preview and Commercial auto-skip settings and the segment-naming skip toast (player, settings panel), the Season posters row of the Spoiler Guard settings tab, the Custom tag runtime's longer icon list, the Seerr status rule for a deleted title that is downloading again and its 4K variant (cards, popovers, More Info, collection dialog), and the bookmarks library's show-first replacement search, title search and episode list. Measured with BundleBudgetTests (gate T's own measure): 2,757,365 raw / 761,001 gzip-9 bytes on d56be1273 (the base; it differs from 289bd75ae, measured by the previous sync, only in docs and evidence), 2,760,915 / 762,384 with the ports (+3,550 / +1,383), the gzip from the test's own failure message on a5054e306 and the raw with the raw limit set to 1 for one run."
     }
   ]
 }

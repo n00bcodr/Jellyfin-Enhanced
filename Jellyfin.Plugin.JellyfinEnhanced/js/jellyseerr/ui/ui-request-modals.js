@@ -265,8 +265,9 @@
       const showAdvanced = api.shouldShowAdvanced();
       const label = (key, fallback) => JE.t(key) || fallback;
       const rows = parts.map((movie) => {
-        const status = movie.mediaInfo?.status || export1.UNKNOWN;
         const hasActiveDownloads = (movie.mediaInfo?.downloadStatus?.length ?? 0) > 0;
+        const rawStatus = movie.mediaInfo?.status || export1.UNKNOWN;
+        const status = rawStatus === export1.DELETED && hasActiveDownloads ? export1.PROCESSING : rawStatus;
         const isDisabled = status === export1.AVAILABLE || status === export1.PENDING || status === export1.PROCESSING;
         let statusClass = "not-requested";
         let statusText = label("jellyseerr_season_status_not_requested", "Not Requested");

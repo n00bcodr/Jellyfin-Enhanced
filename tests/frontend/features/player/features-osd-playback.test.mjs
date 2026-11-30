@@ -638,6 +638,33 @@ test('without a <video>, skip intro seeks past the segment the OSD position is i
   assert.equal(h.toasts.at(-1), 'toast_no_skip_button', 'outside a segment, and no skip button');
 });
 
+test('the skip shortcut names a recap, preview or commercial it skipped (upstream b6bc98e0)', async t => {
+  const h = setup(t, {
+    ajax: async (req) => {
+      if (String(req.url).includes('/Sessions')) return [{ DeviceId: 'device-1', NowPlayingItem: { Id: ITEM_A, RunTimeTicks: 1200 * 1e7 } }];
+      if (String(req.url).includes(`/MediaSegments/${ITEM_A}`)) return { Items: [
+        { Type: 'Recap', StartTicks: 30 * 1e7, EndTicks: 95 * 1e7 },
+        { Type: 'Commercial', StartTicks: 200 * 1e7, EndTicks: 260 * 1e7 },
+        { Type: 'Unknown', StartTicks: 300 * 1e7, EndTicks: 360 * 1e7 },
+      ] };
+      throw new Error('unexpected ajax ' + req.url);
+    },
+  });
+  h.show(40);
+  h.JE.skipIntroOutro();
+  await flush(10);
+  assert.equal(h.toasts.at(-1), 'toast_skipped_segment:{"segment":"segment_recap"}');
+  h.show(210);
+  h.JE.skipIntroOutro();
+  await flush(10);
+  assert.equal(h.toasts.at(-1), 'toast_skipped_segment:{"segment":"segment_commercial"}');
+  h.show(310);
+  h.JE.skipIntroOutro();
+  await flush(10);
+  assert.equal(h.toasts.at(-1), 'toast_skipped', 'a type without a name says only Skipped');
+  assert.equal(h.seeks.length, 3);
+});
+
 test('without a <video>, skip intro needs the session item to be the one the OSD names', async t => {
   const requests = [];
   const h = setup(t, {

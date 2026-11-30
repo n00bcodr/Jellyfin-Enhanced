@@ -92,10 +92,10 @@ function buildSingle4kButton(rawDetails: unknown, context: ActionContext = detac
     return movieRequestButton(record(rawDetails) ?? {}, t('jellyseerr_btn_request_4k', FOUR_K_LABEL), true, context, () => '');
 }
 
-function fillMovie4kOption(option: HTMLButtonElement, details: JsonRecord, status4k: number, context: ActionContext, close: () => void): void {
+function fillMovie4kOption(option: HTMLButtonElement, details: JsonRecord, context: ActionContext, close: () => void): void {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
-    const display = seerrStatus.resolveDisplayStatus(status4k, false);
+    const display = seerrStatus.resolve4kDisplayStatus(record(details.mediaInfo));
     const { AVAILABLE, PENDING, PROCESSING, REQUESTED, BLOCKED } = seerrStatus.DISPLAY;
     option.textContent = FOUR_K_LABEL;
     if (display === AVAILABLE) {
@@ -138,7 +138,7 @@ function buildMovieActions(rawDetails: unknown, _actionMount: Element | null, _c
     const media = mediaState(details);
     const seerrStatus = JE.seerrStatus;
     // A stale Available (no library item left) is requestable again, as for TV.
-    if (!seerrStatus?.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId))) return null;
+    if (!seerrStatus?.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0)) return null;
 
     const container = document.createElement('div');
     container.className = 'je-more-info-actions-row';
@@ -150,7 +150,7 @@ function buildMovieActions(rawDetails: unknown, _actionMount: Element | null, _c
     }
     const { group, main, arrow } = splitButton(escapeHtml(label), requestIcon(), idText(details.id) ?? '', 'movie', FOUR_K_LABEL);
     movieRequestButton(details, label, false, context, failureIcon, main);
-    attachFourKPopup(arrow, context, (option, close) => fillMovie4kOption(option, details, media.status4k, context, close));
+    attachFourKPopup(arrow, context, (option, close) => fillMovie4kOption(option, details, context, close));
     container.appendChild(group);
     return container;
 }
@@ -264,8 +264,8 @@ function renderMovieActions(details: JsonRecord, media: MediaState, mount: HTMLE
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
     const show4k = !!JE.pluginConfig?.JellyseerrEnable4KRequests;
-    const canRequest = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId));
-    const canRequest4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k));
+    const canRequest = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0);
+    const canRequest4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k), media.downloads4k.length > 0);
     if (!canRequest) {
         if (show4k && canRequest4k && mount) {
             mount.appendChild(buildSingle4kButton(details, context));
@@ -284,12 +284,12 @@ function renderTvActions(details: JsonRecord, media: MediaState, mount: HTMLElem
     const show4k = !!JE.pluginConfig?.JellyseerrEnable4KTvRequests;
     const effective = seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId);
     const effective4k = seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k);
-    const canRequest4k = seerrStatus.isRequestable(effective4k);
+    const canRequest4k = seerrStatus.isRequestable(effective4k, media.downloads4k.length > 0);
     const append = (actions: HTMLElement | null) => {
         if (actions && mount) mount.appendChild(actions);
         void maybeRenderMoreInfoQuotaChip(mount, 'tv', context);
     };
-    if (seerrStatus.isRequestable(effective)) {
+    if (seerrStatus.isRequestable(effective, media.downloads.length > 0)) {
         append(sibling(internal, 'buildTvActions')(details, show4k, context));
         return;
     }

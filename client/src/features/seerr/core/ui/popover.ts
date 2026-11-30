@@ -2,7 +2,7 @@ import { bindViewOrigin, isViewCurrent } from '../runtime';
 import type { SeerrCoreHost } from '../../host-core';
 import type { InlineProgressInput, SeerrUiFacade } from '../contract';
 import { capitalize, formatEtaText, progressPercent } from '../display';
-import { DISPLAY, resolveDisplayStatus } from '../status';
+import { DISPLAY, resolve4kDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
 import { LOG_UI, escapeWith, firstInstall, groupInternals } from '../runtime';
 import { ICONS } from './icon-markup';
@@ -135,7 +135,7 @@ export function installPopover(host: SeerrCoreHost): void {
         popup.className = 'jellyseerr-4k-popup';
         const button = document.createElement('button');
         button.className = 'jellyseerr-4k-popup-item';
-        const display4k = resolveDisplayStatus(item.mediaInfo ? item.mediaInfo.status4k : 1, false);
+        const display4k = resolve4kDisplayStatus(item.mediaInfo);
         if (display4k === DISPLAY.AVAILABLE) {
             button.innerHTML = `<span>${JE.t('jellyseerr_btn_available_4k')}</span>${icons().available}`;
             button.disabled = true;

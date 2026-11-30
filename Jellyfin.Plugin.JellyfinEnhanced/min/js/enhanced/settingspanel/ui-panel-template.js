@@ -1,8 +1,8 @@
 (() => {
-"use strict";(()=>{function I(e,n,a){let c=n.core?.featureContext;if(typeof c!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return c(e,n,a)}function _(){let e=window;if(!e.JellyfinEnhanced)throw new TypeError("Jellyfin Enhanced must load before the settings panel");return e.JellyfinEnhanced}function B(e){return I("settings-panel",e,{internalSlots:["enhancedUi"],internalsObject:()=>e.internals=e.internals||{}})}function N(e){return e.internals=e.internals||{},e.internals.enhancedUi=e.internals.enhancedUi||{}}function Q(e){if(typeof e=="number")return Number.isInteger(e)&&e>=0?e:void 0;if(typeof e=="string"&&e!==""&&String(Number(e))===e){let n=Number(e);return Number.isInteger(n)&&n>=0?n:void 0}}function w(e,n,a){let c=Q(n??a);return c===void 0?void 0:e[c]}function D(e,n){let a=e??n;return typeof a=="number"?a:Number(a)}function S(e){if(typeof e!="string")return!1;let n=e.trim();return/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(n)?typeof CSS>"u"||typeof CSS.supports!="function"||CSS.supports("color",n):!1}function H(e){return typeof e=="string"&&/^[\w\s,.'-]+$/.test(e)&&(e.split("'").length-1)%2===0}var V=["CycleAspectRatio","ShowPlaybackInfo","SubtitleMenu","CycleSubtitleTracks","CycleAudioTracks","IncreasePlaybackSpeed","DecreasePlaybackSpeed","ResetPlaybackSpeed","BookmarkCurrentTime","OpenEpisodePreview","SkipIntroOutro","FrameStepBack","FrameStepForward","DecreaseSubtitleOffset","IncreaseSubtitleOffset","SubtitleSync","JumpToLastPosition","JumpToPercentage"];function M(e){if(!Array.isArray(e))return[];let n=[];for(let a of e){if(a===null||typeof a!="object"||Array.isArray(a))continue;let c=a.Name;if(typeof c!="string")continue;let o=a.Key;n.push({...a,Name:c,Key:typeof o=="string"?o:""})}return n}function $(e,n){if(e===void 0)throw new TypeError(`Missing ${n}`);return e}function Z(e,n=B(e)){let a=N(e),{GITHUB_REPO:c}=a,o=e.escapeHtml,k=new Set;function g(p,b){let u;try{u=e.t(p)}catch(f){console.warn(`🪼 Jellyfin Enhanced: JE.t('${p}') threw, using fallback:`,f),u=null}return!u||u===p?(k.has(p)||(k.add(p),console.warn(`🪼 Jellyfin Enhanced: missing translation key '${p}', using inline fallback`)),b?String(b):p):u}a.buildPanelHtml=function(p){let{panelBgColor:b,headerFooterBg:u,detailsBackground:f,primaryAccentColor:l,toggleAccentColor:t,kbdBackground:C,presetBoxBackground:i,githubButtonBg:U,releaseNotesBg:G,checkUpdatesBorder:K,releaseNotesTextColor:Y,logoUrl:P}=p,h=(r,d)=>r.map((s,y)=>{let x="";return d==="style"&&"bgColor"in s?x=`background-color: ${s.bgColor}; color: ${s.textColor}; border: 1px solid rgba(255,255,255,0.3); text-shadow: #000000 0px 0px 3px;`:d==="font-size"&&"size"in s?x=`font-size: ${s.size}em; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,0.8);`:d==="font-family"&&"family"in s?x=`font-family: ${s.family}; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,0.8); font-size: 1.5em;`:d==="text-effect"&&(x=`color: #fff; font-size: 1.5em; background-color: #8a8a8a; padding: 0 8px; border-radius: 4px; text-shadow: ${e.getSubtitleTextShadow("transparent",y)};`),`
-                    <div class="preset-box ${d}-preset" data-preset-index="${y}" title="${o(s.name)}" style="display: flex; justify-content: center; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 8px; cursor: pointer; transition: all 0.2s; background: ${i}; min-height: 30px;">
-                        <span style="display: inline-block; ${d==="style"?"width: 40px; height: 25px; border-radius: 4px; line-height: 25px;":""} ${x} text-align: center; font-weight: bold;">${o(s.previewText)}</span>
-                    </div>`}).join(""),T=$(e.fontSizePresets[2],"the Normal subtitle size preset"),W=$(w(e.fontSizePresets,e.currentSettings.selectedFontSizePresetIndex,2)||T,"a subtitle size preset"),z=$(w(e.fontFamilyPresets,e.currentSettings.selectedFontFamilyPresetIndex,0)||e.fontFamilyPresets[0],"a subtitle font preset"),q=Math.max(8,Math.min(22,13*(W.size/T.size))),j=e.decodeSubtitleColor(e.currentSettings.customSubtitleTextColor,{fallbackSwatch:"#FFFFFF",fallbackAlphaValue:255}),A=e.decodeSubtitleColor(e.currentSettings.customSubtitleBgColor,{fallbackSwatch:"#000000",fallbackAlphaValue:0}),F=S(e.currentSettings.customSubtitleTextColor)?e.currentSettings.customSubtitleTextColor:"#FFFFFFFF",v=S(e.currentSettings.customSubtitleBgColor)?e.currentSettings.customSubtitleBgColor:"",X=H(z.family)?z.family:"inherit",R=e.getSubtitleTextShadow(v||"#00000000"),L=new Set((e.userConfig.shortcuts?.Shortcuts||[]).map(r=>r.Name)),O=M(e.pluginConfig.Shortcuts);return`
+"use strict";(()=>{function I(e,n,a){let c=n.core?.featureContext;if(typeof c!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return c(e,n,a)}function _(){let e=window;if(!e.JellyfinEnhanced)throw new TypeError("Jellyfin Enhanced must load before the settings panel");return e.JellyfinEnhanced}function B(e){return I("settings-panel",e,{internalSlots:["enhancedUi"],internalsObject:()=>e.internals=e.internals||{}})}function N(e){return e.internals=e.internals||{},e.internals.enhancedUi=e.internals.enhancedUi||{}}function Q(e){if(typeof e=="number")return Number.isInteger(e)&&e>=0?e:void 0;if(typeof e=="string"&&e!==""&&String(Number(e))===e){let n=Number(e);return Number.isInteger(n)&&n>=0?n:void 0}}function w(e,n,a){let c=Q(n??a);return c===void 0?void 0:e[c]}function D(e,n){let a=e??n;return typeof a=="number"?a:Number(a)}function S(e){if(typeof e!="string")return!1;let n=e.trim();return/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(n)?typeof CSS>"u"||typeof CSS.supports!="function"||CSS.supports("color",n):!1}function H(e){return typeof e=="string"&&/^[\w\s,.'-]+$/.test(e)&&(e.split("'").length-1)%2===0}var V=["CycleAspectRatio","ShowPlaybackInfo","SubtitleMenu","CycleSubtitleTracks","CycleAudioTracks","IncreasePlaybackSpeed","DecreasePlaybackSpeed","ResetPlaybackSpeed","BookmarkCurrentTime","OpenEpisodePreview","SkipIntroOutro","FrameStepBack","FrameStepForward","DecreaseSubtitleOffset","IncreaseSubtitleOffset","SubtitleSync","JumpToLastPosition","JumpToPercentage"];function M(e){if(!Array.isArray(e))return[];let n=[];for(let a of e){if(a===null||typeof a!="object"||Array.isArray(a))continue;let c=a.Name;if(typeof c!="string")continue;let r=a.Key;n.push({...a,Name:c,Key:typeof r=="string"?r:""})}return n}function $(e,n){if(e===void 0)throw new TypeError(`Missing ${n}`);return e}function Z(e,n=B(e)){let a=N(e),{GITHUB_REPO:c}=a,r=e.escapeHtml,k=new Set;function g(p,b){let u;try{u=e.t(p)}catch(f){console.warn(`🪼 Jellyfin Enhanced: JE.t('${p}') threw, using fallback:`,f),u=null}return!u||u===p?(k.has(p)||(k.add(p),console.warn(`🪼 Jellyfin Enhanced: missing translation key '${p}', using inline fallback`)),b?String(b):p):u}a.buildPanelHtml=function(p){let{panelBgColor:b,headerFooterBg:u,detailsBackground:f,primaryAccentColor:d,toggleAccentColor:t,kbdBackground:C,presetBoxBackground:i,githubButtonBg:U,releaseNotesBg:G,checkUpdatesBorder:K,releaseNotesTextColor:Y,logoUrl:P}=p,h=(o,s)=>o.map((l,y)=>{let x="";return s==="style"&&"bgColor"in l?x=`background-color: ${l.bgColor}; color: ${l.textColor}; border: 1px solid rgba(255,255,255,0.3); text-shadow: #000000 0px 0px 3px;`:s==="font-size"&&"size"in l?x=`font-size: ${l.size}em; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,0.8);`:s==="font-family"&&"family"in l?x=`font-family: ${l.family}; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,0.8); font-size: 1.5em;`:s==="text-effect"&&(x=`color: #fff; font-size: 1.5em; background-color: #8a8a8a; padding: 0 8px; border-radius: 4px; text-shadow: ${e.getSubtitleTextShadow("transparent",y)};`),`
+                    <div class="preset-box ${s}-preset" data-preset-index="${y}" title="${r(l.name)}" style="display: flex; justify-content: center; align-items: center; padding: 8px; border: 2px solid transparent; border-radius: 8px; cursor: pointer; transition: all 0.2s; background: ${i}; min-height: 30px;">
+                        <span style="display: inline-block; ${s==="style"?"width: 40px; height: 25px; border-radius: 4px; line-height: 25px;":""} ${x} text-align: center; font-weight: bold;">${r(l.previewText)}</span>
+                    </div>`}).join(""),T=$(e.fontSizePresets[2],"the Normal subtitle size preset"),W=$(w(e.fontSizePresets,e.currentSettings.selectedFontSizePresetIndex,2)||T,"a subtitle size preset"),z=$(w(e.fontFamilyPresets,e.currentSettings.selectedFontFamilyPresetIndex,0)||e.fontFamilyPresets[0],"a subtitle font preset"),q=Math.max(8,Math.min(22,13*(W.size/T.size))),j=e.decodeSubtitleColor(e.currentSettings.customSubtitleTextColor,{fallbackSwatch:"#FFFFFF",fallbackAlphaValue:255}),A=e.decodeSubtitleColor(e.currentSettings.customSubtitleBgColor,{fallbackSwatch:"#000000",fallbackAlphaValue:0}),F=S(e.currentSettings.customSubtitleTextColor)?e.currentSettings.customSubtitleTextColor:"#FFFFFFFF",v=S(e.currentSettings.customSubtitleBgColor)?e.currentSettings.customSubtitleBgColor:"",X=H(z.family)?z.family:"inherit",R=e.getSubtitleTextShadow(v||"#00000000"),L=new Set((e.userConfig.shortcuts?.Shortcuts||[]).map(o=>o.Name)),O=M(e.pluginConfig.Shortcuts);return`
             <style>
                 /* Adaptive settings view: section nav on the left, one pane at a
                    time on the right; below 760px the nav is the first screen and
@@ -11,18 +11,18 @@
                 #jellyfin-enhanced-panel .je-panel-nav { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px; border-right: 1px solid rgba(255,255,255,0.08); background: rgba(0,0,0,0.18); overflow-y: auto; }
                 #jellyfin-enhanced-panel .je-panel-nav-items { display: flex; flex-direction: column; gap: 3px; }
                 #jellyfin-enhanced-panel .je-panel-search { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.25); color: #fff; font-family: inherit; font-size: 13px; outline: none; }
-                #jellyfin-enhanced-panel .je-panel-search:focus { border-color: ${l}; }
+                #jellyfin-enhanced-panel .je-panel-search:focus { border-color: ${d}; }
                 #jellyfin-enhanced-panel .preset-box:hover { background: rgba(255,255,255,0.3) !important; }
                 #jellyfin-enhanced-panel:focus { outline: none; }
                 #jellyfin-enhanced-panel .je-panel-search-results { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.3); max-height: 50%; overflow-y: auto; flex-shrink: 0; }
                 #jellyfin-enhanced-panel .je-panel-search-results[hidden] { display: none; }
                 #jellyfin-enhanced-panel .je-panel-search-result { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 40px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: #fff; font-family: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
-                #jellyfin-enhanced-panel .je-panel-search-result:hover, #jellyfin-enhanced-panel .je-panel-search-result:focus-visible { background: rgba(255,255,255,0.1); outline: none; box-shadow: inset 0 0 0 2px ${l}; }
+                #jellyfin-enhanced-panel .je-panel-search-result:hover, #jellyfin-enhanced-panel .je-panel-search-result:focus-visible { background: rgba(255,255,255,0.1); outline: none; box-shadow: inset 0 0 0 2px ${d}; }
                 #jellyfin-enhanced-panel .je-panel-search-result span { font-size: 11px; font-weight: 400; color: rgba(255,255,255,0.6); }
                 #jellyfin-enhanced-panel .tab-button { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: none; border-radius: 8px; background: transparent; color: rgba(255,255,255,0.65); font-family: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
                 #jellyfin-enhanced-panel .tab-button:hover { background: rgba(255,255,255,0.06); color: #fff; }
                 #jellyfin-enhanced-panel .tab-button.active { background: rgba(255,255,255,0.08); color: #fff; }
-                #jellyfin-enhanced-panel .tab-button.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: ${l}; }
+                #jellyfin-enhanced-panel .tab-button.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: ${d}; }
                 #jellyfin-enhanced-panel .je-panel-main { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 4px 20px 20px 20px; }
                 #jellyfin-enhanced-panel .je-pane { display: none; }
                 #jellyfin-enhanced-panel .je-pane.active { display: block; }
@@ -50,53 +50,53 @@
                 .shake-error { animation: shake 0.5s ease-in-out; }
             </style>
             <div class="panel-header" style="position: relative; padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,0.1); background: ${u}; display: flex; align-items: baseline; gap: 10px; cursor: grab;">
-                <div id="jePanelTitle" style="font-size: 20px; font-weight: 700; background: ${l}; -webkit-background-clip: text; -webkit-text-fill-color: transparent;">${e.icon(e.IconName.JELLYFISH)} Jellyfin Enhanced</div>
-                <div style="font-size: 12px; color: rgba(255,255,255,0.7);">${o(e.t("panel_version",{version:String(e.pluginVersion)}))}</div>
+                <div id="jePanelTitle" style="font-size: 20px; font-weight: 700; background: ${d}; -webkit-background-clip: text; -webkit-text-fill-color: transparent;">${e.icon(e.IconName.JELLYFISH)} Jellyfin Enhanced</div>
+                <div style="font-size: 12px; color: rgba(255,255,255,0.7);">${r(e.t("panel_version",{version:String(e.pluginVersion)}))}</div>
                 ${a.buildPanelSizeControlsHtml?a.buildPanelSizeControlsHtml():""}
-                <button id="closeSettingsPanel" type="button" aria-label="${o(g("awards_close","Close"))}" style="position:absolute; top:50%; right:20px; transform:translateY(-50%); background:rgba(255,255,255,0.1); border:none; color:#fff; font-size:16px; cursor:pointer; width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
+                <button id="closeSettingsPanel" type="button" aria-label="${r(g("awards_close","Close"))}" style="position:absolute; top:50%; right:20px; transform:translateY(-50%); background:rgba(255,255,255,0.1); border:none; color:#fff; font-size:16px; cursor:pointer; width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; transition:background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
             </div>
-            <div class="je-panel-dock"><select id="jePanelSection" aria-label="${o(e.t("panel_settings_tab"))}"></select></div>
+            <div class="je-panel-dock"><select id="jePanelSection" aria-label="${r(e.t("panel_settings_tab"))}"></select></div>
             <div class="je-panel-body">
-                <nav class="je-panel-nav" aria-label="${o(e.t("panel_settings_tab"))}">
-                    <input id="jePanelSearch" class="je-panel-search" type="search" placeholder="${o(g("panel_search_placeholder","Search settings…"))}" aria-label="${o(g("panel_search_placeholder","Search settings…"))}" aria-controls="jePanelSearchResults" />
-                    <ul id="jePanelSearchResults" class="je-panel-search-results" aria-label="${o(g("panel_search_results","Matching settings"))}" hidden></ul>
+                <nav class="je-panel-nav" aria-label="${r(e.t("panel_settings_tab"))}">
+                    <input id="jePanelSearch" class="je-panel-search" type="search" placeholder="${r(g("panel_search_placeholder","Search settings…"))}" aria-label="${r(g("panel_search_placeholder","Search settings…"))}" aria-controls="jePanelSearchResults" />
+                    <ul id="jePanelSearchResults" class="je-panel-search-results" aria-label="${r(g("panel_search_results","Matching settings"))}" hidden></ul>
                     <div class="je-panel-nav-items"></div>
                 </nav>
                 <div class="je-panel-main">
-                <button id="jePanelBack" class="je-pane-back" type="button" aria-label="${o(g("panel_back_to_sections","Back to settings sections"))}"><span class="material-icons" style="font-size:16px;" aria-hidden="true">arrow_back</span></button>
+                <button id="jePanelBack" class="je-pane-back" type="button" aria-label="${r(g("panel_back_to_sections","Back to settings sections"))}"><span class="material-icons" style="font-size:16px;" aria-hidden="true">arrow_back</span></button>
                  ${e.pluginConfig.DisableAllShortcuts?"":`
-                 <div id="shortcuts-content" class="tab-content je-pane" data-pane="shortcuts" data-pane-label="${o(e.t("panel_shortcuts_tab"))}" style="padding-top: 4px; padding-bottom: 20px;">
+                 <div id="shortcuts-content" class="tab-content je-pane" data-pane="shortcuts" data-pane-label="${r(e.t("panel_shortcuts_tab"))}" style="padding-top: 4px; padding-bottom: 20px;">
                  <h3 class="je-pane-title">${e.icon(e.IconName.KEYBOARD)} ${e.t("panel_shortcuts_tab")}</h3>
                  <div class="shortcuts-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-bottom: 24px;">
                         <div>
-                            <h3 style="margin: 0 0 12px 0; font-size: 18px; color: ${l}; font-family: inherit;">${e.t("panel_shortcuts_global")}</h3>
+                            <h3 style="margin: 0 0 12px 0; font-size: 18px; color: ${d}; font-family: inherit;">${e.t("panel_shortcuts_global")}</h3>
                             <div style="display: grid; gap: 8px; font-size: 14px;">
-                                ${O.filter((r,d,m)=>r.Category==="Global"&&d===m.findIndex(s=>s.Name===r.Name)).map(r=>{let d=e.state.activeShortcuts[r.Name]==="";return`
-                                    <div style="display: flex; justify-content: space-between; align-items: center; ${d?"opacity: 0.5;":""}">
+                                ${O.filter((o,s,m)=>o.Category==="Global"&&s===m.findIndex(l=>l.Name===o.Name)).map(o=>{let s=e.state.activeShortcuts[o.Name]==="";return`
+                                    <div style="display: flex; justify-content: space-between; align-items: center; ${s?"opacity: 0.5;":""}">
                                         <div style="display: flex; align-items: center; gap: 6px;">
-                                            <span class="shortcut-key" tabindex="0" data-action="${o(r.Name)}" style="background:${C}; padding:2px 8px; border-radius:3px; cursor:pointer; transition: all 0.2s;">${o(d?g("panel_shortcuts_disabled","Disabled"):e.state.activeShortcuts[r.Name]||"")}</span>
-                                            <button class="shortcut-toggle" data-action="${o(r.Name)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${e.icon(e.IconName.NO_ENTRY)}</button>
+                                            <span class="shortcut-key" tabindex="0" data-action="${r(o.Name)}" style="background:${C}; padding:2px 8px; border-radius:3px; cursor:pointer; transition: all 0.2s;">${r(s?g("panel_shortcuts_disabled","Disabled"):e.state.activeShortcuts[o.Name]||"")}</span>
+                                            <button class="shortcut-toggle" data-action="${r(o.Name)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${e.icon(e.IconName.NO_ENTRY)}</button>
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 8px;">
-                                            ${L.has(r.Name)?`<span title="Modified by user" class="modified-indicator" style="color:${l}; font-size: 20px; line-height: 1;">•</span>`:""}
-                                            <span>${o(g("shortcut_"+r.Name,r.Label))}</span>
+                                            ${L.has(o.Name)?`<span title="Modified by user" class="modified-indicator" style="color:${d}; font-size: 20px; line-height: 1;">•</span>`:""}
+                                            <span>${r(g("shortcut_"+o.Name,o.Label))}</span>
                                         </div>
                                     </div>
                                 `}).join("")}
                             </div>
                         </div>
                         <div>
-                            <h3 style="margin: 0 0 12px 0; font-size: 18px; color: ${l}; font-family: inherit;">${e.t("panel_shortcuts_player")}</h3>
+                            <h3 style="margin: 0 0 12px 0; font-size: 18px; color: ${d}; font-family: inherit;">${e.t("panel_shortcuts_player")}</h3>
                             <div style="display: grid; gap: 8px; font-size: 14px;">
-                                ${V.map(r=>{let m=O.find(x=>x.Name===r)?.Label||r,s=e.state.activeShortcuts[r]==="",y=r==="JumpToPercentage";return`
-                                    <div style="display: flex; justify-content: space-between; align-items: center; ${s?"opacity: 0.5;":""}">
+                                ${V.map(o=>{let m=O.find(x=>x.Name===o)?.Label||o,l=e.state.activeShortcuts[o]==="",y=o==="JumpToPercentage";return`
+                                    <div style="display: flex; justify-content: space-between; align-items: center; ${l?"opacity: 0.5;":""}">
                                         <div style="display: flex; align-items: center; gap: 6px;">
-                                            <span class="shortcut-key" ${y?'data-readonly="1"':'tabindex="0"'} data-action="${o(r)}" style="background:${C}; padding:2px 8px; border-radius:3px; ${y?"":"cursor:pointer;"} transition: all 0.2s;">${o(s?g("panel_shortcuts_disabled","Disabled"):e.state.activeShortcuts[r]||"")}</span>
-                                            <button class="shortcut-toggle" data-action="${o(r)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${e.icon(e.IconName.NO_ENTRY)}</button>
+                                            <span class="shortcut-key" ${y?'data-readonly="1"':'tabindex="0"'} data-action="${r(o)}" style="background:${C}; padding:2px 8px; border-radius:3px; ${y?"":"cursor:pointer;"} transition: all 0.2s;">${r(l?g("panel_shortcuts_disabled","Disabled"):e.state.activeShortcuts[o]||"")}</span>
+                                            <button class="shortcut-toggle" data-action="${r(o)}" style="background:transparent; border:none; color:rgba(255,255,255,0.5); cursor:pointer; padding:2px; display:flex; align-items:center;">${e.icon(e.IconName.NO_ENTRY)}</button>
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 8px;">
-                                            ${L.has(r)?`<span class="modified-indicator" title="Modified by user" style="color:${l}; font-size: 20px; line-height: 1;">•</span>`:""}
-                                            <span>${o(g("shortcut_"+r,m))}${r==="OpenEpisodePreview"?' <span style="font-size: 11px; opacity: 0.7;" title="Requires InPlayerEpisodePreview plugin from https://github.com/Namo2/InPlayerEpisodePreview/">'+e.icons.wrapEmoji("ⓘ")+"</span>":""}</span>
+                                            ${L.has(o)?`<span class="modified-indicator" title="Modified by user" style="color:${d}; font-size: 20px; line-height: 1;">•</span>`:""}
+                                            <span>${r(g("shortcut_"+o,m))}${o==="OpenEpisodePreview"?' <span style="font-size: 11px; opacity: 0.7;" title="Requires InPlayerEpisodePreview plugin from https://github.com/Namo2/InPlayerEpisodePreview/">'+e.icons.wrapEmoji("ⓘ")+"</span>":""}</span>
                                         </div>
                                     </div>
                                 `}).join("")}
@@ -151,18 +151,12 @@
                         <h3 class="je-pane-title">${e.icon(e.IconName.SKIP)} ${e.t("panel_settings_auto_skip")}</h3>
                         <div style="font-size:12px; color:rgba(255,255,255,0.6); margin-left: 18px; margin-bottom: 10px;">${e.t("panel_settings_auto_skip_depends")}</div>
                         <div style="padding: 0 16px 16px 16px;">
-                            <div style="margin-bottom: 16px; padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${t};">
+                            ${["Intro","Outro","Recap","Preview","Commercial"].map((o,s)=>`<div style="${s?"margin-top: 16px; ":""}padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${t};">
                                 <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
-                                    <input type="checkbox" id="autoSkipIntroToggle" ${e.currentSettings.autoSkipIntro?"checked":""} style="width:18px; height:18px; accent-color:${t}; cursor:pointer;">
-                                    <div><div style="font-weight:500;">${e.t("panel_settings_auto_skip_intro")}</div></div>
+                                    <input type="checkbox" id="autoSkip${o}Toggle" ${e.currentSettings[`autoSkip${o}`]?"checked":""} style="width:18px; height:18px; accent-color:${t}; cursor:pointer;">
+                                    <div><div style="font-weight:500;">${e.t(`panel_settings_auto_skip_${o.toLowerCase()}`)}</div></div>
                                 </label>
-                            </div>
-                            <div style="padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${t};">
-                                <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
-                                    <input type="checkbox" id="autoSkipOutroToggle" ${e.currentSettings.autoSkipOutro?"checked":""} style="width:18px; height:18px; accent-color:${t}; cursor:pointer;">
-                                    <div><div style="font-weight:500;">${e.t("panel_settings_auto_skip_outro")}</div></div>
-                                </label>
-                            </div>
+                            </div>`).join("")}
                         </div>
                     </section>
                     <section class="je-pane" data-pane="subtitles">
@@ -185,7 +179,7 @@
                                 <span>${e.t("panel_settings_subtitles_format_warning")}</span>
                             </div>
                             <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${e.t("panel_settings_subtitles_style")}</div><div id="subtitle-style-presets-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${h(e.subtitlePresets,"style")}</div></div>
-                            <div style="margin-bottom: 16px; padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${l};">
+                            <div style="margin-bottom: 16px; padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${d};">
                                 <div style="font-weight: 600; margin-bottom: 12px;">${e.icon(e.IconName.PAINT)}</div>
                                 <div class="je-subtitle-color-layout" style="display: flex; gap: 12px;">
                                     <div class="je-subtitle-color-controls" style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
@@ -193,14 +187,14 @@
                                             <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">Text</div>
                                             <div class="je-subtitle-color-control-row" style="display: flex; gap: 8px; align-items: center;">
                                                 <input type="color" id="customSubtitleTextColorPicker" value="${j.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
-                                                <input type="range" id="customSubtitleTextAlpha" min="0" max="255" value="${j.alphaValue}" style="flex: 1; accent-color: ${l};">
+                                                <input type="range" id="customSubtitleTextAlpha" min="0" max="255" value="${j.alphaValue}" style="flex: 1; accent-color: ${d};">
                                             </div>
                                         </div>
                                         <div>
                                             <div style="font-size: 13px; margin-bottom: 6px; color: rgba(255,255,255,0.8);">Background</div>
                                             <div class="je-subtitle-color-control-row" style="display: flex; gap: 8px; align-items: center;">
                                                 <input type="color" id="customSubtitleBgColorPicker" value="${A.swatch}" style="width: 50px; height: 36px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; cursor: pointer; background: transparent;">
-                                                <input type="range" id="customSubtitleBgAlpha" min="0" max="255" value="${A.alphaValue}" style="flex: 1; accent-color: ${l};">
+                                                <input type="range" id="customSubtitleBgAlpha" min="0" max="255" value="${A.alphaValue}" style="flex: 1; accent-color: ${d};">
                                             </div>
                                         </div>
                                     </div>
@@ -292,8 +286,8 @@
                                 </label>
                             </div>
                             <div style="margin-bottom: 16px; padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${t}; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;">
-                                <div><div style="font-weight:500;">${o(e.t("panel_media_tags_moved"))}</div><div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:2px;">${o(e.t("panel_media_tags_moved_desc"))}</div></div>
-                                <button type="button" id="jeOpenMediaTags" data-je-open-pane="media-tags" style="font-family:inherit; font-size:13px; font-weight:600; color:#fff; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.22); border-radius:6px; min-height:36px; padding:0 12px; cursor:pointer;">${o(e.t("common_open"))}</button>
+                                <div><div style="font-weight:500;">${r(e.t("panel_media_tags_moved"))}</div><div style="font-size:12px; color:rgba(255,255,255,0.6); margin-top:2px;">${r(e.t("panel_media_tags_moved_desc"))}</div></div>
+                                <button type="button" id="jeOpenMediaTags" data-je-open-pane="media-tags" style="font-family:inherit; font-size:13px; font-weight:600; color:#fff; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.22); border-radius:6px; min-height:36px; padding:0 12px; cursor:pointer;">${r(e.t("common_open"))}</button>
                             </div>
                             <div style="padding: 12px; background: ${i}; border-radius: 6px; border-left: 3px solid ${t};">
                                 <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
@@ -448,20 +442,20 @@
                         </div>
                     </section>
                     <section class="je-pane" data-pane="about">
-                        <h3 class="je-pane-title">${e.icon(e.IconName.QUESTION)} ${o(g("panel_about_title","About"))}</h3>
+                        <h3 class="je-pane-title">${e.icon(e.IconName.QUESTION)} ${r(g("panel_about_title","About"))}</h3>
                         <div style="padding: 4px 0 16px 0; display: flex; flex-direction: column; gap: 14px;">
                             <div style="display: flex; align-items: center; gap: 10px;">
                                 <div style="font-size: 28px; line-height: 1;">${e.icon(e.IconName.JELLYFISH)}</div>
                                 <div>
                                     <div style="font-weight: 700; font-size: 16px;">Jellyfin Enhanced</div>
-                                    <div style="font-size: 12px; color: rgba(255,255,255,0.7);">${o(e.t("panel_version",{version:String(e.pluginVersion)}))}</div>
+                                    <div style="font-size: 12px; color: rgba(255,255,255,0.7);">${r(e.t("panel_version",{version:String(e.pluginVersion)}))}</div>
                                 </div>
                             </div>
                             <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
                                 <button id="releaseNotesBtn" style="font-family:inherit; background:${G}; color:${Y}; border:${K}; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; transition:all 0.2s; display:flex; align-items:center; gap:6px;">${e.t("panel_footer_release_notes")}</button>
-                                <a href="https://github.com/${c}/" target="_blank" style="color:${l}; text-decoration:none; display:flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:8px; background:${U}; transition:background 0.2s;" onmouseover="this.style.background='rgba(102, 179, 255, 0.2)'" onmouseout="this.style.background='rgba(102, 179, 255, 0.1)'"><svg height="13" viewBox="0 0 24 24" width="13" fill="currentColor"><path d="M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436.55.096.756-.233.756-.522 0-.262-.013-1.128-.013-2.049-2.764.509-3.479-.674-3.699-1.292-.124-.317-.66-1.293-1.127-1.554-.385-.207-.936-.715-.014-.729.866-.014 1.485.797 1.691 1.128.99 1.663 2.571 1.196 3.204.907.096-.715.385-1.196.701-1.471-2.448-.275-5.005-1.224-5.005-5.432 0-1.196.426-2.186 1.128-2.956-.111-.275-.496-1.402.11-2.915 0 0 .921-.288 3.024 1.128a10.193 10.193 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371 2.104-1.43 3.025-1.128 3.025-1.128.605 1.513.221 2.64.111 2.915.701.77 1.127 1.747 1.127 2.956 0 4.222-2.571 5.157-5.019 5.432.399.344.743 1.004.743 2.035 0 1.471-.014 2.654-.014 3.025 0 .289.206.632.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11Z"></path></svg> ${e.t("panel_footer_contribute")}</a>
+                                <a href="https://github.com/${c}/" target="_blank" style="color:${d}; text-decoration:none; display:flex; align-items:center; gap:6px; font-size:13px; padding:8px 12px; border-radius:8px; background:${U}; transition:background 0.2s;" onmouseover="this.style.background='rgba(102, 179, 255, 0.2)'" onmouseout="this.style.background='rgba(102, 179, 255, 0.1)'"><svg height="13" viewBox="0 0 24 24" width="13" fill="currentColor"><path d="M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436.55.096.756-.233.756-.522 0-.262-.013-1.128-.013-2.049-2.764.509-3.479-.674-3.699-1.292-.124-.317-.66-1.293-1.127-1.554-.385-.207-.936-.715-.014-.729.866-.014 1.485.797 1.691 1.128.99 1.663 2.571 1.196 3.204.907.096-.715.385-1.196.701-1.471-2.448-.275-5.005-1.224-5.005-5.432 0-1.196.426-2.186 1.128-2.956-.111-.275-.496-1.402.11-2.915 0 0 .921-.288 3.024 1.128a10.193 10.193 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371 2.104-1.43 3.025-1.128 3.025-1.128.605 1.513.221 2.64.111 2.915.701.77 1.127 1.747 1.127 2.956 0 4.222-2.571 5.157-5.019 5.432.399.344.743 1.004.743 2.035 0 1.471-.014 2.654-.014 3.025 0 .289.206.632.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11Z"></path></svg> ${e.t("panel_footer_contribute")}</a>
                             </div>
-                            ${P?`<img src="${o(P)}" class="footer-logo" alt="Theme Logo" style="height: 40px; align-self: flex-start;">`:""}
+                            ${P?`<img src="${r(P)}" class="footer-logo" alt="Theme Logo" style="height: 40px; align-self: flex-start;">`:""}
                         </div>
                     </section>
                 </div>

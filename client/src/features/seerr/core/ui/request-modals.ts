@@ -123,8 +123,10 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const showAdvanced = api.shouldShowAdvanced();
         const label = (key: string, fallback: string) => JE.t(key) || fallback;
         const rows = parts.map(movie => {
-            const status = movie.mediaInfo?.status || MEDIA.UNKNOWN;
             const hasActiveDownloads = (movie.mediaInfo?.downloadStatus?.length ?? 0) > 0;
+            // Seerr keeps a deleted movie's status while it downloads again: show it as processing.
+            const rawStatus = movie.mediaInfo?.status || MEDIA.UNKNOWN;
+            const status = rawStatus === MEDIA.DELETED && hasActiveDownloads ? MEDIA.PROCESSING : rawStatus;
             const isDisabled = status === MEDIA.AVAILABLE || status === MEDIA.PENDING || status === MEDIA.PROCESSING;
             let statusClass = 'not-requested';
             let statusText = label('jellyseerr_season_status_not_requested', 'Not Requested');

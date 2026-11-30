@@ -8,10 +8,15 @@ import { pick } from './values';
 
 export const MAX_RULES = 20;
 export const MAX_LABEL = 24;
-// The genre icons the bundled Material Symbols subset carries (js/tags/customtags.js ICONS).
+// The icons a rule may show (the ICONS list in types/custom/customtags.ts).
 export const ICONS = ['theaters', 'sports_martial_arts', 'explore', 'animation', 'mood', 'local_police', 'article', 'theater_comedy',
     'family_restroom', 'auto_awesome', 'history_edu', 'skull', 'music_note', 'psychology_alt', 'favorite', 'science', 'tv',
-    'psychology', 'military_tech', 'landscape', 'domino_mask', 'music_video', 'menu_book', 'sports_soccer', 'quiz', 'live_tv'];
+    'psychology', 'military_tech', 'landscape', 'domino_mask', 'music_video', 'menu_book', 'sports_soccer', 'quiz', 'live_tv',
+    'hd', '4k', '8k', 'high_quality', 'hdr_on', 'surround_sound', 'spatial_audio', 'headphones', 'volume_up', 'closed_caption', 'subtitles', 'translate', 'language', 'public',
+    'movie', 'videocam', 'album', 'stream', 'sensors', 'cloud', 'download', 'hard_drive', 'dns', 'link',
+    'star', 'bookmark', 'verified', 'workspace_premium', 'trophy', 'crown', 'diamond', 'thumb_up', 'fiber_new', 'local_fire_department', 'bolt',
+    'check_circle', 'visibility', 'visibility_off', 'lock', 'block', 'warning', 'flag', 'schedule', 'history', 'update', 'archive', 'delete',
+    'child_care', 'person', 'groups', 'pets', 'rocket_launch', 'swords', 'sports_esports', 'celebration', 'cake', 'ac_unit', 'forest', 'church', 'school', 'restaurant', 'flight', 'directions_car'];
 
 /** One table row as the editor holds it. */
 export interface Row { match: string; value: string; label: string; icon: string | null }

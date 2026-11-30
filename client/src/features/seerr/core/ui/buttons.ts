@@ -2,7 +2,7 @@ import type { SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis, SeerrUiFacade } from '../contract';
 import { isMediaItem } from '../decode';
 import { analyzeSeasonStatuses, hasDownloads } from '../display';
-import { DISPLAY, MEDIA, getButtonConfig, resolveDisplayStatus } from '../status';
+import { DISPLAY, MEDIA, getButtonConfig, resolve4kDisplayStatus, resolveDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
 import {
     bindViewOrigin, isViewCurrent, captureOrigin, classifyFailure, errorBody, escapeWith, firstInstall, groupInternals, uncertainMessage
@@ -84,7 +84,7 @@ export function installButtons(host: SeerrCoreHost): void {
 
     /** The 4K arrow's state from the item's 4K status. */
     function decorateArrow(arrow: HTMLButtonElement, item: SeerrMediaItem): void {
-        const display4k = resolveDisplayStatus(item.mediaInfo ? item.mediaInfo.status4k : 1, false);
+        const display4k = resolve4kDisplayStatus(item.mediaInfo);
         if (display4k === DISPLAY.AVAILABLE) {
             arrow.disabled = true;
             arrow.classList.add('jellyseerr-split-arrow-disabled', 'jellyseerr-4k-available');
@@ -219,7 +219,8 @@ export function installButtons(host: SeerrCoreHost): void {
         bindViewOrigin(host, button);
         button.dataset.searchResultItem = JSON.stringify(item);
         const status = item.mediaInfo ? item.mediaInfo.status : 1;
-        const downloads = hasDownloads(item);
+        // A 4K download says nothing about a deleted non-4K copy.
+        const downloads = status === MEDIA.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : hasDownloads(item);
         if (JE.pluginConfig?.JellyseerrEnable4KRequests && !button.closest('.jellyseerr-button-group')) {
             const group = document.createElement('div');
             group.className = 'jellyseerr-button-group';

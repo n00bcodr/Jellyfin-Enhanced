@@ -35,8 +35,11 @@ test('the status facade keeps every status mapping of the baseline', t => {
   const h = setup(t); const s = h.JE.seerrStatus;
   assert.deepEqual(plain(s.MEDIA), { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIALLY_AVAILABLE: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 });
   assert.deepEqual(plain(s.REQUEST), { PENDING: 1, APPROVED: 2, DECLINED: 3, FAILED: 4, COMPLETED: 5 });
-  assert.deepEqual([undefined, 0, 1, 2, 3, 4, 5, 6, 7].map(s.isRequestable), [true, true, true, false, false, false, false, false, true]);
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(v => s.resolveDisplayStatus(v, true)), ['none', 'pending', 'processing', 'partial', 'available-updating', 'blocked', 'deleted']);
+  assert.deepEqual([undefined, 0, 1, 2, 3, 4, 5, 6, 7].map(v => s.isRequestable(v)), [true, true, true, false, false, false, false, false, true]);
+  // Upstream 06a03de3: a deleted title that is downloading again is in flight, and reads as processing.
+  assert.equal(s.isRequestable(7, true), false);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(v => s.resolveDisplayStatus(v, true)), ['none', 'pending', 'processing', 'partial', 'available-updating', 'blocked', 'processing']);
+  assert.equal(s.resolveDisplayStatus(7, false), 'deleted');
   assert.equal(s.resolveDisplayStatus(3, false), 'requested');
   assert.equal(s.effectiveMediaStatus(5, null), 7);
   assert.equal(s.effectiveMediaStatus(5, 'x', { 1: true }, 2), 7);

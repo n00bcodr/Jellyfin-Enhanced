@@ -30,6 +30,7 @@ import { defineAllSections } from './sections';
  *  { id: 'spoilerBlurIntensity', type: 'number' }
  *  { id: 'spoilerBlurArtwork', type: 'toggle' }
  *  { id: 'spoilerKeepMoviePosters', type: 'toggle' }
+ *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
  *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
  *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
  *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
@@ -97,6 +98,9 @@ import { defineAllSections } from './sections';
  *  { id: 'pauseScreenEnabled', type: 'toggle' }
  *  { id: 'autoSkipIntro', type: 'toggle' }
  *  { id: 'autoSkipOutro', type: 'toggle' }
+ *  { id: 'autoSkipRecap', type: 'toggle' }
+ *  { id: 'autoSkipPreview', type: 'toggle' }
+ *  { id: 'autoSkipCommercial', type: 'toggle' }
  *  { id: 'disableCustomSubtitleStyles', type: 'toggle' }
  *  { id: 'subtitleSyncButtonEnabled', type: 'toggle' }
  *  { id: 'DefaultSubtitleStyle', type: 'select' }
