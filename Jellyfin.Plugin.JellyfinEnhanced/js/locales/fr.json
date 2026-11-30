@@ -1599,7 +1599,7 @@
     "discovery_filter_without_hint": "Les titres étiquetés avec ces mots sont exclus.",
     "discovery_filter_two_letters": "Saisissez au moins deux lettres.",
     "jellyseerr_tags_select": "Etiquettes",
-    "jellyseerr_auto_approve_notice": "This request will be approved automatically.",
+    "jellyseerr_auto_approve_notice": "Cette demande sera approuvée automatiquement.",
     "requests_approve": "Approve",
     "jellyseerr_tags_placeholder": "Sélectionner les étiquettes",
     "jellyseerr_tags_remove": "Supprimer",
@@ -1613,7 +1613,7 @@
     "toast_auto_skipped_segment": "{{icon:skip}} {segment} passé automatiquement",
     "panel_settings_auto_skip_recap": "Passer automatique le résumé",
     "toast_skipped_segment": "{{icon:skip}} {segment} passé",
-    "bookmark_search_library": "Search your library",
-    "panel_settings_spoiler_guard_override_season_posters_desc": "Uncheck to see the posters of seasons you have not started yet.",
-    "panel_settings_spoiler_guard_override_season_posters": "Season posters"
+    "bookmark_search_library": "Rechercher votre bibliothèque",
+    "panel_settings_spoiler_guard_override_season_posters_desc": "Décochez pour voir les affiches des saisons que vous n'avez pas encore commencé.",
+    "panel_settings_spoiler_guard_override_season_posters": "Affiches de saison"
 }
