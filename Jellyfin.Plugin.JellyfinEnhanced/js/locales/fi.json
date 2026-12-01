@@ -1615,5 +1615,6 @@
     "toast_skipped_segment": "{{icon:skip}} Skipped {segment}",
     "bookmark_search_library": "Search your library",
     "panel_settings_spoiler_guard_override_season_posters_desc": "Uncheck to see the posters of seasons you have not started yet.",
-    "panel_settings_spoiler_guard_override_season_posters": "Season posters"
+    "panel_settings_spoiler_guard_override_season_posters": "Season posters",
+    "leavingsoon_to_free": "{size} to be freed"
 }

@@ -364,7 +364,7 @@ These are separate from **Exclude search items already in library**. Availabilit
 
 ??? info "How it works"
 
-    Sort scope varies: Recommendations categories sort fetched pages locally, rather than the entire upstream catalog. Person credits are deduplicated and shown in chunks of 40.
+    Sort scope varies: Recommendations categories sort the entire upstream catalog, and a studio or network page merges its movies and series into that one order. Trending, and the upcoming categories while no filter is set, only sort each fetched page. Person credits are deduplicated and shown in chunks of 40.
 
     Discovery is added to these Jellyfin routes:
 
@@ -561,7 +561,7 @@ Browse your requests by status and remove requests you no longer want. If you ha
 
     **Remove request** shows on your own requests in any status (pending, approved or completed), and on every request for Jellyfin administrators and Seerr `ADMIN`/`MANAGE_REQUESTS` users. JE checks who made the request and deletes it with the Seerr API key, so a requester can also remove an approved request, which Seerr alone only allows managers to do. Only the request record is deleted; files, Radarr/Sonarr entries and Seerr's availability stay as they are. To remove requests automatically once watched, see [Auto Request Removal](#auto-request-removal).
 
-    **Coming Soon** uses future movie release or TV air dates and displays countdowns. **Processing** excludes Coming Soon and orphaned requests; the client additionally excludes **Partially Available** entries. Processing/Coming Soon read at most 500 upstream requests before local pagination.
+    **Coming Soon** uses future movie release or TV air dates and displays countdowns. With a Sonarr instance connected, a show's next episode uses Sonarr's air time, shown on your own calendar day. Otherwise, and for shows Sonarr has nothing monitored still to air for, it uses TMDB's air date. **Processing** excludes Coming Soon and orphaned requests; the client additionally excludes **Partially Available** entries. Processing/Coming Soon read at most 500 upstream requests before local pagination.
 
     **Orphaned** means an eligible approved/processing request is older than ten minutes from creation and every relevant configured, enabled *arr instance successfully reports no matching title. Missing instances or failed checks do not establish orphaning. Orphaned cards remain in **All** and are excluded from **Processing**/**Coming Soon**.
 

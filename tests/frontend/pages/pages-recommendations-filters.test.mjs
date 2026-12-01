@@ -161,7 +161,7 @@ test('on Home a category names itself in the address: Back and Forward move betw
 
 test("a category link opens filtered and in its order; its arrow keeps the filters for the tab, not the order", async t => {
   const h = setup(t, { hash: `${TAB}&jeCategory=movies&jeScore=7..&jeSort=vote_average.desc`, routes: [
-    [`${DISCOVER}/movies?page=1&voteAverageGte=7`, scored([[5, 'movie', 7], [6, 'movie', 9]])]
+    [`${DISCOVER}/movies?page=1&sortBy=vote_average.desc&voteAverageGte=7`, scored([[6, 'movie', 9], [5, 'movie', 7]])]
   ] });
   const P = h.load();
   await until(() => P.state.categoryPageVisible && h.categoryCards().length === 2, 'opened from its address');
@@ -181,6 +181,30 @@ test("a category link opens filtered and in its order; its arrow keeps the filte
   h.window.location.hash = `${TAB}&jeCategory=%3Cscript%3E`;
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(P.state.categoryPageVisible, false);
+});
+
+// #1119: sorting each loaded page on its own restarted the order every 20 titles.
+test("a studio page asks both feeds for its order and merges them into one, reading the feed the other waits for", async t => {
+  const dated = (rows, mediaType, totalPages) => ({
+    results: rows.map(([id, date]) => ({ id, mediaType, [mediaType === 'tv' ? 'firstAirDate' : 'releaseDate']: date })), totalPages
+  });
+  const movies = `${DISCOVER}/movies/studio/420`;
+  const series = `${DISCOVER}/tv/studio/420`;
+  const h = setup(t, { config: { TmdbEnabled: true }, routes: [
+    [`${movies}?page=1&sortBy=primary_release_date.desc`, dated([[1, '2026-01-01'], [2, '2024-01-01']], 'movie', 2)],
+    [`${movies}?page=2&sortBy=primary_release_date.desc`, dated([[3, '2022-01-01']], 'movie', 2)],
+    [`${series}?page=1&sortBy=first_air_date.desc`, dated([[11, '2025-01-01'], [12, '2023-01-01'], [13, '2021-01-01']], 'tv', 1)]
+  ] });
+  const P = h.load();
+  h.JE.discoveryFilter.setSortMode(P.SORT_MODULE, 'release_date.desc');
+  await P.showCategoryPage('studio-420');
+  assert.deepEqual(h.categoryCards(), [1, 11, 2], 'what comes after the last movie read waits for the next movie page');
+  const container = h.document.getElementById('je-recommendations-category-container');
+  await P.loadMoreCategoryItems(P.state.categoryState, container);
+  assert.deepEqual(h.categoryCards(), [1, 11, 2, 12, 3, 13]);
+  assert.equal(h.calls.some(path => path.startsWith(`${series}?page=2`)), false);
+  h.category().querySelector('[data-mode="movies"]').click();
+  await until(() => h.categoryCards().join() === '1,2', 'the movies alone, built again');
 });
 
 test("filters changed on a category are the tab's too; its entry says them, and Back shows the tab entry's own", async t => {

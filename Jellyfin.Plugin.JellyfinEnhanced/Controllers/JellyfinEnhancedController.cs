@@ -2172,8 +2172,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var seerrUser = await GetJellyseerrUser(callerId);
             var aborted = HttpContext.RequestAborted;
-            var httpClient = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            try
+            {
+                var httpClient = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+                var (region, source) = await ReadSeerrStreamingRegionAsync(config, httpClient, seerrUser?.Id, aborted).ConfigureAwait(false);
+                return Ok(new { region, source });
+            }
+            catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+            {
+                return StatusCode(499);
+            }
+        }
 
+        /// <summary>
+        /// The user's Seerr "Streaming Region": their own, else Seerr's global one, else US (what Seerr
+        /// itself falls back to). Both values are null when no configured Seerr URL can be read.
+        /// </summary>
+        private async Task<(string? Region, string? Source)> ReadSeerrStreamingRegionAsync(
+            Configuration.PluginConfiguration config, HttpClient httpClient, int? seerrUserId, CancellationToken aborted)
+        {
             // (reachable, region): region is null when Seerr answered but has none set.
             async Task<(bool Ok, string? Region)> ReadRegionAsync(string baseUrl, string path)
             {
@@ -2202,12 +2219,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 try
                 {
                     var trimmed = url.Trim();
-                    if (seerrUser != null)
+                    if (seerrUserId != null)
                     {
-                        var own = await ReadRegionAsync(trimmed, $"/api/v1/user/{seerrUser.Id}/settings/main").ConfigureAwait(false);
+                        var own = await ReadRegionAsync(trimmed, $"/api/v1/user/{seerrUserId}/settings/main").ConfigureAwait(false);
                         if (own.Region != null)
                         {
-                            return Ok(new { region = own.Region, source = "user" });
+                            return (own.Region, "user");
                         }
                     }
 
@@ -2218,21 +2235,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     }
 
                     // Seerr itself shows US when neither the user nor the server sets one.
-                    return global.Region != null
-                        ? Ok(new { region = global.Region, source = "seerr" })
-                        : Ok(new { region = "US", source = "default" });
+                    return global.Region != null ? (global.Region, "seerr") : ("US", "default");
                 }
-                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
-                {
-                    return StatusCode(499);
-                }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+                catch (Exception ex) when (!aborted.IsCancellationRequested)
                 {
                     _logger.Warning($"Could not read the Seerr streaming region from a Seerr URL: {ex.Message}");
                 }
             }
 
-            return Ok(new { region = (string?)null, source = (string?)null });
+            return (null, null);
+        }
+
+        /// <summary>
+        /// The country whose release dates the user sees, in the same order as their streaming providers
+        /// (and releaseRegion in features-release-dates.js): their Seerr streaming region when the admin
+        /// follows it, else the country they picked in Elsewhere, else the admin's DEFAULT_REGION.
+        /// </summary>
+        private async Task<string> ResolveReleaseRegionAsync(
+            Configuration.PluginConfiguration config, HttpClient httpClient, string jellyfinUserId, int seerrUserId)
+        {
+            if (config.ElsewhereUseSeerrRegion && config.JellyseerrEnabled)
+            {
+                var (seerrRegion, _) = await ReadSeerrStreamingRegionAsync(config, httpClient, seerrUserId, HttpContext.RequestAborted).ConfigureAwait(false);
+                if (seerrRegion != null)
+                {
+                    return seerrRegion;
+                }
+            }
+
+            var picked = _userConfigurationManager.GetUserConfiguration<ElsewhereSettings>(jellyfinUserId, "elsewhere.json")
+                .Region?.Trim().ToUpperInvariant();
+            return Services.WatchProvidersBatch.IsValidRegion(picked) ? picked! : Services.WatchProvidersBatch.DefaultRegion(config.DEFAULT_REGION);
         }
 
         [HttpGet("jellyseerr/tv/{tmdbId}")]
@@ -12933,6 +12966,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     // Enrich all requests in parallel for better performance
                     // Resolved here because the rows below are built in parallel.
                     var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+                    var releaseRegion = await ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser.Id);
+                    var sonarrNextAiring = results.Any(r => r["type"]?.Value<string>() == "tv")
+                        ? await GetSonarrNextAiringAsync(config, requestAborted)
+                        : new Dictionary<int, DateTime>();
                     var enrichmentTasks = results.Select(async req =>
                     {
                         var media = req["media"] as JObject;
@@ -12958,7 +12995,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                         if (tmdbId.HasValue && !string.IsNullOrEmpty(type))
                         {
-                            var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, jellyseerrUrl!, config.JellyseerrApiKey);
+                            var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, releaseRegion, jellyseerrUrl!, config.JellyseerrApiKey);
                             title = enrichedData.Title;
                             year = enrichedData.Year;
                             posterUrl = enrichedData.PosterUrl;
@@ -13031,6 +13068,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         var tvdbId = media?["tvdbId"]?.Value<int?>();
+                        if (type == "tv" && tvdbId is int sonarrId && sonarrNextAiring.TryGetValue(sonarrId, out var airsAt))
+                        {
+                            nextAirDate = airsAt.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+                        }
+
                         var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr)
                             && await IsMissingFromArrAsync(type, tmdbId, tvdbId, requestAborted);
 
@@ -13166,6 +13208,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     totalResults = 0,
                 });
             }
+        }
+
+        /// <summary>
+        /// When each series' next episode airs (UTC) by TVDB id, from the enabled Sonarr instances, the earliest
+        /// where several have it. TMDB gives only a calendar day, which for a US evening show is the day before
+        /// the one it can be watched on further east. A series Sonarr cannot answer for (not added, nothing
+        /// monitored still to air, instance down) is left out, so its TMDB date stays.
+        /// </summary>
+        private async Task<Dictionary<int, DateTime>> GetSonarrNextAiringAsync(Configuration.PluginConfiguration config, CancellationToken ct)
+        {
+            // ponytail: reads each instance's whole series list on every load; cache it if that gets slow.
+            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => FetchAndMapAsync<List<(int TvdbId, DateTime At)>>(
+                instance,
+                "/api/v3/series",
+                data =>
+                {
+                    var airing = new List<(int TvdbId, DateTime At)>();
+                    foreach (var series in (data as JArray) ?? new JArray())
+                    {
+                        var tvdbId = series["tvdbId"]?.Value<int?>();
+                        var next = series["nextAiring"]?.Value<DateTime?>();
+                        if (tvdbId > 0 && next != null) airing.Add((tvdbId.Value, next.Value.ToUniversalTime()));
+                    }
+
+                    return airing;
+                },
+                emptyResult: new List<(int TvdbId, DateTime At)>(),
+                timeout: TimeSpan.FromSeconds(5),
+                contextLabel: "Sonarr next air times",
+                ct: ct))).ConfigureAwait(false);
+
+            return answers.SelectMany(answer => answer.Result)
+                .GroupBy(series => series.TvdbId)
+                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
         }
 
         private static readonly ConcurrentDictionary<string, (bool Missing, DateTime Expires)> OrphanCheckCache = new();
@@ -13311,10 +13387,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 var edit = new JObject
                 {
+                    ["mediaType"] = current["type"],
                     ["serverId"] = options["serverId"] ?? current["serverId"],
                     ["profileId"] = options["profileId"] ?? current["profileId"],
                     ["rootFolder"] = options["rootFolder"] ?? current["rootFolder"],
-                    ["tags"] = options["tags"] ?? current["tags"] ?? new JArray(),
+                    ["tags"] = options["tags"] as JArray ?? current["tags"] as JArray ?? new JArray(),
                     ["userId"] = userId
                 };
                 if (string.Equals(current["type"]?.ToString(), "tv", StringComparison.OrdinalIgnoreCase))
@@ -13322,6 +13399,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     edit["languageProfileId"] = options["languageProfileId"] ?? current["languageProfileId"];
                     edit["seasons"] = new JArray(((current["seasons"] as JArray) ?? new JArray()).Select(x => x["seasonNumber"]?.Value<int>() ?? 0));
                 }
+                // A request without overrides holds nulls, which Seerr's validator rejects: leave those out.
+                foreach (var unset in edit.Properties().Where(p => p.Value.Type == JTokenType.Null).ToList())
+                    unset.Remove();
 
                 using var putRequest = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Put, requestUri, ctx.ApiKey, ctx.SeerrUserId.ToString(), edit.ToString(Newtonsoft.Json.Formatting.None));
                 using var putResponse = await client.SendAsync(putRequest);
@@ -13907,6 +13987,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             Action<Dictionary<string, DateTime>, string, object?> addRelease,
             CancellationToken ct)
         {
+            // Radarr's release dates are calendar days at midnight UTC, while the start is the viewer's local midnight
+            // (later that same day, west of UTC): take the whole first day. The page leaves out days it does not show.
+            startDate = startDate.Date;
+            startIso = startDate.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
             return FetchAndMapAsync<List<ArrItem>>(
                 instance,
                 $"/api/v3/calendar?unmonitored=true&start={startIso}&end={endIso}",
@@ -14172,9 +14257,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             public int? EpisodeNumber { get; set; }
         }
 
-        private async Task<(string? Title, int? Year, string? PosterUrl, string? DigitalReleaseDate, string? TheatricalReleaseDate, string? InitialAirDate, string? NextAirDate)> EnrichWithTmdbData(HttpClient client, int tmdbId, string type, string jellyseerrUrl, string apiKey)
+        private async Task<(string? Title, int? Year, string? PosterUrl, string? DigitalReleaseDate, string? TheatricalReleaseDate, string? InitialAirDate, string? NextAirDate)> EnrichWithTmdbData(HttpClient client, int tmdbId, string type, string region, string jellyseerrUrl, string apiKey)
         {
-            var cacheKey = $"{(type == "movie" ? "movie" : "tv")}:{tmdbId}";
+            // A movie's digital date depends on the region, so the region is part of its key.
+            var cacheKey = type == "movie" ? $"movie:{tmdbId}:{region}" : $"tv:{tmdbId}";
             var cacheTtl = GetTmdbEnrichmentCacheTtl();
             var cacheEnabled = !(JellyfinEnhanced.Instance?.Configuration?.JellyseerrDisableCache ?? false);
 
@@ -14229,30 +14315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                         if (data.TryGetProperty("releases", out var releases) && releases.TryGetProperty("results", out var results))
                         {
-                            foreach (var regionRelease in results.EnumerateArray())
-                            {
-                                if (regionRelease.TryGetProperty("release_dates", out var releaseDates))
-                                {
-                                    foreach (var release in releaseDates.EnumerateArray())
-                                    {
-                                        if (release.TryGetProperty("type", out var typeProp))
-                                        {
-                                            var releaseType = typeProp.GetInt32();
-                                            if (releaseType == 4 && release.TryGetProperty("release_date", out var digitalDateProp))
-                                            {
-                                                var dateStr = digitalDateProp.GetString();
-                                                if (!string.IsNullOrEmpty(dateStr))
-                                                {
-                                                    if (digitalReleaseDate == null || string.Compare(dateStr, digitalReleaseDate, StringComparison.Ordinal) < 0)
-                                                    {
-                                                        digitalReleaseDate = dateStr.Length >= 10 ? dateStr.Substring(0, 10) : dateStr;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            digitalReleaseDate = PickDigitalReleaseDate(results, region);
                         }
                     }
                     else
@@ -14348,6 +14411,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             result ??= new TmdbEnrichmentResult();
             return (result.Title, result.Year, result.PosterUrl, result.DigitalReleaseDate, result.TheatricalReleaseDate, result.InitialAirDate, result.NextAirDate);
+        }
+
+        /// <summary>
+        /// The earliest digital (type 4) release date, as "yyyy-MM-dd", of the first country that has one:
+        /// <paramref name="region"/>, then US, then the others in TMDB's order. Same order as the item
+        /// details page (getMovieReleaseInfo in features-release-dates.js).
+        /// </summary>
+        private static string? PickDigitalReleaseDate(System.Text.Json.JsonElement results, string region)
+        {
+            int Rank(System.Text.Json.JsonElement country)
+            {
+                var iso = country.TryGetProperty("iso_3166_1", out var code) ? code.GetString() : null;
+                return iso == region ? 0 : iso == "US" ? 1 : 2;
+            }
+
+            // OrderBy is stable, so the other countries keep TMDB's order.
+            foreach (var country in results.EnumerateArray().OrderBy(Rank))
+            {
+                if (!country.TryGetProperty("release_dates", out var releaseDates)) continue;
+
+                var earliest = releaseDates.EnumerateArray()
+                    .Where(r => r.TryGetProperty("type", out var type) && type.GetInt32() == 4)
+                    .Select(r => r.TryGetProperty("release_date", out var date) ? date.GetString() : null)
+                    .Where(date => !string.IsNullOrEmpty(date))
+                    .Min(StringComparer.Ordinal);
+                if (earliest != null) return earliest.Length >= 10 ? earliest.Substring(0, 10) : earliest;
+            }
+
+            return null;
         }
 
         private static string GetMediaStatus(int? requestStatus, int? mediaStatus, bool hasActiveDownload = false)

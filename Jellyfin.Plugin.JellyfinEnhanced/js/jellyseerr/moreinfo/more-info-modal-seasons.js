@@ -136,7 +136,7 @@ async function backfillSeasonMetadata(tmdbId, data) {
                 const tmdbDate = tmdbSeason?.air_date || '';
                 const bestDate = epDate || (isValidDate(tmdbDate) ? tmdbDate : '');
                 // Spoiler Guard leaves only the year of a date it hides.
-                const year = bestDate ? new Date(bestDate).getFullYear() : (season.jeYear || epYearMap[sNum] || tmdbSeason?.jeYear);
+                const year = bestDate ? String(bestDate).slice(0, 4) : (season.jeYear || epYearMap[sNum] || tmdbSeason?.jeYear);
                 if (bestDate) season.airDate = bestDate;
                 if (year) {
                     const metaEl = card.querySelector('.season-meta');

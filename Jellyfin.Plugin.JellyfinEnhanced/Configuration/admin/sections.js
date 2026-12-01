@@ -264,7 +264,7 @@ JEAdmin.define({
             { id: 'IGNORE_PROVIDERS', prop: 'IGNORE_PROVIDERS', type: 'text', label: 'Ignore Providers', placeholder: 'e.g., .*with Ads, Hulu',
               desc: 'A list of providers to ignore from the default region (supports regex). <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank">Full List</a>' },
             { id: 'ElsewhereUseSeerrRegion', prop: 'ElsewhereUseSeerrRegion', type: 'toggle', default: false, label: 'Use each user\'s Seerr streaming region',
-              desc: 'Look up streaming providers in the Seerr "Streaming Region" of each user (their own Seerr setting, else Seerr\'s global one, else US as Seerr does) and ignore the Default Region and users\' own Elsewhere country for providers. Needs the Seerr integration. If Seerr gives no region, the Default Region is used.' },
+              desc: 'Use each user\'s Seerr "Streaming Region" (their own Seerr setting, else Seerr\'s global one, else US as Seerr does) for streaming providers and release dates, ahead of the user\'s own Elsewhere country and the Default Region. Needs the Seerr integration. If Seerr cannot be read, the user\'s Elsewhere country or the Default Region is used.' },
             { id: 'ElsewhereSeasonProviders', prop: 'ElsewhereSeasonProviders', type: 'toggle', default: true, label: 'Per-season providers',
               desc: 'On Series and Season pages, look up streaming providers per season from TMDB. Requires a TMDB API key (not available when Elsewhere runs on Seerr data). A season is labelled only when seasons differ; seasons TMDB has no data for fall back to the series providers. Only applies when the series uses the default (aired) season order. Users can turn this off for themselves in the Elsewhere search settings.' },
             { type: 'group', title: 'Custom Branding', items: [
@@ -375,15 +375,15 @@ JEAdmin.define({
         title: 'Auto-Skip', icon: 'skip_next',
         items: [
             { id: 'autoSkipIntro', prop: 'AutoSkipIntro', type: 'toggle', perUser: true, label: 'Auto-skip Intro',
-              desc: 'Automatically skip detected intros. Requires the Intro Skipper plugin.' },
+              desc: 'Automatically skip detected intros. Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipOutro', prop: 'AutoSkipOutro', type: 'toggle', perUser: true, label: 'Auto-skip Outro',
-              desc: 'Automatically skip detected outros (end credits). Requires the Intro Skipper plugin.' },
+              desc: 'Automatically skip detected outros (end credits). Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipRecap', prop: 'AutoSkipRecap', type: 'toggle', perUser: true, label: 'Auto-skip Recap',
-              desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper.' },
+              desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipPreview', prop: 'AutoSkipPreview', type: 'toggle', perUser: true, label: 'Auto-skip Preview',
-              desc: 'Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper.' },
+              desc: 'Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipCommercial', prop: 'AutoSkipCommercial', type: 'toggle', perUser: true, label: 'Auto-skip Commercial',
-              desc: 'Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper.' }
+              desc: 'Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper or TheIntroDB.' }
         ]
     },
     'pb-subtitles': {

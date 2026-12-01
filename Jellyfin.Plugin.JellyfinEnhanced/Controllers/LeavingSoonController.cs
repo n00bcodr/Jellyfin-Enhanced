@@ -124,19 +124,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var user = userId.HasValue && userId.Value != Guid.Empty ? _userManager.GetUserById(userId.Value) : null;
             if (user == null) return Forbid();
 
-            var items = new List<object>();
+            var leaving = new List<(BaseItem Item, long? DeleteAt)>();
             foreach (var (id, deleteAt) in _leaving.MaintainerrItems(config)
                 .OrderBy(m => m.DeleteAt ?? long.MaxValue))
             {
                 // Standalone: the library the item is in must be one the user may open, not only its rating (as the item list route does).
                 var item = _libraryManager.GetItemById(id);
                 if (item == null || !item.IsVisibleStandalone(user)) continue;
-                var versionOnly = _leaving.IsVersionOnly(id, config);
-                // What leaving frees: the removal tool's own figure (Reclaimerr's, which alone knows which copy goes), else the library's.
-                var size = _leaving.SizeOf(id, config);
-                items.Add(Describe(item, deleteAt, versionOnly, versionOnly ? size : size ?? SizeOf(item)));
-                if (items.Count >= MaxItems) break;
+                leaving.Add((item, deleteAt));
+                if (leaving.Count >= MaxItems) break;
             }
+
+            var listed = leaving.Select(l => l.Item.Id).ToHashSet();
+            var items = leaving.Select(l =>
+            {
+                var (item, deleteAt) = l;
+                var versionOnly = _leaving.IsVersionOnly(item.Id, config);
+                // What leaving frees: the removal tool's own figure (Reclaimerr's, which alone knows which copy goes), else the library's.
+                var size = _leaving.SizeOf(item.Id, config);
+                // A season or episode listed beside its series (or season) is already in that one's size: the page's total skips it.
+                var within = item switch
+                {
+                    Episode e => listed.Contains(e.SeasonId) || listed.Contains(e.SeriesId),
+                    Season s => listed.Contains(s.SeriesId),
+                    _ => false,
+                };
+                return Describe(item, deleteAt, versionOnly, versionOnly ? size : size ?? SizeOf(item), within);
+            }).ToList();
 
             var reclaimerr = LeavingSoonService.UsesReclaimerr(config);
             var admin = IsAdmin();
@@ -218,24 +232,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         }
 
         /// <summary>
-        /// What leaving frees, from the library's own file sizes: a movie's file, or all of a series' episode files. Null when no size
-        /// is known. Used when the removal tool gives none (Maintainerr never does).
+        /// What leaving frees, from the library's own file sizes: a movie's or episode's file, or all of a series' or season's episode
+        /// files. Null when no size is known. Used when the removal tool gives none (Maintainerr never does).
         /// </summary>
         private long? SizeOf(BaseItem item)
         {
             try
             {
                 long total = 0;
-                if (item is Series series)
+                if (item is Series or Season)
                 {
+                    // A season's episodes are found through the show: a season with no folder of its own is no ancestor of them.
                     var episodes = _libraryManager.GetItemList(new InternalItemsQuery
                     {
-                        AncestorIds = new[] { series.Id },
+                        AncestorIds = new[] { item is Season season ? season.SeriesId : item.Id },
                         IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Episode },
                         Recursive = true,
                         IsVirtualItem = false,
                     });
-                    foreach (var episode in episodes) total += (episode as MediaBrowser.Controller.Entities.Video)?.Size ?? 0;
+                    foreach (var episode in episodes.OfType<Episode>())
+                    {
+                        if (item is Series || episode.SeasonId == item.Id) total += episode.Size ?? 0;
+                    }
                 }
                 else if (item is MediaBrowser.Controller.Entities.Video video) total = video.Size ?? 0;
                 return total > 0 ? total : null;
@@ -247,7 +265,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         }
 
         /// <summary>The page's view of one item.</summary>
-        internal static object Describe(BaseItem item, long? deleteAt, bool versionOnly = false, long? size = null) => new
+        internal static object Describe(BaseItem item, long? deleteAt, bool versionOnly = false, long? size = null, bool within = false) => new
         {
             id = item.Id.ToString("N"),
             name = item is Episode episode ? (episode.SeriesName ?? item.Name) : item is Season season ? (season.SeriesName ?? item.Name) : item.Name,
@@ -257,6 +275,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             deleteAt,
             versionOnly,
             size,
+            within,
         };
     }
 }

@@ -167,7 +167,7 @@ Open **Auto-Skip Settings** and turn on the segment types you want to skip.
 
 !!! note "Segment data required"
 
-    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper. The panel says **Depends on Intro-Skipper Plugin being available**.
+    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper or TheIntroDB. The panel says **Depends on the Intro Skipper or TheIntroDB plugin being available**. TheIntroDB fills in segments only when Jellyfin's **Media Segment Scan** task runs.
 
 ??? info "How it works"
 
@@ -687,7 +687,7 @@ Stored watched/favorite/review entries respect viewer library access. Active Str
 
 [Pages](../open-in-jellyfin.md?tab=pages){ .je-open }
 
-The Leaving Soon page lists everything the removal tool that is on ([Maintainerr or Reclaimerr](tags-status.md#leaving-soon-maintainerr-or-reclaimerr)) will remove, with the days left. Everyone sees the items they can access, soonest first, and can filter **Movies** and **Shows**. It needs a removal tool set up first.
+The Leaving Soon page lists everything the removal tool that is on ([Maintainerr or Reclaimerr](tags-status.md#leaving-soon-maintainerr-or-reclaimerr)) will remove, with the days left. Everyone sees the items they can access, soonest first, and can filter **Movies** and **Shows**. Beside the item count, the heading shows how much storage everything listed will free (each card shows its own size). It needs a removal tool set up first.
 
 1. Set up and turn on a removal tool in the **\*arr** tab (the Maintainerr or Reclaimerr card).
 2. Enable the page under [**Pages** → **Leaving Soon**](../open-in-jellyfin.md?tab=pages&card=leaving-soon) and configure an entry point.

@@ -148,6 +148,7 @@ jobs:
 
   # The browser suite only exercises the injected web files, the admin pages and its own
   # fixtures, so a PR that touches none of them (backend C#, docs, locales) skips it.
+  # Of the locales only en.json counts: the browser tests load no translated file.
   # Pushes, the weekly schedule and manual runs always run it. A job skipped by `if`
   # counts as passing for required checks.
   browser-changes:
@@ -164,7 +165,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo run=true >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only HEAD^1 HEAD | grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)'; then
+          if git diff --name-only HEAD^1 HEAD \
+              | awk '!/\/js\/locales\// || /\/en\.json$/' \
+              | grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)'; then
             echo run=true >> "$GITHUB_OUTPUT"
           else
             echo run=false >> "$GITHUB_OUTPUT"

@@ -20,6 +20,29 @@ test('a release type listed in several countries prefers the configured region, 
  const fallback=setup(t,{data:data(['GB','US'])});fallback.api.displayReleaseDate('movie',fallback.container);await fallback.settle();
  assert.match(fallback.container.querySelector('.je-release-date-digital').textContent,/Feb/);
 });
+test('movie dates follow the user country: Seerr region when followed, else their pick, else the admin default',async t=>{
+ const data={results:['AU','IE','FR'].map((iso,i)=>({iso_3166_1:iso,release_dates:[{type:4,release_date:`2025-0${i+1}-05`}]}))};
+ const seerr=region=>({jellyseerrAPI:{getStreamingRegion:async()=>region}});
+ const follow={DEFAULT_REGION:'AU',ElsewhereUseSeerrRegion:true,JellyseerrEnabled:true};
+ for(const [JE,month] of [
+  [{userConfig:{elsewhere:{Region:'ie'}}},/Feb/],
+  [{userConfig:{elsewhere:{Region:''}}},/Jan/],
+  [{userConfig:{elsewhere:{Region:'IE'}},...seerr('FR')},/Feb/],
+  [{userConfig:{elsewhere:{Region:'IE'}},pluginConfig:follow,...seerr('FR')},/Mar/],
+  [{userConfig:{elsewhere:{Region:'IE'}},pluginConfig:follow,...seerr(null)},/Feb/],
+ ]){
+  const h=setup(t,{data,JE});h.api.displayReleaseDate('movie',h.container);await h.settle();
+  assert.match(h.container.querySelector('.je-release-date-digital').textContent,month);
+ }
+});
+test('changing country drops the cached release dates',async t=>{
+ const data={results:[{iso_3166_1:'AU',release_dates:[{type:4,release_date:'2025-01-05'}]},{iso_3166_1:'IE',release_dates:[{type:4,release_date:'2025-02-05'}]}]};
+ const h=setup(t,{data,JE:{userConfig:{elsewhere:{Region:'AU'}}}});
+ h.api.displayReleaseDate('movie',h.container);await h.settle();assert.match(h.container.textContent,/Jan/);
+ h.JE.userConfig.elsewhere={Region:'IE'};h.window.dispatchEvent(new h.window.CustomEvent('je:elsewhere-region-changed'));
+ assert.equal(h.container.children.length,0);h.api.displayReleaseDate('movie',h.container);await h.settle();
+ assert.match(h.container.textContent,/Feb/);assert.equal(h.counts().fetchCalls,2);
+});
 test('episode premiere date bypasses external TMDB request',async t=>{
  const h=setup(t,{getItem:async(_user,id)=>id==='series'?{Type:'Series',ProviderIds:{Tmdb:'42'}}:{Type:'Episode',SeriesId:'series',PremiereDate:'2025-02-03T00:00:00Z'}});h.api.displayReleaseDate('episode',h.container);await h.settle();assert.equal(h.container.children.length,1);assert.equal(h.counts().fetchCalls,0);
 });
