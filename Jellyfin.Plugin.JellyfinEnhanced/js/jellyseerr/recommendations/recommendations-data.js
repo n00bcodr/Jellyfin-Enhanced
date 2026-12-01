@@ -96,20 +96,46 @@
   }
 
   /**
+   * The page's filters as a feed's request takes them.
+   * @param {string} path - The feed's base path
+   * @param {'movie'|'tv'|null|undefined} kind - The kind its filters are asked for (none: Trending)
+   * @returns {{query: string, keep: (Function|null)}}
+   */
+  function routedFilters(path, kind) {
+    const query = kind ? (filters().feedQuery?.(FILTER_MODULE, kind) ?? '') : '';
+    // (A genre's category names its genre itself: the other genres are asked, or kept, as routeFeed says.)
+    return kind && JE.discoveryFilters?.routeFeed
+      ? JE.discoveryFilters.routeFeed(path, kind, filters().getFilters?.(FILTER_MODULE) ?? {}, query)
+      : { query, keep: null };
+  }
+
+  /**
+   * The order a feed's request asks Seerr (or TMDB) for, so the whole feed comes sorted. '' where none
+   * is taken: Trending, and an upcoming feed unless filters turn its request into a discover one.
+   * @param {string} path - The feed's base path
+   * @param {'movie'|'tv'|null|undefined} kind
+   * @param {string} sort - A value of the sort control ('' = the feed's own order)
+   * @returns {string} A `&sortBy=` pair, or ''
+   */
+  function sortQuery(path, kind, sort) {
+    if (!sort || !kind || (/\/upcoming$/.test(path) && !routedFilters(path, kind).query)) return '';
+    const value = sort.replace('release_date', kind === 'tv' ? 'first_air_date' : 'primary_release_date');
+    return `&sortBy=${encodeURIComponent(value)}`;
+  }
+
+  /**
    * One page of a feed under the page's filters, asked as the feed's kind takes them.
    * @param {string} path - The feed's base path
    * @param {'movie'|'tv'|null|undefined} kind - The kind its filters are asked for (none: Trending)
    * @param {number} page
    * @param {object} [options] - Fetch options (signal)
+   * @param {string} [sort] - The order asked for (a category page's)
    * @returns {Promise<any>}
    */
-  function feedPage(path, kind, page, options) {
-    const query = kind ? (filters().feedQuery?.(FILTER_MODULE, kind) ?? '') : '';
-    // (A genre's category names its genre itself: the other genres are asked, or kept, as routeFeed says.)
-    const routed = kind && JE.discoveryFilters?.routeFeed
-      ? JE.discoveryFilters.routeFeed(path, kind, filters().getFilters?.(FILTER_MODULE) ?? {}, query)
-      : { query, keep: null };
-    const request = fetchWithManagedRequest(feedRequest(path, page, routed.query, localDay()), options);
+  function feedPage(path, kind, page, options, sort = '') {
+    const routed = routedFilters(path, kind);
+    const query = sortQuery(path, kind, sort) + routed.query;
+    const request = fetchWithManagedRequest(feedRequest(path, page, query, localDay()), options);
     // (A narrowed copy of the answer: the request cache keeps Seerr's own.)
     return routed.keep ? request.then(answer => ({ ...answer, results: (answer?.results || []).filter(routed.keep) })) : request;
   }
@@ -216,6 +242,7 @@
   P.isTrendingPath = isTrendingPath;
   P.feedRequest = feedRequest;
   P.feedPage = feedPage;
+  P.sortQuery = sortQuery;
   P.keepLoaded = keepLoaded;
   P.isNarrowed = isNarrowed;
   P.filterSignature = filterSignature;

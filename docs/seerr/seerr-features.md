@@ -364,7 +364,7 @@ These are separate from **Exclude search items already in library**. Availabilit
 
 ??? info "How it works"
 
-    Sort scope varies: Recommendations categories sort fetched pages locally, rather than the entire upstream catalog. Person credits are deduplicated and shown in chunks of 40.
+    Sort scope varies: Recommendations categories sort the entire upstream catalog, and a studio or network page merges its movies and series into that one order. Trending, and the upcoming categories while no filter is set, only sort each fetched page. Person credits are deduplicated and shown in chunks of 40.
 
     Discovery is added to these Jellyfin routes:
 
