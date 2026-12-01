@@ -366,7 +366,7 @@ Manage tab-switch playback, temporary speed boosts, and automatic segment skippi
   <figcaption>Holding the video temporarily increases playback to twice normal speed.</figcaption>
 </figure>
 
-For auto-skip, you need Jellyfin's stored media segments from a provider such as Intro Skipper.
+For auto-skip, you need Jellyfin's stored media segments from a provider such as Intro Skipper or TheIntroDB.
 
 ![Auto-Skip Settings and Intro-Skipper dependency notice](../images/enhanced/panel-auto-skip.webp)
 

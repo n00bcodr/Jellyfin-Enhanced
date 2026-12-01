@@ -106,7 +106,7 @@
     "panel_settings_auto_skip_recap": "Automatically Skip Recap",
     "panel_settings_auto_skip_preview": "Automatically Skip Preview",
     "panel_settings_auto_skip_commercial": "Automatically Skip Commercial",
-    "panel_settings_auto_skip_depends": "{{icon:info}} Depends on Intro-Skipper Plugin being available",
+    "panel_settings_auto_skip_depends": "{{icon:info}} Depends on the Intro Skipper or TheIntroDB plugin being available",
     "panel_settings_subtitles": "Subtitle Settings",
     "panel_settings_subtitles_style": "Style",
     "panel_settings_subtitles_size": "Size",

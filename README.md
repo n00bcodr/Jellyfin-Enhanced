@@ -254,7 +254,7 @@ Save favorite moments, adjust subtitles and make playback more comfortable in Je
 
 - A **pause screen** with the title, plot, rating and how far you are through it
 - **Bookmarks:** press <kbd>B</kbd> to save a moment. It appears as a marker on the timeline, and every bookmark is listed on its own page, where you can label, play, edit, delete and repair them.
-- **Automatic intro and outro skipping**, using the intro data Jellyfin already has (for example from [Intro Skipper](https://github.com/intro-skipper/intro-skipper))
+- **Automatic intro and outro skipping**, using the intro data Jellyfin already has (for example from [Intro Skipper](https://github.com/intro-skipper/intro-skipper) or [TheIntroDB](https://github.com/TheIntroDB/jellyfin-plugin))
 - **Auto-pause** when you switch browser tabs, **auto-resume** when you come back, and optional picture-in-picture
 - **Custom subtitles:** font, size, color, background, position and an outline or drop shadow, with a live preview
 - **Subtitle sync:** pick the line you just heard to sync the subtitles to it; the list of lines can also be searched and jumped through
@@ -563,7 +563,7 @@ Player enhancements require the Jellyfin web player. PiP and some controls depen
 | [Seerr](https://github.com/seerr-team/seerr) | Powers requests, discovery, recommendations and watchlist sync. |
 | Sonarr / Radarr | Power the Calendar, the Requests page's download progress, and admin links. |
 | Bazarr / Shoko | Bazarr adds subtitle links for admins; Shoko adds anime to the Calendar. |
-| [Intro Skipper](https://github.com/intro-skipper/intro-skipper) | Finds the intros and outros that auto-skip jumps over. |
+| [Intro Skipper](https://github.com/intro-skipper/intro-skipper) / [TheIntroDB](https://github.com/TheIntroDB/jellyfin-plugin) | Either one supplies the intros and outros that auto-skip jumps over. |
 | [Plugin Pages](https://github.com/IAmParadox27/jellyfin-plugin-pages) / [Custom Tabs](https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs) | Optional page navigation in the sidebar (mobile only in Jellyfin 12's Modern Layout) or as Home tabs; see [page placement](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/pages-and-tabs/#choose-a-placement). Both need [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation). JE’s native Home tabs work without them. |
 | [KefinTweaks](https://github.com/ranaldsgift/KefinTweaks) | Shows the Jellyfin watchlist that watchlist sync keeps up to date. |
 | [Jellyfish](https://github.com/n00bcodr/Jellyfish/) | A Jellyfin theme by the same author. The theme selector picks its colors. |

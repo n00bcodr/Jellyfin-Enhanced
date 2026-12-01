@@ -167,7 +167,7 @@ Open **Auto-Skip Settings** and turn on the segment types you want to skip.
 
 !!! note "Segment data required"
 
-    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper. The panel says **Depends on Intro-Skipper Plugin being available**.
+    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper or TheIntroDB. The panel says **Depends on the Intro Skipper or TheIntroDB plugin being available**. TheIntroDB fills in segments only when Jellyfin's **Media Segment Scan** task runs.
 
 ??? info "How it works"
 

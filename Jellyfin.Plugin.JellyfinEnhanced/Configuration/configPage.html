@@ -1769,6 +1769,7 @@
             }
         })();
         var hasIntroSkipper = null;
+        var hasTheIntroDb = null;
         var hasInPlayerEpisodePreview = null;
         var hasFileTransformation = null;
         var hasKefinTweaks = null;
@@ -1836,6 +1837,7 @@
                 hasPluginPages        = probe('pluginPages',        ['Plugin Pages']);
                 hasCustomTabs         = probe('customTabs',         ['Custom Tabs']);
                 hasIntroSkipper       = probe('introSkipper',       ['Intro Skipper', 'SkipIntro']);
+                hasTheIntroDb         = probe('theIntroDb',         ['TheIntroDB']);
                 hasInPlayerEpisodePreview = probe('inPlayerEpisodePreview', ['In Player Episode Preview', 'In-Player Episode Preview', 'InPlayerEpisodePreview']);
 
                 var self = plugins.find(function(p) { return (p.Name || '').toLowerCase() === 'jellyfin enhanced'; });
@@ -1895,6 +1897,7 @@
                 hasPluginPages = null;
                 hasCustomTabs = null;
                 hasIntroSkipper = null;
+                hasTheIntroDb = null;
                 hasInPlayerEpisodePreview = null;
                 hasFileTransformation = null;
                 hasKefinTweaks = null;
@@ -5050,11 +5053,11 @@
             { id: 'showReleaseDate',          checkFn: hasTmdbKey, hint: 'Add a TMDB API Key to enable', icon: 'key' },
             { id: 'showElsewhereOnJellyseerr', checkFn: hasTmdbOrSeerr, hint: 'Add a TMDB API Key or enable Seerr to use', icon: 'key' },
             { id: 'autoMovieRequestEnabled',   checkFn: hasTmdbKey, hint: 'Add a TMDB API Key to enable', icon: 'key' },
-            { id: 'autoSkipIntro',                 checkFn: function() { return hasIntroSkipper !== false; }, hint: 'Install Intro Skipper plugin to enable', icon: 'extension' },
-            { id: 'autoSkipOutro',                 checkFn: function() { return hasIntroSkipper !== false; }, hint: 'Install Intro Skipper plugin to enable', icon: 'extension' },
-            { id: 'autoSkipRecap',                 checkFn: function() { return hasIntroSkipper !== false; }, hint: 'Install Intro Skipper plugin to enable', icon: 'extension' },
-            { id: 'autoSkipPreview',                 checkFn: function() { return hasIntroSkipper !== false; }, hint: 'Install Intro Skipper plugin to enable', icon: 'extension' },
-            { id: 'autoSkipCommercial',                 checkFn: function() { return hasIntroSkipper !== false; }, hint: 'Install Intro Skipper plugin to enable', icon: 'extension' },
+            { id: 'autoSkipIntro',                 checkFn: function() { return hasIntroSkipper !== false || hasTheIntroDb !== false; }, hint: 'Install Intro Skipper or TheIntroDB plugin to enable', icon: 'extension' },
+            { id: 'autoSkipOutro',                 checkFn: function() { return hasIntroSkipper !== false || hasTheIntroDb !== false; }, hint: 'Install Intro Skipper or TheIntroDB plugin to enable', icon: 'extension' },
+            { id: 'autoSkipRecap',                 checkFn: function() { return hasIntroSkipper !== false || hasTheIntroDb !== false; }, hint: 'Install Intro Skipper or TheIntroDB plugin to enable', icon: 'extension' },
+            { id: 'autoSkipPreview',                 checkFn: function() { return hasIntroSkipper !== false || hasTheIntroDb !== false; }, hint: 'Install Intro Skipper or TheIntroDB plugin to enable', icon: 'extension' },
+            { id: 'autoSkipCommercial',                 checkFn: function() { return hasIntroSkipper !== false || hasTheIntroDb !== false; }, hint: 'Install Intro Skipper or TheIntroDB plugin to enable', icon: 'extension' },
             { id: 'bookmarksUsePluginPages',       checkFn: function() { return hasPluginPages !== false; }, hint: 'Install Plugin Pages plugin to enable', icon: 'extension' },
             { id: 'hiddenContentUsePluginPages',   checkFn: function() { return hasPluginPages !== false; }, hint: 'Install Plugin Pages plugin to enable', icon: 'extension' },
             { id: 'downloadsUsePluginPages',       checkFn: function() { return hasPluginPages !== false; }, hint: 'Install Plugin Pages plugin to enable', icon: 'extension' },
@@ -6060,7 +6063,8 @@
             { key: 'fileTransformation', name: 'File Transformation', icon: 'transform',       url: 'https://github.com/IAmParadox27/jellyfin-plugin-file-transformation', purpose: 'Required by Custom Tabs, Plugin Pages, and other plugins that modify the web client.', getFlag: function(){ return hasFileTransformation; } },
             { key: 'pluginPages',        name: 'Plugin Pages',        icon: 'view_list',       url: 'https://github.com/IAmParadox27/jellyfin-plugin-pages',               purpose: 'Sidebar pages for Bookmarks, Hidden Content, Requests, Calendar.',                   getFlag: function(){ return hasPluginPages; } },
             { key: 'customTabs',         name: 'Custom Tabs',         icon: 'tab',             url: 'https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs',         purpose: 'Home-page tab entries for Bookmarks, Hidden Content, Requests, Calendar.',          getFlag: function(){ return hasCustomTabs; } },
-            { key: 'introSkipper',       name: 'Intro Skipper',       icon: 'skip_next',       url: 'https://github.com/intro-skipper/intro-skipper',                      purpose: 'Source of timestamps for Auto-skip Intro / Auto-skip Outro.',                        getFlag: function(){ return hasIntroSkipper; } },
+            { key: 'introSkipper',       name: 'Intro Skipper',       icon: 'skip_next',       url: 'https://github.com/intro-skipper/intro-skipper',                      purpose: 'Source of timestamps for Auto-skip. Either this or TheIntroDB is enough.',           getFlag: function(){ return hasIntroSkipper; } },
+            { key: 'theIntroDb',         name: 'TheIntroDB',          icon: 'skip_next',       url: 'https://github.com/TheIntroDB/jellyfin-plugin',                      purpose: 'Source of timestamps for Auto-skip. Either this or Intro Skipper is enough.',         getFlag: function(){ return hasTheIntroDb; } },
             { key: 'inPlayerEpisodePreview', name: 'In-Player Episode Preview', icon: 'movie_filter', url: 'https://github.com/Namo2/InPlayerEpisodePreview',            purpose: 'Enables the in-player Episode Preview keyboard shortcut.',                           getFlag: function(){ return hasInPlayerEpisodePreview; } },
             { key: 'kefinTweaks',        name: 'KefinTweaks',         icon: 'bookmark_border', url: 'https://github.com/ranaldsgift/KefinTweaks',                          purpose: 'Renders the Watchlist UI in Jellyfin. Required to view watchlisted items from the Seerr Watchlist features. Installs as a web-mod (not a normal plugin), detected via its injected scripts.', getFlag: function(){ return hasKefinTweaks; } }
         ];
@@ -6201,9 +6205,9 @@
             feat('Long press for 2x speed', bool('longPress2xEnabled'), 'playback', 'Enabled (touch devices)');
             feat('Subtitle sync button', bool('subtitleSyncButtonEnabled'), 'playback', 'Enabled');
             var autoSkip = ['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'].some(function(t) { return bool('autoSkip' + t); });
-            var autoSkipWarn = autoSkip && hasIntroSkipper !== true;
+            var autoSkipWarn = autoSkip && hasIntroSkipper !== true && hasTheIntroDb !== true;
             feat('Auto-skip segments', autoSkip, 'playback',
-                autoSkipWarn ? 'Enabled but Intro Skipper plugin is missing' : 'Enabled',
+                autoSkipWarn ? 'Enabled but neither Intro Skipper nor TheIntroDB is installed' : 'Enabled',
                 autoSkipWarn);
             var tabSwitch = bool('autoPauseEnabled') || bool('autoResumeEnabled') || bool('autoPipEnabled');
             feat('Tab-switch actions', tabSwitch, 'playback', 'Auto-pause / resume / PiP');
