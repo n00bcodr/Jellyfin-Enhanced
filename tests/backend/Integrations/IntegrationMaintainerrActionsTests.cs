@@ -192,6 +192,32 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_collection_that_only_unmonitors_is_neither_read_nor_marked_into()
+    {
+        var kept = Guid.NewGuid(); var leaving = Guid.NewGuid();
+        var added = DateTimeOffset.UtcNow.Date.ToString("yyyy-MM-dd HH:mm:ss");
+        // Both manual, on one library: collection 1 unmonitors (arrAction 3), collection 2 deletes (0).
+        string One(int id, int action, Guid item) => "{\"id\":" + id + ",\"title\":\"C" + id + "\",\"libraryId\":\"" + LibMovies + "\",\"type\":\"movie\",\"isActive\":true,\"manualCollection\":true,\"deleteAfterDays\":30,\"arrAction\":" + action
+            + ",\"media\":[{\"mediaServerId\":\"" + item.ToString("N") + "\",\"addDate\":\"" + added + "\"}]}";
+        using var server = new Server();
+        server.Answer = (_, path, _) => path == "/api/collections" ? (200, "[" + One(1, 3, kept) + "," + One(2, 0, leaving) + "]")
+            : path.StartsWith("/api/collections/media/2/content/") ? (200, "{\"items\":[{\"mediaServerId\":\"" + leaving.ToString("N") + "\",\"addDate\":\"" + added + "\"}],\"totalSize\":1}")
+            : (404, "{}");
+        var (actions, service, _) = Services(server);
+
+        await service.RefreshAsync(_f.Plugin.Configuration, true, CancellationToken.None);
+
+        Assert.Equal(leaving, Assert.Single(service.MaintainerrItems(_f.Plugin.Configuration)).ItemId);
+        Assert.Null(service.Get(kept, _f.Plugin.Configuration));
+        Assert.DoesNotContain(server.Seen, s => s.Path.StartsWith("/api/collections/media/1/"));
+
+        var collections = await actions.GetCollectionsAsync(_f.Plugin.Configuration, CancellationToken.None);
+        var movie = new Movie { Id = Guid.NewGuid(), Name = "Film" };
+        Assert.Equal(2, (await Match(movie, LibMovies, collections)).Collection!.Id);
+        Assert.Contains("C1 (manual, active, does not delete)", (await Match(movie, LibMovies, collections.Where(c => c.Id == 1))).Error);
+    }
+
+    [Fact]
     public async Task Mark_adds_the_item_to_the_fitting_collection_with_the_key_and_refreshes_the_facts()
     {
         var movie = new Movie { Id = Guid.NewGuid(), Name = "Film" };

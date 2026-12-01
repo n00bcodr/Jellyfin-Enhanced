@@ -54,7 +54,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         internal const long MaxDateDistanceMs = 3653 * DayMs;
         /// <summary>The snapshot layout (2: collection facts keep their collections).</summary>
         /// <summary>3: Reclaimerr items by the Jellyfin ids it lists (not TMDB), with the sizes it gives (<see cref="Snapshot.ApiSizes"/>).</summary>
-        private const int SnapshotSchema = 3;
+        /// <summary>4: Maintainerr collections whose action deletes nothing are no longer read (<see cref="Deletes"/>).</summary>
+        private const int SnapshotSchema = 4;
 
         private readonly IHttpClientFactory _http;
         private readonly ILibraryManager? _library;
@@ -502,6 +503,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     {
                         if (collection.ValueKind != JsonValueKind.Object || !collection.TryGetProperty("id", out var idProp) || !idProp.TryGetInt32(out var id)) continue;
                         if (collection.TryGetProperty("isActive", out var active) && active.ValueKind == JsonValueKind.False) continue;
+                        if (!Deletes(collection)) continue;
                         var fetched = new List<JsonDocument>();
                         pages[id] = fetched;
                         try
@@ -655,7 +657,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// Read <c>GET /api/collections</c>: an array of collections (or one wrapped in
         /// <c>data</c>/<c>items</c>/<c>collections</c>), each with <c>isActive</c>,
         /// <c>deleteAfterDays</c>, <c>type</c> and <c>media</c> (<c>mediaServerId</c> or
-        /// <c>plexId</c>, <c>tmdbId</c>, <c>addDate</c>). Inactive collections are skipped; a
+        /// <c>plexId</c>, <c>tmdbId</c>, <c>addDate</c>). Inactive collections and those whose
+        /// action deletes nothing (<see cref="Deletes"/>) are skipped; a
         /// member without a usable date (or a collection without <c>deleteAfterDays</c>)
         /// leaves undated. An empty list (or only inactive or empty collections) is a real
         /// "nothing is leaving". Entries that are not collections, and members without a usable
@@ -687,6 +690,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (!IsCollection(collection)) continue;
                 recognised++;
                 if (collection.TryGetProperty("isActive", out var active) && active.ValueKind == JsonValueKind.False) continue;
+                if (!Deletes(collection)) continue;
                 int? days = collection.TryGetProperty("deleteAfterDays", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var n) && n is >= 0 and <= 36500 ? n : null;
                 var type = CollectionType(collection);
                 JsonElement media = default;
@@ -733,6 +737,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (listed > 0 && members.Count == 0) throw new JsonException("No usable collection member in the answer");
             return members;
         }
+
+        /// <summary>
+        /// Whether the collection's action removes files. Maintainerr's <c>arrAction</c>: 0 delete, 1 unmonitor and delete all,
+        /// 2 unmonitor and delete existing, 5 delete and delete the empty show (the set its own overlay countdown uses); the others
+        /// (unmonitor, do nothing, change quality profile) leave the media watchable. An answer without it counts as deleting.
+        /// </summary>
+        internal static bool Deletes(JsonElement collection)
+            => !collection.TryGetProperty("arrAction", out var action) || action.ValueKind != JsonValueKind.Number
+                || (action.TryGetInt32(out var n) && n is 0 or 1 or 2 or 5);
 
         /// <summary>A Maintainerr collection: an object with its media list, its active flag or its delete delay.</summary>
         private static bool IsCollection(JsonElement collection)
