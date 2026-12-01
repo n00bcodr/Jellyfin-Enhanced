@@ -586,6 +586,24 @@ public class ApiSeerrTests
         _ => 0
     };
 
+    // Seerr's edit-request validator requires mediaType and rejects null numbers and strings (#1122).
+    [Theory]
+    [InlineData("movie", "{\"mediaType\":\"movie\",\"serverId\":0,\"tags\":[],\"userId\":38}")]
+    [InlineData("tv", "{\"mediaType\":\"tv\",\"serverId\":0,\"tags\":[],\"userId\":38,\"seasons\":[2]}")]
+    public async Task ApprovingWithOptionsSendsSeerrTheMediaTypeAndNoNulls(string type, string expected)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS };
+        f.Reply = request => IntegrationTransport.Response(request.Method != HttpMethod.Get ? "{}"
+            : "{\"type\":\"" + type + "\",\"requestedBy\":{\"id\":38},\"serverId\":null,\"profileId\":null,\"rootFolder\":null,\"languageProfileId\":null,\"tags\":null,\"seasons\":[{\"seasonNumber\":2}]}");
+        var body = System.Text.Encoding.UTF8.GetBytes("{\"serverId\":0}");
+        f.Controller.Request.Path = "/JellyfinEnhanced/arr/requests/6/approve";
+        f.Controller.Request.Body = new MemoryStream(body);
+        f.Controller.Request.ContentLength = body.Length;
+        Assert.Equal(200, Status(await f.Controller.ActOnRequest(6)));
+        Assert.Equal(expected, Assert.Single(f.Calls, c => c.Method == "PUT").Body);
+        Assert.Single(f.Calls, c => c.Path == "/api/v1/request/6/approve");
+    }
+
     [Fact]
     public async Task ARequesterRemovesTheirOwnApprovedRequestWithoutManagePermission()
     {

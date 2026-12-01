@@ -13311,10 +13311,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 var edit = new JObject
                 {
+                    ["mediaType"] = current["type"],
                     ["serverId"] = options["serverId"] ?? current["serverId"],
                     ["profileId"] = options["profileId"] ?? current["profileId"],
                     ["rootFolder"] = options["rootFolder"] ?? current["rootFolder"],
-                    ["tags"] = options["tags"] ?? current["tags"] ?? new JArray(),
+                    ["tags"] = options["tags"] as JArray ?? current["tags"] as JArray ?? new JArray(),
                     ["userId"] = userId
                 };
                 if (string.Equals(current["type"]?.ToString(), "tv", StringComparison.OrdinalIgnoreCase))
@@ -13322,6 +13323,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     edit["languageProfileId"] = options["languageProfileId"] ?? current["languageProfileId"];
                     edit["seasons"] = new JArray(((current["seasons"] as JArray) ?? new JArray()).Select(x => x["seasonNumber"]?.Value<int>() ?? 0));
                 }
+                // A request without overrides holds nulls, which Seerr's validator rejects: leave those out.
+                foreach (var unset in edit.Properties().Where(p => p.Value.Type == JTokenType.Null).ToList())
+                    unset.Remove();
 
                 using var putRequest = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Put, requestUri, ctx.ApiKey, ctx.SeerrUserId.ToString(), edit.ToString(Newtonsoft.Json.Formatting.None));
                 using var putResponse = await client.SendAsync(putRequest);
