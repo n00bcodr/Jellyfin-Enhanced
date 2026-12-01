@@ -2897,7 +2897,7 @@
 <tr>
 <td><strong>Default Region</strong></td>
 <td><code>US</code></td>
-<td>Sets the automatic search country unless the viewer chooses a personal default. Empty falls back to <code>US</code>.</td>
+<td>Sets the automatic search country and the release-date country unless the viewer chooses a personal default. Empty falls back to <code>US</code>.</td>
 </tr>
 <tr>
 <td><strong>Default Providers</strong></td>
@@ -2912,7 +2912,7 @@
 <tr>
 <td><strong>Use each user's Seerr streaming region</strong></td>
 <td>Off</td>
-<td>Looks providers up in each user's Seerr <strong>Streaming Region</strong> (their own Seerr setting, else Seerr's global one, else US as Seerr does) instead of the Default Region or the user's own Elsewhere country; needs the Seerr integration. Falls back to the Default Region if Seerr gives none. Applies to the Elsewhere panel, Seerr poster logos, and the More Info modal's streaming row.</td>
+<td>Uses each user's Seerr <strong>Streaming Region</strong> (their own Seerr setting, else Seerr's global one, else US as Seerr does) ahead of the user's own Elsewhere country and the Default Region; needs the Seerr integration. If Seerr cannot be read, the Elsewhere country or the Default Region applies. Applies to the Elsewhere panel, Seerr poster logos, the More Info modal's streaming row, and release dates on item details and the Requests page.</td>
 </tr>
 <tr>
 <td><strong>Per-season providers</strong></td>
@@ -3032,7 +3032,7 @@
 <tr>
 <td><strong>Default Search Country</strong></td>
 <td>Empty; inherits admin country</td>
-<td>Sets your automatic country and the manual-search fallback country.</td>
+<td>Sets your automatic country, the manual-search fallback country, and your release-date country.</td>
 </tr>
 <tr>
 <td><strong>Search Other Countries (leave empty to use default)</strong></td>
@@ -3411,14 +3411,14 @@
 <tr>
 <td><strong>Default Region</strong></td>
 <td><code>US</code></td>
-<td>Sets movie release-date country preference, followed by US and then other available regions.</td>
+<td>Sets the movie release-date country for users who have not chosen their own, followed by US and then other available regions.</td>
 </tr>
 </tbody>
 </table>
 <p>Dates use your locale's format and preserve the calendar day. Missing dates leave out the chip. This feature does not require <strong>Enable Elsewhere</strong>.</p>
 <details class="note">
 <summary>Country preference and child items</summary>
-<p>Your personal <strong>Default Search Country</strong> does not affect movie release dates. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.</p>
+<p>Movie release dates follow your Seerr <strong>Streaming Region</strong> when the admin turns on <strong>Use each user's Seerr streaming region</strong>, otherwise your <strong>Default Search Country</strong>, otherwise the <strong>Default Region</strong>. The Requests page's digital date follows the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.</p>
 </details>
 <h2 id="integration-with-seerr">Integration with Seerr<a class="headerlink" href="#integration-with-seerr" title="Permanent link">&para;</a></h2>
 <p>Show subscription-provider logos on JE's Seerr cards inside Jellyfin, including Seerr results in Jellyfin search. This setting does not configure the external Seerr website.</p>

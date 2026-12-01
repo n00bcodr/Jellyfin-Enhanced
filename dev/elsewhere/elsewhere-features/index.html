@@ -2781,7 +2781,7 @@
 <tbody>
 <tr>
 <td>Movie</td>
-<td>Separate cinema, digital, and physical dates. Each category prefers the admin country, then US, then the first other region containing that category. It uses the earliest date within the chosen country/category.</td>
+<td>Separate cinema, digital, and physical dates. Each category prefers your country (see below), then US, then the first other region containing that category. It uses the earliest date within the chosen country/category.</td>
 </tr>
 <tr>
 <td>Series</td>
@@ -2797,7 +2797,7 @@
 </tr>
 </tbody>
 </table>
-<p>Movies and series need their own TMDB IDs. Child pages need the parent series' TMDB ID and numbering for TMDB lookups. Even an episode using Jellyfin's premiere date needs that parent ID. Your personal <strong>Default Search Country</strong> does not change movie release-date preference.</p>
+<p>Movies and series need their own TMDB IDs. Child pages need the parent series' TMDB ID and numbering for TMDB lookups. Even an episode using Jellyfin's premiere date needs that parent ID. Your country is your Seerr <strong>Streaming Region</strong> when the admin turns on <strong>Use each user's Seerr streaming region</strong>, otherwise your <strong>Default Search Country</strong>, otherwise the admin <strong>Default Region</strong>. The Requests page picks its digital release date the same way.</p>
 </details>
 <h2 id="integration-with-seerr">Integration with Seerr<a class="headerlink" href="#integration-with-seerr" title="Permanent link">&para;</a></h2>
 <p>Provider logos on Jellyfin Enhanced's Seerr cards help you check subscription availability before requesting a title. These cards appear inside Jellyfin, including Seerr results in Jellyfin search.</p>
