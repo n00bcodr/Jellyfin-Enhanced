@@ -1615,5 +1615,6 @@
     "toast_skipped_segment": "{{icon:skip}} Hoppade över {segment}",
     "bookmark_search_library": "Sök ditt bibliotek",
     "panel_settings_spoiler_guard_override_season_posters_desc": "Avmarkera för att se affischerna för säsonger som du ännu inte har påbörjat.",
-    "panel_settings_spoiler_guard_override_season_posters": "Säsongsaffischer"
+    "panel_settings_spoiler_guard_override_season_posters": "Säsongsaffischer",
+    "leavingsoon_to_free": "{size} to be freed"
 }
