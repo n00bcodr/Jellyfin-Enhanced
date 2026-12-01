@@ -64,6 +64,18 @@ test('the page lists what is leaving with a days-left chip and filters movies an
   assert.deepEqual(h.$$('.je-ls-name').map(e => e.textContent), ['Sherlock', 'Old Show']);
 });
 
+test('the header totals what will be freed, counting a season listed beside its series once', async t => {
+  const GB = 1073741824;
+  const data = list();
+  Object.assign(data.items[0], { size: 600 * GB });
+  Object.assign(data.items[1], { size: 500 * GB });
+  Object.assign(data.items[2], { size: 40 * GB, within: true });
+  const h = setup(t, data);
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  assert.equal(h.$('.je-ls-count').textContent, '3 leavingsoon_items · leavingsoon_to_free:1.07 TB');
+});
+
 test('an empty list says nothing is leaving, and a page that is off registers nothing', async t => {
   const h = setup(t, list({ items: [] }));
   h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));

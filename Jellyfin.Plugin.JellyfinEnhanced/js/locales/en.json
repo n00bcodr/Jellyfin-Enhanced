@@ -463,6 +463,7 @@
     "leavingsoon_unavailable": "Could not load what is leaving. Try again in a moment.",
     "leavingsoon_item": "item",
     "leavingsoon_items": "items",
+    "leavingsoon_to_free": "{size} to be freed",
     "leavingsoon_refresh": "Refresh",
     "leavingsoon_all": "All",
     "leavingsoon_movies": "Movies",
