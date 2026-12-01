@@ -1616,5 +1616,6 @@
     "bookmark_search_library": "Search your library",
     "panel_settings_spoiler_guard_override_season_posters_desc": "Uncheck to see the posters of seasons you have not started yet.",
     "panel_settings_spoiler_guard_override_season_posters": "Season posters",
-    "leavingsoon_to_free": "{size} to be freed"
+    "leavingsoon_to_free": "{size} to be freed",
+    "jellyseerr_anime_series_notice": "This series is an anime."
 }

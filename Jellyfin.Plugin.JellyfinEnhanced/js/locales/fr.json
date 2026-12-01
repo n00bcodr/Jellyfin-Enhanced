@@ -1616,5 +1616,6 @@
     "bookmark_search_library": "Rechercher votre bibliothèque",
     "panel_settings_spoiler_guard_override_season_posters_desc": "Décochez pour voir les affiches des saisons que vous n'avez pas encore commencé.",
     "panel_settings_spoiler_guard_override_season_posters": "Affiches de saison",
-    "leavingsoon_to_free": "{size} to be freed"
+    "leavingsoon_to_free": "{size} to be freed",
+    "jellyseerr_anime_series_notice": "This series is an anime."
 }
