@@ -355,3 +355,22 @@ test('handleApproveWithOptions applies anime defaults on pending TV requests wit
     assert.deepEqual(plain(approvedBody), expectedSettings, `${label}: approved body`);
   }
 });
+
+test('default tags come from the Seerr details route, which the list route leaves empty', async t => {
+  const [{ qualityProfiles, rootFolders, tags, activeTags, activeAnimeTags, ...listed }] = makeSonarrServers();
+  const api = createHarness({ JE: {
+    pluginConfig: {}, t: key => key, escapeHtml: value => String(value ?? ''),
+    session: { getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
+    core: { api: { plugin: async () => ({}), fetch: async url => url.endsWith('/sonarr')
+      ? [{ ...listed, activeTags: [] }]
+      : { server: { ...listed, activeTags, activeAnimeTags }, profiles: qualityProfiles, rootFolders, tags } } },
+  } });
+  t.after(() => api.close());
+  api.load('jellyseerr/api.js');
+  const { servers } = await api.JE.jellyseerrAPI.fetchAdvancedRequestData('tv');
+
+  for (const [isAnime, expected] of [[true, [2]], [false, [1]]]) {
+    const { h, modalEl } = setupModal(t, { isAnime, servers: plain(servers) });
+    assert.deepEqual(plain(h.JE.jellyseerrModal.readAdvancedOptions(modalEl, 'tv')).tags, expected);
+  }
+});
