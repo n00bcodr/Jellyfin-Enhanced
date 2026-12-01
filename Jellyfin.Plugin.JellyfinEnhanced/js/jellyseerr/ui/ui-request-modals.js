@@ -136,7 +136,7 @@
                 statusText = JE.t('jellyseerr_btn_pending') || 'Pending';
             }
 
-            const year = movie.releaseDate ? new Date(movie.releaseDate).getFullYear() : '';
+            const year = movie.releaseDate ? movie.releaseDate.slice(0, 4) : '';
             const poster = movie.posterPath
                 ? `https://image.tmdb.org/t/p/w92${movie.posterPath}`
                 : JE.cdn.url('ibb', 'fdbkXQdP/jellyseerr-poster-not-found.png');

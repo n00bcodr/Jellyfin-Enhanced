@@ -23,7 +23,8 @@
     // guard change compares this before it caches or draws anything.
     let guardRevision = 0;
 
-    window.addEventListener('je:spoiler-state-changed', () => {
+    // Drops every answer on screen, cached or in flight: a guard or the user's country changed.
+    function forgetReleaseDates() {
         guardRevision++;
         releaseDateCache.clear();
         for (const entry of releaseLookups.values()) {
@@ -31,7 +32,9 @@
         }
         releaseLookups.clear();
         document.querySelectorAll('.mediaInfoItem-releaseDate').forEach(chip => chip.remove());
-    });
+    }
+    window.addEventListener('je:spoiler-state-changed', forgetReleaseDates);
+    window.addEventListener('je:elsewhere-region-changed', forgetReleaseDates);
 
     // Prefetches no chip has taken over are aborted with their visit's.
     JE.session?.onUserChange('release-dates', () => {
@@ -102,14 +105,32 @@
         return matches.reduce((a, b) => (a.release_date < b.release_date ? a : b));
     }
 
-    // Each bucket cascades through the configured region, then US, then any
+    const countryCode = (value) => {
+        const code = String(value || '').trim().toUpperCase();
+        return /^[A-Z]{2}$/.test(code) ? code : '';
+    };
+
+    /**
+     * The country whose release dates the user sees, in the same order as their streaming
+     * providers (the server's ResolveReleaseRegionAsync does this for the Requests page).
+     * @returns {Promise<string>} A two-letter country code.
+     */
+    async function releaseRegion() {
+        const config = JE.pluginConfig || {};
+        const seerr = config.ElsewhereUseSeerrRegion && config.JellyseerrEnabled
+            ? await JE.jellyseerrAPI?.getStreamingRegion?.()
+            : null;
+        return countryCode(seerr) || countryCode(JE.userConfig?.elsewhere?.Region) || countryCode(config.DEFAULT_REGION) || 'US';
+    }
+
+    // Each bucket cascades through the user's region, then US, then any
     // region at all, since most countries only record one release type.
     async function getMovieReleaseInfo(tmdbId) {
         const data = await tmdbGet(`/movie/${tmdbId}/release_dates`);
         const results = data?.results;
         if (!Array.isArray(results) || results.length === 0) return [];
 
-        const region = (JE.pluginConfig?.DEFAULT_REGION || 'US').toUpperCase();
+        const region = await releaseRegion();
         const preferredOrder = [region, 'US'].filter((iso, i, arr) => iso && arr.indexOf(iso) === i);
 
         const infos = [];

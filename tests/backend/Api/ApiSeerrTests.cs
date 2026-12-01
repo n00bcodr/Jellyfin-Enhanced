@@ -417,7 +417,7 @@ public class ApiSeerrTests
             var identities = new RequestIdentityService(Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), users,
                 new SpoilerIdentityService(users, fixture.Plugin.Core.Logger), fixture.Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(fixture.Plugin.Core.Manager, library.Object, fixture.Plugin.Core.Logger, identities);
-            return [resolver, new IntegrationCalendarTests.CalendarDatabase(), new SpoilerSeerrRedactor(resolver, library.Object, users, Mock.Of<IUserDataManager>(), new SpoilerNextUnwatchedService(library.Object, users, Mock.Of<IUserDataManager>(), fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
+            return [fixture.Plugin.Core.Manager, resolver, new IntegrationCalendarTests.CalendarDatabase(), new SpoilerSeerrRedactor(resolver, library.Object, users, Mock.Of<IUserDataManager>(), new SpoilerNextUnwatchedService(library.Object, users, Mock.Of<IUserDataManager>(), fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
         });
         f.Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
         var state = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserSpoilerBlur();
@@ -568,6 +568,139 @@ public class ApiSeerrTests
         f.SetUser(f.OtherUserId, admin: true);
         Assert.Equal("2099-01-01", Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").GetString());
     }
+
+    private const string ShowRequest = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1,\"type\":\"tv\",\"status\":2,\"createdAt\":\"2026-01-01T00:00:00Z\",\"media\":{\"tmdbId\":1433,\"tvdbId\":71663,\"status\":4},\"requestedBy\":{\"displayName\":\"A\"}}]}";
+
+    private static void Sonarr(SeerrFixture f, params string[] hosts) => f.Plugin.Plugin.Configuration.SonarrInstances =
+        JsonSerializer.Serialize(hosts.Select(h => new { Name = h, Url = $"http://{h}.invalid", ApiKey = "test-secret", Enabled = true }));
+
+    private static HttpResponseMessage ShowReply(HttpRequestMessage request, Func<string, HttpResponseMessage> sonarr) => request.RequestUri!.AbsolutePath switch
+    {
+        "/api/v3/series" => sonarr(request.RequestUri.Host),
+        "/api/v1/tv/1433" => IntegrationTransport.Response("{\"name\":\"Show\",\"nextEpisodeToAir\":{\"airDate\":\"2099-04-26\"}}"),
+        _ => IntegrationTransport.Response(ShowRequest)
+    };
+
+    [Theory]
+    [InlineData("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]", "2099-04-27T01:00:00Z")]
+    [InlineData("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-26T21:00:00-04:00\"}]", "2099-04-27T01:00:00Z")]
+    [InlineData("[{\"tvdbId\":7,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]", "2099-04-26")] // Sonarr lacks the show
+    [InlineData("[{\"tvdbId\":71663}]", "2099-04-26")] // nothing monitored still to air
+    [InlineData("{\"message\":\"unexpected\"}", "2099-04-26")]
+    [InlineData(null, "2099-04-26")] // Sonarr down
+    public async Task RequestRowsTakeTheNextAirTimeFromSonarrElseKeepTmdbsDate(string? series, string expected)
+    {
+        using var f = GuardedSeerr(out _);
+        Sonarr(f, "sonarr");
+        f.Reply = request => ShowReply(request, _ => series == null ? IntegrationTransport.Response("{}", 500) : IntegrationTransport.Response(series));
+        f.SetUser(f.OtherUserId, admin: true);
+        var row = Rows(await f.Controller.GetRequests(), "requests")[0];
+        Assert.Equal(expected, row.GetProperty("nextAirDate").GetString());
+        Assert.True(row.GetProperty("isComingSoon").GetBoolean());
+        // Spoiler Guard hides Sonarr's time as it does TMDB's date.
+        f.SetUser(f.UserId, admin: true);
+        Assert.Equal(JsonValueKind.Null, Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").ValueKind);
+    }
+
+    [Fact]
+    public async Task RequestRowsTakeTheEarliestAirTimeAcrossSonarrsAndAskNoneWhenNoneIsConnected()
+    {
+        using var f = GuardedSeerr(out _);
+        Sonarr(f, "later", "sooner");
+        f.Reply = request => ShowReply(request, host => IntegrationTransport.Response(
+            "[{\"tvdbId\":71663,\"nextAiring\":\"2099-0" + (host == "sooner.invalid" ? "5" : "6") + "-01T01:00:00Z\"}]"));
+        f.SetUser(f.OtherUserId, admin: true);
+        Assert.Equal("2099-05-01T01:00:00Z", Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").GetString());
+
+        Sonarr(f);
+        f.Calls.Clear();
+        Assert.Equal("2099-04-26", Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").GetString());
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+    }
+
+    private static string Country(string iso, params (int Type, string Date)[] dates) => JsonSerializer.Serialize(new
+    {
+        iso_3166_1 = iso,
+        release_dates = dates.Select(d => new { type = d.Type, release_date = d.Date + "T00:00:00.000Z" })
+    });
+
+    private static async Task<string?> DigitalDate(SeerrFixture f) =>
+        Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("digitalReleaseDate").GetString();
+
+    // FR comes first and is earliest, so neither TMDB's order nor "earliest anywhere" can pass for the region order.
+    [Theory]
+    [InlineData("GB", "2026-03-01")]
+    [InlineData(" gb ", "2026-03-01")]
+    [InlineData("DE", "2026-02-01")] // listed without a digital date: US
+    [InlineData("JP", "2026-02-01")] // not listed: US
+    [InlineData("", "2026-02-01")]
+    public async Task RequestRowsTakeTheDigitalDateOfTheConfiguredRegionThenUs(string region, string expected)
+    {
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = region;
+        var movie = "{\"title\":\"Film\",\"releases\":{\"results\":["
+            + Country("FR", (4, "2026-01-01")) + ","
+            + Country("DE", (3, "2025-12-01")) + ","
+            + Country("US", (4, "2026-02-01")) + ","
+            + Country("GB", (4, "2026-04-01"), (4, "2026-03-01")) + "]}}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
+        f.SetUser(f.OtherUserId, admin: true);
+        Assert.Equal(expected, await DigitalDate(f));
+    }
+
+    [Fact]
+    public async Task RequestRowsFallBackToTheFirstCountryWithADigitalDateAndFollowARegionChange()
+    {
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = "GB";
+        var movie = "{\"title\":\"Film\",\"releases\":{\"results\":["
+            + Country("GB", (3, "2025-12-01")) + ","
+            + Country("US", (5, "2025-12-02")) + ","
+            + Country("FR", (4, "2026-05-01")) + ","
+            + Country("DE", (4, "2026-01-01")) + "]}}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
+        f.SetUser(f.OtherUserId, admin: true);
+        Assert.Equal("2026-05-01", await DigitalDate(f));
+
+        // The cached answer for GB is not reused for DE.
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = "DE";
+        Assert.Equal("2026-01-01", await DigitalDate(f));
+    }
+
+    [Theory]
+    [InlineData("ie", false, "{}", "2026-02-01")]                      // the user's own country beats the admin's
+    [InlineData("", false, "{}", "2026-01-01")]                        // none picked: the admin's
+    [InlineData("Ireland", false, "{}", "2026-01-01")]                 // not a country code: the admin's
+    [InlineData("IE", false, "{\"streamingRegion\":\"FR\"}", "2026-02-01")] // Seerr's counts only when the admin follows it
+    [InlineData("IE", true, "{\"streamingRegion\":\"FR\"}", "2026-03-01")]
+    [InlineData("IE", true, null, "2026-02-01")]                       // Seerr unreadable: the user's own
+    public async Task RequestRowsTakeTheDigitalDateOfTheUsersRegion(string picked, bool followSeerr, string? seerrSettings, string expected)
+    {
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = "IN";
+        f.Plugin.Plugin.Configuration.ElsewhereUseSeerrRegion = followSeerr;
+        f.Plugin.Core.Manager.SaveUserConfiguration(f.OtherUserId.ToString("N"), "elsewhere.json",
+            new Jellyfin.Plugin.JellyfinEnhanced.Configuration.ElsewhereSettings { Region = picked });
+        var movie = "{\"title\":\"Film\",\"releases\":{\"results\":["
+            + Country("IN", (4, "2026-01-01")) + ","
+            + Country("IE", (4, "2026-02-01")) + ","
+            + Country("FR", (4, "2026-03-01")) + "]}}";
+        f.Reply = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/movie/603" => IntegrationTransport.Response(movie),
+            "/api/v1/request" => IntegrationTransport.Response(MovieRequest),
+            _ => seerrSettings == null ? IntegrationTransport.Response("{}", 500) : IntegrationTransport.Response(seerrSettings)
+        };
+        f.SetUser(f.OtherUserId, admin: true);
+        Assert.Equal(expected, await DigitalDate(f));
+
+        // Dropping the pick takes effect on the next load, cached lookups notwithstanding.
+        f.Plugin.Core.Manager.SaveUserConfiguration(f.OtherUserId.ToString("N"), "elsewhere.json",
+            new Jellyfin.Plugin.JellyfinEnhanced.Configuration.ElsewhereSettings());
+        Assert.Equal(followSeerr && seerrSettings != null ? "2026-03-01" : "2026-01-01", await DigitalDate(f));
+    }
+
+    private const string MovieRequest = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1,\"type\":\"movie\",\"status\":2,\"media\":{\"tmdbId\":603,\"status\":3},\"requestedBy\":{\"displayName\":\"A\"}}]}";
 
     // Seerr request 5 belongs to Seerr user 27 (f.UserId); request 6 to user 38 (f.OtherUserId).
     private static Func<HttpRequestMessage, HttpResponseMessage> RequestOwners(int getStatus = 200, int deleteStatus = 204) => request =>

@@ -239,12 +239,12 @@ No available date means no chip. Spoiler Guard's **Hide air date** setting also 
 
     | Item | Date selection |
     | --- | --- |
-    | Movie | Separate cinema, digital, and physical dates. Each category prefers the admin country, then US, then the first other region containing that category. It uses the earliest date within the chosen country/category. |
+    | Movie | Separate cinema, digital, and physical dates. Each category prefers your country (see below), then US, then the first other region containing that category. It uses the earliest date within the chosen country/category. |
     | Series | Next episode's air date, falling back to the last episode's air date. |
     | Season | First dated episode in TMDB response order airing today or later, falling back to the last dated episode in that response. |
     | Episode | Jellyfin's episode premiere date when present, otherwise its TMDB air date. |
 
-    Movies and series need their own TMDB IDs. Child pages need the parent series' TMDB ID and numbering for TMDB lookups. Even an episode using Jellyfin's premiere date needs that parent ID. Your personal **Default Search Country** does not change movie release-date preference.
+    Movies and series need their own TMDB IDs. Child pages need the parent series' TMDB ID and numbering for TMDB lookups. Even an episode using Jellyfin's premiere date needs that parent ID. Your country is your Seerr **Streaming Region** when the admin turns on **Use each user's Seerr streaming region**, otherwise your **Default Search Country**, otherwise the admin **Default Region**. The Requests page picks its digital release date the same way.
 
 ## Integration with Seerr
 

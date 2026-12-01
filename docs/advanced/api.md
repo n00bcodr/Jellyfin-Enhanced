@@ -1693,7 +1693,7 @@ Requests uses Seerr credentials and caller linkage (`400` for missing caller cla
 
 This enriched endpoint differs from the raw `jellyseerr/request` proxy. It does not merge queue items into its `requests` array; queue is fetched separately.
 
-Request records contain `id`, `type`, `title`, `year`, `posterUrl`, `tmdbId`, `tvdbId`, `mediaStatus`, `requestStatus`, `requestedBy`, `requestedByAvatar`, `createdAt`, `jellyfinMediaId`, `digitalReleaseDate`, `theatricalReleaseDate`, `initialAirDate`, `nextAirDate`, `isComingSoon`, `isOrphaned`. Optional fields can be missing/null.
+Request records contain `id`, `type`, `title`, `year`, `posterUrl`, `tmdbId`, `tvdbId`, `mediaStatus`, `requestStatus`, `requestedBy`, `requestedByAvatar`, `createdAt`, `jellyfinMediaId`, `digitalReleaseDate`, `theatricalReleaseDate`, `initialAirDate`, `nextAirDate`, `isComingSoon`, `isOrphaned`. Optional fields can be missing/null. `nextAirDate` is Sonarr's next air time as a UTC timestamp (the earliest across enabled instances) when Sonarr has one for the series, otherwise TMDB's `yyyy-MM-dd` date.
 
 Raw request statuses are `1` Pending, `2` Approved, `3` Declined, `4` Failed, `5` Completed, separate from media availability.
 
