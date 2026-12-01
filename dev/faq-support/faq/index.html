@@ -2953,7 +2953,7 @@
 <p>Check that the item has Intro or Outro segments, then enable the matching auto-skip control.</p>
 <div class="admonition note">
 <p class="admonition-title">Required</p>
-<p>JE reads Jellyfin's stored Intro and Outro media segments; it does not detect them. A segment provider such as Intro Skipper must supply usable start and end boundaries.</p>
+<p>JE reads Jellyfin's stored Intro and Outro media segments; it does not detect them. A segment provider such as Intro Skipper or TheIntroDB must supply usable start and end boundaries. With TheIntroDB, run Jellyfin's <strong>Media Segment Scan</strong> task first.</p>
 </div>
 <ol>
 <li>Check that the item has segments before changing JE settings. The details below explain how to check them with a request.</li>

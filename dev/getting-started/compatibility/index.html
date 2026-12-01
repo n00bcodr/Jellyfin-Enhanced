@@ -2573,9 +2573,9 @@
 <td>It can't create the Home containers those options expect. Custom Tabs mode can suppress JE's standalone sidebar links, so turn it off and select a native Home tab or another available placement.</td>
 </tr>
 <tr>
-<td>Intro Skipper</td>
+<td>Intro Skipper or TheIntroDB</td>
 <td>Timestamp source and admin dependency check for <strong>Auto-Skip</strong></td>
-<td>Auto-skip controls are unavailable in the admin UI when the plugin is known to be absent.</td>
+<td>Auto-skip controls are unavailable in the admin UI when both plugins are known to be absent.</td>
 </tr>
 <tr>
 <td>In-Player Episode Preview</td>
@@ -2591,7 +2591,7 @@
 </table>
 <details class="info">
 <summary>How script loading and auto-skip work</summary>
-<p>Intro Skipper is also detected as SkipIntro. The playback engine reads Jellyfin Media Segments and needs valid intro/outro boundaries.</p>
+<p>Either plugin is enough. Intro Skipper is also detected as SkipIntro. The playback engine reads Jellyfin Media Segments and needs valid intro/outro boundaries.</p>
 <p>JE doesn't automatically switch to an on-disk rewrite when File Transformation is absent. The hidden configuration flag <code>DisableScriptInjectionMiddleware</code> defaults to <code>false</code>. Setting it to <code>true</code> explicitly selects legacy startup injection into <code>WebPath/index.html</code>, which needs write access there. This is separate from File Transformation detection. Normal injection and branding need writable JE configuration/data storage, not a writable web directory. Startup may still clean an old JE script tag from <code>index.html</code>.</p>
 </details>
 <h2 id="external-services-by-feature">External services by feature<a class="headerlink" href="#external-services-by-feature" title="Permanent link">&para;</a></h2>
