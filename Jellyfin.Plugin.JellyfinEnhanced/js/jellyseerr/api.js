@@ -820,6 +820,9 @@
                             const details = await get(`/${serverType}/${server.id}`);
                             return {
                                 ...server,
+                                // The list route lacks the default tags (Sonarr's is empty, with no anime tags); only the details route has them.
+                                activeTags: details.server?.activeTags ?? server.activeTags,
+                                activeAnimeTags: details.server?.activeAnimeTags,
                                 qualityProfiles: details.profiles || [],
                                 rootFolders: details.rootFolders || [],
                                 tags: details.tags || []
