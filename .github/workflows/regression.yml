@@ -75,6 +75,8 @@ jobs:
           exit 1
 
   backend:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -124,6 +126,8 @@ jobs:
           retention-days: 14
 
   frontend:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -146,37 +150,37 @@ jobs:
             coverage/
           retention-days: 14
 
-  # The browser suite only exercises the injected web files, the admin pages and its own
-  # fixtures, so a PR that touches none of them (backend C#, docs, locales) skips it.
-  # Of the locales only en.json counts: the browser tests load no translated file.
-  # Pushes, the weekly schedule and manual runs always run it. A job skipped by `if`
-  # counts as passing for required checks.
-  browser-changes:
+  # A pull request that only changes translated locale files skips the backend, frontend and
+  # browser tests; en.json does not count as translated. The browser suite only exercises the
+  # injected web files, the admin pages and its own fixtures, so it also skips a PR that touches
+  # none of them (backend C#, docs). Pushes, the weekly schedule and manual runs run everything.
+  # A job skipped by `if` counts as passing for required checks.
+  changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.diff.outputs.run }}
+      code: ${{ steps.diff.outputs.code }}
+      browser: ${{ steps.diff.outputs.browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - id: diff
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            echo run=true >> "$GITHUB_OUTPUT"; exit 0
+          code=true browser=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            # Every changed file except the translated locale files.
+            relevant=$(awk '!/\/js\/locales\// || /\/en\.json$/' <<< "$changed")
+            [ -n "$relevant" ] || code=false
+            grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)' <<< "$relevant" || browser=false
           fi
-          if git diff --name-only HEAD^1 HEAD \
-              | awk '!/\/js\/locales\// || /\/en\.json$/' \
-              | grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)'; then
-            echo run=true >> "$GITHUB_OUTPUT"
-          else
-            echo run=false >> "$GITHUB_OUTPUT"
-          fi
+          { echo "code=$code"; echo "browser=$browser"; } >> "$GITHUB_OUTPUT"
 
   # One job per Playwright project so the three run in parallel, each installing only its own browser.
   browser:
-    needs: browser-changes
-    if: needs.browser-changes.outputs.run == 'true'
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.browser != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:

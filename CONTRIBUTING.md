@@ -168,7 +168,7 @@ Adding a client module:
 
 ## ✅ CI Checks
 
-Pull requests run automated backend regressions for both Jellyfin targets, JavaScript behavioral tests with coverage, and browser tests, alongside the static checks below. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
+Pull requests run automated backend regressions for both Jellyfin targets, JavaScript behavioral tests with coverage, and browser tests, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those three; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
 
 | Check | What it does | Reproduce locally |
 |---|---|---|
