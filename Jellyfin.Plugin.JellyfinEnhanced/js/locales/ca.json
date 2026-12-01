@@ -1615,5 +1615,6 @@
     "toast_skipped_segment": "{{icon:skip}} S'ha omès: {segment}",
     "bookmark_search_library": "Cerca a la teva biblioteca",
     "panel_settings_spoiler_guard_override_season_posters_desc": "Desmarca-ho per veure els pòsters de les temporades que encara no has començat.",
-    "panel_settings_spoiler_guard_override_season_posters": "Pòsters de temporades"
+    "panel_settings_spoiler_guard_override_season_posters": "Pòsters de temporades",
+    "leavingsoon_to_free": "{size} to be freed"
 }
