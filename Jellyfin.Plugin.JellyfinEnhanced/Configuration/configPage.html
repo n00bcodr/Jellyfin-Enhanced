@@ -1485,13 +1485,21 @@
                 jeUpdateDirtyIndicator();
             }
 
+            // Until the admin really edits something, any difference is late async population (selects, lists,
+            // status cards finishing after the baseline), not a change, so it re-baselines instead of flagging.
+            let _jeUserEdited = false;
+
             function jeUpdateDirtyIndicator() {
-                const dirty = _jeSavedSnapshot !== null && jeSnapshotFormState() !== _jeSavedSnapshot;
-                if (saveDock) saveDock.classList.toggle('je-dirty', dirty);
+                if (_jeSavedSnapshot === null) return;
+                const now = jeSnapshotFormState();
+                if (!_jeUserEdited && now !== _jeSavedSnapshot) _jeSavedSnapshot = now;
+                if (saveDock) saveDock.classList.toggle('je-dirty', now !== _jeSavedSnapshot);
             }
 
-            form.addEventListener('input', jeUpdateDirtyIndicator);
-            form.addEventListener('change', jeUpdateDirtyIndicator);
+            ['input', 'change', 'keydown'].forEach((t) => form.addEventListener(t, (e) => {
+                if (e.isTrusted && !(t === 'keydown' && e.key === 'Tab')) _jeUserEdited = true;
+                if (t !== 'keydown') jeUpdateDirtyIndicator();
+            }, true));
             // Fallback poll for structural changes that don't fire input/change (adding/removing a row).
             setInterval(jeUpdateDirtyIndicator, 1000);
 
