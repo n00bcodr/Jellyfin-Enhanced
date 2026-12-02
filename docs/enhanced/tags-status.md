@@ -86,7 +86,7 @@ Two removal tools can feed **Leaving soon**, the item menu and the home row: **M
 
 ![Leaving soon badges (Maintainerr) and direct-play warnings on library cards](../images/tags/status-leaving-direct-play.webp)
 
-[Maintainerr](https://github.com/jorenn92/Maintainerr) puts the media its rules will delete into collections (often one called **Leaving Soon**) and deletes each item a set number of days after it was added. With **Leaving soon** on, cards say when an item goes.
+[Maintainerr](https://github.com/Maintainerr/Maintainerr) puts the media its rules will delete into collections (often one called **Leaving Soon**) and deletes each item a set number of days after it was added. With **Leaving soon** on, cards say when an item goes.
 
 An administrator sets the source in [**\*arr** › **Maintainerr**](../open-in-jellyfin.md?tab=arr&card=maintainerr) (shown as a linked copy under **Services**; the [**Media Tags** › **Status badges**](../open-in-jellyfin.md?jeSection=media-tags&tab=badges) › **Leaving soon** section shows its live state, with a **Refresh now** button and a link to the settings, and the Overview tab's **Service Status** lists Maintainerr with its last read):
 
