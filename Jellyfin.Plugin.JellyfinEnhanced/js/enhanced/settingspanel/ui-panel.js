@@ -594,6 +594,14 @@
             return JE.t('toast_feature_status', { feature, status });
         };
         document.addEventListener('keydown', closeHelp);
+        // Typed characters and Space stay inside the panel: otherwise jellyfin-web's player
+        // handlers on document run too (K/J/L/Space pause and seek while typing in search).
+        // Escape, Tab, Enter and arrows still bubble; '?' only outside text fields (closeHelp).
+        help.addEventListener('keydown', (ev) => {
+            if (ev.key.length !== 1) return;
+            if (ev.key === '?' && !isEditableKeyboardTarget(ev.target)) return;
+            ev.stopPropagation();
+        });
         document.getElementById('closeSettingsPanel').addEventListener('click', closeHelp);
 
         if (!JE.pluginConfig.DisableAllShortcuts) {
