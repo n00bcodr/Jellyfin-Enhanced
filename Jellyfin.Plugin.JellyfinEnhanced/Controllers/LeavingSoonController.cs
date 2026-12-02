@@ -104,7 +104,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var items = LeavingSoonSectionResults.Order(_leaving.MaintainerrItems(config), id => _libraryManager.GetItemById(id), item => item.IsVisibleStandalone(user));
             if (limit is > 0) items = items.Take(limit.Value).ToList();
-            var dtos = _dtoService.GetBaseItemDtos(items, new DtoOptions(), user);
+            // Wholphin cannot decode the track lists of some 4K files (VideoRangeType DOVIWithHDR10Plus), so it gets the list without them.
+            var options = new DtoOptions();
+            if (string.Equals(UserHelper.GetClaimValue(User, "Jellyfin-Client"), "Wholphin", StringComparison.OrdinalIgnoreCase))
+                options.Fields = options.Fields.Where(f => f != ItemFields.MediaSources && f != ItemFields.MediaStreams).ToArray();
+            var dtos = _dtoService.GetBaseItemDtos(items, options, user);
             return new QueryResult<BaseItemDto>(dtos);
         }
 
