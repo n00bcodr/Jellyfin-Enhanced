@@ -5516,7 +5516,7 @@ filter's shape, or not offered on that page.</p>
 <td>GET</td>
 <td><code>leaving-soon/items</code></td>
 <td>Signed-in user</td>
-<td>Optional <code>limit</code> → a standard item list <code>{Items, TotalRecordCount}</code> of the movies and series that are leaving, soonest first, as the user may see them. For home screen plugins such as KefinTweaks. 404 when no removal tool has an address.</td>
+<td>Optional <code>limit</code> → a standard item list <code>{Items, TotalRecordCount}</code> of the movies and series that are leaving, soonest first, as the user may see them. For home screen plugins such as KefinTweaks. Wholphin gets the list without <code>MediaSources</code> and <code>MediaStreams</code> (it cannot decode the newest <code>VideoRangeType</code> names); every other client gets the full items. 404 when no removal tool has an address.</td>
 </tr>
 <tr>
 <td>GET</td>
