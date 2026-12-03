@@ -1371,6 +1371,42 @@
             .finally(() => { pendingMenuOpen = null; });
     }
 
+    /**
+     * The stream index of the subtitle track playing, read from the checked row of jellyfin-web's own
+     * subtitle menu (opened without showing it and closed again). For when the server's session can't
+     * be matched to this page (some wrappers report under another device id).
+     * @returns {Promise<number|null>} The index (-1 when subtitles are off), null when the menu can't be read.
+     */
+    async function readActiveSubtitleIndex() {
+        if (!isOnVideoPage() || pendingMenuOpen) return null;
+        const selector = 'button.btnSubtitles';
+        const title = osdButtonTitle(selector);
+        const style = document.createElement('style');
+        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
+        document.head.appendChild(style);
+        try {
+            closeActionSheet();
+            pendingMenuOpen = openOsdMenu(selector, title);
+            const container = await pendingMenuOpen;
+            if (!container) return null;
+            const checked = Array.from(container.querySelectorAll('.actionSheetMenuItem'))
+                .filter(item => /^-?\d+$/.test(item.getAttribute('data-id') || ''))
+                .find(item => {
+                    const check = item.querySelector('.listItemIcon.check');
+                    return check && getComputedStyle(check).visibility !== 'hidden';
+                });
+            closeActionSheet(container);
+            return checked ? Number(checked.getAttribute('data-id')) : null;
+        } catch (err) {
+            console.warn('🪼 Jellyfin Enhanced: reading the subtitle menu failed', err);
+            return null;
+        } finally {
+            pendingMenuOpen = null;
+            // After the sheet's exit animation, or it would flash visible while closing.
+            setTimeout(() => style.remove(), 400);
+        }
+    }
+
     // ── DOM-free track cycling (primary path) ────────────────────────────────
     //
     // Tracks are switched through the server's remote-control channel:
@@ -2192,7 +2228,9 @@
     JE.internals.player = Object.assign(JE.internals.player || {}, {
         getVideo,
         getCurrentVideoItemId,
-        probeOwnSession
+        probeOwnSession,
+        readActiveSubtitleIndex,
+        getActiveMediaSourceId
     });
 
 })(window.JellyfinEnhanced);
