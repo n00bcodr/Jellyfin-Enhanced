@@ -1633,6 +1633,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#how-to-comment-close-or-reopen" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How to Comment, Close or Reopen
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#issue-types" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3427,14 +3438,14 @@
 <p>Automatic movie/season requests go directly to Seerr. They bypass JE's parental-request checks and do not check the <strong>Blocked Users</strong> list. Scheduled watchlist matching is not limited to each user's library access. Review <a href="#auto-request-settings">automation limits</a> and <a href="#retention-and-access-limits">watchlist access limits</a> before relying on parental filtering for them.</p>
 </div>
 <h3 id="issue-reporting">Issue Reporting<a class="headerlink" href="#issue-reporting" title="Permanent link">&para;</a></h3>
-<p>Report video, audio, subtitle, or other media problems to Seerr without leaving an eligible Jellyfin detail page. The modal also shows existing reports and comments grouped by type.</p>
+<p>Report video, audio, subtitle, or other media problems to Seerr without leaving an eligible Jellyfin detail page. The modal also shows existing reports and comments grouped by type, and you can comment on them. Administrators can also close and reopen them.</p>
 <h4 id="how-to-report">How to Report<a class="headerlink" href="#how-to-report" title="Permanent link">&para;</a></h4>
 <p><strong>How to use:</strong></p>
 <ol>
 <li>Open a movie, series, regular season, or episode detail page and press the report icon (<strong>Report issue</strong>).</li>
 <li>Select <strong>Issue Type</strong>. Optionally enter <strong>Description (Optional)</strong>.</li>
 <li>For TV, use <strong>Season</strong>/<strong>Episode</strong> as appropriate. Selectors use local library entries; season/episode pages attempt to preselect and lock the corresponding fields.</li>
-<li>Press <strong>Submit Report</strong>.</li>
+<li>Press <strong>Submit Issue</strong>.</li>
 </ol>
 <figure class="je-video">
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="Opening and filling a Seerr issue report without submitting it">
@@ -3443,10 +3454,17 @@
   <figcaption>The demonstration fills an episode report and cancels before submission.</figcaption>
 </figure>
 
+<h4 id="how-to-comment-close-or-reopen">How to Comment, Close or Reopen<a class="headerlink" href="#how-to-comment-close-or-reopen" title="Permanent link">&para;</a></h4>
+<ol>
+<li>Open the report modal and find the report under the existing issues.</li>
+<li>Type in <strong>Add a comment…</strong> under it and press <strong>Comment</strong>.</li>
+<li>Administrators also get <strong>Close Issue</strong>, which reads <strong>Close with Comment</strong> once you have typed something. A resolved issue offers <strong>Reopen Issue</strong> or <strong>Reopen with Comment</strong>.</li>
+</ol>
+<p>The comment box shows only where Seerr accepts a comment: on your own report if you can create issues, or on any report if you can manage issues. Closing and reopening are further limited to Jellyfin administrators.</p>
 <p>Admin settings under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=discovery-ui-extras"><strong>Seerr</strong> → <strong>Discovery &amp; UI Extras</strong></a>; every option and default is in the <a href="../seerr-settings/#show-report-issue-button">full reference</a>.</p>
 <div class="admonition note">
 <p class="admonition-title">Reporting requirements</p>
-<p>You need a linked account and permission to create issues. Viewing reports needs viewing permission. Manage issue status and conversations in Seerr.</p>
+<p>You need a linked account and permission to create issues. Viewing reports needs viewing permission, and commenting needs both. Only administrators close or reopen issues.</p>
 </div>
 <h4 id="issue-types">Issue Types<a class="headerlink" href="#issue-types" title="Permanent link">&para;</a></h4>
 <p>Choose <strong>Video</strong>, <strong>Audio</strong>, <strong>Subtitles</strong>, or <strong>Other</strong> in <strong>Issue Type</strong>.</p>
@@ -3454,7 +3472,7 @@
 <summary>How it works</summary>
 <p>Specials (season zero) and other item types are excluded. The item needs TMDB identification. Movies and series use their own TMDB ID. Season and episode pages always use the parent series' TMDB ID, because Seerr tracks TV media only by series, and send the selected season and episode numbers with the report. Submission also needs a Seerr media record (<code>mediaInfo.id</code>). Ordinary users need <code>CREATE_ISSUES</code> or <code>MANAGE_ISSUES</code>; reads need <code>VIEW_ISSUES</code> or <code>MANAGE_ISSUES</code>. Linked Jellyfin/Seerr administrators bypass those local permission checks.</p>
 <p>Missing linkage can fail submission while the button remains visible. If Seerr is inactive at initialization, the reporter is not added; if availability fails later, an eligible identified item can show a disabled reporting button. Missing identification can also make reporting unavailable.</p>
-<p>Existing-report and indicator fetches each inspect at most 50 global issue entries, filtered locally by title, so older matching reports can be absent. The modal has no resolve, reopen, delete, or comment-posting controls.</p>
+<p>Existing-report and indicator fetches each inspect at most 50 global issue entries, filtered locally by title, so older matching reports can be absent. The modal has no delete control. The open issue count on the report button updates when the page is next loaded.</p>
 </details>
 <h2 id="requests-page">Requests Page<a class="headerlink" href="#requests-page" title="Permanent link">&para;</a></h2>
 <p>The shared Requests page combines Seerr requests and optional issues with *arr downloads/history. This page is the guide to its Seerr parts; see <a href="../../arr/arr-features/">*arr features</a> for download progress, search, import outcomes, and history. Spoiler Guard's <strong>Hide air date</strong> setting also hides dates here for protected titles.</p>
@@ -3524,7 +3542,7 @@
 <p>Admin setting under <a href="../../open-in-jellyfin/?tab=pages&amp;card=requests-page"><strong>Pages</strong> → <strong>Requests Page</strong></a>; every option and default is in <a href="../seerr-settings/#show-seerr-issues-section">Seerr settings → Show Seerr Issues Section</a>.</p>
 <details class="note">
 <summary>Details</summary>
-<p>Ordinary linked users need <code>VIEW_ISSUES</code> or <code>MANAGE_ISSUES</code>; linked Jellyfin/Seerr administrators bypass the local viewing check. Users without viewing permission cannot load issue data; the section shows <strong>Could not load issues</strong>, with a <strong>No permission to view issues</strong> toast for an HTTP 403 response. The modal lets you read existing reports/comments or submit another report when authorized. Manage issue status and conversations in Seerr.</p>
+<p>Ordinary linked users need <code>VIEW_ISSUES</code> or <code>MANAGE_ISSUES</code>; linked Jellyfin/Seerr administrators bypass the local viewing check. Users without viewing permission cannot load issue data; the section shows <strong>Could not load issues</strong>, with a <strong>No permission to view issues</strong> toast for an HTTP 403 response. The modal lets you read existing reports/comments, <a href="#how-to-comment-close-or-reopen">comment on them</a> (administrators can also close and reopen them) or submit another report when authorized.</p>
 </details>
 <h3 id="watchlist-sync">Watchlist Sync<a class="headerlink" href="#watchlist-sync" title="Permanent link">&para;</a></h3>
 <p>JE adds items between your Seerr and Jellyfin watchlists. You can sync in either direction; removing an item from one watchlist does not remove it from the other.</p>
