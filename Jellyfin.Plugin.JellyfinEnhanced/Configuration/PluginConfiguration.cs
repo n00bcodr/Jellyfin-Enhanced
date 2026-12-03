@@ -68,6 +68,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             AutoSkipCommercial = false;
             LongPress2xEnabled = false;
             SubtitleSyncButtonEnabled = false;
+            PipButtonEnabled = false;
+            JumpBackButtonEnabled = false;
             RandomButtonEnabled = true;
             RandomIncludeMovies = true;
             RandomIncludeShows = true;
@@ -631,6 +633,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         /// <summary>Default for the player's Subtitle Sync button (lists the subtitle lines to sync to, search or jump to).</summary>
         public bool SubtitleSyncButtonEnabled { get; set; }
+
+        /// <summary>Defaults for the player's Picture-in-Picture and Jump to Last Position buttons.</summary>
+        public bool PipButtonEnabled { get; set; }
+        public bool JumpBackButtonEnabled { get; set; }
         public bool RandomButtonEnabled { get; set; }
         public bool RandomIncludeMovies { get; set; }
         public bool RandomIncludeShows { get; set; }

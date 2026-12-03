@@ -258,6 +258,7 @@
             if (JE.isVideoPage()) {
                 JE.addOsdSettingsButton();
                 JE.addSubtitleSyncButton?.();
+                JE.addPlayerButtons?.();
                 JE.initializeAutoSkipObserver?.();
                 JE.applySavedStylesWhenReady();
                 // Attach seek tracker to the video element as soon as it exists; a player

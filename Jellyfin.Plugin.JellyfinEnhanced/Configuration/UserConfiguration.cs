@@ -11,6 +11,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool AutoPipEnabled { get; set; }
         public bool LongPress2xEnabled { get; set; }
         public bool SubtitleSyncButtonEnabled { get; set; }
+        public bool PipButtonEnabled { get; set; }
+        public bool JumpBackButtonEnabled { get; set; }
         public bool PauseScreenEnabled { get; set; }
         public int PauseScreenDelaySeconds { get; set; } = 5;
         public bool AutoSkipIntro { get; set; }

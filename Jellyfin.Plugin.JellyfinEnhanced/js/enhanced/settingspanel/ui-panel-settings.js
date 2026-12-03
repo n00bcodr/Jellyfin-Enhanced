@@ -650,6 +650,10 @@
         addSettingToggleListener('subtitleSyncButtonEnabled', 'subtitleSyncButtonEnabled', 'feature_subtitle_sync_button');
         // Shows or removes the player button at once when the panel is opened from the player.
         document.getElementById('subtitleSyncButtonEnabled')?.addEventListener('change', () => JE.addSubtitleSyncButton?.());
+        addSettingToggleListener('pipButtonEnabled', 'pipButtonEnabled', 'feature_pip_button');
+        document.getElementById('pipButtonEnabled')?.addEventListener('change', () => JE.addPlayerButtons?.());
+        addSettingToggleListener('jumpBackButtonEnabled', 'jumpBackButtonEnabled', 'feature_jump_back_button');
+        document.getElementById('jumpBackButtonEnabled')?.addEventListener('change', () => JE.addPlayerButtons?.());
 
         // --- Dynamic subtitle-styling warnings ---
         // Both warnings only matter when JE's custom subtitle styling is actually

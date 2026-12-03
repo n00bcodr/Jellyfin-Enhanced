@@ -19,3 +19,17 @@ test('percentage seek uses actual duration and last-position tracker is consumed
 test('player item identity comes from the video route id',t=>{
  const h=setup(t);h.window.location.hash='#!/video?id=route-item';assert.equal(h.JE.internals.player.getCurrentVideoItemId(),'route-item');
 });
+test('optional player buttons follow their settings, are added once and run their action',t=>{
+ const h=setup(t,'<video></video><div class="videoOsdBottom"><div><button class="btnPip hide"></button><button class="btnVideoOsdSettings"></button></div></div>');
+ let touch=false;h.window.matchMedia=query=>({matches:touch&&query==='(pointer: coarse)'});
+ let pip=0,jumps=0;const ids=()=>[...h.document.querySelectorAll('[id^="je-"][type="button"]')].map(b=>b.id);
+ Object.defineProperty(h.document,'pictureInPictureEnabled',{value:true,configurable:true});
+ h.video.requestPictureInPicture=()=>{pip++;return Promise.resolve();};h.JE.jumpToLastPosition=()=>jumps++;
+ h.JE.addPlayerButtons();assert.deepEqual(ids(),[]);
+ h.JE.currentSettings={pipButtonEnabled:true,jumpBackButtonEnabled:true};h.JE.addPlayerButtons();assert.deepEqual(ids(),[],'not with a mouse');
+ touch=true;h.JE.addPlayerButtons();h.JE.addPlayerButtons();
+ assert.deepEqual(ids(),['je-pip-button','je-jump-back-button']);
+ for(const id of ids())h.document.getElementById(id).click();assert.deepEqual([pip,jumps],[1,1]);
+ h.document.querySelector('.btnPip').classList.remove('hide');h.JE.addPlayerButtons();assert.deepEqual(ids(),['je-jump-back-button'],'the native PiP button wins');
+ h.JE.currentSettings={};h.JE.addPlayerButtons();assert.deepEqual(ids(),[]);
+});
