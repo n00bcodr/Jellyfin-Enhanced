@@ -94,6 +94,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Cycle Aspect Ratio** | ++a++ | Player. Cycles **Auto → Cover → Fill**. |
 | **Show Playback Info** | ++i++ | Player. Toggles JE's statistics overlay. |
 | **Subtitle Menu** | ++s++ | Player. Opens the subtitle menu. |
+| **Audio Menu** | Unassigned | Player. Opens the audio track menu. Assign a key to use it. |
 | **Cycle Subtitle Tracks** | ++c++ | Player. Cycles tracks, including **Off**. |
 | **Cycle Audio Tracks** | ++v++ | Player. Cycles audio tracks, without an Off option. |
 | **Increase Playback Speed** | ++plus++ | Player. Steps up through 0.25×, 0.5×, 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×. |

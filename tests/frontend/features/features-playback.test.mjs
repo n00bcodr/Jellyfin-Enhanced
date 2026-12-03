@@ -33,3 +33,11 @@ test('optional player buttons follow their settings, are added once and run thei
  h.document.querySelector('.btnPip').classList.remove('hide');h.JE.addPlayerButtons();assert.deepEqual(ids(),['je-jump-back-button'],'the native PiP button wins');
  h.JE.currentSettings={};h.JE.addPlayerButtons();assert.deepEqual(ids(),[]);
 });
+test('the Audio Menu shortcut does nothing until assigned, then opens the audio menu once',t=>{
+ const state={activeShortcuts:{AudioMenu:''}};let opened=0;
+ const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/events.js');
+ h.document.querySelector('.btnAudio').addEventListener('click',()=>opened++);
+ const press=()=>h.JE.keyListener(new h.window.KeyboardEvent('keydown',{key:'u'}));
+ press();assert.equal(opened,0);state.activeShortcuts.AudioMenu='U';press();assert.equal(opened,1);
+ h.document.body.insertAdjacentHTML('beforeend','<div class="actionSheet"></div>');press();assert.equal(opened,1);
+});

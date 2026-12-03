@@ -149,6 +149,12 @@
                     document.querySelector('button.btnSubtitles')?.click();
                 }
                 break;
+            case activeShortcuts.AudioMenu:
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                // An open menu (Escape closes it) is not stacked on.
+                if (!document.querySelector('.actionSheet')) document.querySelector('button.btnAudio')?.click();
+                break;
             case activeShortcuts.CycleSubtitleTracks:
                 e.preventDefault();
                 e.stopImmediatePropagation();
