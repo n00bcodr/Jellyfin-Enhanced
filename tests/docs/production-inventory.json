@@ -3716,6 +3716,24 @@
     },
     {
       "verb": "POST",
+      "path": "/JellyfinEnhanced/jellyseerr/issue/{id}/comment",
+      "method": "ReplyToJellyseerrIssue",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/jellyseerr/issue/{id}/status",
+      "method": "SetJellyseerrIssueStatus",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
       "path": "/JellyfinEnhanced/UploadBrandingImage",
       "method": "UploadBrandingImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
@@ -11077,7 +11095,7 @@
   "counts": {
     "build_targets": 2,
     "files": 503,
-    "routes": 225,
+    "routes": 227,
     "configuration_properties": 798,
     "storage_references": 91,
     "scheduled_tasks": 17,

@@ -110,10 +110,19 @@
                 .pill-status-open { background: rgba(255, 200, 0, 0.18); color: #ffd666; }
                 .pill-number-resolved, .pill-status-resolved { background: rgba(0, 180, 60, 0.18); color: #8dffb0; }
                 .jellyseerr-issue-message { margin-top: 6px; color: #ddd; white-space: pre-wrap; }
-                .jellyseerr-issue-comments { margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px; display: grid; gap: 6px; }
-                .jellyseerr-issue-comment { padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); }
-                .jellyseerr-issue-comment-meta { font-size: 12px; color: #9aa; margin-bottom: 2px; }
-                .jellyseerr-issue-comment-body { color: #eaeaea; font-size: 14px; white-space: pre-wrap; }
+                .jellyseerr-issue-comments { margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 10px; display: grid; gap: 10px; }
+                .jellyseerr-issue-comment { display: flex; align-items: flex-start; gap: 12px; }
+                .jellyseerr-issue-avatar { position: relative; flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: rgba(148,163,184,0.3); color: #e2e8f0; font-weight: 700; }
+                .jellyseerr-issue-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+                .jellyseerr-issue-summary .jellyseerr-issue-avatar { width: 22px; height: 22px; font-size: 11px; }
+                .jellyseerr-issue-comment-main { flex: 1; min-width: 0; }
+                .jellyseerr-issue-comment-body { position: relative; padding: 10px 14px; border-radius: 6px; background: rgba(30,41,59,0.9); border: 1px solid rgba(148,163,184,0.4); color: #eaeaea; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+                .jellyseerr-issue-comment-body::before { content: ''; position: absolute; left: -6px; top: 12px; width: 10px; height: 10px; transform: rotate(45deg); background: rgb(30,41,59); border-left: 1px solid rgba(148,163,184,0.4); border-bottom: 1px solid rgba(148,163,184,0.4); }
+                .jellyseerr-issue-comment-meta { font-size: 12px; color: #9aa; margin-top: 4px; text-align: right; }
+                .jellyseerr-issue-reply { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+                .jellyseerr-issue-reply .jellyseerr-modal-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; }
+                .jellyseerr-issue-reply .jellyseerr-modal-button .material-icons { font-size: 18px; }
+                .jellyseerr-modal-button-danger { background: #b91c1c; color: #fff; border: 1px solid #ef4444; }
                 .jellyseerr-issues-empty { color: #9aa; padding: 8px 0; }
             </style>
             <div class="jellyseerr-issue-form">
@@ -240,6 +249,139 @@
                 return `${day}-${mon}-${year} ${time}`;
             };
 
+            const userName = (user) => user?.jellyfinUsername || user?.displayName || user?.username || user?.email || 'Someone';
+
+            // Seerr's own pictures come through the plugin; the initial stays when there is none or it fails to load.
+            const avatarHtml = (user) => {
+                const avatar = user?.avatar || '';
+                const src = avatar.startsWith('/') ? `/JellyfinEnhanced/proxy/avatar?path=${encodeURIComponent(avatar)}` : avatar;
+                const image = src ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(src)}" alt="" style="display:none" onerror="this.style.display='none'">` : '';
+                return `<span class="jellyseerr-issue-avatar" aria-hidden="true">${escapeHtml(userName(user).charAt(0).toUpperCase())}${image}</span>`;
+            };
+
+            const timeAgo = (iso) => {
+                const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+                if (!Number.isFinite(seconds)) return '';
+                const units = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]];
+                const [unit, size] = units.find(([, length]) => Math.abs(seconds) >= length) || ['second', 1];
+                return new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.round(seconds / size), unit);
+            };
+
+            const commentHtmlFor = (comment) => {
+                const posted = escapeHtml(JE.t('jellyseerr_issue_posted', { time: timeAgo(comment.createdAt), name: '%NAME%' }))
+                    .replace('%NAME%', () => `<strong>${escapeHtml(userName(comment.user))}</strong>`);
+                return `
+                    <div class="jellyseerr-issue-comment">
+                        ${avatarHtml(comment.user)}
+                        <div class="jellyseerr-issue-comment-main">
+                            <div class="jellyseerr-issue-comment-body">${escapeHtml(comment.message || '')}</div>
+                            <div class="jellyseerr-issue-comment-meta" title="${escapeHtml(fmtDate(comment.createdAt))}">${posted}</div>
+                        </div>
+                    </div>`;
+            };
+
+            // Only administrators get the close and reopen button. As in Seerr, its label says when the typed comment goes with it.
+            const canSetStatus = !!JE.helpers?.isAdmin?.();
+            const statusButtonLabel = (status, withComment) => JE.t(status === 'resolved'
+                ? (withComment ? 'jellyseerr_issue_close_comment' : 'jellyseerr_issue_close')
+                : (withComment ? 'jellyseerr_issue_reopen_comment' : 'jellyseerr_issue_reopen'));
+            const buttonHtml = (style, icon, label, attributes) =>
+                `<button type="button" class="jellyseerr-modal-button jellyseerr-modal-button-${style}" ${attributes}><span class="material-icons" aria-hidden="true">${icon}</span><span class="jellyseerr-issue-button-label">${escapeHtml(label)}</span></button>`;
+
+            const renderCard = (issue) => {
+                const createdAt = fmtDate(issue.createdAt);
+                const comments = Array.isArray(issue.comments) ? issue.comments : [];
+
+                // Use first comment as description when no issue.message
+                const [firstComment, ...restComments] = comments;
+                const commentsHtml = restComments.map(commentHtmlFor).join('');
+
+                const mainMessage = escapeHtml(issue.message || (firstComment?.message || '(No description)'));
+                const statusText = statusLabels[issue.status] || '';
+                const isResolved = String(issue.status) === '2' || String(issue.status).toLowerCase() === 'resolved';
+                const numberClass = isResolved ? 'pill-number-resolved' : 'pill-number-open';
+                const statusClass = isResolved ? 'pill-status-resolved' : 'pill-status-open';
+                const summary = `<span class="jellyseerr-pill ${numberClass}">#${escapeHtml(String(issue.id))}</span><span class="jellyseerr-pill ${statusClass}">${escapeHtml(statusText || (isResolved ? 'Resolved' : 'Open'))}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${createdAt}</span>` : ''}`;
+                const nextStatus = isResolved ? 'open' : 'resolved';
+                const statusButton = canSetStatus
+                    ? buttonHtml(isResolved ? 'secondary' : 'danger', isResolved ? 'refresh' : 'check_circle_outline', statusButtonLabel(nextStatus, false), `data-status="${nextStatus}"`)
+                    : '';
+                const placeholder = escapeHtml(JE.t('jellyseerr_issue_add_comment'));
+                // Only where Seerr would accept it: the reporter, or someone who manages issues.
+                const replyHtml = issue.canComment ? `
+                        <div class="jellyseerr-issue-reply">
+                            <textarea class="jellyseerr-issue-textarea" rows="3" placeholder="${placeholder}" aria-label="${placeholder} #${escapeHtml(String(issue.id))}"></textarea>
+                            ${statusButton}
+                            ${buttonHtml('primary', 'chat_bubble_outline', JE.t('jellyseerr_issue_comment'), 'data-comment disabled')}
+                        </div>` : '';
+                return `
+                    <div class="jellyseerr-issue-card" data-issue-id="${escapeHtml(String(issue.id))}">
+                        <div class="jellyseerr-issue-summary">${summary}${avatarHtml(issue.createdBy)}<span class="jellyseerr-issue-reporter">${escapeHtml(userName(issue.createdBy))}</span></div>
+                        <div class="jellyseerr-issue-message">${mainMessage}</div>
+                        ${commentsHtml ? `<div class="jellyseerr-issue-comments">${commentsHtml}</div>` : ''}
+                        ${replyHtml}
+                    </div>
+                `;
+            };
+
+            // Comment needs text; the status button's label follows it.
+            const syncReply = (card) => {
+                const hasText = !!card.querySelector('textarea').value.trim();
+                card.querySelector('[data-comment]').disabled = !hasText;
+                const statusButton = card.querySelector('[data-status]');
+                if (statusButton) statusButton.querySelector('.jellyseerr-issue-button-label').textContent = statusButtonLabel(statusButton.dataset.status, hasText);
+            };
+
+            bodyEl?.addEventListener('input', (e) => {
+                if (e.target.closest('.jellyseerr-issue-reply')) syncReply(e.target.closest('.jellyseerr-issue-card'));
+            });
+
+            // Comment on, close or reopen an existing issue. Typed text goes first, so a failure never closes without it.
+            bodyEl?.addEventListener('click', async (e) => {
+                const button = e.target.closest('.jellyseerr-issue-reply button');
+                if (!button) return;
+                const card = button.closest('.jellyseerr-issue-card');
+                const input = card.querySelector('textarea');
+                const status = button.dataset.status;
+                const message = input.value.trim();
+                if (!status && !message) return;
+                const issueId = Number(card.dataset.issueId);
+                card.querySelectorAll('.jellyseerr-issue-reply button').forEach(b => { b.disabled = true; });
+                input.readOnly = true;
+                let changed = false;
+                try {
+                    if (message) {
+                        await JE.jellyseerrAPI.replyToIssue(issueId, message);
+                        changed = true;
+                        input.value = '';
+                    }
+                    if (status) {
+                        await JE.jellyseerrAPI.setIssueStatus(issueId, status);
+                        changed = true;
+                    }
+                } catch (error) {
+                    console.error(`${logPrefix} Failed to update issue ${issueId}:`, error);
+                    JE.toast(JE.t('jellyseerr_issue_update_error'), 4000);
+                }
+                const issue = changed ? await JE.jellyseerrAPI.fetchIssueById(issueId) : null;
+                if (!issue) {
+                    input.readOnly = false;
+                    card.querySelectorAll('[data-status]').forEach(b => { b.disabled = false; });
+                    syncReply(card);
+                    return;
+                }
+                const template = document.createElement('template');
+                template.innerHTML = renderCard(issue).trim();
+                const redrawn = template.content.firstElementChild;
+                card.replaceWith(redrawn);
+                const redrawnInput = redrawn.querySelector('textarea');
+                if (redrawnInput) {
+                    redrawnInput.value = input.value;
+                    syncReply(redrawn);
+                }
+                JE.helpers?.hydrateAvatarImages?.(redrawn);
+            });
+
             try {
                 if (loadingEl) loadingEl.textContent = JE.t('jellyseerr_loading_issues');
                 const res = await JE.jellyseerrAPI.fetchIssuesForMedia(tmdbId, mediaType, { take: 50, filter: 'all' });
@@ -275,49 +417,7 @@
                         const label = issueTypeLabels[key] || 'Other';
                         const cards = grouped[key]
                             .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-                            .map(issue => {
-                                const status = issue.status;
-                                const createdBy = escapeHtml(
-                                    issue.createdBy?.jellyfinUsername ||
-                                    issue.createdBy?.displayName ||
-                                    issue.createdBy?.username ||
-                                    issue.createdBy?.email ||
-                                    'Someone'
-                                );
-                                const createdAt = fmtDate(issue.createdAt);
-                                const comments = Array.isArray(issue.comments) ? issue.comments : [];
-
-                                // Use first comment as description when no issue.message
-                                const [firstComment, ...restComments] = comments;
-
-                                const commentHtml = restComments.map(c => {
-                                    const who = escapeHtml(
-                                        c.user?.jellyfinUsername ||
-                                        c.user?.displayName ||
-                                        c.user?.username ||
-                                        c.user?.email ||
-                                        ''
-                                    );
-                                    const when = fmtDate(c.createdAt);
-                                    const msg = escapeHtml(c.message || '');
-                                    const meta = `${when}${who ? ' • ' + who : ''}`;
-                                    return `<div class="jellyseerr-issue-comment"><div class="jellyseerr-issue-comment-meta">${meta}</div><div class="jellyseerr-issue-comment-body">${msg}</div></div>`;
-                                }).join('');
-
-                                const mainMessage = escapeHtml(issue.message || (firstComment?.message || '(No description)'));
-                                const statusText = statusLabels[status] || '';
-                                const isResolved = String(status) === '2' || String(status).toLowerCase() === 'resolved';
-                                const numberClass = isResolved ? 'pill-number-resolved' : 'pill-number-open';
-                                const statusClass = isResolved ? 'pill-status-resolved' : 'pill-status-open';
-                                const summary = `<span class="jellyseerr-pill ${numberClass}">#${escapeHtml(String(issue.id))}</span><span class="jellyseerr-pill ${statusClass}">${escapeHtml(statusText || (isResolved ? 'Resolved' : 'Open'))}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${createdAt}</span>` : ''}`;
-                                return `
-                                    <div class="jellyseerr-issue-card">
-                                        <div class="jellyseerr-issue-summary">${summary}<span class="jellyseerr-issue-reporter"> — ${createdBy}</span></div>
-                                        <div class="jellyseerr-issue-message">${mainMessage}</div>
-                                        ${commentHtml ? `<div class="jellyseerr-issue-comments">${commentHtml}</div>` : ''}
-                                    </div>
-                                `;
-                            }).join('');
+                            .map(renderCard).join('');
 
                         return `
                             <div class="jellyseerr-issue-section">
@@ -327,7 +427,10 @@
                         `;
                     }).join('');
 
-                if (bodyEl) bodyEl.innerHTML = sections;
+                if (bodyEl) {
+                    bodyEl.innerHTML = sections;
+                    JE.helpers?.hydrateAvatarImages?.(bodyEl);
+                }
 
             } catch (err) {
                 console.error(`${logPrefix} Failed to load existing issues:`, err);

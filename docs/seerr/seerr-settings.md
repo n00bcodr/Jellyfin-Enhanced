@@ -232,11 +232,11 @@ Let users report media problems from Jellyfin detail pages.
 
 !!! note "Issue permissions"
 
-    Reporting needs a linked account and creation permission. Viewing existing reports and the count needs viewing permission. Manage issue status and conversations in Seerr.
+    Reporting needs a linked account and creation permission. Viewing existing reports and the count needs viewing permission. Commenting needs viewing permission, and the comment box shows only to the reporter (with creation permission) or someone who manages issues. Only Jellyfin administrators close or reopen issues.
 
 ??? note "Details"
 
-    Both the modal and indicator fetch at most 50 global issue entries and filter them by title, so older matching reports can be absent. The modal shows existing reports/comments and submits new reports.
+    Both the modal and indicator fetch at most 50 global issue entries and filter them by title, so older matching reports can be absent. The modal shows existing reports/comments, posts comments, lets administrators close or reopen them, and submits new reports.
 
 ### Streaming providers
 

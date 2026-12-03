@@ -303,6 +303,104 @@ public class ApiSeerrTests
         Assert.IsType<BadRequestObjectResult>(await f.Controller.GetJellyseerrIssueById(-1));
     }
 
+    [Theory]
+    [InlineData(JellyseerrPermission.CREATE_ISSUES, false)]
+    [InlineData(JellyseerrPermission.VIEW_ISSUES, false)]
+    [InlineData(JellyseerrPermission.VIEW_ISSUES | JellyseerrPermission.CREATE_ISSUES, true)]
+    [InlineData(JellyseerrPermission.MANAGE_ISSUES, true)]
+    [InlineData(JellyseerrPermission.ADMIN, true)]
+    public async Task IssueReplyNeedsViewingAndWritingAndReturnsOnlySuccess(JellyseerrPermission permission, bool allowed)
+    {
+        using var f = new SeerrFixture { Permissions = permission };
+        f.Reply = _ => IntegrationTransport.Response("{\"id\":42,\"media\":{\"title\":\"upstream-only\"}}");
+        var result = await f.Controller.ReplyToJellyseerrIssue(42, Body("{\"message\":\"  fixed now \",\"userId\":1}"));
+        var posts = f.Calls.Where(c => c.Method == "POST").ToArray();
+        if (!allowed)
+        {
+            Assert.Equal(403, Assert.IsType<ObjectResult>(result).StatusCode);
+            Assert.Empty(posts);
+            return;
+        }
+        Assert.DoesNotContain("upstream-only", JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(result).Value));
+        var post = Assert.Single(posts);
+        Assert.Equal("/api/v1/issue/42/comment", post.Path);
+        Assert.Equal("27", post.User);
+        Assert.Equal("{\"message\":\"fixed now\"}", post.Body);
+    }
+
+    [Theory]
+    [InlineData(0, "{\"message\":\"hi\"}")]
+    [InlineData(42, "{\"message\":\"   \"}")]
+    [InlineData(42, "{\"message\":5}")]
+    [InlineData(42, "[]")]
+    public async Task IssueReplyRejectsABadIdOrAnEmptyMessageWithoutCallingSeerr(int id, string body)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.ADMIN };
+        Assert.IsType<BadRequestObjectResult>(await f.Controller.ReplyToJellyseerrIssue(id, Body(body)));
+        Assert.Empty(f.Calls);
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("resolved")]
+    public async Task IssueStatusChangePostsToSeerrAsTheCaller(string status)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_ISSUES };
+        f.SetUser(f.UserId, admin: true);
+        Assert.IsType<OkObjectResult>(await f.Controller.SetJellyseerrIssueStatus(42, Body($"{{\"status\":\"{status}\"}}")));
+        var post = Assert.Single(f.Calls, c => c.Method == "POST");
+        Assert.Equal($"/api/v1/issue/42/{status}", post.Path);
+        Assert.Equal("27", post.User);
+    }
+
+    [Theory]
+    [InlineData("{\"status\":\"comment\"}")]
+    [InlineData("{\"status\":\"../../user\"}")]
+    [InlineData("{}")]
+    public async Task IssueStatusChangeAcceptsOnlyOpenOrResolved(string body)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.ADMIN };
+        f.SetUser(f.UserId, admin: true);
+        Assert.IsType<BadRequestObjectResult>(await f.Controller.SetJellyseerrIssueStatus(42, Body(body)));
+        Assert.Empty(f.Calls);
+    }
+
+    [Theory]
+    [InlineData(JellyseerrPermission.VIEW_ISSUES, 27, false)]
+    [InlineData(JellyseerrPermission.VIEW_ISSUES | JellyseerrPermission.CREATE_ISSUES, 27, true)]
+    [InlineData(JellyseerrPermission.VIEW_ISSUES | JellyseerrPermission.CREATE_ISSUES, 38, false)]
+    [InlineData(JellyseerrPermission.MANAGE_ISSUES, 38, true)]
+    [InlineData(JellyseerrPermission.ADMIN, 38, true)]
+    public async Task IssueDetailSaysWhetherSeerrWouldAcceptTheCallersComment(JellyseerrPermission permission, int reporter, bool expected)
+    {
+        using var f = new SeerrFixture { Permissions = permission };
+        f.Reply = _ => IntegrationTransport.Response($"{{\"id\":42,\"createdAt\":\"2026-01-02T10:00:00.000Z\",\"createdBy\":{{\"id\":{reporter}}},\"canComment\":true}}");
+        var result = Assert.IsType<ContentResult>(await f.Controller.GetJellyseerrIssueById(42));
+        using var issue = JsonDocument.Parse(result.Content!);
+        Assert.Equal(expected, issue.RootElement.GetProperty("canComment").GetBoolean());
+        Assert.Contains("2026-01-02T10:00:00.000Z", result.Content);
+    }
+
+    [Fact]
+    public async Task IssueStatusChangeIsForAdministratorsOnly()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_ISSUES };
+        Assert.IsType<ForbidResult>(await f.Controller.SetJellyseerrIssueStatus(42, Body("{\"status\":\"resolved\"}")));
+        Assert.Empty(f.Calls);
+    }
+
+    [Fact]
+    public async Task SeerrRefusingAnIssueChangeIsForbiddenNotSignedOut()
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.VIEW_ISSUES | JellyseerrPermission.CREATE_ISSUES };
+        f.SetUser(f.UserId, admin: true);
+        f.Reply = request => request.Method == HttpMethod.Post
+            ? IntegrationTransport.Response("{\"message\":\"no\"}", 401)
+            : IntegrationTransport.Response("{\"id\":42}");
+        var result = await f.Controller.SetJellyseerrIssueStatus(42, Body("{\"status\":\"resolved\"}"));
+        Assert.Equal(403, Assert.IsType<ObjectResult>(result).StatusCode);
+    }
+
     [Fact]
     public async Task SecretBearingArrSettingsRequireJellyfinAdministratorEvenForSeerrAdmin()
     {
