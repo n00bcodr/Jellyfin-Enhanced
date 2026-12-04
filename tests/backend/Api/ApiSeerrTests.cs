@@ -54,7 +54,7 @@ public class ApiSeerrTests
             });
             var users = Mock.Of<IUserManager>();
             var filter = new SeerrParentalFilter(Transport, users, Mock.Of<ILocalizationManager>(), Mock.Of<IServerConfigurationManager>(), Plugin.Core.Logger);
-            var list = new List<object> { Transport, users, filter };
+            var list = new List<object> { Transport, users, filter, Plugin.Core.Manager };
             if (extraServices != null) list.AddRange(extraServices(this, users));
             services = list.ToArray();
             Controller = ApiAssetTests.Controller(Plugin.Core, services);
@@ -1053,6 +1053,8 @@ public class ApiSeerrTests
     };
 
     private static JsonElement Answer(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+    // One title asked of an *arr instance; a full load also reads Sonarr's whole /api/v3/series list for the next air times.
+    private static bool IsOrphanCheck(string path) => path.StartsWith("/api/v3/series?") || path.StartsWith("/api/v3/movie?");
     private static bool IsLookup(string path) => path.StartsWith("/api/v1/movie/") || path.StartsWith("/api/v1/tv/") || path.StartsWith("/api/v3/");
 
     // What a full request row is built from; unchanged by #23.
@@ -1128,9 +1130,9 @@ public class ApiSeerrTests
         Assert.Equal(3, rows.Count);
         Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
         // Within five minutes the answer is reused, for this and any other title row.
-        var asked = f.Calls.Count(c => c.Path.StartsWith("/api/v3/"));
+        var asked = f.Calls.Count(c => IsOrphanCheck(c.Path));
         Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Equal(asked, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+        Assert.Equal(asked, f.Calls.Count(c => IsOrphanCheck(c.Path)));
     }
 
     // #23: the calendar's Requests filter reads only type and tmdbId of each of the caller's requests.
@@ -1222,14 +1224,14 @@ public class ApiSeerrTests
         f.ReplyAsync = async (request, _) =>
         {
             // Sonarr answers slowly enough that every row asks before the first answer is back.
-            if (request.RequestUri!.AbsolutePath == "/api/v3/series") await Task.Delay(200);
+            if (IsOrphanCheck(request.RequestUri!.PathAndQuery)) await Task.Delay(200);
             return upstream(request);
         };
         WithArrInstances(f);
         var rows = Rows(await f.Controller.GetRequests(), "requests").EnumerateArray().ToList();
         Assert.Equal(3, rows.Count);
         Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Equal($"/api/v3/series?tvdbId={tvdb}", Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/")).Path);
+        Assert.Equal($"/api/v3/series?tvdbId={tvdb}", Assert.Single(f.Calls, c => IsOrphanCheck(c.Path)).Path);
     }
 
     [Fact]
@@ -1241,7 +1243,7 @@ public class ApiSeerrTests
         using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
         f.ReplyAsync = async (request, _) =>
         {
-            if (request.RequestUri!.AbsolutePath == "/api/v3/series") await sonarr.Task;
+            if (IsOrphanCheck(request.RequestUri!.PathAndQuery)) await sonarr.Task;
             return upstream(request);
         };
         WithArrInstances(f);
@@ -1250,7 +1252,7 @@ public class ApiSeerrTests
         f.Controller.HttpContext.RequestAborted = aborted.Token;
         var leaving = f.Controller.GetRequests();
         var staying = f.NewController(f.OtherUserId).GetRequests();
-        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+        for (var waited = 0; !f.Calls.Any(c => IsOrphanCheck(c.Path)) && waited < 10_000; waited += 10)
             await Task.Delay(10);
 
         // The browser that left gets the error answer an aborted load always got.
@@ -1261,12 +1263,12 @@ public class ApiSeerrTests
         var rows = Rows(await staying, "requests").EnumerateArray().ToList();
         Assert.Equal(3, rows.Count);
         Assert.All(rows, r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+        Assert.Single(f.Calls, c => IsOrphanCheck(c.Path));
 
         // And its answer is kept: the next load asks Sonarr nothing.
         f.Controller.HttpContext.RequestAborted = CancellationToken.None;
         Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+        Assert.Single(f.Calls, c => IsOrphanCheck(c.Path));
     }
 
     // Seerr's list of `count` pending movie requests, one title each from `first` on.
@@ -1489,13 +1491,13 @@ public class ApiSeerrTests
         f.ReplyAsync = async (request, _) =>
         {
             // The old instance lacks the show, the new one has it.
-            if (request.RequestUri!.Host == "sonarr.invalid") { await oldSonarr.Task; return IntegrationTransport.Response("[]"); }
+            if (request.RequestUri!.Host == "sonarr.invalid" && IsOrphanCheck(request.RequestUri.PathAndQuery)) { await oldSonarr.Task; return IntegrationTransport.Response("[]"); }
             if (request.RequestUri!.Host == "sonarr-new.invalid") return IntegrationTransport.Response("[{\"titleSlug\":\"show\",\"path\":\"/tv/Show\"}]");
             return upstream(request);
         };
         WithArrInstances(f);
         var before = f.Controller.GetRequests();
-        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+        for (var waited = 0; !f.Calls.Any(c => IsOrphanCheck(c.Path)) && waited < 10_000; waited += 10)
             await Task.Delay(10);
 
         f.Plugin.Plugin.Configuration.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "Sonarr", Url = "http://sonarr-new.invalid", ApiKey = "test-secret", Enabled = true } });
@@ -1508,9 +1510,9 @@ public class ApiSeerrTests
         Assert.All(Rows(await before, "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
 
         // The old answer, finished after the change, isn't what the next load gets: it reuses the new one.
-        var asked = f.Calls.Count(c => c.Path.StartsWith("/api/v3/"));
+        var asked = f.Calls.Count(c => IsOrphanCheck(c.Path));
         Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.False(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Equal(asked, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+        Assert.Equal(asked, f.Calls.Count(c => IsOrphanCheck(c.Path)));
     }
 
     // A browser that goes away while Seerr answers the title details: its rows start no *arr lookup.
@@ -1530,7 +1532,7 @@ public class ApiSeerrTests
         f.Controller.HttpContext.RequestAborted = aborted.Token;
         Assert.Equal(502, Status(await f.Controller.GetRequests()));
         await Task.Delay(300);
-        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v3/"));
+        Assert.DoesNotContain(f.Calls, c => IsOrphanCheck(c.Path));
     }
 
     // Sonarr fails a lookup after its only caller left. Nobody saw that unsettled answer, so it isn't
@@ -1545,7 +1547,7 @@ public class ApiSeerrTests
         using var f = new SeerrFixture { Permissions = JellyseerrPermission.REQUEST_VIEW };
         f.ReplyAsync = async (request, _) =>
         {
-            if (request.RequestUri!.AbsolutePath == "/api/v3/series" && failing)
+            if (IsOrphanCheck(request.RequestUri!.PathAndQuery) && failing)
             {
                 await sonarr.Task;
                 return IntegrationTransport.Response("{}", 503);
@@ -1557,7 +1559,7 @@ public class ApiSeerrTests
         using var aborted = new CancellationTokenSource();
         f.Controller.HttpContext.RequestAborted = aborted.Token;
         var leaving = f.Controller.GetRequests();
-        for (var waited = 0; !f.Calls.Any(c => c.Path.StartsWith("/api/v3/series")) && waited < 10_000; waited += 10)
+        for (var waited = 0; !f.Calls.Any(c => IsOrphanCheck(c.Path)) && waited < 10_000; waited += 10)
             await Task.Delay(10);
         aborted.Cancel();
         Assert.Equal(502, Status(await leaving.WaitAsync(TimeSpan.FromSeconds(10))));
@@ -1568,7 +1570,7 @@ public class ApiSeerrTests
 
         f.Controller.HttpContext.RequestAborted = CancellationToken.None;
         Assert.All(Rows(await f.Controller.GetRequests(), "requests").EnumerateArray(), r => Assert.True(r.GetProperty("isOrphaned").GetBoolean()));
-        Assert.Equal(2, f.Calls.Count(c => c.Path.StartsWith("/api/v3/")));
+        Assert.Equal(2, f.Calls.Count(c => IsOrphanCheck(c.Path)));
     }
 
     // A non-admin's Downloads rows are scoped to their own Seerr requests. In these Seerr answers user 27

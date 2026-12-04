@@ -93,7 +93,7 @@ public class SeerrParentalCertificationTests
             var server = new Mock<IServerConfigurationManager>();
             server.Setup(s => s.Configuration).Returns(new ServerConfiguration { MetadataCountryCode = country });
             var filter = new SeerrParentalFilter(Transport, users.Object, localization.Object, server.Object, Plugin.Core.Logger);
-            Controller = ApiAssetTests.Controller(Plugin.Core, Transport, users.Object, filter);
+            Controller = ApiAssetTests.Controller(Plugin.Core, Transport, users.Object, filter, Plugin.Core.Manager);
             Controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("Jellyfin-UserId", Kid.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
         }
