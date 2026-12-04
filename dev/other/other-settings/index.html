@@ -3094,6 +3094,16 @@
 <td>Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources.</td>
 </tr>
 <tr>
+<td><strong>Per-source scale</strong></td>
+<td>Default</td>
+<td>Dropdown on each row under <strong>Configure ratings shown</strong>: Default follows <strong>Rating Scale</strong>; 0-100, 0-10 or 0-5 overrides it for that source. For Roger Ebert, picking one converts the score out of 4.</td>
+</tr>
+<tr>
+<td><strong>Use These Scales on Poster Tags</strong></td>
+<td>Off</td>
+<td>Poster rating tags write MDBList sources with the <strong>Rating Scale</strong>, per-source scales and <strong>Show % Symbol</strong> above. Community and critic ratings do not change, and minimum score and score colours work as before. Off keeps the usual poster formats.</td>
+</tr>
+<tr>
 <td><strong>Show % Symbol</strong></td>
 <td>Off</td>
 <td>Adds <code>%</code> to normalized badge scores; raw-value fallbacks retain their source scale and precision.</td>
@@ -3101,7 +3111,7 @@
 <tr>
 <td><strong>Rating Scale</strong></td>
 <td>0-100</td>
-<td>Scale of the detail-page badge numbers: 0-100 (MDBList's score), 0-10 or 0-5. The 0-10 and 0-5 scales show one decimal (for example 6.4) and ignore <strong>Show % Symbol</strong>; raw-value fallbacks keep their source scale.</td>
+<td>Scale of the detail-page badge numbers: 0-100 (MDBList's score), 0-10, 0-5 or each source's own scale (IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5, the rest out of 100). Numbers out of 10 or 5 show one decimal (for example 6.4) and ignore <strong>Show % Symbol</strong>; raw-value fallbacks keep their source scale.</td>
 </tr>
 </tbody>
 </table>
