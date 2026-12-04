@@ -1092,16 +1092,30 @@ public class PrivacySeerrRedactionTests
         Assert.NotNull(rows.ForTitle(false, "7", null, Guid.NewGuid().ToString(), copy4k.Id.ToString()));
     }
 
-    // On an episode, episode descriptions decide, even with series descriptions allowed.
-    [Fact]
-    public void AGuestsCharacterGoesWithEpisodeDescriptionsNotSeriesOnes()
+    // As on the library item, title replacement decides; hiding descriptions alone keeps the name.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AGuestsCharacterGoesWithTitleReplacementNotDescriptions(bool replaceTitle)
     {
         using var f = new Fixture(); f.GuardSeries();
-        f.Config.SpoilerReplaceTitle = false; f.Config.SpoilerStripSeriesOverview = false; f.Config.SpoilerStripCast = false;
+        f.Config.SpoilerReplaceTitle = replaceTitle; f.Config.SpoilerStripCast = false;
         const string Season = "{\"season_number\":2,\"episodes\":[{\"episode_number\":1,\"guest_stars\":[{\"name\":\"Actor\",\"character\":\"Secret role\"}]}]}";
         var guest = f.Tmdb(Season, "tv/1433/season/2")["episodes"]![0]!["guest_stars"]![0]!;
         Assert.Equal("Actor", (string?)guest["name"]);
-        Assert.Null(guest["character"]);
+        Assert.Equal(replaceTitle ? null : "Secret role", (string?)guest["character"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EpisodeStillsFollowKeepEpisodeThumbnails(bool keep)
+    {
+        using var f = new Fixture(); f.GuardSeries();
+        f.Config.SpoilerKeepEpisodeThumbnails = keep;
+        const string Season = "{\"season_number\":2,\"episodes\":[{\"episode_number\":1,\"still_path\":\"/still.jpg\"}]}";
+        var episode = f.Tmdb(Season, "tv/1433/season/2")["episodes"]![0]!;
+        Assert.Equal(keep ? "/still.jpg" : null, (string?)episode["still_path"]);
     }
 
     [Fact]

@@ -187,6 +187,14 @@ public class PosterBlurFilterTests
         Assert.Equal(replaced,!ReferenceEquals(original,executed.Result));Private(http);
     }
     [Theory]
+    [InlineData(false,"Primary",true)][InlineData(true,"Primary",false)][InlineData(true,"Thumb",false)][InlineData(true,"Screenshot",true)][InlineData(true,"Chapter",true)]
+    public async Task Keep_episode_thumbnails_exempts_only_primary_and_thumb(bool keep,string type,bool replaced)
+    {
+        using var f=new Fixture(); f.Plugin.Plugin.Configuration.SpoilerKeepEpisodeThumbnails=keep;
+        var original=new FileContentResult(PosterBlurTests.Source(),"image/png");var(executed,http)=await f.Run(original,type,item:f.Episode.Id);
+        Assert.Equal(replaced,!ReferenceEquals(original,executed.Result));if(type!="Chapter")Private(http); // chapter images are cached briefly for scrubbing
+    }
+    [Theory]
     [InlineData("blur")][InlineData("hide")]
     public async Task Head_preserves_body_result_but_scrubs_cache(string mode)
     {

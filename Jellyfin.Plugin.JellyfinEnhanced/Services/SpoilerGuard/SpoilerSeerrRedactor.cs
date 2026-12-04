@@ -122,10 +122,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             bool Poster,
             bool Backdrop,
             bool SeasonPoster,
+            bool EpisodeStill,
             string Placeholder)
         {
             // The title-bearing block in ApplyStripping runs on the same condition.
-            public bool Auxiliary => ReplaceTitle || Overview;
+            public bool Auxiliary => ReplaceTitle;
         }
 
         // Tokens are "tmdb:{id}", "tvdb:{id}", "shoko:{id}" and "jf:{guid}", which covers
@@ -718,6 +719,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 Poster: !isSeries && !cfg.SpoilerKeepMoviePosters,
                 Backdrop: !isSeries && cfg.SpoilerBlurArtwork,
                 SeasonPoster: SpoilerFieldStripFilter.ShouldStrip(!cfg.SpoilerKeepSeasonPosters, prefs?.HideSeasonPosters),
+                EpisodeStill: !cfg.SpoilerKeepEpisodeThumbnails,
                 Placeholder: SpoilerFieldStripFilter.SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder));
         }
 
@@ -1075,9 +1077,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 episode.Remove(keys.VoteCount);
             }
 
-            // As in ApplyStripping: the cast setting decides who is listed, and title or
-            // description protection only clears the names of the characters they play.
-            var titleBearing = (policy.ReplaceTitle && !reveal.Title) || (policy.SeasonOverview && !reveal.Overview);
+            // As in ApplyStripping: the cast setting decides who is listed, and title
+            // protection only clears the names of the characters they play.
+            var titleBearing = policy.ReplaceTitle && !reveal.Title;
             if (policy.Cast)
             {
                 episode.Remove(keys.GuestStars);
@@ -1091,7 +1093,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             if (policy.CastAll) episode.Remove("crew");
-            episode.Remove(keys.Still);
+            if (policy.EpisodeStill) episode.Remove(keys.Still);
         }
 
         private static int ParseNumber(string digits) => int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture);

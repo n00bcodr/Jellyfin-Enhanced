@@ -210,9 +210,35 @@ public class PrivacyFieldFilterTests
         var dto = WithAuxiliaryFields(new BaseItemDto { Id = id, Type = Enum.Parse<BaseItemKind>(kind), Name = "Title", Overview = "Plot", UserData = new UserItemDataDto { Key = "test" } });
         await f.Invoke(dto, controller, action);
         Assert.Equal(Links().Select(l => l.Url), dto.ExternalUrls.Select(l => l.Url));
-        Assert.Null(dto.RemoteTrailers); Assert.NotNull(dto.Path); Assert.DoesNotContain("Secret", dto.Path);
-        Assert.Null(Assert.Single(dto.People).Role);
+        // Only title replacement scrubs the rest; hiding descriptions alone leaves it (#1134).
+        if (replaceTitle)
+        {
+            Assert.Null(dto.RemoteTrailers); Assert.NotNull(dto.Path); Assert.DoesNotContain("Secret", dto.Path);
+            Assert.Null(Assert.Single(dto.People).Role);
+        }
+        else
+        {
+            Assert.NotNull(dto.RemoteTrailers); Assert.Equal("/Secret", dto.Path);
+            Assert.Equal("Secret role", Assert.Single(dto.People).Role);
+        }
         Assert.Equal("Title", dto.Name);
+    }
+
+    // #1134: with only descriptions hidden, a custom track name and the file names stay as they are.
+    [Fact]
+    public async Task HidingOnlyDescriptionsKeepsTitleTrackNamesAndPaths()
+    {
+        using var f = new Fixture();
+        f.Plugin.Plugin.Configuration.SpoilerReplaceTitle = false;
+        var dto = f.Episode();
+        dto.MediaStreams = [new MediaStream { Title = "zh-en" }];
+        dto.MediaSources = [new MediaSourceInfo { Name = "Version", Path = "/Secret.mkv", MediaStreams = [new MediaStream { Title = "zh-en" }] }];
+        await f.Invoke(dto, "UserLibrary", "GetItem");
+        Assert.NotEqual("Secret plot", dto.Overview);
+        Assert.Equal("Secret ending", dto.Name); Assert.Equal("/Secret.mkv", dto.Path);
+        Assert.Equal("zh-en", dto.MediaStreams[0].Title);
+        Assert.Equal("zh-en", dto.MediaSources[0].MediaStreams[0].Title);
+        Assert.Equal("Version", dto.MediaSources[0].Name); Assert.Equal("/Secret.mkv", dto.MediaSources[0].Path);
     }
 
     // The reproduction's denied side: a replaced title must not come back through a link.

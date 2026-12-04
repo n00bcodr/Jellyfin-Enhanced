@@ -518,6 +518,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             SpoilerBlurStrictRefresh = false;
             SpoilerKeepMoviePosters = true;
             SpoilerKeepSeasonPosters = false;
+            SpoilerKeepEpisodeThumbnails = false;
             SpoilerBlurTrickplay = true;
             SpoilerOverviewPlaceholder = "Spoiler Guard activated";
 
@@ -1520,6 +1521,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // images and season text/ratings still follow protection. Off by default
         // because later-season art can itself give plot away.
         public bool SpoilerKeepSeasonPosters { get; set; } = false;
+        // True: the Primary/Thumb images of unwatched episodes pass unblurred;
+        // their text, chapter images and seek previews still follow their own
+        // settings. Off by default because a thumbnail is a frame of the episode.
+        public bool SpoilerKeepEpisodeThumbnails { get; set; } = false;
         // True (default): trickplay seek-preview tile sheets of a listed, unwatched
         // episode/movie are protected (sheets that end before the saved resume
         // point still pass through). Off = seek previews always pass through

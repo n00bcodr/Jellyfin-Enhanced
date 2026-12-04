@@ -340,11 +340,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             ActionExecutingContext context)
         {
             if (!RouteParentIsSpoilerEpisode(context, userState, userId, out _)) return;
-            // Auxiliary "scrub title-bearing fields" path — only relevant when a
-            // title/overview strip is actually going to run for this user. Mirror
-            // the same admin-cap + user-opt-out semantics as ApplyStripping.
-            if (!ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)
-                && !ShouldStrip(cfg.SpoilerStripOverview, userState.Prefs?.HideEpisodeDescriptions)) return;
+            // Auxiliary "scrub title-bearing fields" path — only relevant when the
+            // title is replaced for this user. Mirror the same admin-cap +
+            // user-opt-out semantics as ApplyStripping.
+            if (!ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)) return;
 
             foreach (var info in imgs)
             {
@@ -367,8 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (pbi.MediaSources == null) return;
             if (!RouteParentIsSpoilerEpisode(context, userState, userId, out var isMovie)) return;
             // Same scrubbing gate as StripImageInfos — honor the user's opt-outs.
-            if (!ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)
-                && !ShouldStrip(cfg.SpoilerStripOverview, userState.Prefs?.HideEpisodeDescriptions)) return;
+            if (!ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)) return;
 
             foreach (var ms in pbi.MediaSources)
             {
@@ -958,10 +956,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     {
                         hint.Name = $"Season {hint.ParentIndexNumber.Value}, Episode {hint.IndexNumber.Value}";
                     }
-                    else if (ShouldStrip(cfg.SpoilerStripOverview, userState.Prefs?.HideEpisodeDescriptions))
-                    {
-                        hint.Name = SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
-                    }
                 }
                 else
                 {
@@ -980,12 +974,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // rewrite. e.g. user searches "Optimus" → MatchedTerm =
                 // "Optimus" from the raw pre-strip title. Null it so
                 // autocomplete doesn't surface the substring. Applies to
-                // both Episode and Movie hints — but only when the user
-                // hasn't opted out of all title/overview-bearing strips,
-                // otherwise the user explicitly wants those substrings
-                // visible.
-                if (ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles)
-                    || ShouldStrip(cfg.SpoilerStripOverview, userState.Prefs?.HideEpisodeDescriptions))
+                // both Episode and Movie hints — but only while titles are
+                // replaced for this user, otherwise they explicitly see
+                // those substrings anyway.
+                if (ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles))
                 {
                     hint.MatchedTerm = null;
                 }
@@ -1026,6 +1018,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // the API ends up with the SAME URL as one that doesn't.
             var inputs = $"{item.Id:N}|{cfg?.SpoilerBlurEnabled == true}|{watched}|{cfg?.SpoilerBlurMode ?? "blur"}|{cfg?.SpoilerBlurIntensity ?? 40}|{cfg?.SpoilerBlurArtwork == true}|{cfg?.SpoilerKeepMoviePosters == true}|{playbackPositionTicks}";
             if (seasonPosterVisible) inputs += "|ksp";
+            if (cfg?.SpoilerKeepEpisodeThumbnails == true && item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode) inputs += "|ket";
             var token = ShortHash(inputs);
 
             // Prefix the existing tag rather than replace it — preserves
@@ -1287,8 +1280,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // artwork content needs spoiler treatment for movies.
             }
 
-            // When title replacement OR overview strip is on, aggressively
-            // sanitize ALL title-bearing fields. The BaseItemDto has many
+            // When title replacement is on, aggressively sanitize ALL
+            // title-bearing fields. Description hiding alone must not: with
+            // the title visible there is nothing here to protect, and this
+            // would rewrite track names, paths and links (#1134). The BaseItemDto has many
             // nested surfaces that can leak the episode title in practice
             // (MediaSources[].Path → tag-cache StreamData → /Items
             // endpoint MediaStreams → nested MediaSources MediaStreams →
@@ -1297,8 +1292,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // deny-by-default: aggressively null every field that COULD
             // carry the episode title. Future BaseItemDto fields added by
             // Jellyfin must be assumed-leaky until proven otherwise.
-            if (replaceTitle
-                || stripOverview)
+            if (replaceTitle)
             {
                 // Top-level title-bearing string fields.
                 // Path is replaced, not removed: jellyfin-web builds the Download filename from

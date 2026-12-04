@@ -571,6 +571,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         await next().ConfigureAwait(false);
                         return;
                     }
+                    // Admin opt-out for episode thumbnails: the episode's own
+                    // Primary/Thumb pass; chapter images, screenshots,
+                    // backdrops and trickplay stay protected.
+                    if (pluginConfig.SpoilerKeepEpisodeThumbnails
+                        && !isTrickplay
+                        && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        RegisterNoStoreOnStarting(context.HttpContext);
+                        await next().ConfigureAwait(false);
+                        return;
+                    }
                     if (!isTrickplay
                         && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase))

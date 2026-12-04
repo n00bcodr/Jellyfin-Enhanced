@@ -51,7 +51,7 @@ Protect a movie to hide applicable metadata while it is unplayed. The movie titl
 ![Protected movie with its poster retained and metadata hidden](movie-default.webp)
 *The poster stays visible with **Keep movie posters visible** enabled, while quality and rating overlays follow their separate policies.*
 
-Server admins can turn off **Keep movie posters visible** to protect movie posters and thumbnails too. Hiding descriptions also removes trailers from eligible protected items. Movies and series keep their external links, so the Seerr and \*arr links beside them keep working; protected seasons and episodes lose theirs.
+Server admins can turn off **Keep movie posters visible** to protect movie posters and thumbnails too. Replacing titles also removes trailers from eligible protected items. Movies and series keep their external links, so the Seerr and \*arr links beside them keep working; protected seasons and episodes lose theirs.
 
 ??? note "Image exceptions"
 
@@ -140,7 +140,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
 
 | Surface | Treatment |
 |---|---|
-| Episode images | Unplayed episodes use parent artwork or blur. Played episodes keep their images. |
+| Episode images | Unplayed episodes use parent artwork or blur, unless **Keep episode thumbnails visible** is on. Played episodes keep their images. |
 | Season images | Season 0 (specials) and Season 1 stay visible. Later seasons use replacement until any episode in that season is played. |
 | Movie images | Unplayed, guarded movies follow image policy. Posters and thumbnails stay visible by default. |
 | Descriptions | Nonempty descriptions become your configured placeholder, initially `Spoiler Guard activated`. Series descriptions have a separate control. |
@@ -170,7 +170,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
 
     Played state does not exempt reviews.
 
-    More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with **Entire cast**. Trailers and character names go with title or description protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with **Hide air date** on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode.
+    More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with **Entire cast**. Trailers and character names go with title protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with **Hide air date** on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode. Episode stills are hidden unless **Keep episode thumbnails visible** is on.
 
     Metadata scope varies by item type:
 
@@ -184,7 +184,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
     | Extra carrying a guarded `SeriesId` | Can receive applicable stripping without an extra-specific played exemption. |
     | Collection | Its own metadata passes through; the toggle covers member movies. |
 
-    **Hide episode descriptions** also controls eligible movie, later-season, and extra descriptions. Title or description protection can additionally clear paths, links, stream/attachment text, surviving character roles, and chapter image-path metadata. These effects can persist even when you opt out of cast or chapter-name hiding; see [Auxiliary metadata](spoiler-guard-settings.md#auxiliary-metadata).
+    **Hide episode descriptions** also controls eligible movie, later-season, and extra descriptions. Title replacement can additionally clear paths, links, stream/attachment text, surviving character roles, and chapter image-path metadata. These effects can persist even when you opt out of cast or chapter-name hiding; see [Auxiliary metadata](spoiler-guard-settings.md#auxiliary-metadata).
 
 ### Saved progress: chapters and trickplay
 
