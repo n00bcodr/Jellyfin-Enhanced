@@ -232,7 +232,11 @@
     let analyticsProps = null;
     function applyAnalytics() {
         if (!analyticsProps) return;
-        all().filter((f) => f.id && analyticsProps.has(propOf(f))).forEach((f) => {
+        // A linked copy has a suffixed id and no prop of its own, so it is matched by its original's property.
+        const fields = all();
+        const byId = new Map(fields.map((f) => [f.id, f]));
+        const original = (f) => byId.get(f.id.replace(MIRROR, '')) || f;
+        fields.filter((f) => f.id && analyticsProps.has(propOf(original(f)))).forEach((f) => {
             const el = document.getElementById(f.id);
             const lbl = el && (el.closest('label') || document.querySelector(`label[for="${f.id}"]`));
             if (lbl && !lbl.querySelector('.jea-analytics')) lbl.insertAdjacentHTML('beforeend', ANALYTICS_BADGE);

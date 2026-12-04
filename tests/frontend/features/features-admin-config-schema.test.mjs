@@ -134,3 +134,15 @@ test('a linked copy (Services tab) follows its original in both directions', (t)
     toggle.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     assert.equal(doc.getElementById('mdblistRatingsEnabled').checked, true);
 });
+
+test('linked copies show the analytics icon like their originals', (t) => {
+    const { dom, doc, JEAdmin } = renderPage();
+    t.after(() => dom.window.close());
+    JEAdmin.markAnalytics(['MdblistRatingsEnabled', 'MdblistRatingsShowPercentSymbol']);
+    const icon = (id) => doc.getElementById(id).closest('.jea-row, label').querySelector('.jea-analytics');
+    for (const id of ['mdblistRatingsEnabled', 'mdblistRatingsShowPercentSymbol']) {
+        assert.ok(icon(id), id);
+        assert.ok(icon(id + '--mirror'), id + '--mirror');
+    }
+    assert.equal(icon('mdblistRatingsScale--mirror'), null);
+});
