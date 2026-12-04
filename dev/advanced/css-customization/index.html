@@ -4414,6 +4414,11 @@
 <td><code>ShowFileSizes</code>: displays total file size on item detail pages.</td>
 </tr>
 <tr>
+<td><strong>Show Bitrate</strong></td>
+<td>Off</td>
+<td><code>ShowItemBitrate</code>: displays video or total bitrate on movie and episode detail pages.</td>
+</tr>
+<tr>
 <td><strong>Show Audio Languages</strong></td>
 <td>On</td>
 <td><code>ShowAudioLanguages</code>: displays available audio languages on detail pages.</td>
@@ -4447,6 +4452,11 @@
 <tr>
 <td>Detail file size</td>
 <td><code>.mediaInfoItem-fileSize</code></td>
+<td><a href="../../enhanced/enhanced-settings/">Enhanced Settings</a>.</td>
+</tr>
+<tr>
+<td>Detail bitrate</td>
+<td><code>.mediaInfoItem-bitrate</code>, <code>[data-type="video"]</code>, <code>[data-type="total"]</code></td>
 <td><a href="../../enhanced/enhanced-settings/">Enhanced Settings</a>.</td>
 </tr>
 <tr>
@@ -4520,7 +4530,7 @@
 <h3 id="quality-stream-display">Quality stream display<a class="headerlink" href="#quality-stream-display" title="Permanent link">&para;</a></h3>
 <p>All-mode chips reuse <code>.quality-overlay-label</code>, <code>.audio-codec</code>, <code>.video-format</code> and <code>.video-codec</code> inside <code>.quality-overlay-container</code>. Each distinct sound codec/channel combination is a separate chip; <code>data-quality</code> retains its base codec for existing colour selectors. SDR uses <code>.video-codec[data-quality="SDR"]</code> and is also an editable Tag Styles label. There is no new wrapper or per-card layout measurement. Minimum-resolution and Hide SDR filtering remove chips before layout and overflow fitting, so CSS does not need to hide them.</p>
 <h3 id="technical-quality-sdh-and-scenes-hooks">Technical quality, SDH and Scenes hooks<a class="headerlink" href="#technical-quality-sdh-and-scenes-hooks" title="Permanent link">&para;</a></h3>
-<p>Technical chips retain <code>.quality-overlay-label.other-quality</code> with <code>data-je-quality-category="runtime"</code>, <code>"aspectRatio"</code> or <code>"frameRate"</code>; <code>data-quality</code> uses the same stable category id. <code>data-je-compact</code> contains the shortened display text. They inherit Quality Tag Styles. SDH subtitle chips keep <code>.language-chip</code>, <code>.language-cc</code> and <code>data-je-language="subtitles"</code>, and add <code>data-je-sdh="true"</code>; the marker and accessible tooltip survive Summary presentation. Status scene chips use <code>.status-tag--scenes</code> and <code>data-je-status="post_credits"</code> / <code>"mid_credits"</code>, available as Status labels in Tag Styles. These hooks exist only when the corresponding chips are shown.</p>
+<p>Technical chips retain <code>.quality-overlay-label.other-quality</code> with <code>data-je-quality-category="runtime"</code>, <code>"aspectRatio"</code>, <code>"frameRate"</code> or <code>"bitrate"</code>; <code>data-quality</code> uses the same stable category id. <code>data-je-compact</code> contains the shortened display text. They inherit Quality Tag Styles. SDH subtitle chips keep <code>.language-chip</code>, <code>.language-cc</code> and <code>data-je-language="subtitles"</code>, and add <code>data-je-sdh="true"</code>; the marker and accessible tooltip survive Summary presentation. Status scene chips use <code>.status-tag--scenes</code> and <code>data-je-status="post_credits"</code> / <code>"mid_credits"</code>, available as Status labels in Tag Styles. These hooks exist only when the corresponding chips are shown.</p>
 <p>Flush box chips and genre chips (<code>.genre-tag</code>) retain their border-box size, with transparent touching-side borders, square corners against the edge and <code>clip-path</code> clipping only those sides of the shadow. The inward shadow and border keep their group styles, and a genre's floating <code>.genre-text</code> name is not clipped. Language flag images keep their shape. Centre rows use <code>--je-anchor-reserve</code> to fit between indicators; <code>data-je-flush-detached</code> marks a top-centre row that must move below them because its first chip cannot fit. Bottom-centre Flush uses the progress bar's top edge directly. These rules apply only to Corners hosts with <code>data-je-edge="flush"</code>.</p>
 <p>Flush also styles direct <code>.je-tag-more</code> overflow chips. Configured Rating/Awards inner rings keep <code>outline-offset: -1px</code>; touching chips paint the ring through an inert <code>::after</code> border with only inward sides. Centre chips retain their ordinary outline. Scoped Media Tags previews use the same Flush rules.</p>
 <p>Middle-side Corners slots (<code>data-je-slot="ml"</code> / <code>"mr"</code>) receive <code>--je-anchor-width</code> from the batched fit pass. A first centre chip constrained to its slot carries <code>data-je-fit-width</code> and <code>--je-chip-fit-width</code>; its text uses an ellipsis. For link-wrapped Awards and Language chips, the wrapper carries the width budget through to the actual chip; truncate the label inside that chip to preserve its rounded inward edge, border and ring. Flush paint reaches the chip through its transparent link. These are measured geometry hooks: overriding them can overlap the opposite side. Genre hover names remain inside the same width budget.</p>

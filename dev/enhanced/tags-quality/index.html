@@ -1094,6 +1094,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#bitrate" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bitrate
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#series-policy-and-detection-details" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2666,6 +2677,8 @@
 </table>
 <p>Aspect ratios snap to the nearest supported ratio within an absolute tolerance: 4:3 and 16:9 ±0.025; 1.43 ±0.015; 1.66 and 1.90 ±0.02; 1.85, 2.00, 2.20, 2.39 and 2.76 ±0.025; 2.35 ±0.019. Scope metadata at 2.39 and 2.40 shares the label <code>2.39:1</code> (<code>2.39</code> in Compact); 2.35 keeps <code>2.35:1</code>. A ratio never names a format: 1.43 (IMAX's film ratio) reads <code>1.43:1</code> and 1.90 (also the DCI full container, 2048×1080) reads <code>1.90:1</code>; the IMAX chip itself comes from the special-format detection, which needs an IMAX signal on the video, the item or its release name. The web snapping table is generated from the server table by <code>scripts/generate_technical_ratios.py</code>. Other usable ratios show two decimal places. This is a format hint derived from metadata, not a certification that a title was filmed in IMAX. Fractional rates such as 23.976, 29.97 and 59.94 snap to their familiar integer labels within 0.15; other rates retain up to two decimal places.</p>
 <p>Series and seasons use the representative episode for these three facts under Representative, Best, Shared and Mixed policies. Latest uses the latest episode’s facts, just like Source and Edition. They follow the quality group’s order, cap, density and Tag Styles, including Native Poster Tags. Missing data leaves the chip out.</p>
+<h3 id="bitrate">Bitrate<a class="headerlink" href="#bitrate" title="Permanent link">&para;</a></h3>
+<p>Enable <strong>Bitrate</strong> under the same <strong>Include</strong> list to show the total bitrate of the file, for example <code>12.3 Mbps</code>, or <code>640 kbps</code> below 1 Mbps. It starts off. The value is Jellyfin's bitrate for the whole file (video, audio and subtitles) of the version the other quality facts come from. Series and seasons show none, and a file without a known bitrate shows none.</p>
 <h3 id="series-policy-and-detection-details">Series policy and detection details<a class="headerlink" href="#series-policy-and-detection-details" title="Permanent link">&para;</a></h3>
 <p>Series and seasons share the <strong>Series and seasons show:</strong> setting in <a href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=groups"><strong>Media Tags</strong> → <strong>Groups</strong></a> → <strong>Quality</strong>. The administrator sets its starting default on the Media Tags admin tab under <strong>Groups</strong> → <strong>Quality</strong> → <strong>Series and season quality</strong>. <strong>Follow server (…)</strong>, the starting choice, follows the administrator's later changes. Each user can instead choose one of these, which then stays theirs even when it matches the administrator's:</p>
 <table>
