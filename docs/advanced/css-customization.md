@@ -1190,6 +1190,7 @@ The table shows factory plugin/client defaults. New user settings are seeded fro
 | **Enable Random Button** | On | `RandomButtonEnabled`: shows the random button in the header. |
 | **Show Watch Progress** | Off | `ShowWatchProgress`: displays watch progress on item detail pages. |
 | **Show File Sizes** | Off | `ShowFileSizes`: displays total file size on item detail pages. |
+| **Show Bitrate** | Off | `ShowItemBitrate`: displays video or total bitrate on movie and episode detail pages. |
 | **Show Audio Languages** | On | `ShowAudioLanguages`: displays available audio languages on detail pages. |
 | **Add Remove from Continue Watching & Next Up Buttons** | Off | `RemoveContinueWatchingEnabled`: adds removal actions for Continue Watching and Next Up items. |
 
@@ -1198,6 +1199,7 @@ The table shows factory plugin/client defaults. New user settings are seeded fro
 | Random header button | `#randomItemButton`, `.je-dice-spin`, `.je-dice-face`, `.loading` | [Enhanced Features](../enhanced/enhanced-features.md). |
 | Detail watch progress | `.mediaInfoItem-watchProgress`, `.mediaInfoItem-watchProgress-value` | [Enhanced Settings](../enhanced/enhanced-settings.md). |
 | Detail file size | `.mediaInfoItem-fileSize` | [Enhanced Settings](../enhanced/enhanced-settings.md). |
+| Detail bitrate | `.mediaInfoItem-bitrate`, `[data-type="video"]`, `[data-type="total"]` | [Enhanced Settings](../enhanced/enhanced-settings.md). |
 | Detail audio languages | `.mediaInfoItem-audioLanguage` | [Enhanced Settings](../enhanced/enhanced-settings.md). |
 | Continue Watching/Next Up actions | `.actionSheetMenuItem[data-id="remove-continue-watching"]`, `.actionSheetMenuItem[data-id="je-multiselect-remove"]`, `:disabled` | [content management](../enhanced/enhanced-features.md#content-management). |
 | Seerr issue form | `.jellyseerr-issue-radio-group`, `.jellyseerr-radio-label`, `.jellyseerr-radio-input`, `.jellyseerr-radio-option`, `.jellyseerr-issue-textarea` | Configured Seerr issue reporting; [Seerr Features](../seerr/seerr-features.md). |

@@ -251,6 +251,7 @@ Open **UI Settings** and turn on the options you want.
 | **Percentage** / **Time Watched** / **Time Remaining** | **Percentage** | Chooses how **Show Watch Progress** shows progress. |
 | **h:m** / **y:mo:d:h:m** | **h:m** | Selects the time format for time-based progress displays. |
 | **Show File Sizes** | Off | Shows total file size on item details. |
+| **Show Bitrate** | Off | Shows the video bitrate on movie and episode details; click it for the total bitrate. |
 | **Show Audio Languages** | On | Audio language links on item details. |
 | **Add Remove from Continue Watching & Next Up Buttons** | Off | Adds removal buttons to home rows and keeps your playback position. |
 
@@ -445,6 +446,7 @@ Open [**Display** → **UI Preferences**](../open-in-jellyfin.md?tab=display&car
 | **Watch Progress Default** | **Percentage** | Starts the personal display at **Percentage**, **Time Watched**, or **Time Remaining**. |
 | **Watch Progress Time Format** | **h:m** | Starts the personal time format at **h:m** or **y:mo:d:h:m**. |
 | **Show file sizes** | Off | Starts **Show File Sizes** enabled. |
+| **Show bitrate** | Off | Starts **Show Bitrate** enabled. |
 | **Show available audio languages on item detail page** | On | Starts **Show Audio Languages** enabled; users override it in **UI Settings**. |
 | **Enable "Remove from Continue Watching"** | Off | Starts **Add Remove from Continue Watching & Next Up Buttons** enabled. |
 

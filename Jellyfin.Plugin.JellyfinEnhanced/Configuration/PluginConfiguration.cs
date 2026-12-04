@@ -79,6 +79,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             WatchProgressDefaultMode = "percentage";
             WatchProgressTimeFormat = "hours";
             ShowFileSizes = false;
+            ShowItemBitrate = false;
             RemoveContinueWatchingEnabled = false;
             ShowAudioLanguages = true;
             ShowReviews = false;
@@ -652,6 +653,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string WatchProgressDefaultMode { get; set; }
         public string WatchProgressTimeFormat { get; set; }
         public bool ShowFileSizes { get; set; }
+        public bool ShowItemBitrate { get; set; }
         public bool RemoveContinueWatchingEnabled { get; set; }
         public bool ShowAudioLanguages { get; set; }
         public bool ShowReviews { get; set; }

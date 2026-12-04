@@ -40,6 +40,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string WatchProgressMode { get; set; } = "percentage";
         public string WatchProgressTimeFormat { get; set; } = "hours";
         public bool ShowFileSizes { get; set; }
+        public bool ShowItemBitrate { get; set; }
+        /// <summary>Which bitrate the details-page chip shows: "video" or "total".</summary>
+        public string ItemBitrateMode { get; set; } = "video";
         public bool ShowAudioLanguages { get; set; }
         /// <summary>Native poster tags preference; null (never chosen) and true are on, false is off.</summary>
         public bool? UseNativePosterTags { get; set; }

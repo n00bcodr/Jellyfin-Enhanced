@@ -16,6 +16,8 @@ JEAdmin.define({
                   desc: 'Select how time-based progress is shown.' },
                 { id: 'showFileSizes', prop: 'ShowFileSizes', type: 'toggle', perUser: true, label: 'Show file sizes',
                   desc: 'Display the file size of each item on item detail pages or collections pages.' },
+                { id: 'showItemBitrate', prop: 'ShowItemBitrate', type: 'toggle', perUser: true, label: 'Show bitrate',
+                  desc: 'Display the video bitrate of movies and episodes on item detail pages. Click it to see the total bitrate of the file.' },
                 { id: 'showAudioLanguages', prop: 'ShowAudioLanguages', type: 'toggle', perUser: true, label: 'Show available audio languages on item detail page',
                   desc: 'List the audio language flags available for each title on its detail page.' },
                 { id: 'removeContinueWatchingEnabled', prop: 'RemoveContinueWatchingEnabled', type: 'toggle', perUser: true, label: 'Enable "Remove from Continue Watching"',

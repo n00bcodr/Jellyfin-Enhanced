@@ -1,5 +1,5 @@
 /**
- * @file Details-page media-info chips: watch progress, file size and audio languages.
+ * @file Details-page media-info chips: watch progress, file size, bitrate and audio languages.
  * Split from features.js (code motion; bodies verbatim).
  */
 (function(JE) {
@@ -454,6 +454,82 @@
         performFetch();
     }
 
+    /** Total bitrate in Mbps with one decimal, or in kbps below 1 Mbps (as the Bitrate quality tag). */
+    function formatBitrate(bitsPerSecond) {
+        const value = Number(bitsPerSecond);
+        if (!Number.isFinite(value) || value < 1000) return null;
+        return value >= 1000000 ? `${(value / 1000000).toFixed(1)} Mbps` : `${Math.round(value / 1000)} kbps`;
+    }
+
+    const BITRATE_MODES = {
+        video: { icon: 'videocam', title: 'bitrate_video_tooltip' },
+        total: { icon: 'speed', title: 'bitrate_total_tooltip' }
+    };
+
+    /**
+     * Shows the selected version's bitrate on a movie or episode page: the video stream's, with the
+     * whole file's on click. A value Jellyfin does not know is left out of the cycle.
+     * @param {string} itemId The ID of the item.
+     * @param {HTMLElement} container The DOM element to append the info to.
+     * @param {string|null} [mediaSourceId=null] The page's selected version.
+     */
+    async function displayItemBitrate(itemId, container, mediaSourceId = null) {
+        const sourceKey = mediaSourceId || '';
+        const existing = container.querySelector('.mediaInfoItem-bitrate');
+        if (existing) {
+            if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) return;
+            existing.remove();
+        }
+
+        const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+        const chip = document.createElement('div');
+        chip.className = 'mediaInfoItem mediaInfoItem-bitrate';
+        chip.dataset.itemId = itemId;
+        chip.dataset.sourceId = sourceKey;
+        chip.style.display = 'flex';
+        chip.style.alignItems = 'center';
+        // Insert first so subsequent observer runs are deduplicated
+        container.appendChild(chip);
+
+        let item = null;
+        try {
+            item = await JE.helpers.getItemCached(itemId, { userId: ApiClient.getCurrentUserId() });
+        } catch (error) {
+            console.error('🪼 Jellyfin Enhanced: Error fetching bitrate for ID %s:', itemId, error);
+        }
+        await nextFrame();
+        if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+
+        const sources = item?.MediaSources || [];
+        const source = sources.find((s) => s.Id === mediaSourceId) || sources[0];
+        const values = {
+            video: formatBitrate(source?.MediaStreams?.find((s) => s.Type === 'Video')?.BitRate),
+            total: formatBitrate(source?.Bitrate)
+        };
+        const modes = Object.keys(BITRATE_MODES).filter((mode) => values[mode]);
+        if (!modes.length) {
+            chip.style.display = 'none';
+            return;
+        }
+
+        const render = (mode) => {
+            const { icon, title } = BITRATE_MODES[mode];
+            chip.dataset.type = mode;
+            chip.title = JE.t(title);
+            chip.innerHTML = `<span class="material-icons" style="font-size: inherit; margin-right: 0.3em;">${icon}</span>${values[mode]}`;
+        };
+        const saved = JE.currentSettings?.itemBitrateMode;
+        render(modes.includes(saved) ? saved : modes[0]);
+        if (modes.length < 2) return;
+        chip.style.cursor = 'pointer';
+        chip.addEventListener('click', () => {
+            const next = modes[(modes.indexOf(chip.dataset.type) + 1) % modes.length];
+            render(next);
+            JE.currentSettings.itemBitrateMode = next;
+            JE.saveUserSettings?.('settings.json', JE.currentSettings);
+        });
+    }
+
     // Flag resolution is shared with the Language Tags overlay via
     // js/core/media-language.js — one map, one region-aware resolver
     // (pt-BR → Brazilian flag, es-419 → Mexican, bare pt/es stay default).
@@ -889,6 +965,7 @@
     // Shared with the details-page dispatcher (features-details-page.js).
     internal.displayWatchProgress = displayWatchProgress;
     internal.displayItemSize = displayItemSize;
+    internal.displayItemBitrate = displayItemBitrate;
     internal.displayAudioLanguages = displayAudioLanguages;
     internal.prefetchItemStats = prefetchItemStats;
     internal.discardItemStatsPrefetch = discardItemStatsPrefetch;

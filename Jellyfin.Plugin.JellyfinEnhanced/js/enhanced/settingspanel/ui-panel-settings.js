@@ -221,6 +221,7 @@
                 if (id === 'randomButtonToggle') JE.addRandomButton();
                 if (id === 'showWatchProgressToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-watchProgress').forEach(el => el.remove());
                 if (id === 'showFileSizesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-fileSize').forEach(el => el.remove());
+                if (id === 'showItemBitrateToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-bitrate').forEach(el => el.remove());
                 if (id === 'showAudioLanguagesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-audioLanguage').forEach(el => el.remove());
                 resetAutoCloseTimer();
             });
@@ -256,6 +257,7 @@
                     });
                 }
         addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
+        addSettingToggleListener('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display');
         addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
         document.getElementById('nativePosterTagsToggle')?.addEventListener('change', (event) => {

@@ -80,6 +80,7 @@ JEAdmin.setPerUser([
     'ShowEditionTag',
     'ShowFileSizes',
     'ShowFrameRateTag',
+    'ShowItemBitrate',
     'ShowLowQualitySourceTag',
     'ShowRatingInPlayer',
     'ShowResolutionTag',

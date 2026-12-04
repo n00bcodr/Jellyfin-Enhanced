@@ -4130,6 +4130,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.WatchProgressDefaultMode,
                 config.WatchProgressTimeFormat,
                 config.ShowFileSizes,
+                config.ShowItemBitrate,
                 config.RemoveContinueWatchingEnabled,
                 config.ShowAudioLanguages,
                 config.Shortcuts,
@@ -5976,6 +5977,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         WatchProgressMode = string.IsNullOrWhiteSpace(defaultConfig.WatchProgressDefaultMode) ? "percentage" : defaultConfig.WatchProgressDefaultMode,
                         WatchProgressTimeFormat = string.IsNullOrWhiteSpace(defaultConfig.WatchProgressTimeFormat) ? "hours" : defaultConfig.WatchProgressTimeFormat,
                         ShowFileSizes = defaultConfig.ShowFileSizes,
+                        ShowItemBitrate = defaultConfig.ShowItemBitrate,
                         ShowAudioLanguages = defaultConfig.ShowAudioLanguages,
                         UseNativePosterTags = null, // Not chosen yet: on while the administrator allows native poster tags.
                         QualityTagsEnabled = defaultConfig.QualityTagsEnabled,
@@ -9345,6 +9347,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 RandomScopeCurrentContainer = defaultConfig.RandomScopeCurrentContainer,
                 ShowWatchProgress = defaultConfig.ShowWatchProgress,
                 ShowFileSizes = defaultConfig.ShowFileSizes,
+                ShowItemBitrate = defaultConfig.ShowItemBitrate,
                 ShowAudioLanguages = defaultConfig.ShowAudioLanguages,
                 UseNativePosterTags = null, // Back to not chosen: on while the administrator allows native poster tags.
                 QualityTagsEnabled = defaultConfig.QualityTagsEnabled,
