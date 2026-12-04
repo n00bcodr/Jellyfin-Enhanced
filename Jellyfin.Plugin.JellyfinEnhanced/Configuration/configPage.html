@@ -3511,6 +3511,7 @@
                 document.querySelector('#mdblistCriticRatingFallbackSource').value = config.MdblistCriticRatingFallbackSource || '';
                 if (typeof renderMdblistSourcesAdmin === 'function') renderMdblistSourcesAdmin(config);
                 document.querySelector('#mdblistRatingsShowPercentSymbol').checked = !!config.MdblistRatingsShowPercentSymbol;
+                document.querySelector('#mdblistRatingsScaleOnPosters').checked = !!config.MdblistRatingsScaleOnPosters;
                 document.querySelector('#mdblistRatingsScale').value = ['10', '5', 'source'].includes(config.MdblistRatingsScale) ? config.MdblistRatingsScale : '100';
                 if (config.MdblistApiKey && typeof checkMdblistStatus === 'function') checkMdblistStatus();
                 document.querySelector('#jellyseerrUrls').value = config.JellyseerrUrls;
@@ -3864,6 +3865,7 @@
             config.MdblistRatingsSources = (typeof computeMdblistRatingsSources === 'function') ? computeMdblistRatingsSources() : '';
             config.MdblistRatingsSourceScales = (typeof computeMdblistRatingsSourceScales === 'function') ? computeMdblistRatingsSourceScales() : '';
             config.MdblistRatingsShowPercentSymbol = document.querySelector('#mdblistRatingsShowPercentSymbol').checked;
+            config.MdblistRatingsScaleOnPosters = document.querySelector('#mdblistRatingsScaleOnPosters').checked;
             config.MdblistRatingsScale = document.querySelector('#mdblistRatingsScale').value;
             // validate scheme on save. Lines that don't parse as
             // http(s) are dropped with a warning so we never persist garbage

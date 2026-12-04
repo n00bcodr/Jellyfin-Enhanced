@@ -103,6 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             MdblistFetchReserve = 400;
             MdblistRatingsSources = "";
             MdblistRatingsSourceScales = "";
+            MdblistRatingsScaleOnPosters = false;
             MdblistRatingsShowPercentSymbol = false;
             ShowReleaseDates = false;
             ShowUserRatingOnPosters = false;
@@ -725,6 +726,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>Per-source overrides of <see cref="MdblistRatingsScale"/>: comma-separated "source:scale"
         /// pairs, scale "100", "10" or "5" (for example "imdb:10,trakt:5"). Unlisted sources follow it.</summary>
         public string MdblistRatingsSourceScales { get; set; } = string.Empty;
+        /// <summary>When true, poster rating tags write MDBList sources with the scale and % settings of the
+        /// item-details row. Off (default) keeps each poster source's own format.</summary>
+        public bool MdblistRatingsScaleOnPosters { get; set; }
         /// <summary>Appends "%" after each rating badge's number on the item-details row.</summary>
         public bool MdblistRatingsShowPercentSymbol { get; set; }
         /// <summary>Scale of the numbers on the item-details ratings row: "100" (MDBList's own score, default), "10", "5" or "source" (each site's own scale). Unknown values read as "100".</summary>

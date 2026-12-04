@@ -205,6 +205,7 @@ JEAdmin.define({
                 tog('mdblistRatingsShowOnItemDetails', 'Show Ratings Row on Item Details', 'Displays the MDBList ratings row on item-details pages.'),
                 tog('mdblistRatingsShowPercentSymbol', 'Show % Symbol', 'Appends "%" after each rating badge\'s number.'),
                 sel('mdblistRatingsScale', 'Rating Scale', [['100', '0-100 (MDBList score)'], ['10', '0-10'], ['5', '0-5'], ['source', 'Each source\'s own scale']], 'Scale of the numbers on the item-details ratings row. Each source\'s own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100.'),
+                tog('mdblistRatingsScaleOnPosters', 'Use These Scales on Poster Tags', 'Poster rating tags then write MDBList sources with the Rating Scale, row dropdowns and % setting. Community and critic ratings do not change. Off keeps the usual poster formats.'),
                 { type: 'group', title: 'Configure ratings shown', items: [
                     { type: 'note', html: 'Pick which ratings appear on the item-details row, and the order they\'re shown in. Use the '
                         + arrow('up') + ' / ' + arrow('down') + ' buttons to reorder. All checked by default. The dropdown on a row sets that source\'s scale; Default follows Rating Scale.' },

@@ -27,6 +27,30 @@ public class ScoreNumbersTests
         => Assert.Equal(expected, ScoreNumbers.Localize(text, CultureInfo.GetCultureInfo(locale)));
 
     [Fact]
+    public void MdblistScalesReachPosterChipsAndDigestsOnlyWhenSwitchedOn()
+    {
+        var entry = new TagCacheEntry { Type = "Movie", Ratings = new TagSourceRatings { Imdb = 8.1, Letterboxd = 4.25, RtCritic = 92, RogerEbert = 3.5, Tmdb = 81 } };
+        PosterTagSettings Settings(PluginConfiguration config) => PosterTagSettings.FromUserSettings(
+            new() { RatingTagsEnabled = true, RatingTagsSources = new[] { "imdb", "letterboxd", "rtCritic", "rogerEbert", "tmdb" } }, config, null);
+        string[] Texts(PosterTagSettings settings) => RatingRules.ResolveScores(entry, settings).OfType<RatingTag>().Select(t => t.Text).ToArray();
+        PluginConfiguration Config(bool on, string scale, string own, bool percent) => new()
+        {
+            MdblistRatingsScaleOnPosters = on, MdblistRatingsScale = scale, MdblistRatingsSourceScales = own, MdblistRatingsShowPercentSymbol = percent,
+        };
+
+        var off = Settings(Config(false, "10", "tomatoes:5,tmdb:100", false));
+        var on = Settings(Config(true, "10", "tomatoes:5,tmdb:100", false));
+        var own = Settings(Config(true, "source", "rogerebert:10", true));
+
+        Assert.Equal(new[] { "8.1", "4.3", "92%", "3.5", "81%" }, Texts(off));
+        Assert.Equal(new[] { "8.1", "8.5", "4.6", "3.5", "81" }, Texts(on));
+        Assert.Equal(new[] { "8.1", "4.3", "92%", "8.8", "81%" }, Texts(own));
+        Assert.Equal(Settings(new PluginConfiguration()).Digest, off.Digest);
+        Assert.NotEqual(off.Digest, on.Digest);
+        Assert.NotEqual(on.Digest, own.Digest);
+    }
+
+    [Fact]
     public void RatingChipsAndDigestsFollowTheSavedLocaleWhileEnglishTokensStayTheSame()
     {
         var entry = new TagCacheEntry { Type = "Movie", CommunityRating = 8.1f, CriticRating = 93 };

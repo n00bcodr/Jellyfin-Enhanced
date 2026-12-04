@@ -403,6 +403,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
         public bool RatingTagsColorByScore { get; private init; }
         public bool RatingTagsCompact { get; private init; }
 
+        /// <summary>The administrator's MDBList scales for source chips, or null when posters keep their own.</summary>
+        public MdblistPosterScales? RatingScales { get; private init; }
+
 
         /// <summary>Effective personal ISO priorities, or the administrator's legacy terms.</summary>
         public IReadOnlyList<string> LanguagePriorityTerms { get; private init; } = Array.Empty<string>();
@@ -663,6 +666,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 RatingTagsColorByScore = user.RatingTagsColorByScore,
                 // Named-source dots follow the same effective density as the other labels.
                 RatingTagsCompact = compactLabels,
+                RatingScales = MdblistPosterScales.For(config),
                 LanguagePriorityTerms = LanguageTagPriority.TryNormalize(user.LanguageTagsPriority, out var personalPriority) && personalPriority is not null
                     ? personalPriority : LanguageFlagRules.ParsePriorityTerms(config.LanguageTagsPriority),
                 LanguagePriorityIsPersonal = personalPriority is not null,
@@ -1311,6 +1315,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 if (numbers != "default") values["rating.numbers"] = numbers;
                 values["rating.minimum"] = RatingTagsMinScore.ToString(CultureInfo.InvariantCulture);
                 values["rating.color"] = Bool(RatingTagsColorByScore);
+                // Only when switched on, so other documents keep their tokens.
+                if (RatingScales != null) values["rating.scales"] = RatingScales.Key;
                 values["rating.compact"] = Bool(RatingTagsCompact && RatingTagsSources?.Any(id => id is not ("community" or "critic")) == true);
                 values["rating.onMovies"] = Bool(RatingTagsOnMovies);
                 values["rating.onSeries"] = Bool(RatingTagsOnSeries);

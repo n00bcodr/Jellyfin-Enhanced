@@ -4150,6 +4150,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.MdblistRatingsShowPercentSymbol,
                 config.MdblistRatingsScale,
                 config.MdblistRatingsSourceScales,
+                config.MdblistRatingsScaleOnPosters,
                 config.ShowReleaseDates,
                 config.ShowUserRatingOnPosters,
                 config.ShowUserRatingDash,
