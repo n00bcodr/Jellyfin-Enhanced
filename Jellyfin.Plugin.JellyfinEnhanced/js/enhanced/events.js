@@ -247,8 +247,16 @@
                 break;
         }
 
-        if (activeShortcuts.JumpToPercentage !== '' && !e.altKey && !e.ctrlKey && !e.metaKey && key.match(/^[0-9]$/)) {
-            JE.jumpToPercentage(parseInt(key) * 10);
+        // jellyfin-web seeks on the number keys itself; Jellyfin 12 goes by the physical key (e.code),
+        // so a shifted or non-Latin digit row seeks too. Disabling the shortcut keeps the key from it.
+        const isDigit = /^[0-9]$/.test(key);
+        if ((isDigit || /^Digit[0-9]$/.test(e.code)) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            if (activeShortcuts.JumpToPercentage === '') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            } else if (isDigit) {
+                JE.jumpToPercentage(parseInt(key) * 10);
+            }
         }
     };
 

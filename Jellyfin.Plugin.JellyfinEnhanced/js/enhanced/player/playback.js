@@ -62,25 +62,11 @@
     };
 
     /**
-     * Jumps to a specific percentage of the video's duration.
-     * @param {number} percentage The percentage to jump to (0-100).
+     * Shows the message for a number-key jump. jellyfin-web's player does the seek itself
+     * (since 10.6), so seeking here would seek twice. Disabling is handled in events.js.
+     * @param {number} percentage The percentage jellyfin-web jumps to (0-100).
      */
     JE.jumpToPercentage = (percentage) => {
-        const video = getVideo();
-        if (!video) {
-            // A player without a <video> (mpv in Jellyfin Desktop): jellyfin-web's position slider.
-            if (JE.internals.osdPlayback.seekToPercent(percentage)) {
-                JE.toast(JE.t('toast_jumped_to', { percent: percentage }));
-            } else {
-                JE.toast(playerUnsupportedText());
-            }
-            return;
-        }
-        if (!video.duration) {
-            JE.toast(JE.t('toast_no_video_found'));
-            return;
-        }
-        video.currentTime = video.duration * (percentage / 100);
         JE.toast(JE.t('toast_jumped_to', { percent: percentage }));
     };
 

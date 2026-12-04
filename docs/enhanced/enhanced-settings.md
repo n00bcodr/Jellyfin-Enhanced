@@ -109,7 +109,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Increase Subtitle Offset** | ++right-bracket++ | Player. Shifts subtitles 0.1 s earlier (raises the offset) and briefly shows Jellyfin's subtitle offset panel. |
 | **Sync Subtitles** | ++shift+s++ | Player. Opens or closes [Subtitle Sync](enhanced-features.md#subtitle-sync): choose the line you just heard to sync the subtitles, or search and jump to a line. |
 | **Jump to Last Position** | ++z++ | Player. Returns once to the position saved before your last seek. |
-| **Jump to % of video** | ++0++–++9++ | Player. Seeks to 0%, 10%, … 90%. Can be disabled but not rebound. |
+| **Jump to % of video** | ++0++–++9++ | Player. Jellyfin seeks to 0%, 10%, … 90% and Enhanced shows a message. Disabling it also stops Jellyfin from seeking on the number keys. Can be disabled but not rebound. |
 
 Ordinary shortcuts do not fire while an input or textarea is focused. See [Enhanced features](enhanced-features.md) for the player tools.
 
