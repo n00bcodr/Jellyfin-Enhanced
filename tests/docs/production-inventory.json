@@ -4851,6 +4851,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "MdblistRatingsSourceScales",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": "\"\"",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "MdblistRatingsShowPercentSymbol",
       "type": "bool",
       "initializer": null,
@@ -11104,7 +11112,7 @@
     "build_targets": 2,
     "files": 503,
     "routes": 227,
-    "configuration_properties": 799,
+    "configuration_properties": 800,
     "storage_references": 91,
     "scheduled_tasks": 17,
     "locales": 33

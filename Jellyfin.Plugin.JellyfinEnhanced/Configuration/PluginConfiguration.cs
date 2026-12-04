@@ -102,6 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             MdblistRatingsOverwriteExisting = false;
             MdblistFetchReserve = 400;
             MdblistRatingsSources = "";
+            MdblistRatingsSourceScales = "";
             MdblistRatingsShowPercentSymbol = false;
             ShowReleaseDates = false;
             ShowUserRatingOnPosters = false;
@@ -721,9 +722,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// row, and in what order. Empty (default) shows every source MDBList has
         /// data for, in the built-in priority order.</summary>
         public string MdblistRatingsSources { get; set; } = string.Empty;
+        /// <summary>Per-source overrides of <see cref="MdblistRatingsScale"/>: comma-separated "source:scale"
+        /// pairs, scale "100", "10" or "5" (for example "imdb:10,trakt:5"). Unlisted sources follow it.</summary>
+        public string MdblistRatingsSourceScales { get; set; } = string.Empty;
         /// <summary>Appends "%" after each rating badge's number on the item-details row.</summary>
         public bool MdblistRatingsShowPercentSymbol { get; set; }
-        /// <summary>Scale of the numbers on the item-details ratings row: "100" (MDBList's own score, default), "10" or "5". Unknown values read as "100".</summary>
+        /// <summary>Scale of the numbers on the item-details ratings row: "100" (MDBList's own score, default), "10", "5" or "source" (each site's own scale). Unknown values read as "100".</summary>
         public string MdblistRatingsScale { get; set; } = "100";
         public bool ShowReleaseDates { get; set; }
         public bool ShowUserRatingOnPosters { get; set; } = false;

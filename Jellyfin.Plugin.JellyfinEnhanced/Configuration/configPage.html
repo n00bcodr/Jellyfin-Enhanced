@@ -2979,6 +2979,8 @@
         // The Services tab shows a linked copy of the MDBList card (see jeAdmin.js, mirrorOf). The
         // admin script copies plain markup into a mirror but would drop the ticks and arrow
         // handling of this list, so both lists are built here and kept in step (syncMdblistSources).
+        // Each row also has a scale dropdown, saved as MdblistRatingsSourceScales ("imdb:10,trakt:5").
+        var MDBLIST_SCALE_OPTIONS = [['', 'Default'], ['100', '0-100'], ['10', '0-10'], ['5', '0-5']];
         var MDBLIST_SOURCES_LIST_IDS = ['mdblistRatingsSourcesAdmin', 'mdblistRatingsSourcesAdmin--mirror'];
 
         function renderMdblistSourcesAdmin(config) {
@@ -2999,6 +3001,12 @@
             // to MDBLIST_SOURCES after they last saved) still shows, unchecked if
             // the admin has an explicit (non-empty) list, checked otherwise.
             knownKeys.forEach(function (k) { if (order.indexOf(k) === -1) order.push(k); });
+
+            var scales = {};
+            (config.MdblistRatingsSourceScales || '').split(',').forEach(function (pair) {
+                var parts = pair.split(':');
+                if (parts.length === 2) scales[parts[0].trim().toLowerCase()] = parts[1].trim();
+            });
 
             container.innerHTML = '';
             order.forEach(function (key) {
@@ -3029,6 +3037,18 @@
                 checkboxContainer.appendChild(label);
                 row.appendChild(checkboxContainer);
 
+                var scaleSelect = document.createElement('select');
+                scaleSelect.className = 'jea-input je-mdblist-source-scale';
+                scaleSelect.setAttribute('aria-label', meta.label + ' scale');
+                MDBLIST_SCALE_OPTIONS.forEach(function (o) {
+                    var option = document.createElement('option');
+                    option.value = o[0];
+                    option.textContent = o[1];
+                    scaleSelect.appendChild(option);
+                });
+                scaleSelect.value = ['100', '10', '5'].indexOf(scales[key]) !== -1 ? scales[key] : '';
+                row.appendChild(scaleSelect);
+
                 var upBtn = document.createElement('button');
                 upBtn.type = 'button';
                 upBtn.className = 'jea-btn je-cat-up';
@@ -3045,6 +3065,16 @@
                 container.appendChild(row);
             });
             refreshQualityCatAdminArrows(container);
+        }
+
+        // Rows left on "Default" are not saved, so they keep following Rating Scale.
+        function computeMdblistRatingsSourceScales() {
+            var container = document.getElementById('mdblistRatingsSourcesAdmin');
+            if (!container) return '';
+            return Array.from(container.querySelectorAll('.je-quality-cat-admin-row')).map(function (row) {
+                var scale = row.querySelector('.je-mdblist-source-scale').value;
+                return scale ? row.dataset.sourceKey + ':' + scale : '';
+            }).filter(Boolean).join(',');
         }
 
         // Reads the current row order + checked state back into the
@@ -3072,6 +3102,7 @@
                     var twin = to.querySelector('.je-quality-cat-admin-row[data-source-key="' + row.dataset.sourceKey + '"]');
                     if (!twin) return;
                     twin.querySelector('.je-mdblist-source-toggle').checked = row.querySelector('.je-mdblist-source-toggle').checked;
+                    twin.querySelector('.je-mdblist-source-scale').value = row.querySelector('.je-mdblist-source-scale').value;
                     to.appendChild(twin);
                 });
                 refreshQualityCatAdminArrows(to);
@@ -3081,7 +3112,7 @@
         (function () {
             document.addEventListener('change', function (e) {
                 var cb = e.target;
-                if (!cb || !cb.classList || !cb.classList.contains('je-mdblist-source-toggle')) return;
+                if (!cb || !cb.classList || !(cb.classList.contains('je-mdblist-source-toggle') || cb.classList.contains('je-mdblist-source-scale'))) return;
                 var list = cb.closest('#mdblistRatingsSourcesAdmin, #mdblistRatingsSourcesAdmin--mirror');
                 if (list) syncMdblistSources(list);
             });
@@ -3480,7 +3511,7 @@
                 document.querySelector('#mdblistCriticRatingFallbackSource').value = config.MdblistCriticRatingFallbackSource || '';
                 if (typeof renderMdblistSourcesAdmin === 'function') renderMdblistSourcesAdmin(config);
                 document.querySelector('#mdblistRatingsShowPercentSymbol').checked = !!config.MdblistRatingsShowPercentSymbol;
-                document.querySelector('#mdblistRatingsScale').value = ['10', '5'].includes(config.MdblistRatingsScale) ? config.MdblistRatingsScale : '100';
+                document.querySelector('#mdblistRatingsScale').value = ['10', '5', 'source'].includes(config.MdblistRatingsScale) ? config.MdblistRatingsScale : '100';
                 if (config.MdblistApiKey && typeof checkMdblistStatus === 'function') checkMdblistStatus();
                 document.querySelector('#jellyseerrUrls').value = config.JellyseerrUrls;
                 document.querySelector('#JellyseerrApiKey').value = config.JellyseerrApiKey;
@@ -3831,6 +3862,7 @@
             config.MdblistCommunityRatingFallbackSource = document.querySelector('#mdblistCommunityRatingFallbackSource').value;
             config.MdblistCriticRatingFallbackSource = document.querySelector('#mdblistCriticRatingFallbackSource').value;
             config.MdblistRatingsSources = (typeof computeMdblistRatingsSources === 'function') ? computeMdblistRatingsSources() : '';
+            config.MdblistRatingsSourceScales = (typeof computeMdblistRatingsSourceScales === 'function') ? computeMdblistRatingsSourceScales() : '';
             config.MdblistRatingsShowPercentSymbol = document.querySelector('#mdblistRatingsShowPercentSymbol').checked;
             config.MdblistRatingsScale = document.querySelector('#mdblistRatingsScale').value;
             // validate scheme on save. Lines that don't parse as

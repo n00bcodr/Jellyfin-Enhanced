@@ -1687,6 +1687,7 @@
     "MdblistRatingsScale": "100",
     "MdblistRatingsShowOnItemDetails": true,
     "MdblistRatingsShowPercentSymbol": false,
+    "MdblistRatingsSourceScales": "",
     "MdblistRatingsSources": "",
     "MetadataIconsEnabled": false,
     "MirrorReviewRatingsToJellyfin": false,

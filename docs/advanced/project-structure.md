@@ -549,6 +549,7 @@ See [MDBList Ratings](../other/other-settings.md#mdblist-ratings) for controls a
 | **Tomato Rating Fallback Source** | `MdblistCriticRatingFallbackSource` |
 | **Overwrite Existing Jellyfin Ratings** | `MdblistRatingsOverwriteExisting` |
 | **Configure ratings shown** | `MdblistRatingsSources` |
+| **Per-source scale** | `MdblistRatingsSourceScales` |
 | **Show % Symbol** | `MdblistRatingsShowPercentSymbol` |
 | **Rating Scale** | `MdblistRatingsScale` |
 
