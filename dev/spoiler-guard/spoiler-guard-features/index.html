@@ -2638,7 +2638,7 @@
 <p><strong>How to use:</strong> Open the movie detail page and click the same dotted blur icon.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../movie-default.webp"><img alt="Protected movie with its poster retained and metadata hidden" src="../movie-default.webp" /></a>
 <em>The poster stays visible with <strong>Keep movie posters visible</strong> enabled, while quality and rating overlays follow their separate policies.</em></p>
-<p>Server admins can turn off <strong>Keep movie posters visible</strong> to protect movie posters and thumbnails too. Hiding descriptions also removes trailers from eligible protected items. Movies and series keep their external links, so the Seerr and *arr links beside them keep working; protected seasons and episodes lose theirs.</p>
+<p>Server admins can turn off <strong>Keep movie posters visible</strong> to protect movie posters and thumbnails too. Replacing titles also removes trailers from eligible protected items. Movies and series keep their external links, so the Seerr and *arr links beside them keep working; protected seasons and episodes lose theirs.</p>
 <details class="note">
 <summary>Image exceptions</summary>
 <p>Movie Primary/poster and Thumb images remain visible by default. Turning off <strong>Keep movie posters visible</strong> applies image replacement to them. Chapter thumbnails, screenshots, and optionally backdrops follow their own protection rules.</p>
@@ -2741,7 +2741,7 @@
 <tbody>
 <tr>
 <td>Episode images</td>
-<td>Unplayed episodes use parent artwork or blur. Played episodes keep their images.</td>
+<td>Unplayed episodes use parent artwork or blur, unless <strong>Keep episode thumbnails visible</strong> is on. Played episodes keep their images.</td>
 </tr>
 <tr>
 <td>Season images</td>
@@ -2816,7 +2816,7 @@
 <p><strong>Guest stars only (recommended)</strong> removes entries marked as guest stars. <strong>Entire cast (regulars + guest stars)</strong> removes every People entry, including crew.</p>
 <p>Search hints can also have matched-term echoes cleared. Advanced reveals do not relax this path.</p>
 <p>Played state does not exempt reviews.</p>
-<p>More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with <strong>Entire cast</strong>. Trailers and character names go with title or description protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with <strong>Hide air date</strong> on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode.</p>
+<p>More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with <strong>Entire cast</strong>. Trailers and character names go with title protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with <strong>Hide air date</strong> on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode. Episode stills are hidden unless <strong>Keep episode thumbnails visible</strong> is on.</p>
 <p>Metadata scope varies by item type:</p>
 <table>
 <thead>
@@ -2856,7 +2856,7 @@
 </tr>
 </tbody>
 </table>
-<p><strong>Hide episode descriptions</strong> also controls eligible movie, later-season, and extra descriptions. Title or description protection can additionally clear paths, links, stream/attachment text, surviving character roles, and chapter image-path metadata. These effects can persist even when you opt out of cast or chapter-name hiding; see <a href="../spoiler-guard-settings/#auxiliary-metadata">Auxiliary metadata</a>.</p>
+<p><strong>Hide episode descriptions</strong> also controls eligible movie, later-season, and extra descriptions. Title replacement can additionally clear paths, links, stream/attachment text, surviving character roles, and chapter image-path metadata. These effects can persist even when you opt out of cast or chapter-name hiding; see <a href="../spoiler-guard-settings/#auxiliary-metadata">Auxiliary metadata</a>.</p>
 </details>
 <h3 id="saved-progress-chapters-and-trickplay">Saved progress: chapters and trickplay<a class="headerlink" href="#saved-progress-chapters-and-trickplay" title="Permanent link">&para;</a></h3>
 <p>Saved progress can reveal movie chapters and preview sheets you have already reached. Spoiler Guard uses Jellyfin's saved position, so hovering or seeking does not reveal more.</p>
