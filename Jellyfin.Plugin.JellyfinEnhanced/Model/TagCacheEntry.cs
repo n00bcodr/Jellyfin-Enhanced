@@ -493,6 +493,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
         /// <summary>True when Jellyfin reports a 3D format for this version (its Video3DFormat), else null.</summary>
         public bool? Is3D { get; set; }
 
+        /// <summary>Total bitrate of this version in bits per second, when Jellyfin knows it.</summary>
+        public int? Bitrate { get; set; }
+
         /// <summary>
         /// A short hash of Jellyfin's metadata for this version and its streams: every input a device profile
         /// condition, codec or container check can read (container, protocol, timestamp type, size, bitrates,
@@ -510,6 +513,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
         /// </summary>
         public static bool ContentEquals(TagMediaSource a, TagMediaSource b) =>
             a.Id == b.Id && a.Source == b.Source && a.Edition == b.Edition
-            && a.RunTimeTicks == b.RunTimeTicks && a.Path == b.Path && a.Name == b.Name && a.Is3D == b.Is3D && a.Revision == b.Revision;
+            && a.RunTimeTicks == b.RunTimeTicks && a.Path == b.Path && a.Name == b.Name && a.Is3D == b.Is3D && a.Bitrate == b.Bitrate && a.Revision == b.Revision;
     }
 }

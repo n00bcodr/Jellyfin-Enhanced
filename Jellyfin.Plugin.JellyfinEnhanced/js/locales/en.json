@@ -1496,6 +1496,7 @@
     "quality_sdr_show": "Show SDR",
     "panel_settings_ui_quality_tags_runtime": "Runtime",
     "panel_settings_ui_quality_tags_versions": "Versions (2 versions, 3 versions …)",
+    "panel_settings_ui_quality_tags_bitrate": "Bitrate",
     "quality_versions_count": "{count} versions",
     "quality_runtime_hours": "{hours}h {minutes}m",
     "quality_runtime_hours_compact": "{hours}h{minutes}",

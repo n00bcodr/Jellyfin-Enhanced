@@ -112,7 +112,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <param name="tag">An arranged quality tag.</param>
         /// <returns>The label, or null.</returns>
         public static string? QualityLabel(QualityTag tag)
-            => tag.Category is "runtime" or "aspectRatio" or "frameRate" or "versions" ? null : TagStyleCatalog.QualityKey(tag.Label);
+            => tag.Category is "runtime" or "aspectRatio" or "frameRate" or "versions" or "bitrate" ? null : TagStyleCatalog.QualityKey(tag.Label);
 
         /// <summary>The logo style a logo chip takes its colours from: its pill kind, or the name chip without an image.</summary>
         /// <param name="kind">"provider", "network" or "studio".</param>

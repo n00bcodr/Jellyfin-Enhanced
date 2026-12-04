@@ -60,6 +60,14 @@ internal static class TechnicalQualityRules
         return value.ToString("0.##", CultureInfo.InvariantCulture) + (stream.IsInterlaced == true ? "i" : "p");
     }
 
+    /// <summary>Total bitrate in Mbps with one decimal, or in kbps below 1 Mbps; qualitytags.js bitrateText.</summary>
+    internal static string? Bitrate(int? bitsPerSecond)
+    {
+        if (bitsPerSecond is not > 0) return null;
+        if (bitsPerSecond >= 1_000_000) return JsText.ToFixed(bitsPerSecond.Value / 1_000_000d, 1) + " Mbps";
+        return bitsPerSecond < 1000 ? null : JsText.MathRound(bitsPerSecond.Value / 1000d).ToString(CultureInfo.InvariantCulture) + " kbps";
+    }
+
     /// <summary>
     /// A runtime label ("1h 52m", "47m", the chip's identity) as the user reads it: the hour and minute
     /// abbreviations come from the locale files (quality_runtime_*), Compact joins hours and minutes

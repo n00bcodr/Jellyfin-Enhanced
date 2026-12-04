@@ -57,7 +57,7 @@
     // The server's tag-cache entry schema (TagCacheService
     // CurrentCacheSchemaVersion) the stored entries were written with; a copy
     // from another schema is never restored.
-    const ENTRY_SCHEMA = 52;
+    const ENTRY_SCHEMA = 53;
     // A budgeted slice (putManyIfOwner) always writes this many entries, and
     // looks at the clock every few puts after that.
     const BUDGET_MIN_PUTS = 16;

@@ -4987,6 +4987,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "ShowBitrateTag",
+      "type": "bool",
+      "initializer": "false",
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "ShowAspectRatioTag",
       "type": "bool",
       "initializer": "false",
@@ -5023,6 +5031,14 @@
       "type": "int",
       "initializer": "11",
       "constructor_assignment": "11",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "BitrateTagOrder",
+      "type": "int",
+      "initializer": "12",
+      "constructor_assignment": "12",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -8963,6 +8979,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "ShowBitrateTag",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "ShowAspectRatioTag",
       "type": "bool?",
       "initializer": null,
@@ -8996,6 +9020,14 @@
     {
       "class": "JellyfinEnhancedUserSettings",
       "name": "VersionsTagOrder",
+      "type": "int?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "BitrateTagOrder",
       "type": "int?",
       "initializer": null,
       "constructor_assignment": null,
@@ -11120,7 +11152,7 @@
     "build_targets": 2,
     "files": 503,
     "routes": 227,
-    "configuration_properties": 801,
+    "configuration_properties": 805,
     "storage_references": 91,
     "scheduled_tasks": 17,
     "locales": 33

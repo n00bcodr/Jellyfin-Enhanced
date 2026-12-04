@@ -103,6 +103,10 @@ Aspect ratios snap to the nearest supported ratio within an absolute tolerance: 
 
 Series and seasons use the representative episode for these three facts under Representative, Best, Shared and Mixed policies. Latest uses the latest episode’s facts, just like Source and Edition. They follow the quality group’s order, cap, density and Tag Styles, including Native Poster Tags. Missing data leaves the chip out.
 
+### Bitrate
+
+Enable **Bitrate** under the same **Include** list to show the total bitrate of the file, for example `12.3 Mbps`, or `640 kbps` below 1 Mbps. It starts off. The value is Jellyfin's bitrate for the whole file (video, audio and subtitles) of the version the other quality facts come from. Series and seasons show none, and a file without a known bitrate shows none.
+
 ### Series policy and detection details
 
 Series and seasons share the **Series and seasons show:** setting in [**Media Tags** → **Groups**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) → **Quality**. The administrator sets its starting default on the Media Tags admin tab under **Groups** → **Quality** → **Series and season quality**. **Follow server (…)**, the starting choice, follows the administrator's later changes. Each user can instead choose one of these, which then stays theirs even when it matches the administrator's:

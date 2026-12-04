@@ -125,7 +125,7 @@ internal static class SeriesQualityAggregation
             LegacyAudio = AudioFacts(null, true), LegacyAudioByLanguage = legacyByLanguage, LegacyAudioRegionFallback = legacyRegionFallback,
             // A version count describes the latest episode, never the series or season.
             LatestExtras = latest < 0 ? Array.Empty<string>() : QualityTagRules.Detect(episodes[latest].Streams, null, episodes[latest].Source, episodes[latest].Edition)
-                .Where(label => !Categories.Contains(QualityTagRules.CategoryOf(label)) && QualityTagRules.CategoryOf(label) != QualityTagRules.Versions).ToArray(),
+                .Where(label => !Categories.Contains(QualityTagRules.CategoryOf(label)) && !QualityTagRules.IsSingleItemFact(label)).ToArray(),
         };
     }
 
@@ -160,10 +160,10 @@ internal static class SeriesQualityAggregation
     {
         var representative = QualityTagRules.ApplyDisplayModes(entry.StreamData, QualityTagRules.Detect(entry.StreamData, preferred, entry.Source, entry.Edition, legacyAudio), preferred, all, legacyAudio);
         // A version count would describe the representative episode, not the series or season.
-        if (entry.Type is "Series" or "Season") representative.RemoveAll(label => label.StartsWith(QualityTagRules.Versions + ":", StringComparison.Ordinal));
+        if (entry.Type is "Series" or "Season") representative.RemoveAll(QualityTagRules.IsSingleItemFact);
         if (entry.Type is not ("Series" or "Season") || entry.QualitySummary == null || Normalize(policy) == "representative") return representative;
         var summary = entry.QualitySummary;
-        var result = policy == "latest" ? summary.LatestExtras.Where(label => QualityTagRules.CategoryOf(label) != QualityTagRules.Versions).ToList()
+        var result = policy == "latest" ? summary.LatestExtras.Where(label => !QualityTagRules.IsSingleItemFact(label)).ToList()
             : representative.Where(label => !Categories.Contains(QualityTagRules.CategoryOf(label))).ToList();
         var mixed = false;
         foreach (var pair in EffectiveCategories(summary, preferred, legacyAudio))

@@ -270,7 +270,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
 
             if (settings.CompactLabels)
             {
-                if (group == PosterTagGroup.Quality) list = list.Select(t => t is QualityTag q && q.Category != QualityTagRules.Versions ? q with { DisplayText = q.Category == QualityTagRules.Runtime ? TechnicalQualityRules.RuntimeText(q.Label, true, settings.StatusCulture) : q.Category is QualityTagRules.AspectRatio or QualityTagRules.FrameRate ? TechnicalQualityRules.Compact(q.Label, q.Category) : CompactQuality(q.Label, settings) } : t).ToList();
+                if (group == PosterTagGroup.Quality) list = list.Select(t => t is QualityTag q && q.Category != QualityTagRules.Versions ? q with { DisplayText = q.Category == QualityTagRules.Runtime ? TechnicalQualityRules.RuntimeText(q.Label, true, settings.StatusCulture) : q.Category is QualityTagRules.AspectRatio or QualityTagRules.FrameRate or QualityTagRules.Bitrate ? TechnicalQualityRules.Compact(q.Label, q.Category) : CompactQuality(q.Label, settings) } : t).ToList();
                 if (group == PosterTagGroup.Rating && list.OfType<RatingTag>().Any(t => t.Source == PosterRatingSource.Community))
                     list.RemoveAll(t => t is RatingTag { Source: PosterRatingSource.Critic });
             }

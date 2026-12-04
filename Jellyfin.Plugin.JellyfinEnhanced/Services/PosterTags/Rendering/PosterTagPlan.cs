@@ -716,7 +716,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
             var layout = _text.Layout(label, css.QualityFontSize, smallCaps: true, letterSpacing: 0f);
             float width = PosterTagCss.LuCeil(layout.Width) + (2 * PosterTagCss.Lu(css.QualityPaddingH)) + 2f;
             float height = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
-            return new PlannedItem(PosterTagTileKind.Quality, tag, label, StyleKey(styles.ResolveQuality(tag.Category is "runtime" or "aspectRatio" or "frameRate" ? tag.Category : tag.Label)), width, height) { TextLayout = layout };
+            return new PlannedItem(PosterTagTileKind.Quality, tag, label, StyleKey(styles.ResolveQuality(tag.Category is "runtime" or "aspectRatio" or "frameRate" or "bitrate" ? tag.Category : tag.Label)), width, height) { TextLayout = layout };
         }
 
         private PlannedItem MeasureGenre(GenreTag tag, PosterTagCss css, TagStyleSet styles)

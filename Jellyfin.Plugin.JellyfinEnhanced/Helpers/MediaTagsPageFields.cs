@@ -198,12 +198,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
                 case "AspectRatioTagOrder":
                 case "FrameRateTagOrder":
                 case "VersionsTagOrder":
+                case "BitrateTagOrder":
 
                     return InRange((int)value!, 1, MaxTagOrder, out error);
                 case "ShowRuntimeTag":
                 case "ShowAspectRatioTag":
                 case "ShowFrameRateTag":
                 case "ShowVersionsTag":
+                case "ShowBitrateTag":
                 case "StatusTagsScenes":
                     if (value is bool) return true;
                     error = "must be a boolean";
