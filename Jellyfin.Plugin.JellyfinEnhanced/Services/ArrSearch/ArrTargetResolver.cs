@@ -89,8 +89,7 @@ internal sealed class ArrTargetResolver(ArrHttp http)
                 episodeFileCount > 0, episodeFileCount, episodeCount), null);
         }
 
-        var seasonFilter = item.EpisodeTvdbId > 0 ? string.Empty : $"&seasonNumber={item.SeasonNumber}";
-        var (episodes, episodeError) = await GetAsync(instance, $"/api/v3/episode?seriesId={seriesId}{seasonFilter}", generation, ct).ConfigureAwait(false);
+        var (episodes, episodeError) = await GetAsync(instance, EpisodeListPath(item, seriesId), generation, ct).ConfigureAwait(false);
         if (episodeError != null || episodes is not JsonArray)
             return (null, episodeError ?? "invalid response");
         var rows = Objects(episodes).Where(row => Int(row["id"]) > 0).ToList();
@@ -110,6 +109,13 @@ internal sealed class ArrTargetResolver(ArrHttp http)
             return (null, null);
         return (new(instance, seriesId, combined.Select(row => Int(row["id"])).ToArray(),
             combined.All(row => Bool(row["monitored"])), combined.All(row => Bool(row["hasFile"]))), null);
+    }
+
+    /// <summary>Scopes Sonarr episode reads to the resolved series and, when numbering is used, the season.</summary>
+    internal static string EpisodeListPath(ArrResolvedItem item, int seriesId)
+    {
+        var seasonFilter = item.EpisodeTvdbId > 0 ? string.Empty : $"&seasonNumber={item.SeasonNumber}";
+        return $"/api/v3/episode?seriesId={seriesId}{seasonFilter}";
     }
 
     private async Task<(JsonObject? Series, string? Error)> FindSeriesAsync(

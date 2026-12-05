@@ -332,6 +332,56 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(duringWrite ? 1 : 0, _requests.Count(request => request.Method == HttpMethod.Put));
     }
 
+    /// <summary>Sonarr can save a monitoring change before the read that builds its response fails.</summary>
+    [Theory]
+    [InlineData(ArrMediaKind.Season, "applied")]
+    [InlineData(ArrMediaKind.Season, "unchanged")]
+    [InlineData(ArrMediaKind.Season, "unreadable")]
+    [InlineData(ArrMediaKind.Episode, "applied")]
+    [InlineData(ArrMediaKind.Episode, "unchanged")]
+    [InlineData(ArrMediaKind.Episode, "unreadable")]
+    public async Task Monitor500ReadsBackTheRequestedFlags(ArrMediaKind kind, string outcome)
+    {
+        var item = Episode with { Kind = kind, EpisodeNumberEnd = 3 };
+        var path = kind == ArrMediaKind.Season ? "/api/v3/series/7" : "/api/v3/episode?seriesId=7&seasonNumber=1";
+        var sent = false;
+        var monitored = true;
+        Respond(request =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                sent = true;
+                if (outcome == "applied")
+                    monitored = false;
+                return IntegrationTransport.Response(status: 500);
+            }
+            if (request.Path != path)
+                return Standard(request);
+            if (sent && outcome == "unreadable")
+                return IntegrationTransport.Response(status: 503);
+            var flag = monitored ? "true" : "false";
+            return IntegrationTransport.Response(kind == ArrMediaKind.Season
+                ? $$"""{"id":7,"seasons":[{"seasonNumber":1,"monitored":{{flag}}}]}"""
+                : $$"""[{"id":701,"seasonNumber":1,"episodeNumber":2,"monitored":{{flag}}},{"id":702,"seasonNumber":1,"episodeNumber":3,"monitored":{{flag}}}]""");
+        });
+
+        var result = await _service.SetMonitoredAsync(item, Snapshot, false, "tv", default);
+        if (outcome == "applied")
+        {
+            Assert.Empty(result.Errors);
+            Assert.Equal("unmonitor", Assert.Single(result.Dispatched).CommandName);
+        }
+        else
+        {
+            Assert.Empty(result.Dispatched);
+            var error = Assert.Single(result.Errors);
+            Assert.Equal(outcome == "unreadable", error.OutcomeUnknown);
+            Assert.Equal(outcome == "unreadable" ? ArrHttp.OutcomeUnknown : "HTTP 500", error.Reason);
+        }
+        Assert.Single(_requests, request => request.Method == HttpMethod.Put);
+        Assert.Equal(2, _requests.Count(request => request.Method == HttpMethod.Get && request.Path == path));
+    }
+
     [Fact]
     public async Task AddMovieSetsProfileRootAndDefaults()
     {
@@ -365,6 +415,42 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.True(body["seasonFolder"]!.GetValue<bool>());
         Assert.Equal(languageStatus == 200 ? 1 : (int?)null, body["languageProfileId"]?.GetValue<int>());
         Assert.Equal("""{"monitor":"all","searchForMissingEpisodes":false}""", body["addOptions"]!.ToJsonString());
+    }
+
+    /// <summary>A failed add response may follow a successful insert in either arr.</summary>
+    [Theory]
+    [InlineData(true, "applied")]
+    [InlineData(true, "unchanged")]
+    [InlineData(true, "unreadable")]
+    [InlineData(false, "applied")]
+    [InlineData(false, "unchanged")]
+    [InlineData(false, "unreadable")]
+    public async Task Add500ReadsBackByProviderId(bool radarr, string outcome)
+    {
+        var path = radarr ? "/api/v3/movie?tmdbId=27205" : "/api/v3/series?tvdbId=81189";
+        var applied = false;
+        Respond(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                applied = outcome == "applied";
+                return IntegrationTransport.Response(status: 500);
+            }
+            if (request.Path != path)
+                return Standard(request);
+            return outcome == "unreadable" ? IntegrationTransport.Response(status: 503)
+                : applied ? Standard(request) : IntegrationTransport.Response("[]");
+        });
+
+        var result = await _service.AddAsync(radarr ? Movie : Series, Snapshot, AddRequest(radarr), default);
+        Assert.Equal(outcome switch
+        {
+            "applied" => (null, radarr ? 42 : (int?)7, false, false),
+            "unchanged" => ("HTTP 500", null, false, false),
+            _ => (ArrHttp.OutcomeUnknown, null, false, true)
+        }, result);
+        Assert.Single(_requests, request => request.Method == HttpMethod.Post);
+        Assert.Equal(path, _requests.Last().Path);
     }
 
     [Theory]
@@ -769,7 +855,9 @@ public sealed class IntegrationArrSearchTests : IDisposable
         // A proxy in front of Sonarr/Radarr (nginx, Cloudflare) that stopped waiting after the write went out,
         // or (502) lost the arr after forwarding it: nginx answers 502 when the upstream closes after reading.
         _reply = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
-            ? Standard(request) : IntegrationTransport.Response("<html>gateway</html>", status, "text/html"));
+            ? request.Path == "/api/v3/movie?tmdbId=27205" && write == "add"
+                ? IntegrationTransport.Response("[]") : Standard(request)
+            : IntegrationTransport.Response("<html>gateway</html>", status, "text/html"));
         var key = write == "grab" ? Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key : null;
 
         switch (write)

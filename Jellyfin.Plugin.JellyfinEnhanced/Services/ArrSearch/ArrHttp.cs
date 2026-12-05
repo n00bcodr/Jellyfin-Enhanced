@@ -132,7 +132,7 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
                     if (string.Equals(message, "Couldn't find requested release in cache, try searching again", StringComparison.OrdinalIgnoreCase))
                         return new(null, fallback, ReleaseCacheMiss: true);
                 }
-                return new(null, fallback);
+                return new(null, fallback) { SentInternalServerError = status == 500 && content?.Sent == true };
             }
 
             // Write endpoints have no response payload in JE, except Add which returns the arr id.
@@ -278,5 +278,8 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
 internal sealed record ArrHttpResult(JsonNode? Node, string? Error, bool OutcomeUnknown = false,
     bool ConnectionLostAfterSend = false, bool ReleaseCacheMiss = false)
 {
+    /// <summary>The arr returned HTTP 500 after JE sent the write body.</summary>
+    public bool SentInternalServerError { get; init; }
+
     public bool IsWriteUncertain => OutcomeUnknown || ConnectionLostAfterSend;
 }

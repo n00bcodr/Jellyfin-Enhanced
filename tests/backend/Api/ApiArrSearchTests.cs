@@ -160,7 +160,16 @@ public sealed class ApiArrSearchTests : IDisposable
     public async Task UpstreamWriteFailuresUse502AndAnErrorEnvelope(string action, string reason)
     {
         var releases = Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies"));
-        Respond(request => request.Method == HttpMethod.Post ? IntegrationTransport.Response(status: 500) : Standard(request));
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                await request.Content!.ReadAsStringAsync(ct);
+                return IntegrationTransport.Response(status: 500);
+            }
+            return request.RequestUri!.Query == "?tmdbId=27205" && action == "add"
+                ? IntegrationTransport.Response("[]") : Standard(request);
+        };
         var result = action == "grab"
             ? await _controller.Grab(new() { ItemId = _movie.Id, Key = Assert.Single(releases.Releases).Key })
             : await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
@@ -168,6 +177,27 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(reason, Reason(result, 502));
         var body = JsonSerializer.SerializeToElement(Assert.IsType<ObjectResult>(result).Value, JsonDefaults.Options);
         Assert.False(body.GetProperty("outcomeUnknown").GetBoolean());
+    }
+
+    /// <summary>An add that cannot be confirmed after a sent 500 uses the existing unknown-outcome response.</summary>
+    [Fact]
+    public async Task AddWith500AndFailedReadBackUses504AndAnUnknownOutcome()
+    {
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                await request.Content!.ReadAsStringAsync(ct);
+                return IntegrationTransport.Response(status: 500);
+            }
+            return request.RequestUri!.Query == "?tmdbId=27205"
+                ? IntegrationTransport.Response(status: 503) : Standard(request);
+        };
+        var result = await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        Assert.Equal(ArrHttp.OutcomeUnknown, Reason(result, 504));
+        var body = JsonSerializer.SerializeToElement(Assert.IsType<ObjectResult>(result).Value, JsonDefaults.Options);
+        Assert.True(body.GetProperty("outcomeUnknown").GetBoolean());
     }
 
     [Theory]

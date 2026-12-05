@@ -376,7 +376,43 @@ public sealed class ArrActionService
                 return new(null, "unsupported item kind");
         }
 
-        return await WriteMediaAsync(item, instance, HttpMethod.Put, path, body, generation, ct, budget).ConfigureAwait(false);
+        var write = await WriteMediaAsync(item, instance, HttpMethod.Put, path, body, generation, ct, budget).ConfigureAwait(false);
+        if (write.SentInternalServerError && item.Kind is ArrMediaKind.Season or ArrMediaKind.Episode)
+        {
+            var readPath = item.Kind == ArrMediaKind.Season ? path : ArrTargetResolver.EpisodeListPath(item, match.ArrId);
+            var node = await ReadBackAsync(instance, readPath, generation, budget).ConfigureAwait(false);
+            var confirmed = MonitorStateMatches(item, match, monitored, node);
+            _resolver.InvalidateSeriesList(instance);
+            return confirmed switch
+            {
+                true => new(null, null),
+                false => write,
+                null => new(null, ArrHttp.OutcomeUnknown, OutcomeUnknown: true)
+            };
+        }
+        return write;
+    }
+
+    /// <summary>Compares the requested flags, or returns null if the read could not establish their state.</summary>
+    private static bool? MonitorStateMatches(ArrResolvedItem item, ArrInstanceMatch match, bool monitored, JsonNode? node)
+    {
+        if (item.Kind == ArrMediaKind.Season)
+        {
+            if (node is not JsonObject series || Int(series["id"]) != match.ArrId)
+                return null;
+            var (season, _) = ArrTargetResolver.FindSeason(series, item.SeasonNumber);
+            return bool.TryParse(Str(season?["monitored"]), out var actual) ? actual == monitored : null;
+        }
+
+        var flags = new Dictionary<int, bool>();
+        foreach (var row in Objects(node))
+        {
+            var id = Int(row["id"]);
+            if (match.EpisodeIds.Contains(id)
+                && (!bool.TryParse(Str(row["monitored"]), out var actual) || !flags.TryAdd(id, actual)))
+                return null;
+        }
+        return flags.Count == match.EpisodeIds.Count ? flags.Values.All(flag => flag == monitored) : null;
     }
 
     internal Task<ArrAddOptionsDto> GetAddOptionsAsync(
@@ -502,12 +538,49 @@ public sealed class ArrActionService
 
         var write = await WriteMediaAsync(item, instance, HttpMethod.Post, path, body, pool.Generation, ct, budget, add: true)
             .ConfigureAwait(false);
+        if (write.SentInternalServerError)
+        {
+            var provider = item.IsRadarr ? "tmdbId" : "tvdbId";
+            var providerId = item.IsRadarr ? item.TmdbId : item.SeriesTvdbId;
+            var node = await ReadBackAsync(instance, $"{path}?{provider}={providerId}", pool.Generation, budget).ConfigureAwait(false);
+            write = ConfirmAdd(write, node, provider, providerId);
+            if (item.IsSonarr)
+                _resolver.InvalidateSeriesList(instance);
+        }
         if (write.Error == null || write.IsWriteUncertain)
             InvalidateQueue();
         if (write.IsWriteUncertain)
             return (ArrHttp.OutcomeUnknown, null, false, true);
         var error = write.Error == "not attempted (time budget)" ? "timeout" : write.Error;
         return (error, IntN((write.Node as JsonObject)?["id"]), error == ConfigurationChanged, false);
+    }
+
+    /// <summary>Settles an add's HTTP 500 with a matching row or a confirmed absence.</summary>
+    private static ArrHttpResult ConfirmAdd(ArrHttpResult write, JsonNode? node, string provider, int? providerId)
+    {
+        if (node is JsonArray rows && rows.All(row => row is JsonObject obj && Int(obj[provider]) > 0 && Int(obj["id"]) > 0))
+        {
+            var found = Objects(rows).Where(row => IntN(row[provider]) == providerId).Take(2).ToList();
+            if (found.Count == 0)
+                return write;
+            if (found.Count == 1)
+                return new(found[0], null);
+        }
+        return new(null, ArrHttp.OutcomeUnknown, OutcomeUnknown: true);
+    }
+
+    /// <summary>Reads back a sent write within its remaining budget, treating a lost read as unconfirmed.</summary>
+    private async Task<JsonNode?> ReadBackAsync(ArrInstance instance, string path, long generation, CancellationToken budget)
+    {
+        try
+        {
+            var (node, error) = await GetAsync(instance, path, generation, budget).ConfigureAwait(false);
+            return error == null ? node : null;
+        }
+        catch (OperationCanceledException) when (budget.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private async Task<ArrHttpResult> WriteMediaAsync(

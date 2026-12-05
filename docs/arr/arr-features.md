@@ -175,6 +175,8 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
     - A search names the instances that didn't answer: **No answer from {instance} in time. The search may still have started there…**
     - A monitoring change keeps the switch and reads the instance again, so the switch shows what the instance reports.
 
+    After an HTTP 500 on **Add** or a Sonarr season or episode monitoring change, JE checks the upstream state. It reports success if the title or the requested flags are present, a failure if the state differs, or an unknown outcome if the check cannot establish the state.
+
     On a phone the dialogs fill the screen and the Back button closes them. On the TV layout, a remote's menu button or the details page's **More** button opens the item menu; a dialog opens with its first control focused so the arrow keys move between controls, drop-down lists open as a list inside the dialog, and Back closes it.
 
 ??? info "How titles are matched"
