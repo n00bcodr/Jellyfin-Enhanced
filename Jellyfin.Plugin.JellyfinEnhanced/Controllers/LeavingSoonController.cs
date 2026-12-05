@@ -89,17 +89,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// The leaving titles as a standard Jellyfin item list (<c>{Items, TotalRecordCount}</c>, soonest removal first,
         /// movies and series the user can see). Meant for other home screen plugins such as KefinTweaks, whose custom
         /// sections read any path that answers like <c>/Items</c>. Does not need the Home row or Page switches.
+        /// Without <paramref name="userId"/> it is the signed-in user's list; an administrator or API key can name another
+        /// user (an API key has no user of its own, so it must).
         /// </summary>
         [HttpGet("items")]
         [Authorize]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Produces("application/json")]
-        public ActionResult<QueryResult<BaseItemDto>> Items([FromQuery] int? limit)
+        public ActionResult<QueryResult<BaseItemDto>> Items([FromQuery] int? limit, [FromQuery] Guid? userId = null)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || !LeavingSoonService.ApiConfigured(config)) return NotFound();
-            var userId = UserHelper.GetCurrentUserId(User);
-            var user = userId.HasValue && userId.Value != Guid.Empty ? _userManager.GetUserById(userId.Value) : null;
+            var targetId = UserHelper.GetUserId(User, userId);
+            var user = targetId.HasValue && targetId.Value != Guid.Empty ? _userManager.GetUserById(targetId.Value) : null;
             if (user == null) return Forbid();
 
             var items = LeavingSoonSectionResults.Order(_leaving.MaintainerrItems(config), id => _libraryManager.GetItemById(id), item => item.IsVisibleStandalone(user));
