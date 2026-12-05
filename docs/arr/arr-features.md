@@ -173,12 +173,12 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
 ??? info "How titles are matched"
     Radarr matches a movie by its TMDB id. Sonarr matches a series by its TVDB id and, when the series has none, by its TMDB id and then its IMDb id. TVDB is a separate plugin since Jellyfin 10.9, so TMDB-only libraries use this fallback. Seasons and episodes use Jellyfin's season and episode numbers; an episode with its own TVDB id matches by that id.
 
-    A file holding several episodes (S01E01-E02) searches and monitors all of them; Interactive Search uses the first. Changing a season's monitoring saves the whole series, as Sonarr's own interface does, so a Sonarr edit made at the same moment can be overwritten.
+    A file holding several episodes (S01E01-E02) searches and monitors all of them; Interactive Search uses the first. A season can be searched or monitored only if it exists in Sonarr. Changing a season's monitoring saves the whole series. JE applies its own series and season changes one at a time for that series, but an edit made in the Sonarr interface at the same moment can be overwritten.
 
     Instances are picked by name. Each must have a name that no other instance of the same service uses; instances that don't are skipped and named in the dialog's errors.
 
 ??? info "Privacy"
-    The browser never receives Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden.
+    The Search and Manage responses omit Sonarr and Radarr instance addresses and API keys. The separate administrator configuration response includes instance addresses. These actions require administrator privileges. Release links can carry indexer passkeys and stay on the server. A grab sends an opaque key that works for the administrator who received the list and the item they searched for. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden.
 
 ## ARR Tags
 

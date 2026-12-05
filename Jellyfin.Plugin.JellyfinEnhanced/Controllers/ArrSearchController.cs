@@ -1,5 +1,4 @@
 using System.Globalization;
-using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
@@ -64,7 +63,10 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (!item!.SupportsInteractive)
             return BadRequest(new { error = "Interactive search isn't available for a whole series." });
 
-        return Ok(await _actions.ListReleasesAsync(item, config!, instanceName, HttpContext.RequestAborted).ConfigureAwait(false));
+        if (UserHelper.GetCurrentUserId(User) is not { } caller || caller == Guid.Empty)
+            return Forbid();
+
+        return Ok(await _actions.ListReleasesAsync(item, config!, instanceName, caller, HttpContext.RequestAborted).ConfigureAwait(false));
     }
 
     [HttpPost("grab")]
@@ -78,9 +80,14 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (Find(request.ItemId.Value) is not { } found)
             return BadRequest(new { error = "Unknown item." });
 
+        if (UserHelper.GetCurrentUserId(User) is not { } caller || caller == Guid.Empty)
+            return StatusCode(410, new { error = ArrActionService.Expired });
+
         var item = ArrItemResolver.Resolve(found, LibraryManager);
-        var (reason, status, instance) = await _actions.GrabAsync(item, config!, request.Key, HttpContext.RequestAborted).ConfigureAwait(false);
-        Audit(item, "grabbed a release for", instance, reason);
+        var (reason, status, instance) = await _actions.GrabAsync(item, config!, request.Key, caller, HttpContext.RequestAborted).ConfigureAwait(false);
+        Audit(item, "grabbed a release for", instance, reason, status == 504);
+        if (status == 504)
+            return StatusCode(status, new { error = reason, outcomeUnknown = true });
         return reason == null ? Ok(new { ok = true }) : StatusCode(status, new { error = reason });
     }
 
@@ -124,8 +131,10 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (string.IsNullOrWhiteSpace(request.InstanceName))
             return BadRequest(new { error = "instanceName is required." });
 
-        var (reason, arrId, refusal) = await _actions.AddAsync(item!, config!, request, HttpContext.RequestAborted).ConfigureAwait(false);
-        Audit(item!, "added", request.InstanceName, reason);
+        var (reason, arrId, refusal, outcomeUnknown) = await _actions.AddAsync(item!, config!, request, HttpContext.RequestAborted).ConfigureAwait(false);
+        Audit(item!, "added", request.InstanceName, reason, outcomeUnknown);
+        if (outcomeUnknown)
+            return StatusCode(504, new { error = reason, outcomeUnknown = true });
         if (reason == null)
             return Ok(new { ok = true, arrId });
         return refusal ? BadRequest(new { error = reason }) : StatusCode(502, new { error = $"Add failed: {reason}" });
@@ -140,19 +149,19 @@ public sealed class ArrSearchController : RemovalControllerBase
         return Ok(await _actions.GetStatusAsync(item!, config!, HttpContext.RequestAborted).ConfigureAwait(false));
     }
 
-    private (PluginConfiguration? Config, IActionResult? Error) Gate(bool manage)
+    private (ArrSearchConfiguration? Config, IActionResult? Error) Gate(bool manage)
     {
         if (!IsAdmin())
             return (null, Forbid());
-        var config = JellyfinEnhanced.Instance?.Configuration;
+        var config = JellyfinEnhanced.Instance?.CaptureArrSearchConfiguration();
         if (config == null)
             return (null, StatusCode(503, new { error = "Plugin configuration unavailable." }));
-        if (!config.ArrSearchEnabled || (manage && !config.ArrSearchManageEnabled))
+        if (!config.Enabled || (manage && !config.ManageEnabled))
             return (null, NotFound());
         return (config, null);
     }
 
-    private (PluginConfiguration? Config, ArrResolvedItem? Item, IActionResult? Error) Resolve(Guid? itemId, bool manage = false, bool supported = false)
+    private (ArrSearchConfiguration? Config, ArrResolvedItem? Item, IActionResult? Error) Resolve(Guid? itemId, bool manage = false, bool supported = false)
     {
         var (config, error) = Gate(manage);
         if (error != null)
@@ -178,16 +187,13 @@ public sealed class ArrSearchController : RemovalControllerBase
     {
         foreach (var dispatch in result.Dispatched)
             Audit(item, verb, dispatch.InstanceName, null);
-        if (logFailures)
-        {
-            foreach (var error in result.Errors)
-                Audit(item, verb, error.InstanceName, error.Reason);
-        }
+        foreach (var error in result.Errors.Where(error => logFailures || error.OutcomeUnknown))
+            Audit(item, verb, error.InstanceName, error.Reason, error.OutcomeUnknown);
     }
 
-    private void Audit(ArrResolvedItem item, string verb, string? instance, string? reason)
+    private void Audit(ArrResolvedItem item, string verb, string? instance, string? reason, bool outcomeUnknown = false)
     {
-        var outcome = reason == null ? string.Empty : $" (failed: {reason})";
+        var outcome = reason == null ? string.Empty : outcomeUnknown ? " (outcome unknown)" : $" (failed: {reason})";
         _logger.Info($"[Arr Search] {CurrentUserName() ?? "API key"} {verb} \"{item.Name}\" on {instance ?? "all instances"} ({item.Service}){outcome}");
     }
 }

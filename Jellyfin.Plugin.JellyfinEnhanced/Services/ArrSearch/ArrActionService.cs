@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Controllers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using static Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch.ArrInstanceConfiguration;
@@ -9,28 +8,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 
 public sealed class ArrActionService
 {
+    private const int MaxMonitorLocks = 64;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(90);
     private static readonly string[] MinimumAvailability = ["announced", "inCinemas", "released"];
     private static readonly string[] SeriesTypes = ["standard", "daily", "anime"];
-    private const string Expired = "This release list has expired. Search again.";
+    internal const string Expired = "This release list has expired. Search again.";
 
     private readonly ArrHttp _http;
+    private readonly TimeProvider _clock;
     private readonly ArrTargetResolver _resolver;
     private readonly ArrReleaseHandles _handles;
     private readonly ArrManageQueue _queue;
+    private readonly object _monitorGate = new();
+    private readonly Dictionary<(string Url, int SeriesId), SeriesMonitorLock> _monitorLocks = new();
 
     public ArrActionService(IHttpClientFactory http, Logger logger) : this(http, logger, TimeProvider.System) { }
 
     internal ArrActionService(IHttpClientFactory http, Logger logger, TimeProvider clock)
     {
         _http = new(http, logger);
+        _clock = clock;
         _resolver = new(_http);
         _handles = new(clock);
         _queue = new(_http);
     }
 
-    public async Task<ArrContextDto> BuildContextAsync(ArrResolvedItem item, PluginConfiguration config, CancellationToken ct)
+    internal async Task<ArrContextDto> BuildContextAsync(ArrResolvedItem item, ArrSearchConfiguration config, CancellationToken ct)
     {
         var result = new ArrContextDto
         {
@@ -41,16 +45,17 @@ public sealed class ArrActionService
             EpisodeNumber = item.EpisodeNumber,
             HasIdentity = item.HasArrIdentity,
             SupportsInteractive = item.SupportsInteractive,
-            CanManage = config.ArrSearchManageEnabled
+            CanManage = config.ManageEnabled
         };
         if (item.Kind == ArrMediaKind.Unknown)
             return result;
 
-        var pool = Capture(item, config);
+        var pool = config.For(item);
         result.ServiceConfigured = pool.ServiceConfigured;
         result.Errors.AddRange(pool.Errors);
-        var (matches, errors) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
+        var (matches, errors, absent) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
         result.Errors.AddRange(errors);
+        result.Errors.AddRange(absent);
         foreach (var match in matches)
         {
             result.Targets.Add(new ArrTargetDto
@@ -75,25 +80,32 @@ public sealed class ArrActionService
         return result;
     }
 
-    public async Task<ArrDispatchResultDto> DispatchAutoSearchAsync(
-        ArrResolvedItem item, PluginConfiguration config, string? instanceName, CancellationToken ct)
+    internal async Task<ArrDispatchResultDto> DispatchAutoSearchAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, string? instanceName, CancellationToken ct)
     {
-        using var budget = Budget(ct, 45);
-        var pool = Capture(item, config);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45), _clock);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var pool = config.For(item);
         var result = new ArrDispatchResultDto();
+        if (config.Generation != Generation)
+        {
+            result.Errors.Add(DispatchError(string.IsNullOrWhiteSpace(instanceName) ? item.ServiceLabel : instanceName, ConfigurationChanged));
+            return result;
+        }
+
         var instances = pool.Instances;
         if (!string.IsNullOrWhiteSpace(instanceName))
         {
             if (pool.Find(instanceName) is not { } named)
             {
-                result.Errors.Add(Error(instanceName, pool.NameError(instanceName)));
+                result.Errors.Add(DispatchError(instanceName, pool.NameError(instanceName)));
                 return result;
             }
             instances = [named];
         }
         else
         {
-            result.Errors.AddRange(pool.Errors);
+            result.Errors.AddRange(pool.Errors.Select(error => DispatchError(error.InstanceName, error.Reason)));
         }
 
         List<ArrInstanceMatch> matches;
@@ -101,63 +113,53 @@ public sealed class ArrActionService
         {
             var resolution = await _resolver.ResolveAsync(item, instances, pool.Generation, budget.Token).ConfigureAwait(false);
             matches = resolution.Matches;
-            result.Errors.AddRange(resolution.Errors);
+            result.Errors.AddRange(resolution.Errors.Concat(resolution.Absent)
+                .Select(error => DispatchError(error.InstanceName, error.Reason)));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
             result.Errors.AddRange(instances.Take(ArrTargetResolver.MaxResolvedInstances)
-                .Select(instance => Error(instance.Name, "not attempted (time budget)")));
+                .Select(instance => DispatchError(instance.Name, "not attempted (time budget)")));
             if (instances.Count > ArrTargetResolver.MaxResolvedInstances)
-                result.Errors.Add(Error(item.ServiceLabel, "resolution is limited to 32 configured instances"));
+                result.Errors.Add(DispatchError(item.ServiceLabel, "resolution is limited to 32 configured instances"));
             return result;
         }
 
         foreach (var match in matches)
         {
             ct.ThrowIfCancellationRequested();
-            string? error;
             var command = AutoSearchCommand(item, match.ArrId, match.EpisodeIds);
-            if (budget.IsCancellationRequested)
-                error = "not attempted (time budget)";
-            else if (pool.Generation != Generation)
-                error = ConfigurationChanged;
-            else if (command == null)
-                error = "unsupported item kind";
-            else
+            if (budget.IsCancellationRequested || command == null)
             {
-                try
-                {
-                    (_, error) = await _http.SendAsync(match.Instance, HttpMethod.Post, "/api/v3/command",
-                        command.Body, CommandTimeout, budget.Token, generation: pool.Generation).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
-                {
-                    error = "timeout";
-                }
-
-                if (error == null)
-                {
-                    InvalidateQueue();
-                    result.Dispatched.Add(new ArrDispatchDto { InstanceName = match.Instance.Name, CommandName = command.Name });
-                    continue;
-                }
+                result.Errors.Add(DispatchError(match.Instance.Name,
+                    budget.IsCancellationRequested ? "not attempted (time budget)" : "unsupported item kind"));
+                continue;
             }
-            result.Errors.Add(Error(match.Instance.Name, error));
+
+            var write = await _http.SendWriteAsync(match.Instance, HttpMethod.Post, "/api/v3/command", command.Body,
+                CommandTimeout, ct, pool.Generation, budget.Token).ConfigureAwait(false);
+            if (write.Error == null || write.IsWriteUncertain)
+                InvalidateQueue();
+            if (write.Error == null)
+                result.Dispatched.Add(new ArrDispatchDto { InstanceName = match.Instance.Name, CommandName = command.Name });
+            else
+                result.Errors.Add(DispatchError(match.Instance.Name, write.Error, write.OutcomeUnknown));
         }
 
         if (result.Dispatched.Count == 0 && result.Errors.Count == 0)
-            result.Errors.Add(Error(item.ServiceLabel, "not tracked in any configured instance"));
+            result.Errors.Add(DispatchError(item.ServiceLabel, "not tracked in any configured instance"));
         return result;
     }
 
-    public async Task<ArrReleaseListDto> ListReleasesAsync(
-        ArrResolvedItem item, PluginConfiguration config, string instanceName, CancellationToken ct)
+    internal async Task<ArrReleaseListDto> ListReleasesAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, string instanceName, Guid caller, CancellationToken ct)
     {
-        using var budget = Budget(ct, 110);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110), _clock);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var result = new ArrReleaseListDto { InstanceName = instanceName, Service = item.Service };
         try
         {
-            var pool = Capture(item, config);
+            var pool = config.For(item);
             var (match, reason) = await ResolveNamedAsync(item, pool, instanceName, budget.Token).ConfigureAwait(false);
             if (match == null)
             {
@@ -188,7 +190,7 @@ public sealed class ArrActionService
             result.Truncated = releases.Count > ArrReleaseHandles.MaxRows;
             if (result.Truncated)
                 releases.RemoveAt(ArrReleaseHandles.MaxRows);
-            if (!_handles.TryStore(item, match.Instance, pool.Generation, releases))
+            if (!_handles.TryStore(item, match, caller, pool.Generation, releases))
             {
                 result.Error = Expired;
                 result.Truncated = false;
@@ -204,43 +206,127 @@ public sealed class ArrActionService
     }
 
     internal async Task<(string? Error, int Status, string? Instance)> GrabAsync(
-        ArrResolvedItem item, PluginConfiguration config, string key, CancellationToken ct)
+        ArrResolvedItem item, ArrSearchConfiguration config, string key, Guid caller, CancellationToken ct)
     {
-        var pool = Capture(item, config);
-        var entry = _handles.Get(key, pool.Generation);
-        if (entry == null || entry.Generation != Generation)
+        var pool = config.For(item);
+        var entry = _handles.Get(key, caller, pool.Generation);
+        if (entry == null || entry.Scope.Generation != Generation)
             return (Expired, 410, null);
-        if (entry.ItemId != item.ItemId)
-            return ("This release belongs to another item.", 400, entry.InstanceName);
-        var instance = pool.Find(entry.InstanceName);
-        if (entry.Service != item.Service || instance == null || entry.UrlHash != Hash(instance.Url))
-            return (Expired, 410, entry.InstanceName);
 
-        var (_, error) = await _http.SendAsync(instance, HttpMethod.Post, "/api/v3/release",
-            new JsonObject { ["guid"] = entry.Guid, ["indexerId"] = entry.IndexerId },
-            ArrHttp.MutateTimeout, ct, generation: pool.Generation).ConfigureAwait(false);
-        if (error is ConfigurationChanged or "HTTP 404")
+        var scope = entry.Scope;
+        if (scope.ItemId != item.ItemId)
+            return ("This release belongs to another item.", 400, scope.InstanceName);
+        var instance = pool.Find(scope.InstanceName);
+        if (scope.Service != item.Service || instance == null || scope.UrlHash != Hash(instance.Url))
+            return (Expired, 410, scope.InstanceName);
+
+        var body = new JsonObject { ["guid"] = entry.Guid, ["indexerId"] = entry.IndexerId };
+        if (item.IsRadarr)
+            body["movieId"] = scope.ArrId;
+        else
+        {
+            body["seriesId"] = scope.ArrId;
+            // Sonarr uses episodeId as its fallback for an unmapped episode without an override.
+            if (scope.EpisodeIds.Count > 0)
+            {
+                body["episodeId"] = scope.EpisodeIds[0];
+                body["episodeIds"] = IdArray(scope.EpisodeIds);
+            }
+        }
+
+        var write = await _http.SendWriteAsync(instance, HttpMethod.Post, "/api/v3/release", body,
+            ArrHttp.MutateTimeout, ct, pool.Generation).ConfigureAwait(false);
+        if (write.Error == ConfigurationChanged || write.ReleaseCacheMiss)
             return (Expired, 410, instance.Name);
-        if (error == null)
+        if (write.Error == null || write.IsWriteUncertain)
             InvalidateQueue();
-        return (error == null ? null : $"Grab failed: {error}", error == null ? 200 : 502, instance.Name);
+        if (write.IsWriteUncertain)
+            return (ArrHttp.OutcomeUnknown, 504, instance.Name);
+        return (write.Error == null ? null : $"Grab failed: {write.Error}", write.Error == null ? 200 : 502, instance.Name);
     }
 
-    public async Task<ArrDispatchResultDto> SetMonitoredAsync(
-        ArrResolvedItem item, PluginConfiguration config, bool monitored, string instanceName, CancellationToken ct)
+    internal async Task<ArrDispatchResultDto> SetMonitoredAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, bool monitored, string instanceName, CancellationToken ct)
     {
-        var pool = Capture(item, config);
-        var (match, reason) = await ResolveNamedAsync(item, pool, instanceName, ct).ConfigureAwait(false);
         var result = new ArrDispatchResultDto();
-        var error = match == null ? reason : await MonitorAsync(item, match, monitored, pool.Generation, ct).ConfigureAwait(false);
-        if (error != null)
-            result.Errors.Add(Error(instanceName, error));
+        if (config.Generation != Generation)
+        {
+            result.Errors.Add(DispatchError(instanceName, ConfigurationChanged));
+            return result;
+        }
+
+        // Resolution, the series lock and the write share one deadline, under the client's 60 s timeout.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45), _clock);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        ArrHttpResult write;
+        try
+        {
+            var pool = config.For(item);
+            var (match, reason) = await ResolveNamedAsync(item, pool, instanceName, budget.Token).ConfigureAwait(false);
+            write = match == null
+                ? new ArrHttpResult(null, reason)
+                : item.Kind is ArrMediaKind.Series or ArrMediaKind.Season
+                    ? await MonitorSeriesAsync(item, match, monitored, pool.Generation, ct, budget.Token).ConfigureAwait(false)
+                    : await MonitorAsync(item, match, monitored, pool.Generation, ct, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            write = new(null, "timeout");
+        }
+
+        if (write.Error == "not attempted (time budget)")
+            write = write with { Error = "timeout" };
+        if (write.Error != null)
+            result.Errors.Add(DispatchError(instanceName, write.Error, write.OutcomeUnknown));
         else
             result.Dispatched.Add(new ArrDispatchDto { InstanceName = instanceName, CommandName = monitored ? "monitor" : "unmonitor" });
         return result;
     }
 
-    private async Task<string?> MonitorAsync(ArrResolvedItem item, ArrInstanceMatch match, bool monitored, long generation, CancellationToken ct)
+    private async Task<ArrHttpResult> MonitorSeriesAsync(
+        ArrResolvedItem item, ArrInstanceMatch match, bool monitored, long generation, CancellationToken ct, CancellationToken budget)
+    {
+        // Use the destination so that a rename or a second name for the same Sonarr still shares the lock.
+        var key = (match.Instance.Url.Trim().TrimEnd('/'), match.ArrId);
+        SeriesMonitorLock entry;
+        lock (_monitorGate)
+        {
+            if (!_monitorLocks.TryGetValue(key, out var existing))
+            {
+                if (_monitorLocks.Count >= MaxMonitorLocks)
+                    return new(null, "too many concurrent series monitor requests; try again");
+                existing = new SeriesMonitorLock();
+                _monitorLocks.Add(key, existing);
+            }
+            entry = existing;
+            entry.Users++;
+        }
+
+        var acquired = false;
+        try
+        {
+            acquired = await entry.Semaphore.WaitAsync(TimeSpan.FromSeconds(5), budget).ConfigureAwait(false);
+            if (!acquired)
+                return new(null, "another monitor request is in progress for this series; try again");
+            return await MonitorAsync(item, match, monitored, generation, ct, budget).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_monitorGate)
+            {
+                if (acquired)
+                    entry.Semaphore.Release();
+                if (--entry.Users == 0)
+                {
+                    _monitorLocks.Remove(key);
+                    entry.Semaphore.Dispose();
+                }
+            }
+        }
+    }
+
+    private async Task<ArrHttpResult> MonitorAsync(
+        ArrResolvedItem item, ArrInstanceMatch match, bool monitored, long generation, CancellationToken ct, CancellationToken budget)
     {
         var instance = match.Instance;
         var body = new JsonObject { ["monitored"] = monitored };
@@ -262,32 +348,28 @@ public sealed class ArrActionService
             case ArrMediaKind.Season:
             {
                 path = $"/api/v3/series/{match.ArrId}";
-                var (node, error) = await GetAsync(instance, path, ct).ConfigureAwait(false);
+                var (node, error) = await GetAsync(instance, path, generation, budget).ConfigureAwait(false);
                 if (error != null)
-                    return error;
+                    return new(null, error);
                 if (node is not JsonObject series)
-                    return "series not found";
-                var season = Objects(series["seasons"]).FirstOrDefault(row => IntN(row["seasonNumber"]) == item.SeasonNumber);
+                    return new(null, "invalid response");
+                var (season, reason) = ArrTargetResolver.FindSeason(series, item.SeasonNumber);
                 if (season == null)
-                    return "season not found";
+                    return new(null, reason);
                 season["monitored"] = monitored;
                 body = series;
                 break;
             }
             default:
-                return "unsupported item kind";
+                return new(null, "unsupported item kind");
         }
 
-        if (generation != Generation)
-            return ConfigurationChanged;
-        var (_, writeError) = await _http.SendAsync(instance, HttpMethod.Put, path, body, ArrHttp.MutateTimeout, ct,
-            generation: generation).ConfigureAwait(false);
-        return writeError;
+        return await WriteMediaAsync(item, instance, HttpMethod.Put, path, body, generation, ct, budget).ConfigureAwait(false);
     }
 
-    public Task<ArrAddOptionsDto> GetAddOptionsAsync(
-        ArrResolvedItem item, PluginConfiguration config, string instanceName, CancellationToken ct) =>
-        LoadAddOptionsAsync(item, Capture(item, config), instanceName, ct);
+    internal Task<ArrAddOptionsDto> GetAddOptionsAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, string instanceName, CancellationToken ct) =>
+        LoadAddOptionsAsync(item, config.For(item), instanceName, ct);
 
     private async Task<ArrAddOptionsDto> LoadAddOptionsAsync(
         ArrResolvedItem item, ArrInstancePool pool, string instanceName, CancellationToken ct)
@@ -304,14 +386,14 @@ public sealed class ArrActionService
             return result;
         }
 
-        var (profiles, profileError) = await GetAsync(instance, "/api/v3/qualityprofile", ct).ConfigureAwait(false);
+        var (profiles, profileError) = await GetAsync(instance, "/api/v3/qualityprofile", pool.Generation, ct).ConfigureAwait(false);
         if (profileError != null)
         {
             result.Error = profileError;
             return result;
         }
 
-        var (roots, rootError) = await GetAsync(instance, "/api/v3/rootfolder", ct).ConfigureAwait(false);
+        var (roots, rootError) = await GetAsync(instance, "/api/v3/rootfolder", pool.Generation, ct).ConfigureAwait(false);
         result.Error = rootError;
         result.QualityProfiles.AddRange(Objects(profiles).Select(row => new ArrQualityProfileDto
         {
@@ -324,57 +406,60 @@ public sealed class ArrActionService
         return result;
     }
 
-    internal async Task<(string? Error, int? ArrId, bool IsRefusal)> AddAsync(
-        ArrResolvedItem item, PluginConfiguration config, ArrAddRequest request, CancellationToken ct)
+    internal async Task<(string? Error, int? ArrId, bool IsRefusal, bool OutcomeUnknown)> AddAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, ArrAddRequest request, CancellationToken ct)
     {
-        using var budget = Budget(ct, 60);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60), _clock);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
-            return await AddWithinBudgetAsync(item, config, request, budget.Token).ConfigureAwait(false);
+            return await AddWithinBudgetAsync(item, config, request, ct, budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
-            return ("timeout", null, false);
+            return ("timeout", null, false, false);
         }
     }
 
-    private async Task<(string? Error, int? ArrId, bool IsRefusal)> AddWithinBudgetAsync(
-        ArrResolvedItem item, PluginConfiguration config, ArrAddRequest request, CancellationToken ct)
+    private async Task<(string? Error, int? ArrId, bool IsRefusal, bool OutcomeUnknown)> AddWithinBudgetAsync(
+        ArrResolvedItem item, ArrSearchConfiguration config, ArrAddRequest request, CancellationToken ct, CancellationToken budget)
     {
+        if (config.Generation != Generation)
+            return (ConfigurationChanged, null, true, false);
         if (!item.CanAdd)
-            return ("Only a movie or series can be added.", null, true);
+            return ("Only a movie or series can be added.", null, true, false);
         if (!item.HasArrIdentity)
-            return ("This item has no TMDB/TVDB id.", null, true);
+            return ("This item has no TMDB/TVDB id.", null, true, false);
         if (!HasAddIdentity(item))
-            return ("This series needs a TVDB id.", null, true);
+            return ("This series needs a TVDB id.", null, true, false);
         if (request.QualityProfileId <= 0 || string.IsNullOrWhiteSpace(request.RootFolderPath))
-            return ("Choose a quality profile and root folder.", null, true);
+            return ("Choose a quality profile and root folder.", null, true, false);
 
-        var pool = Capture(item, config);
+        var pool = config.For(item);
         var name = request.InstanceName ?? string.Empty;
         if (pool.Find(name) is not { } instance)
-            return (pool.NameError(name), null, true);
+            return (pool.NameError(name), null, true, false);
         if (item.IsRadarr && request.MinimumAvailability != null && !MinimumAvailability.Contains(request.MinimumAvailability, StringComparer.Ordinal))
-            return ("Unknown minimum availability.", null, true);
+            return ("Unknown minimum availability.", null, true, false);
         if (item.IsSonarr && request.SeriesType != null && !SeriesTypes.Contains(request.SeriesType, StringComparer.Ordinal))
-            return ("Unknown series type.", null, true);
+            return ("Unknown series type.", null, true, false);
 
-        var options = await LoadAddOptionsAsync(item, pool, name, ct).ConfigureAwait(false);
+        var options = await LoadAddOptionsAsync(item, pool, name, budget).ConfigureAwait(false);
         if (options.Error != null)
-            return (options.Error, null, false);
+            return (options.Error, null, options.Error == ConfigurationChanged, false);
         if (!options.QualityProfiles.Any(profile => profile.Id == request.QualityProfileId)
             || !options.RootFolders.Any(root => string.Equals(root.Path, request.RootFolderPath, StringComparison.Ordinal)))
-            return ($"That quality profile or root folder is no longer on {name}.", null, true);
+            return ($"That quality profile or root folder is no longer on {name}.", null, true, false);
 
         var path = item.IsRadarr ? "/api/v3/movie" : "/api/v3/series";
         var term = item.IsRadarr ? $"tmdb:{item.TmdbId}" : $"tvdb:{item.SeriesTvdbId}";
-        var (lookup, lookupError) = await GetAsync(instance, $"{path}/lookup?term={term}", ct).ConfigureAwait(false);
+        var (lookup, lookupError) = await GetAsync(instance, $"{path}/lookup?term={term}", pool.Generation, budget).ConfigureAwait(false);
         if (lookupError != null)
-            return (lookupError, null, false);
+            return (lookupError, null, lookupError == ConfigurationChanged, false);
         var candidates = Objects(lookup).Where(row => item.IsRadarr
             ? IntN(row["tmdbId"]) == item.TmdbId : IntN(row["tvdbId"]) == item.SeriesTvdbId).Take(2).ToList();
         if (candidates.Count != 1)
-            return ($"Couldn't find exactly one match for this item on {name}.", null, true);
+            return ($"Couldn't find exactly one match for this item on {name}.", null, true, false);
 
         var body = (JsonObject)candidates[0].DeepClone();
         body["qualityProfileId"] = request.QualityProfileId;
@@ -393,31 +478,54 @@ public sealed class ArrActionService
             body["addOptions"] = new JsonObject { ["monitor"] = "all", ["searchForMissingEpisodes"] = request.SearchOnAdd };
             if (Int(body["languageProfileId"]) <= 0)
             {
-                var (profiles, _) = await GetAsync(instance, "/api/v3/languageprofile", ct).ConfigureAwait(false);
+                var (profiles, _) = await GetAsync(instance, "/api/v3/languageprofile", pool.Generation, budget).ConfigureAwait(false);
                 body.Remove("languageProfileId");
                 if (Objects(profiles).FirstOrDefault() is { } first && Int(first["id"]) is > 0 and var languageId)
                     body["languageProfileId"] = languageId;
             }
         }
 
-        if (pool.Generation != Generation)
-            return (ConfigurationChanged, null, true);
-        var (response, error) = await _http.SendAsync(instance, HttpMethod.Post, path, body,
-            ArrHttp.MutateTimeout, ct, add: true, generation: pool.Generation).ConfigureAwait(false);
-        if (error == ConfigurationChanged)
-            return (error, null, true);
-        if (error == null)
+        var write = await WriteMediaAsync(item, instance, HttpMethod.Post, path, body, pool.Generation, ct, budget, add: true)
+            .ConfigureAwait(false);
+        if (write.Error == null || write.IsWriteUncertain)
             InvalidateQueue();
-        return (error, IntN((response as JsonObject)?["id"]), false);
+        if (write.IsWriteUncertain)
+            return (ArrHttp.OutcomeUnknown, null, false, true);
+        var error = write.Error == "not attempted (time budget)" ? "timeout" : write.Error;
+        return (error, IntN((write.Node as JsonObject)?["id"]), error == ConfigurationChanged, false);
     }
 
-    public async Task<ArrItemStatusDto> GetStatusAsync(ArrResolvedItem item, PluginConfiguration config, CancellationToken ct)
+    private async Task<ArrHttpResult> WriteMediaAsync(
+        ArrResolvedItem item, ArrInstance instance, HttpMethod method, string path, JsonObject body, long generation,
+        CancellationToken ct, CancellationToken budget = default, bool add = false)
+    {
+        try
+        {
+            var write = await _http.SendWriteAsync(instance, method, path, body, ArrHttp.MutateTimeout, ct, generation, budget, add)
+                .ConfigureAwait(false);
+            if (item.IsSonarr && (write.Error == null || write.IsWriteUncertain))
+                _resolver.InvalidateSeriesList(instance);
+            return write;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && item.IsSonarr)
+        {
+            // The server may still apply a write when its caller disconnects.
+            _resolver.InvalidateSeriesList(instance);
+            throw;
+        }
+    }
+
+    internal async Task<ArrItemStatusDto> GetStatusAsync(ArrResolvedItem item, ArrSearchConfiguration config, CancellationToken ct)
     {
         if (!item.HasArrIdentity)
             return new ArrItemStatusDto();
-        var pool = Capture(item, config);
-        var (matches, _) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
-        return await _queue.GetAsync(item, matches, pool.Generation, ct).ConfigureAwait(false);
+        var pool = config.For(item);
+        var (matches, errors, _) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
+        var status = await _queue.GetAsync(item, matches, pool.Generation, ct).ConfigureAwait(false);
+        status.Errors.AddRange(pool.Errors);
+        status.Errors.AddRange(errors);
+        status.IsComplete = status.Errors.Count == 0;
+        return status;
     }
 
     private async Task<(ArrInstanceMatch? Match, string? Reason)> ResolveNamedAsync(
@@ -425,20 +533,22 @@ public sealed class ArrActionService
     {
         if (pool.Find(name) is not { } instance)
             return (null, pool.NameError(name));
-        var (matches, errors) = await _resolver.ResolveAsync(item, [instance], pool.Generation, ct).ConfigureAwait(false);
-        return (matches.FirstOrDefault(), errors.FirstOrDefault()?.Reason ?? "not tracked in this instance");
+        var (matches, errors, absent) = await _resolver.ResolveAsync(item, [instance], pool.Generation, ct).ConfigureAwait(false);
+        return (matches.FirstOrDefault(), errors.FirstOrDefault()?.Reason ?? absent.FirstOrDefault()?.Reason ?? "not tracked in this instance");
     }
 
     private static bool HasAddIdentity(ArrResolvedItem item) => item.IsRadarr ? item.TmdbId > 0 : item.SeriesTvdbId > 0;
 
-    private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, CancellationToken ct) =>
-        _http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct);
+    private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, long generation, CancellationToken ct) =>
+        _http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct, generation: generation);
 
-    private static CancellationTokenSource Budget(CancellationToken ct, int seconds)
+    private static ArrDispatchErrorDto DispatchError(string instance, string reason, bool outcomeUnknown = false)
+        => new() { InstanceName = instance, Reason = reason, OutcomeUnknown = outcomeUnknown };
+
+    private sealed class SeriesMonitorLock
     {
-        var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromSeconds(seconds));
-        return budget;
+        public SemaphoreSlim Semaphore { get; } = new(1);
+        public int Users { get; set; }
     }
 
     private void InvalidateQueue()

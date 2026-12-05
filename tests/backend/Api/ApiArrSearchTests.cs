@@ -181,6 +181,398 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal("This release list has expired. Search again.", Reason(result, 410));
     }
 
+    [Fact]
+    public async Task AnotherAdministratorCannotRedeemARelease()
+    {
+        var list = Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies"));
+        var request = new ArrGrabRequest { ItemId = _movie.Id, Key = Assert.Single(list.Releases).Key };
+        var calls = _transport.Calls;
+        _controller.HttpContext.User = Principal(true, Guid.NewGuid());
+
+        Assert.Equal("This release list has expired. Search again.", Reason(await _controller.Grab(request), 410));
+        Assert.Equal(calls, _transport.Calls);
+        _controller.HttpContext.User = Principal(true, _caller);
+        Assert.IsType<OkObjectResult>(await _controller.Grab(request));
+    }
+
+    [Theory]
+    [InlineData("movies", null, 502)]
+    [InlineData("tv", 1, 502)]
+    [InlineData("tv", null, 502)]
+    [InlineData("tv", null, 410)]
+    public async Task GrabUsesTheResolvedIdsAndDistinguishesCacheMisses(string instance, int? season, int status)
+    {
+        var itemId = instance == "movies" ? _movie.Id : season.HasValue ? _season.Id : _episode.Id;
+        var list = Ok<ArrReleaseListDto>(await _controller.ListReleases(itemId, instance));
+        JsonElement body = default;
+        _reply = async (request, ct) =>
+        {
+            body = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(ct));
+            return IntegrationTransport.Response(status == 410
+                ? """{"message":"Couldn't find requested release in cache, try searching again"}"""
+                : """{"message":"Resource not found at https://private.example/with-secrets"}""", 404);
+        };
+
+        var result = await _controller.Grab(new() { ItemId = itemId, Key = Assert.Single(list.Releases).Key });
+        Assert.Equal(status == 410 ? "This release list has expired. Search again." : "Grab failed: HTTP 404", Reason(result, status));
+        if (instance == "movies")
+            Assert.Equal(42, body.GetProperty("movieId").GetInt32());
+        else
+        {
+            Assert.Equal(7, body.GetProperty("seriesId").GetInt32());
+            if (season.HasValue)
+                Assert.False(body.TryGetProperty("episodeId", out _));
+            else
+            {
+                Assert.Equal(701, body.GetProperty("episodeId").GetInt32());
+                Assert.Equal(new[] { 701, 702 }, body.GetProperty("episodeIds").Deserialize<int[]>());
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("grab", true, false, 504)]
+    [InlineData("add", true, false, 504)]
+    [InlineData("grab", true, true, 504)]
+    [InlineData("add", true, true, 504)]
+    [InlineData("grab", false, false, 502)]
+    [InlineData("add", false, false, 502)]
+    public async Task SingleWritesReportUncertaintyOnlyAfterDispatch(string action, bool sent, bool dropped, int status)
+    {
+        var list = Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies"));
+        _reply = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return Standard(request);
+            if (sent)
+                await request.Content!.CopyToAsync(Stream.Null, ct);
+            if (dropped)
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "connection dropped");
+            throw new TaskCanceledException("deadline");
+        };
+
+        var result = action == "grab"
+            ? await _controller.Grab(new() { ItemId = _movie.Id, Key = Assert.Single(list.Releases).Key })
+            : await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        var reason = Reason(result, status);
+        var body = JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<ObjectResult>(result).Value);
+        if (sent)
+        {
+            Assert.True(body.GetProperty("outcomeUnknown").GetBoolean());
+            Assert.Equal("No answer from the server. The action may still have gone through — check Downloads before retrying.", reason);
+        }
+        else
+            Assert.False(body.TryGetProperty("outcomeUnknown", out _));
+    }
+
+    [Fact]
+    public async Task AutoReportsPartialSuccessAndDistinguishesPostSendTimeouts()
+    {
+        Config.RadarrInstances = JsonSerializer.Serialize(new[] { "ok", "late", "unsent", "dropped" }
+            .Select(name => new ArrInstance { Name = name, Url = "http://127.0.0.1", ApiKey = name }));
+        _reply = async (request, ct) =>
+        {
+            var key = request.Headers.GetValues("X-Api-Key").Single();
+            if (request.Method == HttpMethod.Get || key == "ok")
+                return Standard(request);
+            if (key != "unsent")
+                await request.Content!.CopyToAsync(Stream.Null, ct);
+            if (key == "dropped")
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "connection dropped");
+            throw new TaskCanceledException("deadline");
+        };
+
+        var result = Ok<ArrDispatchResultDto>(await _controller.AutoSearch(new() { ItemId = _movie.Id }));
+        Assert.Equal("ok", Assert.Single(result.Dispatched).InstanceName);
+        var errors = JsonSerializer.SerializeToElement(result, JsonDefaults.Options).GetProperty("errors").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("instanceName").GetString()!, row => row.GetProperty("outcomeUnknown").GetBoolean());
+        Assert.True(errors["late"]);
+        Assert.False(errors["unsent"]);
+        Assert.False(errors["dropped"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MonitorReportsWhetherTheWriteWasSent(bool sent)
+    {
+        _reply = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Put)
+                return Standard(request);
+            if (sent)
+                await request.Content!.CopyToAsync(Stream.Null, ct);
+            throw new TaskCanceledException("deadline");
+        };
+        var result = Ok<ArrDispatchResultDto>(await _controller.Monitor(new()
+        {
+            ItemId = _movie.Id, InstanceName = "movies", Monitored = false
+        }));
+        Assert.Empty(result.Dispatched);
+        var error = Assert.Single(JsonSerializer.SerializeToElement(result, JsonDefaults.Options).GetProperty("errors").EnumerateArray());
+        Assert.Equal(sent, error.GetProperty("outcomeUnknown").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("""[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":2}]}]""", "season not found")]
+    [InlineData("""[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":null}]}]""", "invalid response")]
+    [InlineData("""[{"id":7,"tvdbId":81189}]""", "invalid response")]
+    public async Task SeasonMustExistBeforeAnySeasonAction(string upstream, string reason)
+    {
+        Respond(request => request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/api/v3/series"
+            ? IntegrationTransport.Response(upstream) : Standard(request));
+
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_season.Id));
+        Assert.Empty(context.Targets);
+        Assert.Equal(reason, Assert.Single(context.Errors).Reason);
+        var auto = Ok<ArrDispatchResultDto>(await _controller.AutoSearch(new() { ItemId = _season.Id, InstanceName = "tv" }));
+        Assert.Empty(auto.Dispatched);
+        Assert.Equal(reason, Assert.Single(auto.Errors).Reason);
+        var monitor = Ok<ArrDispatchResultDto>(await _controller.Monitor(new()
+        {
+            ItemId = _season.Id, InstanceName = "tv", Monitored = true
+        }));
+        Assert.Equal(reason, Assert.Single(monitor.Errors).Reason);
+        Assert.Equal(reason, Ok<ArrReleaseListDto>(await _controller.ListReleases(_season.Id, "tv")).Error);
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_season.Id));
+        Assert.Equal(reason == "season not found", status.IsComplete);
+        Assert.Equal(5, _transport.Calls);
+    }
+
+    [Theory]
+    [InlineData("movies", """[{"id":42}]""", "invalid response")]
+    [InlineData("tv", """[{"id":7}]""", "invalid response")]
+    [InlineData("movies", """[{"id":42,"tmdbId":99}]""", "not tracked in this instance")]
+    public async Task FilteredLookupsRequireAnExactProviderId(string instance, string upstream, string reason)
+    {
+        var item = instance == "movies" ? _movie.Id : _episode.Id;
+        Respond(_ => IntegrationTransport.Response(upstream));
+        var auto = Ok<ArrDispatchResultDto>(await _controller.AutoSearch(new() { ItemId = item, InstanceName = instance }));
+        var monitor = Ok<ArrDispatchResultDto>(await _controller.Monitor(new() { ItemId = item, Monitored = true, InstanceName = instance }));
+        Assert.Equal(reason == "not tracked in this instance" ? "not tracked in any configured instance" : reason,
+            Assert.Single(auto.Errors).Reason);
+        Assert.Equal(reason, Assert.Single(monitor.Errors).Reason);
+        Assert.Equal(reason, Ok<ArrReleaseListDto>(await _controller.ListReleases(item, instance)).Error);
+        Assert.Equal(3, _transport.Calls);
+    }
+
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("monitor")]
+    [InlineData("add")]
+    public async Task SaveDuringItemLookupStopsTheOldWriteBeforeAnyUpstreamCall(string action)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.Setup(lib => lib.GetItemById(_movie.Id)).Returns(() =>
+        {
+            reached.TrySetResult();
+            resume.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            return _movie;
+        });
+
+        var pending = Task.Run(() => action switch
+        {
+            "auto" => _controller.AutoSearch(new() { ItemId = _movie.Id, InstanceName = "movies" }),
+            "monitor" => _controller.Monitor(new() { ItemId = _movie.Id, InstanceName = "movies", Monitored = false }),
+            _ => _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" })
+        });
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            _fixture.Plugin.UpdateConfiguration(new PluginConfiguration { ArrSearchEnabled = false });
+        }
+        finally { resume.TrySetResult(); }
+
+        var response = await pending;
+        if (action == "add")
+            Assert.Equal("instance configuration changed; try again", Reason(response, 400));
+        else
+        {
+            var result = Ok<ArrDispatchResultDto>(response);
+            Assert.Empty(result.Dispatched);
+            Assert.Equal("instance configuration changed; try again", Assert.Single(result.Errors).Reason);
+        }
+        Assert.Equal(0, _transport.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel)
+    {
+        var secondSeason = new Season { Id = Guid.NewGuid(), SeriesId = _series.Id, IndexNumber = 2 };
+        _library.Setup(lib => lib.GetItemById(secondSeason.Id)).Returns(secondSeason);
+        var firstWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new object();
+        var state = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"id":7,"tvdbId":81189,"monitored":true,"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":true}]}
+            """)!;
+        var lookups = 0;
+        _reply = async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get)
+            {
+                if (path == "/api/v3/series" && Interlocked.Increment(ref lookups) == 2)
+                    secondLookup.SetResult();
+                lock (gate)
+                    return IntegrationTransport.Response(path == "/api/v3/series" ? $"[{state}]" : state.ToJsonString());
+            }
+
+            var body = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+            if (path == "/api/v3/series/editor")
+            {
+                lock (gate)
+                    state["monitored"] = false;
+            }
+            else
+            {
+                if (body["seasons"]![0]!["monitored"]!.GetValue<bool>() == false)
+                {
+                    firstWrite.TrySetResult();
+                    await finishFirst.Task.WaitAsync(ct);
+                }
+                lock (gate)
+                    state = body;
+            }
+            return IntegrationTransport.Response();
+        };
+
+        var first = _controller.Monitor(new() { ItemId = _season.Id, InstanceName = "tv", Monitored = false });
+        await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = _controller.Monitor(new()
+        {
+            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = "tv", Monitored = false
+        });
+        try
+        {
+            await secondLookup.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAny(second, Task.Delay(100));
+        }
+        finally { finishFirst.TrySetResult(); }
+
+        Assert.Single(Ok<ArrDispatchResultDto>(await first).Dispatched);
+        Assert.Single(Ok<ArrDispatchResultDto>(await second).Dispatched);
+        Assert.False(state["seasons"]![0]!["monitored"]!.GetValue<bool>());
+        Assert.False((seriesLevel ? state["monitored"] : state["seasons"]![1]!["monitored"])!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("monitor")]
+    [InlineData("add")]
+    public async Task SonarrWritesInvalidateFallbackEvenWithAnInflightRead(string action)
+    {
+        _series.ProviderIds.Remove("Tvdb");
+        _series.ProviderIds["Imdb"] = "tt456";
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var written = false;
+        _reply = async (request, ct) =>
+        {
+            switch (request.Method.Method, request.RequestUri!.PathAndQuery)
+            {
+                case ("GET", "/api/v3/series"):
+                    if (Interlocked.Increment(ref reads) == 1)
+                    {
+                        entered.SetResult();
+                        await resume.Task.WaitAsync(ct);
+                        return IntegrationTransport.Response(action == "add" ? "[]" : """[{"id":7,"tmdbId":123,"monitored":true}]""");
+                    }
+                    return IntegrationTransport.Response(written
+                        ? """[{"id":7,"tmdbId":123,"imdbId":"tt456","monitored":false}]"""
+                        : """[{"id":7,"tmdbId":123,"monitored":true}]""");
+                case ("GET", "/api/v3/series?tvdbId=81189"):
+                    return IntegrationTransport.Response("""[{"id":7,"tvdbId":81189,"monitored":true}]""");
+                case ("GET", "/api/v3/series/lookup?term=tvdb:81189"):
+                    return IntegrationTransport.Response("""[{"tvdbId":81189,"languageProfileId":1}]""");
+                case ("PUT", "/api/v3/series/editor"):
+                case ("POST", "/api/v3/series"):
+                    written = true;
+                    return IntegrationTransport.Response("""{"id":7}""");
+                default:
+                    return Standard(request);
+            }
+        };
+        var read = _controller.GetContext(_series.Id);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            _series.ProviderIds["Tvdb"] = "81189";
+            if (action == "add")
+            {
+                Assert.IsType<OkObjectResult>(await _controller.Add(new()
+                {
+                    ItemId = _series.Id, InstanceName = "tv", QualityProfileId = 4, RootFolderPath = "/movies", Monitored = false
+                }));
+            }
+            else
+                Assert.Single(Ok<ArrDispatchResultDto>(await _controller.Monitor(new()
+                {
+                    ItemId = _series.Id, InstanceName = "tv", Monitored = false
+                })).Dispatched);
+            _series.ProviderIds.Remove("Tvdb");
+            // Reopen via IMDb only while the pre-write TMDB read is still pending.
+            _series.ProviderIds.Remove("Tmdb");
+        }
+        finally { resume.TrySetResult(); }
+
+        await read;
+        var refreshed = Ok<ArrContextDto>(await _controller.GetContext(_series.Id));
+        Assert.False(Assert.Single(refreshed.Targets).Monitored);
+        Assert.Equal(2, reads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StatusIncludesLookupAndConfigurationErrors(bool lookupFailure)
+    {
+        Config.RadarrInstances = JsonSerializer.Serialize(new[]
+        {
+            new ArrInstance { Name = "movies", Url = "http://127.0.0.1", ApiKey = "rk" },
+            new ArrInstance { Name = "extra", Url = "http://127.0.0.2", ApiKey = "extra" }
+        }.Concat(lookupFailure ? [] : new[] { new ArrInstance { Name = "extra", Url = "http://127.0.0.3", ApiKey = "duplicate" } }));
+        Respond(request => request.Headers.GetValues("X-Api-Key").Single() == "extra"
+            ? IntegrationTransport.Response(status: 503) : Standard(request));
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.False(status.IsComplete);
+        Assert.Equal("movies", Assert.Single(status.Items).InstanceName);
+        var error = Assert.Single(status.Errors);
+        Assert.Equal("extra", error.InstanceName);
+        Assert.Equal(lookupFailure ? "HTTP 503" : "two instances share this name; rename one in the *arr settings", error.Reason);
+    }
+
+    [Fact]
+    public async Task StatusGroupsOnlyRowsWithTheSameDownloadWithinAnInstance()
+    {
+        Config.SonarrInstances = JsonSerializer.Serialize(new[] { "tv", "extra" }
+            .Select(name => new ArrInstance { Name = name, Url = "http://127.0.0.1", ApiKey = name }));
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response("""
+                {"records":[{"seriesId":7,"downloadId":"private-id","episodeNumber":1},
+                            {"seriesId":7,"downloadId":"private-id","episodeNumber":2},
+                            {"seriesId":7,"downloadId":"other","episodeNumber":3},
+                            {"seriesId":7,"episodeNumber":4}]}
+                """)
+            : Standard(request));
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_series.Id));
+        var items = JsonSerializer.SerializeToElement(status, JsonDefaults.Options).GetProperty("items").EnumerateArray().ToArray();
+        var groups = items.Where(row => row.GetProperty("instanceName").GetString() == "tv")
+            .Select(row => row.GetProperty("groupKey").GetString()).ToArray();
+        Assert.Matches("^[0-9a-fA-F]{16}$", Assert.IsType<string>(groups[0]));
+        Assert.Equal(groups[0], groups[1]);
+        Assert.NotEqual(groups[0], groups[2]);
+        Assert.Null(groups[3]);
+        Assert.DoesNotContain(items.Where(row => row.GetProperty("instanceName").GetString() == "extra"),
+            row => row.GetProperty("groupKey").GetString() == groups[0]);
+    }
+
     [Theory]
     [InlineData(ArrMediaKind.Series, true, 7, 20)]
     [InlineData(ArrMediaKind.Season, true, 0, 8)]
@@ -275,7 +667,7 @@ public sealed class ApiArrSearchTests : IDisposable
         locations.Add(new ArrInstance { Name = "other", Url = "http://127.0.0.1", ApiKey = "other-key" });
         Config.RadarrInstances = JsonSerializer.Serialize(locations);
         Respond(request => request.Headers.GetValues("X-Api-Key").Single() == "other-key"
-            ? IntegrationTransport.Response(status: 500) : Standard(request));
+            ? IntegrationTransport.Response("[]") : Standard(request));
         var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
         var row = Assert.Single(status.Items);
         Assert.Equal("movies", row.InstanceName);
@@ -382,6 +774,7 @@ public sealed class ApiArrSearchTests : IDisposable
         var privateConfig = JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(main.GetPrivateConfig()).Value);
         Assert.False(privateConfig.TryGetProperty("ArrSearchEnabled", out _));
         var row = privateConfig.GetProperty("RadarrInstances")[0];
+        Assert.Equal("http://127.0.0.1", row.GetProperty("Url").GetString());
         Assert.False(row.TryGetProperty("ApiKey", out _));
     }
 
@@ -408,7 +801,7 @@ public sealed class ApiArrSearchTests : IDisposable
     private static HttpResponseMessage Standard(HttpRequestMessage request) => IntegrationTransport.Response(request.RequestUri!.AbsolutePath switch
     {
         "/api/v3/movie" => """[{"id":42,"tmdbId":27205}]""",
-        "/api/v3/series" => """[{"id":7,"tvdbId":81189}]""",
+        "/api/v3/series" => """[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":1}]}]""",
         "/api/v3/episode" => """[{"id":701,"seasonNumber":1,"episodeNumber":2},{"id":702,"seasonNumber":1,"episodeNumber":3}]""",
         "/api/v3/release" => """[{"guid":"secret-release-id","indexerId":3}]""",
         "/api/v3/qualityprofile" => """[{"id":4,"name":"HD"}]""",
