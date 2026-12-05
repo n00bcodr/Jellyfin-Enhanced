@@ -582,11 +582,14 @@ Repository-root `images/mdblist-logos/` supplies logos. See [Other Features](../
 
 The client interacts with server classes through endpoints, cookies and image responses, rather than referencing C# class names. `PluginServiceRegistrator.cs` is the source of truth for service lifetimes, event-consumer registrations and MVC filter order.
 
+[`ArrSearchController.cs`](api.md#search-and-manage) serves the eight administrator Search and Manage routes, including queue status through the guarded *arr client. The main controller owns the Downloads cache, which successful search, grab and add operations invalidate.
+
 ### Root services: `Services/`
 
 | Files | Responsibility |
 |---|---|
 | `RadarrService.cs`, `SonarrService.cs` | *arr integration access. Shoko handling is in the main controller. |
+| `ArrSearch/` | `ArrActionService` coordinates Search and Manage. `ArrItemResolver` resolves Jellyfin metadata and `ArrTargetResolver` finds instance-local items. `ArrHttp` guards upstream requests and `ArrSearchMapping` projects responses. `ArrReleaseHandles` binds grab keys to release listings, and `ArrManageQueue` caches and filters Manage status. |
 | `AutoMovieRequestService.cs`, `AutoSeasonRequestService.cs` | Automatic next-collection-movie and next-season request decisions/execution. |
 | `AutoMovieRequestMonitor.cs`, `AutoSeasonRequestMonitor.cs` | Playback event subscriptions feeding those request services. |
 | `WatchlistMonitor.cs`, `SeerrScanTriggerService.cs` | Watchlist event handling and debounced library-add → Seerr recently-added scan bridge. |

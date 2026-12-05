@@ -87,6 +87,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
             return true;
         }
 
+        // Search carries credentials on both reads and writes. Use a fail-closed DNS check
+        // for this client and repeat it at connect time before choosing the socket address.
+        internal static async Task<IPAddress[]> ResolveSearchAddressesAsync(string host, CancellationToken ct)
+        {
+            host = host.TrimEnd('.').ToLowerInvariant();
+            if (_blockedHosts.Contains(host))
+                return Array.Empty<IPAddress>();
+
+            IPAddress[] addresses;
+            try { addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false); }
+            catch (SocketException) { return Array.Empty<IPAddress>(); }
+            catch (ArgumentException) { return Array.Empty<IPAddress>(); }
+
+            if (!AreResolvedAddressesAllowed(host, addresses))
+                return Array.Empty<IPAddress>();
+
+            foreach (var address in addresses)
+            {
+                var bytes = (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).GetAddressBytes();
+                if (address.IsIPv6Multicast || (bytes.Length == 4 && (bytes[0] == 0 || bytes[0] >= 224)))
+                    return Array.Empty<IPAddress>();
+            }
+
+            return addresses;
+        }
+
+        internal static async Task<bool> IsAllowedSearchUrlAsync(string url, CancellationToken ct)
+        {
+            var sync = TrySyncChecks(url, out var host);
+            return sync != false && (await ResolveSearchAddressesAsync(host, ct).ConfigureAwait(false)).Length > 0;
+        }
+
         public static bool IsAllowedUrl(string? url)
         {
             var sync = TrySyncChecks(url, out var host);

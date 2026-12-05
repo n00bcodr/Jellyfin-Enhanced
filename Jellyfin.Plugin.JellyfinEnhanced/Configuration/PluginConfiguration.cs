@@ -317,6 +317,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             RadarrUrlMappings = "";
             BazarrUrlMappings = "";
 
+            // Arr Search Settings
+            ArrSearchEnabled = false;
+            ArrSearchManageEnabled = false;
+
             // Multi-Instance Sonarr/Radarr Support
             SonarrInstances = "[]";
             RadarrInstances = "[]";
@@ -1180,6 +1184,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string SonarrUrlMappings { get; set; }
         public string RadarrUrlMappings { get; set; }
         public string BazarrUrlMappings { get; set; }
+
+        // Arr Search Settings
+        public bool ArrSearchEnabled { get; set; }
+        public bool ArrSearchManageEnabled { get; set; }
 
         // Multi-Instance Sonarr/Radarr Support (JSON arrays of ArrInstance)
         public string SonarrInstances { get; set; } = "[]";
