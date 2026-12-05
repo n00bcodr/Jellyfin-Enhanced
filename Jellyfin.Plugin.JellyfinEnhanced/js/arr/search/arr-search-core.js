@@ -366,13 +366,16 @@
 
     /**
      * Whether a failed write may still have gone through: our own client
-     * timeout (A8), or the server's answer that the arr got the write and did
-     * not answer in time (HTTP 504 with outcomeUnknown in its body).
+     * timeout (A8), the server's answer that the arr got the write and did not
+     * answer in time (504 with outcomeUnknown), or any other 504: a reverse
+     * proxy's gateway timeout can follow a write that went through, so a
+     * second grab or add must not look safe.
      * @param {any} err
      * @returns {boolean}
      */
     P.isOutcomeUnknown = (err) => {
         if (P.isTimeout(err)) return true;
+        if (err?.status === 504) return true;
         const json = err?.responseJSON;
         return !!json && typeof json === 'object' && json.outcomeUnknown === true;
     };
@@ -1047,6 +1050,20 @@
         };
 
         /**
+         * Rest focus in the dialog. On the TV layout that is its first control:
+         * jellyfin-web's focus manager moves the remote's arrows between controls
+         * by position, and from the whole dialog box no control lies in any
+         * direction. Elsewhere the dialog itself, so a phone keyboard stays shut.
+         */
+        const focusHome = () => {
+            if (JE.core?.ui?.isTvLayout?.()) {
+                const first = focusables(body)[0] || focusables(dialog)[0];
+                if (first) { first.focus(); return; }
+            }
+            dialog.focus();
+        };
+
+        /**
          * Escape / TV Back closes (the picker first); Tab wraps inside the dialog.
          * @param {KeyboardEvent} e
          */
@@ -1077,7 +1094,7 @@
             if (closed) return;
             const target = e.target;
             if (!(target instanceof Element) || backdrop.contains(target) || target.closest('.jellyfin-enhanced-toast')) return;
-            dialog.focus();
+            focusHome();
         };
 
         /** Phone/browser Back: our history entry is gone (U6). */
@@ -1189,7 +1206,7 @@
         ['mousedown', 'click', 'keydown'].forEach((type) => dialog.addEventListener(type, interceptSelect, true));
 
         document.body.appendChild(backdrop);
-        dialog.focus();
+        focusHome();
         arm();
         return handle;
     };
@@ -1310,6 +1327,7 @@
 .je-as-grab{width:44px;height:44px}
 .je-as-check,.je-as-switch{min-height:44px}
 .je-as-toolbar{flex-direction:column;align-items:stretch}
+.je-as-toolbar>.je-as-field{flex:0 0 auto}
 .je-as-rel-meta{font-size:.76em}
 }
 @media (prefers-reduced-motion:reduce){

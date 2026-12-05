@@ -222,7 +222,8 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   assert.equal(h.requests.filter(r => r.path === '/arr/search/grab').length, 3);
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, key: 'k1' });
 
-  // Contract 1: the server's 504 with outcomeUnknown is an unknown outcome too, sent once; a 504 without it is a failure.
+  // Contract 1: the server's 504 with outcomeUnknown is an unknown outcome too, sent once. So is a bare 504
+  // (a reverse proxy's gateway timeout can follow a grab that went through), but a 502 stays a failure.
   grabStatus = 504;
   h.P.TIMEOUTS.grab = 45000;
   let unknownBody = true;
@@ -231,7 +232,11 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(err.status, 504); assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
   assert.equal(h.requests.length - grabRoute, 1, 'a 504 is not retried');
   unknownBody = false;
-  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'No answer', tone: 'error', unknown: false, expired: false }); return true; });
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
+  routesRef.grab = () => new Response('<html>Gateway Timeout</html>', { status: 504, headers: { 'Content-Type': 'text/html' } });
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(plain(P.describeWriteError(err)).unknown, true, 'a proxy 504 with no JSON body'); return true; });
+  routesRef.grab = () => jsonResponse({ error: 'Bad gateway' }, 502);
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(plain(P.describeWriteError(err)).unknown, false, 'a 502 is a failure'); return true; });
   routesRef.grab = null;
 
   // A9: "auto" (or nothing) is null, an explicit type is sent; numbers and flags are normalised.
@@ -461,6 +466,22 @@ test('a navigation closes the dialog before its history entry is armed, and a ro
   h.window.history.pushState({}, '', '#!/movies');
   await h.wait(10);
   assert.equal(second.isActive(), false, 'the router\'s pushState (no hashchange) closes it once armed');
+});
+
+test('on the TV layout focus rests on a real control, so the remote\'s arrows can move from it; elsewhere on the dialog', async t => {
+  const h = setup(t, { html: '<button id="outside">x</button>' });
+  h.document.documentElement.classList.add('layout-tv');
+  const handle = h.P.openDialog({ title: 'T' });
+  assert.equal(h.document.activeElement, h.document.querySelector('.je-as-x'), 'opens on the close button while the body loads');
+  const a = h.P.button({ text: 'A' });
+  handle.body.append(a);
+  h.document.getElementById('outside').focus();
+  assert.equal(h.document.activeElement, a, 'focus that escapes comes back to the first control in the body');
+  handle.close();
+  h.document.documentElement.classList.remove('layout-tv');
+  h.P.openDialog({ title: 'U' });
+  assert.equal(h.document.activeElement, h.document.querySelector('.je-as-dialog'), 'not on the TV layout: the dialog itself (no phone keyboard pops up)');
+  await h.wait(30);
 });
 
 test('buildSelect makes a labelled emby-select; on the TV layout it opens an in-dialog picker that Back closes alone (U8)', async t => {

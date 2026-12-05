@@ -397,14 +397,14 @@ test('a grab cut off by the client timeout is an unknown outcome, not a failure 
   h.P.TIMEOUTS.grab = 30000;
 });
 
-test('a grab the server answers 504 outcomeUnknown: warning with View in Downloads, the release stays off over re-renders; a plain 504 is a failure', async t => {
+test('a grab the server answers 504 outcomeUnknown: warning with View in Downloads, the release stays off over re-renders; a 502 is a failure', async t => {
   let unknown = true;
   const h = setup(t, {
     config: { DownloadsPageEnabled: true },
     routes: {
       '/arr/search/context': movieCtx(),
       '/arr/search/releases': { releases: [rel('k1', { size: 1 }), rel('k2', { size: 9 })] },
-      '/arr/search/grab': () => jsonResponse(unknown ? { error: 'No answer in time.', outcomeUnknown: true } : { error: 'Gateway <b>timeout</b>' }, 504),
+      '/arr/search/grab': () => unknown ? jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) : jsonResponse({ error: 'Gateway <b>error</b>' }, 502),
     },
   });
   const handle = await h.open();
@@ -434,7 +434,7 @@ test('a grab the server answers 504 outcomeUnknown: warning with View in Downloa
   unknown = false;
   h.click(button('Release k2'));
   await h.settle();
-  assert.deepEqual(h.status(), { text: 'Gateway <b>timeout</b>', cls: 'je-as-status je-as-status-error', action: '' }, 'a 504 without outcomeUnknown is a failure');
+  assert.deepEqual(h.status(), { text: 'Gateway <b>error</b>', cls: 'je-as-status je-as-status-error', action: '' }, 'a 502 is a failure (only a 504 may have gone through)');
   assert.equal(button('Release k2').disabled, false);
   assert.ok(!button('Release k2').classList.contains('je-as-unknown'));
 
