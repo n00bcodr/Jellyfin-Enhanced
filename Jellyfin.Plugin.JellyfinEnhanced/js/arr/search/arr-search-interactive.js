@@ -118,42 +118,77 @@
     P.openInteractive = async (itemId, opener = null) => {
         const handle = P.openDialog({ title: JE.t('arr_search_interactive'), icon: 'travel_explore', opener, className: 'je-as-interactive' });
         JE.core?.ui?.injectCss?.('je-arr-search-interactive', CSS);
-        handle.setSubtitle(JE.t('arr_search_loading'));
-        handle.body.replaceChildren(P.spinner());
-        const ctl = new AbortController();
-        handle.onClose(() => ctl.abort());
+        /** @type {AbortController|null} The context read in flight. */
+        let ctl = null;
+        handle.onClose(() => ctl?.abort());
 
-        let ctx;
-        try {
-            ctx = await P.fetchContext(itemId, ctl.signal);
-        } catch (err) {
-            if (!handle.isActive() || P.isAbort(err, ctl.signal)) return handle;
-            console.warn(LOG, 'context failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
-            handle.setSubtitle('');
-            handle.body.replaceChildren(P.message('error', P.errorMessage(err)));
-            return handle;
-        }
-        if (!handle.isActive()) return handle;
+        /**
+         * Read the item's context and draw what it allows: a guard, "couldn't
+         * check every instance" with Try again (S4), or the release view. Try
+         * again runs this again in the same dialog.
+         * @returns {Promise<void>}
+         */
+        const load = async () => {
+            if (!handle.isActive()) return;
+            ctl?.abort();
+            const mine = new AbortController();
+            ctl = mine;
+            // Try again is about to go: keep focus in the dialog, where the release view picks it up.
+            const active = document.activeElement;
+            if (active && active !== handle.dialog && handle.dialog.contains(active)) handle.dialog.focus();
+            handle.setSubtitle(JE.t('arr_search_loading'));
+            handle.body.replaceChildren(P.spinner());
+            handle.foot.replaceChildren();
 
-        handle.setSubtitle(P.subtitle(ctx));
-        const guard = guardMessage(ctx);
-        if (guard) {
-            handle.body.replaceChildren(P.message('info', guard));
-            if (!ctx.targets.length) appendErrors(handle.body, ctx.errors);
-            return handle;
-        }
-        const instances = Array.from(new Set(ctx.targets.map((t) => String(t?.instanceName || '')).filter((n) => n.trim() !== '')));
-        if (!instances.length) {
-            handle.body.replaceChildren(P.message('info', JE.t('arr_search_not_tracked')));
-            appendErrors(handle.body, ctx.errors);
-            return handle;
-        }
-        mountReleaseView(handle, itemId, instances, ctx.errors);
+            let ctx;
+            try {
+                ctx = await P.fetchContext(itemId, mine.signal);
+            } catch (err) {
+                if (!handle.isActive() || ctl !== mine || P.isAbort(err, mine.signal)) return;
+                console.warn(LOG, 'context failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
+                handle.setSubtitle('');
+                handle.body.replaceChildren(P.message('error', P.errorMessage(err)));
+                return;
+            }
+            if (!handle.isActive() || ctl !== mine) return;
+            ctl = null;
+
+            handle.setSubtitle(P.subtitle(ctx));
+            const guard = guardMessage(ctx);
+            if (guard) {
+                handle.body.replaceChildren(P.message('info', guard));
+                // Not configured: the server's reason (a corrupt list, every instance disabled) says why (S3).
+                if (!ctx.targets.length || ctx.serviceConfigured === false) appendErrors(handle.body, ctx.errors);
+                return;
+            }
+            if (!ctx.targets.length) {
+                // Contract C3 / S4: an instance that did not answer may track it; never claim "not tracked".
+                handle.body.replaceChildren(P.message('error', JE.t('arr_search_tracking_unknown')));
+                appendErrors(handle.body, ctx.errors);
+                const retry = P.button({ text: JE.t('arr_search_try_again'), icon: 'refresh', onClick: () => { if (handle.isActive()) void load(); } });
+                handle.foot.replaceChildren(retry);
+                if (document.activeElement === handle.dialog) retry.focus();
+                return;
+            }
+            const instances = Array.from(new Set(ctx.targets.map((/** @type {any} */ t) => String(t?.instanceName || '')).filter((/** @type {string} */ n) => n.trim() !== '')));
+            if (!instances.length) {
+                handle.body.replaceChildren(P.message('info', JE.t('arr_search_not_tracked')));
+                appendErrors(handle.body, ctx.errors);
+                return;
+            }
+            mountReleaseView(handle, itemId, instances, ctx.errors);
+        };
+
+        await load();
         return handle;
     };
 
     /**
-     * Why the item has no release list, or null when it can have one.
+     * Why the item has no release list, or null when it can have one. With no
+     * target and a resolution the server marks incomplete (contract C3:
+     * resolutionComplete === false, an instance did not answer), it is null too:
+     * the caller says "couldn't check every instance" instead of "not tracked"
+     * (S4). An older server sends no resolutionComplete: "not tracked" as before.
      * @param {any} ctx The normalised context.
      * @returns {string|null}
      */
@@ -162,7 +197,7 @@
         if (ctx.hasIdentity === false) return JE.t('arr_search_no_identity');
         if (ctx.supportsInteractive === false || ctx.kind === 'series') return JE.t('arr_search_interactive_unsupported');
         if (ctx.serviceConfigured === false) return JE.t('arr_search_service_not_configured');
-        if (!ctx.targets.length) return JE.t('arr_search_not_tracked');
+        if (!ctx.targets.length) return ctx.resolutionComplete === false ? null : JE.t('arr_search_not_tracked');
         return null;
     }
 
