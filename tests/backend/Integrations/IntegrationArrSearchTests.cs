@@ -382,6 +382,47 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(2, _requests.Count(request => request.Method == HttpMethod.Get && request.Path == path));
     }
 
+    /// <summary>A sent season or series monitor write can still apply after its caller times out.</summary>
+    [Theory]
+    [InlineData(ArrMediaKind.Season, false)]
+    [InlineData(ArrMediaKind.Series, false)]
+    [InlineData(ArrMediaKind.Season, true)]
+    public async Task UncertainSeriesMonitorRefusesTheNextWriteUntilExpiryOrSettingsSave(ArrMediaKind firstKind, bool saveSettings)
+    {
+        var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var writes = 0;
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Put && ++writes == 1)
+            {
+                _clock.ExpireBudget!();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return request.Path == "/api/v3/series/7"
+                ? IntegrationTransport.Response("""{"id":7,"seasons":[{"seasonNumber":1,"monitored":true}]}""")
+                : Standard(request);
+        };
+
+        var first = await _service.SetMonitoredAsync(firstKind == ArrMediaKind.Season ? season : Series, Snapshot, false, "tv", default);
+        Assert.True(Assert.Single(first.Errors).OutcomeUnknown);
+
+        var second = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        Assert.Empty(second.Dispatched);
+        var refusal = Assert.Single(second.Errors);
+        Assert.False(refusal.OutcomeUnknown);
+        Assert.Contains("previous change", refusal.Reason);
+        Assert.Equal(1, writes);
+
+        if (saveSettings)
+            ArrInstanceConfiguration.Invalidate();
+        else
+            _clock.Now += TimeSpan.FromMinutes(2);
+        var retry = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        Assert.Empty(retry.Errors);
+        Assert.Single(retry.Dispatched);
+        Assert.Equal(2, writes);
+    }
+
     [Fact]
     public async Task AddMovieSetsProfileRootAndDefaults()
     {

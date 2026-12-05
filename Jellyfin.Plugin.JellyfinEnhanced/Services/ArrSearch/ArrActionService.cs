@@ -9,6 +9,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 public sealed class ArrActionService
 {
     private const int MaxMonitorLocks = 64;
+
+    /// <summary>How long to defer further full-series monitoring writes after one ends uncertain.</summary>
+    private static readonly TimeSpan MonitorFenceDuration = TimeSpan.FromMinutes(2);
+
+    /// <summary>A definite refusal while an earlier change can still be applying in Sonarr.</summary>
+    private const string MonitorUnsettled = "A previous change to this series hasn't settled yet; try again in a minute.";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(90);
     private static readonly string[] MinimumAvailability = ["announced", "inCinemas", "released"];
@@ -303,13 +309,26 @@ public sealed class ArrActionService
         SeriesMonitorLock entry;
         lock (_monitorGate)
         {
+            if (generation != Generation)
+                return new(null, ConfigurationChanged);
+
+            var now = _clock.GetUtcNow();
+            foreach (var (expiredKey, expired) in _monitorLocks
+                .Where(pair => pair.Value.Users == 0 && !pair.Value.IsFenced(generation, now)).ToArray())
+            {
+                _monitorLocks.Remove(expiredKey);
+                expired.Semaphore.Dispose();
+            }
+
             if (!_monitorLocks.TryGetValue(key, out var existing))
             {
                 if (_monitorLocks.Count >= MaxMonitorLocks)
-                    return new(null, "too many concurrent series monitor requests; try again");
+                    return new(null, "too many active series monitor requests; try again");
                 existing = new SeriesMonitorLock();
                 _monitorLocks.Add(key, existing);
             }
+            if (existing.IsFenced(generation, now))
+                return new(null, MonitorUnsettled);
             entry = existing;
             entry.Users++;
         }
@@ -320,7 +339,24 @@ public sealed class ArrActionService
             acquired = await entry.Semaphore.WaitAsync(TimeSpan.FromSeconds(5), budget).ConfigureAwait(false);
             if (!acquired)
                 return new(null, "another monitor request is in progress for this series; try again");
-            return await MonitorAsync(item, match, monitored, generation, ct, budget).ConfigureAwait(false);
+            lock (_monitorGate)
+            {
+                if (generation != Generation)
+                    return new(null, ConfigurationChanged);
+                if (entry.IsFenced(generation, _clock.GetUtcNow()))
+                    return new(null, MonitorUnsettled);
+            }
+
+            var write = await MonitorAsync(item, match, monitored, generation, ct, budget).ConfigureAwait(false);
+            if (write.IsWriteUncertain)
+            {
+                lock (_monitorGate)
+                {
+                    if (generation == Generation)
+                        entry.Fence = (generation, _clock.GetUtcNow() + MonitorFenceDuration);
+                }
+            }
+            return write;
         }
         finally
         {
@@ -328,7 +364,7 @@ public sealed class ArrActionService
             {
                 if (acquired)
                     entry.Semaphore.Release();
-                if (--entry.Users == 0)
+                if (--entry.Users == 0 && !entry.IsFenced(Generation, _clock.GetUtcNow()))
                 {
                     _monitorLocks.Remove(key);
                     entry.Semaphore.Dispose();
@@ -637,6 +673,13 @@ public sealed class ArrActionService
     {
         public SemaphoreSlim Semaphore { get; } = new(1);
         public int Users { get; set; }
+
+        /// <summary>Blocks a new write until expiry or a settings save. Accessed under the monitor gate.</summary>
+        public (long Generation, DateTimeOffset Until)? Fence { get; set; }
+
+        /// <summary>Whether this entry blocks writes in the current configuration generation.</summary>
+        public bool IsFenced(long generation, DateTimeOffset now)
+            => Fence is { } fence && fence.Generation == generation && fence.Until > now;
     }
 
     private void InvalidateQueue()
