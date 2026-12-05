@@ -294,7 +294,9 @@
             // Only the server's isComplete makes the queue complete: any error it sent leaves it incomplete (N1).
             const complete = !pending && queueComplete;
             // A failed read is already said above; "degraded" without a named instance would repeat it.
-            if (errors.length || (!complete && !transportError && !pending)) {
+            // With no target because an instance couldn't be checked, the view already says so and lists
+            // its errors: a second "couldn't be read" notice would only repeat it.
+            if (!unresolved() && (errors.length || (!complete && !transportError && !pending))) {
                 const notice = P.el('div', 'je-as-notice');
                 notice.setAttribute('role', 'status');
                 notice.appendChild(inlineMessage('error', JE.t('arr_search_status_degraded')));

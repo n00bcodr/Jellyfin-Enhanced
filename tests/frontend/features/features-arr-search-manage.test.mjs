@@ -322,6 +322,19 @@ test('an untracked season never polls, has no Search now, and points to the seri
   await s.done();
 });
 
+test('every tracking instance unreadable at open: the status read failing for the same reason adds no second notice (S9/C3)', async t => {
+  const err = { instanceName: 'movies', reason: 'HTTP 503' };
+  const down = { ...MOVIE_CTX, targets: [], addableInstances: [], resolutionComplete: false, errors: [err] };
+  const s = setup(t, { routes: { '/arr/search/context': () => down, '/arr/search/status': () => ({ items: [], errors: [err], isComplete: false }) } });
+  await s.open();
+  await s.wait(40);
+  const text = s.body().textContent;
+  assert.match(text, /arr_search_tracking_unknown/);
+  assert.doesNotMatch(text, /arr_search_status_degraded/, 'one message, not two');
+  assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-errors div')).map(e => e.textContent), ['movies: HTTP 503']);
+  await s.done();
+});
+
 test('every tracking instance unreadable at open: not called untracked, Try again reads the context again and draws the target it finds (S9/C3)', async t => {
   const down = { ...MOVIE_CTX, targets: [], addableInstances: [], resolutionComplete: false, errors: [{ instanceName: 'movies', reason: 'Connection <b>refused</b>' }] };
   let ctx = down;
