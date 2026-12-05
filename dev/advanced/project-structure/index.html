@@ -2721,7 +2721,7 @@
 <h2 id="client-delivery-and-initialization">Client delivery and initialization<a class="headerlink" href="#client-delivery-and-initialization" title="Permanent link">&para;</a></h2>
 <p>This section follows the client from loader injection through initialization and user switches.</p>
 <p><code>Services/ScriptInjectionStartupFilter.cs</code> injects the loader into web responses. <code>GET /JellyfinEnhanced/script</code> serves <code>js/plugin.js</code>; it is separate from the component bundle. <code>JellyfinEnhanced.csproj</code> embeds <code>js/**</code>, and <code>GetScript</code> in <code>Controllers/JellyfinEnhancedController.cs</code> serves individual resources at <code>/JellyfinEnhanced/js/{path}</code>.</p>
-<p>The ordered module list lives in <code>js/component-scripts.json</code>: 195 component modules, with paths relative to <code>js/</code>. Entries starting with <code>//</code> are ordering notes. <code>js/component-groups.json</code> splits those modules into groups that load together; see <a href="#component-groups">Component groups</a>.</p>
+<p>The ordered module list lives in <code>js/component-scripts.json</code>: 203 component modules, with paths relative to <code>js/</code>. Entries starting with <code>//</code> are ordering notes. <code>js/component-groups.json</code> splits those modules into groups that load together; see <a href="#component-groups">Component groups</a>.</p>
 <p><strong>Modules execute in manifest order.</strong> Place a module after every producer whose exports it reads at load time. A consumer loaded too early can capture <code>undefined</code>. A page runs only the groups it needs, so a module also has to be in a group that loads with, or after, every group it reads from.</p>
 <p>The initialization stages and user-switch behavior are:</p>
 <table>
@@ -2742,7 +2742,7 @@
 </tr>
 <tr>
 <td>Bootstrap</td>
-<td>Authenticated <code>GET /JellyfinEnhanced/bootstrap</code> returns version, token user ID, public configuration, administrator-only private configuration, Custom Tabs / Plugin Pages presence flags, five user documents, the component list and the component groups. Non-admin <code>PrivateConfig</code> is null. The loader falls back to individual endpoints if bootstrap fails.</td>
+<td>Authenticated <code>GET /JellyfinEnhanced/bootstrap</code> returns version, token user ID, public configuration, administrator-only private configuration, Custom Tabs / Plugin Pages presence flags, five user documents, the component list and the component groups. Non-admin <code>PrivateConfig</code> is null. With the server tag cache on, it also starts computing, in the background, the tag-cache access set of a caller who reads their tag cache, when theirs has expired, so the page's first tag-cache update need not wait for it. The loader falls back to individual endpoints if bootstrap fails.</td>
 </tr>
 <tr>
 <td>Components</td>
@@ -2766,7 +2766,7 @@
 <p>Bootstrap's <code>Prefetched</code> block can carry <code>SpoilerBlurSeries</code>, <code>SeerrUserStatus</code>, <code>SeerrStatus</code>, <code>ActiveStreamSessions</code> and <code>TagStripRevision</code>. The first four reuse standalone response bodies under the same feature, access and cache gates. <code>TagStripRevision</code> is the Spoiler Guard tag strip revision that <code>tag-data</code> answers carry; the tag pipeline reads it before its first request. Seerr answers are included only when no upstream lookup is needed; sessions follow the active-streams access gate.</p>
 <p>Components consume a value once, shortly after bootstrap, through <code>JE.takePrefetched(name)</code>. Otherwise, they call their endpoint normally. Bootstrap does not fetch every feature's data.</p>
 <h3 id="bundle-and-development-mode">Bundle and development mode<a class="headerlink" href="#bundle-and-development-mode" title="Permanent link">&para;</a></h3>
-<p><code>Services/ClientScriptBundle.cs</code> serves the component modules as one script. It wraps each manifest file in a function, so the loader can run the modules one at a time.</p>
+<p><code>Services/ClientScriptBundle.cs</code> serves the component modules as one script. It wraps each manifest file in a function, so the loader can run the modules one at a time. Each function is in parentheses, <code>(function () { … })</code>, a hint that makes V8-based browsers compile it eagerly with the script instead of when the loader calls it. That compile runs off the main thread only when the browser streams the script (some Chromium builds stream only scripts above about 30 KB), and the compiled functions go into the code cache only when the browser writes one, which Chromium does on a repeat load of the same bundle URL within 72 hours. The parentheses share lines with the function keyword and its closing brace, so line numbers are unchanged. It also writes every character above U+00FF (dashes, arrows, emoji, non-Latin text) as a <code>\u</code> escape, which means the same character in comments, strings, templates and regular expressions, so browsers keep the script's source at one byte per character instead of two. Lines stay the same, so the source map is unchanged. A module where an escape could change the code (a backslash right before such a character, for example) is served as written. <code>tests/frontend/bootstrap/bootstrap-manifest.test.mjs</code> checks with a parser that every module still means the same program, so keep such characters out of tagged templates (<code>String.raw</code> and other template tags).</p>
 <ul>
 <li><code>GET /JellyfinEnhanced/bundle.js?g=core,tags</code> serves the named groups. The script has one statement per group, <code>window.__JE_BUNDLES["&lt;id&gt;"] = { total, modules: [...] }</code>, in the order of the groups file (<code>core</code> first), each group's modules in manifest order. An unknown, repeated or malformed group list returns <code>404</code>.</li>
 <li><code>GET /JellyfinEnhanced/bundle.js</code> without <code>g</code> serves the whole manifest as before: one array, <code>window.__JE_BUNDLE_MODULES</code>.</li>
@@ -2774,7 +2774,7 @@
 </ul>
 <p>The index source map at <code>/JellyfinEnhanced/bundle.js.map</code> (with the same optional <code>g</code>) uses <code>sections</code> to preserve original filenames and line numbers in DevTools and stack traces. Bundle and map routes are anonymous; production responses use <code>public, max-age=31536000, immutable</code>, because the URL carries the cache key.</p>
 <p>At boot the loader waits for browser idle time, with a 100 ms timeout, and fetches at low priority. It then executes functions in order, yielding between modules at an approximately 10 ms budget. This reduces interference with initial rendering; a synchronous module can still exceed the budget and occupy the main thread. A group loaded later keeps the short slices but does not wait for idle time. A top-level exception is reported and skipped without re-running that module.</p>
-<p>Requests for groups run strictly in the order they were asked for, so a group that another one is <code>after</code> has always run first, even if its request was slower.</p>
+<p>Requests for groups run in the order they were asked for, so a group that another one is <code>after</code> has always run first, even if its request was slower. A prefetch (below) is the one exception: it runs beside that queue.</p>
 <p>If a bundle request fails, or the bundle does not define a group's modules (for example after a syntax error), the loader injects that group's files individually with <code>script.async = false</code>. Downloads can overlap; execution follows manifest order, so only a broken file fails. If none of those files arrive (for example offline), the loader forgets the group so the next trigger tries again.</p>
 <p>If no usable groups file is available (bootstrap carries no <code>ComponentGroups</code> and the embedded <code>js/component-groups.json</code> cannot be loaded, or the file is invalid), the loader treats every module as <code>core</code> and requests <code>bundle.js?v=…</code> without <code>g</code>, as it did before groups existed.</p>
 <p>Administrator setting, under <a href="../../open-in-jellyfin/?tab=admin&amp;card=developer-settings"><strong>Admin</strong> → <strong>Developer Settings</strong></a>:</p>
@@ -2818,7 +2818,7 @@
 <tbody>
 <tr>
 <td><code>FEATURE_GROUPS</code></td>
-<td>One entry per group except <code>core</code>: <code>needed(route)</code>, asked at boot and at each trigger below; <code>with()</code>, groups to load alongside it when the need depends on configuration; <code>exports</code>, JE functions that load the group when called before it has loaded.</td>
+<td>One entry per group except <code>core</code>: <code>needed(route)</code>, asked at boot and at each trigger below; <code>with()</code>, groups to load alongside it when the need depends on configuration; <code>exports</code>, JE functions that load the group when called before it has loaded; <code>exportGroups</code>, per export, further groups that call loads in the same request (the function's own modules are in a later group).</td>
 </tr>
 <tr>
 <td><code>FEATURE_INITIALIZERS</code></td>
@@ -2831,16 +2831,19 @@
 </tbody>
 </table>
 <p>The loader asks every rule again, and loads whatever is missing in one request, at boot (once from the saved settings and again once the first groups' features have started, with the resolved settings), on every navigation (before the new view shows), when a Home tab holding a JE page's placeholder becomes active, when a <code>&lt;video&gt;</code> fires <code>loadstart</code>, <code>play</code> or <code>playing</code>, and after a user switch once the new user's data has loaded. A group stays loaded once it has loaded.</p>
-<p>For each function in a group's <code>exports</code>, the loader installs a stand-in until the group loads. Calling it loads the group and then makes the same call; the module replaces the stand-in when it runs. The stand-in returns a promise, so only calls whose result the caller does not use straight away get one.</p>
-<p>After a group loaded on demand starts, the loader adds and removes an empty hidden element on <code>&lt;body&gt;</code>, so features that wait for a change through the shared body observer see one on a page that has already settled.</p>
+<p>For each function in a group's <code>exports</code>, the loader installs a stand-in until the group loads. Calling it loads the group, plus the groups <code>exportGroups</code> names for that function, in one request, and then makes the same call; the module replaces the stand-in when it runs. The stand-in returns a promise, so only calls whose result the caller does not use straight away get one. <code>seerr</code> uses <code>exportGroups</code> for <code>JE.jellyseerrMoreInfo.open</code>, whose modal is in <code>seerr-more-info</code>.</p>
+<p>A module can also load a group itself with <code>JE.loader.ensure</code>, for a need only it can see: <code>tags/statustags.js</code> loads <code>tag-status-backdrop</code> when it draws the first status tag, <code>jellyseerr/discovery/discovery-entry.js</code> loads <code>seerr-discovery</code> once it has looked up a details page's item and found a Person or BoxSet whose section is on (from then on the <code>seerr-discovery</code> rule counts that page as needing it, so a load of which nothing arrived is retried there as on any page), and <code>jellyseerr/moreinfo/more-info-entry.js</code> prefetches <code>seerr-more-info</code>. A prefetch (<code>prefetch: true</code>) loads groups nothing waits for yet ahead of their first use. It runs beside the loader's queue, so a batch asked for after it waits for it only when it needs one of its groups; it does not nudge the body observer (below); and once something asks for one of its groups directly, its remaining modules stop waiting for idle time.</p>
+<p>After a group loaded on demand starts (a prefetch excepted), the loader adds and removes an empty hidden element on <code>&lt;body&gt;</code>, so features that wait for a change through the shared body observer see one on a page that has already settled.</p>
+<p><strong>The settings panel.</strong> <code>JE.showEnhancedPanel()</code> loads only <code>settings</code> (and <code>hidden-content-page</code> when Hidden Content is enabled), so the panel opens without the poster tag code. Once it has painted, it asks for <code>settings-media-tags</code>, which brings every tag group it lacks, and builds the Media Tags section into the placeholder section it opened with (same section, same nav entry); the placeholder says the section is loading, and a settings search already typed runs again when it arrives. If the code does not load, the placeholder says so: with <strong>Try again</strong> when nothing of it arrived (the loader then requests it again), or asking for a page reload when part of it ran. A panel that opens on Media Tags (the last section the user had open, in a window wider than 760 px) asks for it alongside its settings refresh and waits for it before it shows. Later opens find the code loaded and build everything at once.</p>
 <p><strong>JE pages.</strong> Hidden Content, Catch Up, Recommendations, Requests, Calendar, Activity, Leaving Soon and the Bookmarks library each load when their feature is enabled and one of these holds:</p>
 <ul>
-<li>The page is not delivered as a Home tab (neither JE's own Home tab nor Custom Tabs) and has its own address: Bookmarks, Hidden Content, Recommendations, Requests and Calendar. Such a page adds its own sidebar link and takes over its address as it starts, so it loads at boot.</li>
+<li>The page has its own address and is delivered by Plugin Pages: Bookmarks, Hidden Content, Recommendations, Requests and Calendar. Its own start-up works out whether the Plugin Pages link is there and acts standalone when it is not, so it loads at boot. The server does not send Recommendations' Plugin Pages setting, so Recommendations loads at boot whenever the Plugin Pages plugin is installed (or the boot could not tell).</li>
 <li>The address is the page's own (<code>#/bookmarks</code>, <code>#/hidden-content</code>, <code>#/recommendations</code>, <code>#/downloads</code>, <code>#/calendar</code>).</li>
-<li>The address is a Plugin Pages page that names it. A Plugin Pages address that names none of JE's pages loads them all.</li>
+<li>The address is a Plugin Pages page that names it. A Plugin Pages address that names none of JE's pages loads them all, except the pages delivered standalone (below), which Plugin Pages does not show.</li>
 <li>The address is Home with <code>jeTab=&lt;id&gt;</code> naming its tab. For Recommendations, a category address on Home (<code>jeCategory=</code>) also counts.</li>
 <li>The Home tab holding the page's placeholder is the active one.</li>
 </ul>
+<p>A page with its own address that is delivered standalone, behind its sidebar link (no Home tab, not Plugin Pages; for Recommendations, no Plugin Pages plugin), loads when it is opened. Until then its entry group (<code>&lt;page&gt;-entry</code>) stands in for it from boot: the page's CSS module, injected when and where the page's start-up injected it, and a <code>*-entry.js</code> module that, at the moment the page's start-up ran, adds the same sidebar link in the same place, with the same sidebar watcher, and intercepts the page's address the same way. Clicking the link, or a hash change or Back/Forward to the page's address (which the stand-in intercepts, as the page did), loads the page through <code>JE.loader.openPage</code> and shows it, unless another page was opened or the address changed while it loaded. The pointer or focus reaching the link starts the load in idle time (<code>JE.loader.prefetch</code>); opening the page lifts that pacing. Other ways of reaching the address load the page through the address rule above, and its own start-up then shows it: Recommendations, which never intercepted its address (its page, or a category over Home), and an address set with <code>history.pushState</code>. The entry group also loads with its page in every other delivery, and its stand-in does nothing once the page has run. Recommendations keeps only its global icon rule at boot; the rest of its CSS comes with the page, after the Seerr group's. The Seerr group's two stylesheets that also style other pages (<code>seerr-styles</code>) still load at boot while Recommendations stands in, as they did when it booted the Seerr group, so the later sheets keep coming after them; and the Bookmarks link then goes in as its stand-in loads, ahead of Recommendations' link and the stage-6 pages' links, where the library's start-up put it while the Seerr group was still loading. The Bookmarks library also loads when a Bookmarks placeholder in a tab becomes active (a Custom Tabs tab made by hand), and <code>bookmarks</code> still loads at boot when the signed-in user has TV bookmarks saved without their episode, which its start-up completes.</p>
 <p>So that JE's own Home tabs are in the tab strip from the first Home render, the loader registers them itself as soon as <code>core</code> has run, with the same id, title, icon and placeholder the page's <code>*-custom-tab</code> module registers.</p>
 <p>The groups, in the order they run:</p>
 <table>
@@ -2926,9 +2929,15 @@
 <td>At boot, when Hidden Content is enabled. Never waits for a page, so it acts before content paints.</td>
 </tr>
 <tr>
+<td><code>hidden-content-page-entry</code></td>
+<td>The Hidden Content page's CSS and its stand-in (<code>hidden-content-page-entry.js</code>).</td>
+<td></td>
+<td>At boot, when the page is delivered standalone; otherwise with <code>hidden-content-page</code>.</td>
+</tr>
+<tr>
 <td><code>hidden-content-page</code></td>
 <td>The Hidden Content management page and its tab.</td>
-<td><code>hidden-content</code></td>
+<td><code>hidden-content</code>, <code>hidden-content-page-entry</code></td>
 <td>JE page rule above; also with <code>settings</code> when Hidden Content is enabled.</td>
 </tr>
 <tr>
@@ -2939,20 +2948,32 @@
 </tr>
 <tr>
 <td><code>settings</code></td>
-<td>The settings panel.</td>
-<td><code>tags</code>, <code>tag-direct-play</code>, <code>tag-poster-colours</code>, <code>tag-people</code></td>
-<td>When <code>JE.showEnhancedPanel()</code> is first called, and on the plugin's admin configuration page, whose Media Tags tab uses the panel's preview.</td>
+<td>The settings panel without its Media Tags section: template, shortcut editor, settings wiring, Hidden Content and language controls, size controls and the panel host.</td>
+<td></td>
+<td>When <code>JE.showEnhancedPanel()</code> is first called, and on the plugin's admin configuration page.</td>
+</tr>
+<tr>
+<td><code>settings-media-tags</code></td>
+<td>The settings panel's Media Tags section: hub, group editor, rules and locked items, live preview, presets and import/export.</td>
+<td><code>tags</code>, <code>tag-direct-play</code>, <code>tag-poster-colours</code>, <code>tag-people</code>, <code>settings</code></td>
+<td>When the panel opens (it asks for it; see above), on the plugin's admin configuration page, whose Media Tags tab uses the preview and editors, and when the item tag editor opens (its preview).</td>
 </tr>
 <tr>
 <td><code>bookmarks</code></td>
 <td>Bookmark store and the player's bookmark markers.</td>
 <td></td>
-<td>On the video page or once a video has started, when Bookmarks are enabled; also with <code>bookmarks-library</code>.</td>
+<td>On the video page or once a video has started, when Bookmarks are enabled; also with <code>bookmarks-library</code>, and at boot when the library is delivered standalone and the user has TV bookmarks saved without their episode.</td>
+</tr>
+<tr>
+<td><code>bookmarks-library-entry</code></td>
+<td>The Bookmarks library's CSS and its stand-in (<code>bookmarks-library-entry.js</code>).</td>
+<td></td>
+<td>At boot, when the library is delivered standalone (the stock setting); otherwise with <code>bookmarks-library</code>.</td>
 </tr>
 <tr>
 <td><code>bookmarks-library</code></td>
 <td>The Bookmarks library page.</td>
-<td><code>bookmarks</code></td>
+<td><code>bookmarks</code>, <code>bookmarks-library-entry</code></td>
 <td>JE page rule above.</td>
 </tr>
 <tr>
@@ -2992,15 +3013,39 @@
 <td>At boot, when Seerr is enabled. When Seerr search results are on, it also makes the one-time Seerr account check at boot.</td>
 </tr>
 <tr>
+<td><code>seerr-styles</code></td>
+<td>The Seerr group's two stylesheets injected as it loads (<code>ui-styles.js</code>, <code>more-info-modal-styles.js</code>), which also style the Requests page's download rows and Spoiler Guard's More Info toggle.</td>
+<td></td>
+<td>With <code>seerr</code>; and at boot while the Recommendations page is delivered standalone.</td>
+</tr>
+<tr>
 <td><code>seerr</code></td>
-<td>Seerr search results, cards, request and More Info dialogs, details-page rows and links, issue reporting and discovery sections.</td>
-<td><code>seerr-api</code></td>
-<td>When Seerr is enabled, on search, details and list pages; or when <code>JE.jellyseerrMoreInfo.open</code> or <code>JE.jellyseerrIssueReporter.showReportModal</code> is called from elsewhere.</td>
+<td>Seerr search results, cards, request dialogs, details-page rows and links and issue reporting. Also the More Info parts every Seerr page needs (data and seasons check, and an <code>open</code> that loads the modal first; its styles come with <code>seerr-styles</code>) and what the discovery sections need before they load (<code>discovery/discovery-entry.js</code>, <code>discovery/discovery-address.js</code>).</td>
+<td><code>seerr-api</code>, <code>seerr-styles</code></td>
+<td>When Seerr is enabled, on search, details and list pages; or when <code>JE.jellyseerrMoreInfo.open</code>, <code>JE.jellyseerrIssueReporter.showReportModal</code> or <code>JE.jellyseerrModal.ensureLoaded</code> is called from elsewhere (More Info's call also loads <code>seerr-more-info</code> in the same request).</td>
+</tr>
+<tr>
+<td><code>seerr-more-info</code></td>
+<td>The More Info modal: badges, render, TV and general actions, initialization.</td>
+<td><code>seerr</code></td>
+<td>As a prefetch in idle time once a page with <code>seerr</code> has settled (<code>more-info-entry.js</code> asks for it), or at once when <code>JE.jellyseerrMoreInfo.open</code> is called before that.</td>
+</tr>
+<tr>
+<td><code>seerr-discovery</code></td>
+<td>The discovery sections (genre, studio or network, tag, person and collection) and their filters, menus and styles.</td>
+<td><code>seerr</code></td>
+<td>When Seerr is enabled, on a genre's, studio's or tag's list page whose section is on; on a Person or BoxSet details page whose section is on, once <code>discovery-entry.js</code> has looked the item up (it asks for the group); with <code>recommendations</code>.</td>
+</tr>
+<tr>
+<td><code>recommendations-entry</code></td>
+<td>The Recommendations page's CSS module (its global icon rule at once, the rest when the page loads) and its stand-in (<code>recommendations-entry.js</code>).</td>
+<td></td>
+<td>At boot, when the page is delivered standalone; otherwise with <code>recommendations</code>.</td>
 </tr>
 <tr>
 <td><code>recommendations</code></td>
 <td>The Recommendations page.</td>
-<td><code>seerr</code></td>
+<td><code>seerr</code>, <code>seerr-discovery</code>, <code>recommendations-entry</code></td>
 <td>JE page rule above.</td>
 </tr>
 <tr>
@@ -3016,15 +3061,27 @@
 <td>On an item's details page, when *arr tags are shown as links.</td>
 </tr>
 <tr>
+<td><code>requests-page-entry</code></td>
+<td>The Requests page's CSS and its stand-in (<code>requests-page-entry.js</code>).</td>
+<td></td>
+<td>At boot, when the page is delivered standalone; otherwise with <code>requests-page</code>.</td>
+</tr>
+<tr>
 <td><code>requests-page</code></td>
 <td>The Requests / Downloads page.</td>
-<td></td>
+<td><code>requests-page-entry</code></td>
 <td>JE page rule above.</td>
+</tr>
+<tr>
+<td><code>calendar-page-entry</code></td>
+<td>The Calendar page's CSS and its stand-in (<code>calendar-page-entry.js</code>).</td>
+<td></td>
+<td>At boot, when the page is delivered standalone; otherwise with <code>calendar-page</code>.</td>
 </tr>
 <tr>
 <td><code>calendar-page</code></td>
 <td>The Calendar page.</td>
-<td></td>
+<td><code>calendar-page-entry</code></td>
 <td>JE page rule above.</td>
 </tr>
 <tr>
@@ -3075,8 +3132,8 @@
 </thead>
 <tbody>
 <tr>
-<td><code>ensure(ids)</code></td>
-<td>Loads the groups (and their <code>after</code> groups) if needed. Resolves once they have run and started, after every batch asked for before them; it never rejects.</td>
+<td><code>ensure(ids, { pace, prefetch })</code></td>
+<td>Loads the groups (and their <code>after</code> groups) if needed. Resolves once they have run and started, after every batch asked for before them; it never rejects. When a prefetch is loading one of them, it resolves once the batches loading them have run, without waiting for a later batch they do not need. <code>pace</code> is <code>now</code> (the default: run without waiting for idle time), <code>background</code> (request at once, run in idle time) or <code>boot</code> (also wait for idle time and fetch at low priority before requesting). <code>prefetch: true</code> makes it a prefetch (above).</td>
 </tr>
 <tr>
 <td><code>needed()</code></td>
@@ -3088,11 +3145,19 @@
 </tr>
 <tr>
 <td><code>settled()</code></td>
-<td>Resolves when nothing is loading.</td>
+<td>Resolves when nothing is loading, prefetches included.</td>
+</tr>
+<tr>
+<td><code>openPage(id, resolveShow)</code></td>
+<td>Opens a JE page that loads on demand: calls the function <code>resolveShow()</code> returns at once when the page's group has run, otherwise loads the group first and calls it unless another page was opened this way meanwhile or the address changed. Resolves with whether it was called. A load of the group already under way stops waiting for idle time.</td>
+</tr>
+<tr>
+<td><code>prefetch(id)</code></td>
+<td>Starts loading a page's group in idle time, ahead of an expected open, unless it was asked for or its last load failed and the retry pause has not passed.</td>
 </tr>
 <tr>
 <td><code>catalog()</code></td>
-<td>The rules above as data: groups and their exports, start-up calls and pages. Tests compare it with the groups file.</td>
+<td>The rules above as data: groups with their exports and <code>exportGroups</code>, start-up calls and pages. Tests compare it with the groups file.</td>
 </tr>
 </tbody>
 </table>
@@ -3375,7 +3440,8 @@
 <li>Each group, loaded with only the groups it is <code>after</code>, reads the same exports while loading as it does in the single bundle, with every feature on and with every feature off. A difference means a missing <code>after</code> or a module in the wrong group.</li>
 </ul>
 <p><a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-loader-groups.test.mjs">bootstrap-loader-groups.test.mjs</a> runs the loader itself against simulated requests: what a boot asks for, loading on navigation, on a Home tab becoming active, on a video starting and through a stand-in function, the order batches run in, the file-by-file fallback, dev mode, a missing or invalid groups file, and a user switch.</p>
-<p><a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs">bootstrap-bundle-budget.test.mjs</a> keeps a Home load small. For three configurations (every feature on, the stock defaults, and the defaults with the poster tag types on) it checks the exact groups a Home load asks for and their module count and size against <code>scripts/bundle-budgets.json</code>, which also caps <code>core</code>, any single group other than <code>core</code>, <code>tags</code>, <code>seerr</code> and <code>settings</code>, and the every-feature-on load at 45% of the whole client. <code>node scripts/bundle-budgets.mjs</code> prints the current numbers.</p>
+<p><a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-seerr-groups.test.mjs">bootstrap-seerr-groups.test.mjs</a> runs the loader with the real groups file and the two Seerr entry modules: which Seerr groups each page loads (the discovery sections only where a section draws, checked against each section's own address parser and on/off rule), Person and BoxSet pages, the More Info prefetch and calls made before the modal has arrived, the one-request stand-in, and the retry of sections that did not arrive.</p>
+<p><a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs">bootstrap-bundle-budget.test.mjs</a> keeps a Home load small. For three configurations (every feature on, the stock defaults, and the defaults with the poster tag types on) it checks the exact groups a Home load asks for and their module count and size against <code>scripts/bundle-budgets.json</code>, which also caps <code>core</code>, any single group other than <code>core</code>, <code>tags</code>, <code>seerr</code>, <code>seerr-discovery</code> and <code>settings-media-tags</code>, and the every-feature-on load at 45% of the whole client. <code>node scripts/bundle-budgets.mjs</code> prints the current numbers.</p>
 <h2 id="component-breakdown">Component Breakdown<a class="headerlink" href="#component-breakdown" title="Permanent link">&para;</a></h2>
 <p>These indexes group client modules and relevant supporting server files by web feature area.</p>
 <h3 id="shared-browser-primitives-jscore">Shared browser primitives: <code>js/core/</code><a class="headerlink" href="#shared-browser-primitives-jscore" title="Permanent link">&para;</a></h3>
@@ -3472,11 +3538,11 @@
 </tr>
 <tr>
 <td><code>bookmarks/</code></td>
-<td><code>bookmarks.js</code> handles playback bookmark creation with <span class="keys"><kbd class="key-b">B</kbd></span>, timeline markers and navigation. Seven <code>bookmarks-library-*</code> modules cover styles, page, rendering, item management, modals, replacements and initialization, including orphan cleanup, duplicate detection and time-offset adjustment.</td>
+<td><code>bookmarks.js</code> handles playback bookmark creation with <span class="keys"><kbd class="key-b">B</kbd></span>, timeline markers and navigation. Eight <code>bookmarks-library-*</code> modules cover styles, the stand-in used before the library loads (entry), page, rendering, item management, modals, replacements and initialization, including orphan cleanup, duplicate detection and time-offset adjustment.</td>
 </tr>
 <tr>
 <td><code>hiddencontent/</code></td>
-<td>Sixteen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's state, admin operations, cards, rendering, navigation and mounting.</td>
+<td>Seventeen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's stand-in before it loads (entry), state, admin operations, cards, rendering, navigation and mounting.</td>
 </tr>
 <tr>
 <td><code>homeremoval/</code></td>
@@ -3496,7 +3562,7 @@
 </tr>
 <tr>
 <td><code>settingspanel/</code></td>
-<td>Thirteen modules: <code>ui-entry-points.js</code>, <code>ui-release-notes.js</code>, <code>ui-panel-template.js</code>, <code>ui-panel-shortcut-editor.js</code>, <code>ui-panel-settings.js</code>, <code>ui-panel-tag-editor.js</code> (the Media Tags group editor), <code>ui-panel-hidden-content.js</code>, <code>ui-panel-language.js</code>, <code>ui-panel-tag-looks.js</code> (tag look rules and locked items), <code>ui-panel-tag-preview.js</code> (the Media Tags live preview: sample cards drawn by the layout controller; also used by the Media Tags admin tab with a seeded new-user document), <code>ui-panel-tag-portable.js</code> (Media Tags presets, import and export: the Layout tab's Presets and Import &amp; export cards, and the dialogs and file/clipboard helpers the Media Tags admin tab reuses), <code>ui-panel-media-tags.js</code> (the Media Tags section: tabs, Layout/Status badges/Colours/Server tabs, the phone preview strip and its search entries), <code>ui-panel.js</code> (the panel host: dialog, section nav, settings search). The shell orchestrates section wiring after its producers.</td>
+<td>Thirteen modules: <code>ui-entry-points.js</code>, <code>ui-release-notes.js</code>, <code>ui-panel-template.js</code>, <code>ui-panel-shortcut-editor.js</code>, <code>ui-panel-settings.js</code>, <code>ui-panel-tag-editor.js</code> (the Media Tags group editor), <code>ui-panel-hidden-content.js</code>, <code>ui-panel-language.js</code>, <code>ui-panel-tag-looks.js</code> (tag look rules and locked items), <code>ui-panel-tag-preview.js</code> (the Media Tags live preview: sample cards drawn by the layout controller; also used by the Media Tags admin tab with a seeded new-user document), <code>ui-panel-tag-portable.js</code> (Media Tags presets, import and export: the Layout tab's Presets and Import &amp; export cards, and the dialogs and file/clipboard helpers the Media Tags admin tab reuses), <code>ui-panel-media-tags.js</code> (the Media Tags section: tabs, Layout/Status badges/Colours/Server tabs, the phone preview strip and its search entries), <code>ui-panel.js</code> (the panel host: dialog, section nav, settings search). The shell orchestrates section wiring after its producers; the Media Tags section's wiring (its five modules, <code>ui-panel-tag-editor.js</code>, <code>ui-panel-tag-looks.js</code>, <code>ui-panel-tag-preview.js</code>, <code>ui-panel-tag-portable.js</code> and <code>ui-panel-media-tags.js</code>, component group <code>settings-media-tags</code>) runs at open when that code is loaded, otherwise when it arrives (see <a href="#component-groups">Component groups</a>).</td>
 </tr>
 <tr>
 <td><code>spoilerguard/</code></td>
@@ -3583,19 +3649,19 @@
 </tr>
 <tr>
 <td><code>seamless-scroll.js</code></td>
-<td>Shared buffer-fill scrolling and deduplication for search, discovery and category pages, with prefetching and failure backoff. Pauses for manual continuation after 40 consecutive empty pages.</td>
+<td>Shared buffer-fill scrolling and deduplication for search, discovery and category pages, with prefetching and failure backoff. Pauses for manual continuation after 40 consecutive empty pages. Also builds a batch's off-screen cards in short slices (<code>appendInSlices</code>, <code>cardsInView</code>) and holds the retry row's CSS.</td>
 </tr>
 <tr>
 <td><code>discovery/</code></td>
-<td><code>discovery-base.js</code> owns lifecycle, pagination, aborts, gating, filtering and rendering. <code>discovery-filter-utils.js</code> supplies the section header (type tabs, sort button), shared filters and cards; <code>genre-discovery.js</code>, <code>network-discovery.js</code>, <code>person-discovery.js</code>, <code>tag-discovery.js</code>, <code>collection-discovery.js</code> provide feed specs. <code>discovery-section.js</code> builds and places the section, its placeholders and retry row, and joins it to the page (sticky header, jump line); <code>discovery-menu.js</code> is the Jellyfin-style action sheet the sort and Filters buttons open; <code>discovery-filters.js</code> holds the further filters' logic and their lists; <code>discovery-filter-panel.js</code> is the Filters button, its menu, the set-filters line and the empty note; <code>discovery-address.js</code> reads and writes the filters (and the Recommendations category) in the page's address; <code>discovery-roles.js</code> writes a person's role line on each card; <code>discovery-busy.js</code> dims a list and marks the control while it reloads; <code>discovery-styles.js</code> holds the section's CSS.</td>
+<td><code>discovery-base.js</code> owns lifecycle, pagination, aborts, gating, filtering and rendering. <code>discovery-filter-utils.js</code> supplies the section header (type tabs, sort button), shared filters and cards; <code>genre-discovery.js</code>, <code>network-discovery.js</code>, <code>person-discovery.js</code>, <code>tag-discovery.js</code>, <code>collection-discovery.js</code> provide feed specs. <code>discovery-section.js</code> builds and places the section, its placeholders and retry row, and joins it to the page (sticky header, jump line); <code>discovery-menu.js</code> is the Jellyfin-style action sheet the sort and Filters buttons open; <code>discovery-filters.js</code> holds the further filters' logic and their lists; <code>discovery-filter-panel.js</code> is the Filters button, its menu, the set-filters line and the empty note; <code>discovery-address.js</code> reads and writes the filters (and the Recommendations category) in the page's address; <code>discovery-entry.js</code> loads with every Seerr page: it holds the address parsers, the managed fetch and TMDB genre lists, keeps the navigation records the sections' stale-page check starts from, and loads the <code>seerr-discovery</code> group on Person and BoxSet pages; <code>discovery-roles.js</code> writes a person's role line on each card; <code>discovery-busy.js</code> dims a list and marks the control while it reloads; <code>discovery-styles.js</code> holds the section's CSS.</td>
 </tr>
 <tr>
 <td><code>moreinfo/</code></td>
-<td>Eight <code>more-info-modal-*</code> modules: styles, data, seasons, badges, render, TV actions, general actions and initialization.</td>
+<td>Eight <code>more-info-modal-*</code> modules: styles, data, seasons, badges, render, TV actions, general actions and initialization. <code>more-info-entry.js</code> publishes the Request More check and an <code>open</code> that loads the modal's own modules (<code>seerr-more-info</code>) first, and loads them in idle time.</td>
 </tr>
 <tr>
 <td><code>recommendations/</code></td>
-<td>Eight <code>recommendations-*</code> modules: styles, catalog, data, render, page, category, initialization and tab mounting. Discovery rows, studio/network tiles and category pages live here.</td>
+<td>Nine <code>recommendations-*</code> modules: styles, the stand-in used before the page loads (entry), catalog, data, render, page, category, initialization and tab mounting. Discovery rows, studio/network tiles and category pages live here.</td>
 </tr>
 <tr>
 <td><code>ui/</code></td>
@@ -3606,7 +3672,7 @@
 <p>See <a href="../../seerr/seerr-features/">Seerr Features</a> for permissions and integration requirements.</p>
 <h3 id="calendar-and-requests-jsarr">Calendar and requests: <code>js/arr/</code><a class="headerlink" href="#calendar-and-requests-jsarr" title="Permanent link">&para;</a></h3>
 <p><code>arr-links.js</code> adds administrator detail links to Sonarr, Radarr and Bazarr; <code>arr-tag-links.js</code> turns synced *arr tags into filtered links.</p>
-<p><code>arr/calendar/</code> has seven modules: <code>calendar-page-styles.js</code>, <code>calendar-page-data.js</code>, <code>calendar-page-render-events.js</code>, <code>calendar-page-render-views.js</code>, <code>calendar-page-actions.js</code>, <code>calendar-page-init.js</code>, <code>calendar-custom-tab.js</code>.</p>
+<p><code>arr/calendar/</code> has eight modules: <code>calendar-page-styles.js</code>, <code>calendar-page-entry.js</code> (the page's stand-in before it loads), <code>calendar-page-data.js</code>, <code>calendar-page-render-events.js</code>, <code>calendar-page-render-views.js</code>, <code>calendar-page-actions.js</code>, <code>calendar-page-init.js</code>, <code>calendar-custom-tab.js</code>.</p>
 <p>Calendar combines Radarr, Sonarr and Shoko data. Shoko retrieval lives in the main controller, with Jellyfin posters and deep-link handling in the calendar modules; there is no separate <code>ShokoService.cs</code>. Shoko is configured when both URL and API key are present. Check it alone and alongside *arr sources when changing calendar behavior. See <a href="../../arr/arr-settings/">*arr Settings</a> for setup.</p>
 <p>Administrator settings under <a href="../../open-in-jellyfin/?tab=arr&amp;card=shoko"><strong>*arr</strong> → <strong>Shoko</strong></a>:</p>
 <table>
@@ -3665,7 +3731,7 @@
 </tr>
 </tbody>
 </table>
-<p><code>arr/requests/</code> has eight modules: <code>requests-page-styles.js</code>, <code>requests-page-data.js</code>, <code>requests-page-render-helpers.js</code>, <code>requests-page-render-cards.js</code>, <code>requests-page-render.js</code>, <code>requests-page-actions.js</code>, <code>requests-page-init.js</code>, <code>requests-custom-tab.js</code>. They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See <a href="../../seerr/seerr-features/">Seerr Features</a> for the page's user-visible behavior.</p>
+<p><code>arr/requests/</code> has nine modules: <code>requests-page-styles.js</code>, <code>requests-page-entry.js</code> (the page's stand-in before it loads), <code>requests-page-data.js</code>, <code>requests-page-render-helpers.js</code>, <code>requests-page-render-cards.js</code>, <code>requests-page-render.js</code>, <code>requests-page-actions.js</code>, <code>requests-page-init.js</code>, <code>requests-custom-tab.js</code>. They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See <a href="../../seerr/seerr-features/">Seerr Features</a> for the page's user-visible behavior.</p>
 <h3 id="web-tags-jstags">Web tags: <code>js/tags/</code><a class="headerlink" href="#web-tags-jstags" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3729,7 +3795,7 @@
 </tr>
 <tr>
 <td><code>tag-pipeline.js</code></td>
-<td>Restores/downloads the bulk server cache, applies <code>?since=</code> deltas and scans cards in idle slices.</td>
+<td>Restores/downloads the bulk server cache, applies <code>?since=</code> deltas (rebuilding facet patches from the entries it holds) and scans cards in idle slices: those on screen (and not clipped away by their scrolling row) or above it first, then those a screen away, then the rest, and cards not laid out last (a scan of four cards or fewer, or of more than 500, keeps document order).</td>
 </tr>
 <tr>
 <td><code>tag-layout-styles.js</code></td>
@@ -4090,8 +4156,16 @@
 <td>The library an item is in (seasons and episodes: their series'), stored as <code>LibraryId</code> in tag-cache entries and <code>tag-data</code> items for tag look rules.</td>
 </tr>
 <tr>
-<td><code>TagCachePendingChanges.cs</code>, <code>TagCacheResponseBody.cs</code></td>
-<td>Coalesces pending item changes; assembles bulk response bytes and hashes the viewer's final body for its ETag.</td>
+<td><code>TagCachePendingChanges.cs</code>, <code>TagCacheResponseBody.cs</code>, <code>TagCacheLeanWire.cs</code></td>
+<td>Coalesces pending item changes; assembles bulk response bytes and hashes the viewer's final body (and, for the lean form, its form) for its ETag; writes the lean entry form the web client asks for (<code>lean=true</code>: no subtitle streams or stream fields no web reader uses; <code>leanWireForm</code> in <code>js/tags/tag-pipeline.js</code> mirrors it, and a web reader of a new cache stream fact must be checked against it).</td>
+</tr>
+<tr>
+<td><code>TagCacheIdle.cs</code></td>
+<td>Idle mode: with the cache on but nothing able to read it (no poster tag type on for the administrator or any user, native poster tags and the audio language sync off), the cache is not loaded, built or maintained; it loads and catches up as soon as something could read it.</td>
+</tr>
+<tr>
+<td><code>TagCacheStringCanonicalizer.cs</code></td>
+<td>Before a snapshot loaded from disk or a full build is published, shares one instance of each repeated string (codecs, languages, titles, ids), array and small record across its entries. Values and served bytes are unchanged.</td>
 </tr>
 <tr>
 <td><code>HiddenContentResponseFilter.cs</code></td>
@@ -4100,6 +4174,14 @@
 <tr>
 <td><code>ReviewAuthorCache.cs</code></td>
 <td>Cached author lookups for review visibility, invalidated by user changes/deletion/lockout.</td>
+</tr>
+<tr>
+<td><code>UserLookupMemo.cs</code></td>
+<td>Reads each user once per request or filter invocation (controller admin/access/parental checks, Spoiler Guard field strip and Seerr redaction); parallel lookups share one read; never kept across requests.</td>
+</tr>
+<tr>
+<td><code>UserIdentityCache.cs</code></td>
+<td>Jellyfin 12: users that exist, kept across requests for identity-only callers (Spoiler Guard's image filter passes them to <code>GetUserData</code> for movie and episode images); cleared when a user is deleted. Not for policy checks. On 10.11 it keeps nothing.</td>
 </tr>
 <tr>
 <td><code>CdnAssetService.cs</code></td>
@@ -4336,7 +4418,7 @@
 </tr>
 <tr>
 <td><code>Helpers/Jellyseerr/</code></td>
-<td><code>SeerrHttpHelper.cs</code>, <code>JellyseerrPermissionHelper.cs</code>, <code>JellyseerrUserImportHelper.cs</code>: HTTP, permission and import helpers. <code>ParentalRatingDecision.cs</code>, <code>ParentalTagDecision.cs</code>, <code>SeerrCertificationExtractor.cs</code>, <code>SeerrTagSignatureExtractor.cs</code>: shared parental decisions/extraction.</td>
+<td><code>SeerrHttpHelper.cs</code>, <code>JellyseerrPermissionHelper.cs</code>, <code>JellyseerrUserImportHelper.cs</code>: HTTP, permission and import helpers. <code>SeerrResponseCache.cs</code>: the proxy's response cache (expires in write order, 256 MB budget). <code>ParentalRatingDecision.cs</code>, <code>ParentalTagDecision.cs</code>, <code>SeerrCertificationExtractor.cs</code>, <code>SeerrTagSignatureExtractor.cs</code>: shared parental decisions/extraction.</td>
 </tr>
 <tr>
 <td><code>Extensions/</code></td>
@@ -4348,7 +4430,7 @@
 </tr>
 <tr>
 <td><code>Model/TagCacheEntry.cs</code></td>
-<td>Tag data at the current cache schema (<code>CurrentCacheSchemaVersion</code> in <code>Services/TagCacheService.cs</code>), including source/edition labels, named-source ratings, Custom rule matches, Logos (<code>Model/TagLogo.cs</code>), series/season quality summaries, Status Tags facts and server-only contributor IDs for access filtering, plus precomputed item tag data, including parent-series IDs for Spoiler Guard filtering without per-entry library lookups.</td>
+<td>Tag data at the current cache schema (<code>CurrentCacheSchemaVersion</code> in <code>Services/TagCacheService.cs</code>), including source/edition labels, named-source ratings, Custom rule matches, Logos (<code>Model/TagLogo.cs</code>), series/season quality summaries, Status Tags facts and server-only contributor IDs for access filtering, plus precomputed item tag data, including parent-series IDs for Spoiler Guard filtering without per-entry library lookups. <code>Model/TagCacheFacetPatch.cs</code> is the facets-only form of an entry (with its access-dependent latest-episode and Status facts) that a <code>facets=1</code> delta sends when nothing else changed since the caller's cursor.</td>
 </tr>
 <tr>
 <td><code>Model/TagQualitySummary.cs</code>, <code>Services/SeriesQualityAggregation.cs</code></td>
@@ -4387,7 +4469,7 @@
 </tr>
 <tr>
 <td><code>ContinueWatchingPlaybackEvents.cs</code></td>
-<td><code>ContinueWatchingPlaybackConsumer</code> clears Continue Watching-only hides on playback start and demotes combined Continue Watching/Next Up hides to Next Up-only. Global/Next Up-only hides remain. <code>ContinueWatchingLibraryHook</code> prunes removed item IDs from personal hidden-content documents.</td>
+<td><code>ContinueWatchingPlaybackConsumer</code> clears Continue Watching-only hides on playback start and demotes combined Continue Watching/Next Up hides to Next Up-only. Global/Next Up-only hides remain. <code>ContinueWatchingLibraryHook</code> prunes removed item IDs from personal hidden-content documents, taking every removal queued since the last pass with one read-modify-write per user; a step that fails is redone one removal at a time.</td>
 </tr>
 <tr>
 <td><code>MaintenancePlaybackReminder.cs</code></td>
@@ -4399,7 +4481,7 @@
 </tr>
 <tr>
 <td><code>UserTopologyEvents.cs</code></td>
-<td>User creation/deletion invalidates identity caches; updates/deletions invalidate tag-access caches; updates/deletions/lockout invalidate review-author caches.</td>
+<td>User creation/deletion invalidates identity caches (deletion also clears <code>UserIdentityCache</code>); updates/deletions invalidate tag-access caches; updates/deletions/lockout invalidate review-author caches.</td>
 </tr>
 </tbody>
 </table>

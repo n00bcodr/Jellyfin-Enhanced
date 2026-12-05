@@ -2665,7 +2665,7 @@
 <p>Run <strong>Jellyfin Enhanced Startup</strong> manually after fixing an error that stopped JE's background services from starting. For a missing script with normal settings, use the page and request checks above.</p>
 <details class="info">
 <summary>How it works</summary>
-<p><strong>Jellyfin Enhanced Startup</strong> runs when Jellyfin starts. It starts JE's background services and runs <strong>Refresh Tag Cache</strong> if the server tag cache is enabled and empty. JE normally adds its script when Jellyfin serves the web page.</p>
+<p><strong>Jellyfin Enhanced Startup</strong> runs when Jellyfin starts. It starts JE's background services and runs <strong>Refresh Tag Cache</strong> if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.</p>
 <p>If you deliberately chose the older method that writes to <code>index.html</code>, running the task also retries that operation.</p>
 </details>
 <h2 id="update-not-working">Update Not Working<a class="headerlink" href="#update-not-working" title="Permanent link">&para;</a></h2>
@@ -2808,7 +2808,7 @@
 <tr>
 <td><strong>Server-Side Tag Cache</strong></td>
 <td>On</td>
-<td>Enables the server cache and its background maintenance.</td>
+<td>Enables the server cache and its background maintenance. While no poster tag type, Native Poster Tags or the audio language sync is on for anyone, the cache stays idle (not loaded or maintained) until something reads it.</td>
 </tr>
 <tr>
 <td><strong>Exclude libraries from the tag cache</strong></td>
@@ -2827,7 +2827,7 @@
 <summary>Details</summary>
 <p><strong>Clear all client tag caches</strong> and <strong>Clear All Client Caches</strong> are both hidden while server caching is on. Use the server-cache actions instead.</p>
 <p>Turning off <strong>Server-Side Tag Cache</strong> checks <strong>Persist Tag Fallback Cache in Browser Storage</strong> automatically. Saving enables it whenever the server cache is off.</p>
-<p><strong>Refresh Tag Cache</strong> runs daily at 03:00 by default. Starting background services, updating the server cache, rebuilding it completely, and clearing browser caches are separate actions. Choose the one that matches your problem.</p>
+<p><strong>Refresh Tag Cache</strong> runs daily at 03:00 by default. While the cache is idle it only checks whether something now reads it. Starting background services, updating the server cache, rebuilding it completely, and clearing browser caches are separate actions. Choose the one that matches your problem.</p>
 <p>For missing CDN assets, check <code>/JellyfinEnhanced/cdn/{source}/{path}</code> and server logs.</p>
 </details>
 <h3 id="cdn-connectivity-and-limits">CDN connectivity and limits<a class="headerlink" href="#cdn-connectivity-and-limits" title="Permanent link">&para;</a></h3>

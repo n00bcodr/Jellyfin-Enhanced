@@ -2757,8 +2757,8 @@
 <td>Signed-in viewer; applies History enablement, administrator restriction, and ownership gates. <code>take</code> defaults 20, capped at 50; <code>skip</code> defaults 0 and cannot be negative.</td>
 </tr>
 <tr>
-<td><code>GET arr/requests?take=…&amp;skip=…&amp;filter=…&amp;userOnly=…</code></td>
-<td>Signed-in linked viewer with configured Seerr for data; <code>take</code> defaults 20, capped at 200, <code>skip</code> defaults 0/nonnegative, <code>userOnly</code> defaults false. See Seerr features for visibility permissions.</td>
+<td><code>GET arr/requests?take=…&amp;skip=…&amp;filter=…&amp;userOnly=…&amp;fields=…</code></td>
+<td>Signed-in linked viewer with configured Seerr for data; <code>take</code> defaults 20, capped at 200, <code>skip</code> defaults 0/nonnegative, <code>userOnly</code> defaults false; <code>fields=keys</code> returns only <code>type</code> and <code>tmdbId</code> per request (not for <code>processing</code>/<code>comingsoon</code>). See Seerr features for visibility permissions.</td>
 </tr>
 <tr>
 <td><code>POST arr/requests/{requestId}/approve</code>, <code>POST arr/requests/{requestId}/decline</code></td>
