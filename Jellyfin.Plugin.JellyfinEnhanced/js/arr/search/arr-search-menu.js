@@ -47,6 +47,7 @@
      * @property {number} epoch
      * @property {number} gen The ⋮ press it came from (captureGen then).
      * @property {string} route The page the ⋮ was pressed on (P.routeKey).
+     * @property {Element|null} page The detail page whose ⋮ it was (its version selector decides the item), else null.
      */
 
     /** @type {MenuContext|null} */
@@ -56,7 +57,7 @@
     let captureGen = 0;
     /**
      * The ⋮ press and page each row is for (a press of the same item again keeps its rows and rebinds them).
-     * @type {WeakMap<HTMLElement, {gen: number, route: string}>}
+     * @type {WeakMap<HTMLElement, {gen: number, route: string, page: Element|null}>}
      */
     const bindings = new WeakMap();
 
@@ -93,6 +94,31 @@
     }
 
     /**
+     * The item a detail page's ⋮ is for, as jellyfin-web's own More menu picks it
+     * (itemDetails onMoreCommandsClick: `.selectSource` value || currentItem.Id):
+     * the version selected in that page's own version selector (cached views can
+     * leave several detail pages in the document), else the route's item.
+     * @param {Element} page The ⋮'s #itemDetailPage.
+     * @returns {string|null}
+     */
+    function detailVersionId(page) {
+        const select = /** @type {HTMLSelectElement|null} */ (page.querySelector('.selectSource'));
+        return (select && select.value ? normalizeId(select.value) : null) || detailItemId();
+    }
+
+    /**
+     * Whether a detail page's ⋮ still means the same item: the page is still in
+     * the document and its selected version has not changed since the press.
+     * Card and list-row presses (no page) always do.
+     * @param {Element|null} page
+     * @param {string} itemId
+     * @returns {boolean}
+     */
+    function sameVersion(page, itemId) {
+        return !page || (page.isConnected && detailVersionId(page) === itemId);
+    }
+
+    /**
      * The detail page's item (for its type), from JE's shared item cache when there is one.
      * @param {string} itemId
      * @returns {Promise<any>} Resolves null on failure.
@@ -117,13 +143,15 @@
         if (!el || el.closest('.actionSheet, .dialogContainer, .je-as-backdrop')) return;
         const epoch = P.epoch ? P.epoch() : 0;
         const more = /** @type {HTMLElement|null} */ (el.closest('.btnMoreCommands'));
-        if (more && more.closest('#itemDetailPage')) {
+        const page = more ? more.closest('#itemDetailPage') : null;
+        if (more && page) {
             const gen = ++captureGen;
-            const itemId = detailItemId();
+            // The selected version, like jellyfin-web's own More menu (S2): its type and the rows are that item's.
+            const itemId = detailVersionId(page);
             if (!itemId) { context = null; return; }
             // Only an administrator's menu ever looks the item up.
             const item = P.searchEnabled?.() && P.isAdmin?.() ? loadItem(itemId) : null;
-            context = { itemId, type: null, item, opener: more, ts: Date.now(), epoch, gen, route: routeNow() };
+            context = { itemId, type: null, item, opener: more, ts: Date.now(), epoch, gen, route: routeNow(), page };
             return;
         }
         const trigger = /** @type {HTMLElement|null} */ (e.type === 'click' ? el.closest('button[data-action="menu"]') : el);
@@ -132,7 +160,7 @@
         const itemId = card ? normalizeId(card.dataset.id || '') : null;
         if (!itemId) { if (e.type === 'click') { captureGen++; context = null; } return; }
         const gen = ++captureGen;
-        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'click' ? trigger : card, ts: Date.now(), epoch, gen, route: routeNow() };
+        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'click' ? trigger : card, ts: Date.now(), epoch, gen, route: routeNow(), page: null };
     }
 
     /** @returns {HTMLElement|null} The action sheet on screen (the newest visible one). */
@@ -191,17 +219,19 @@
     /**
      * Whether a deferred row action may still run: the row is still this item's,
      * its ⋮ press is the latest and the page has not changed (stillBound), the
-     * same user is signed in, and they are still an administrator with the switch on.
+     * same user is signed in, they are still an administrator with the switch
+     * on, and a detail page still has the same version selected (sameVersion).
      * @param {HTMLElement} row
      * @param {string} itemId
      * @param {number} epoch
      * @param {boolean} manage The action needs the Manage switch.
      * @param {number} gen
      * @param {string} route
+     * @param {Element|null} page
      * @returns {boolean}
      */
-    function stillValid(row, itemId, epoch, manage, gen, route) {
-        return row.dataset.jeItemId === itemId && stillBound(gen, route) && P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled());
+    function stillValid(row, itemId, epoch, manage, gen, route, page) {
+        return row.dataset.jeItemId === itemId && stillBound(gen, route) && sameVersion(page, itemId) && P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled());
     }
 
     /**
@@ -257,9 +287,10 @@
     /**
      * Wire one row: let jellyfin-web close the sheet, then act a tick later, if
      * the row still belongs to this item, user, page and ⋮ press (A3). The
-     * dialogs may still have to load: a newer ⋮ press or a navigation meanwhile
-     * cancels the action too (the press and page are taken from the row's
-     * binding at the click, before anything is deferred).
+     * dialogs may still have to load: a newer ⋮ press, a navigation or another
+     * version selected on the detail page meanwhile cancels the action too (the
+     * press and page are taken from the row's binding at the click, before
+     * anything is deferred).
      * @param {HTMLElement} row
      * @param {'search'|'interactive'|'manage'} kind
      * @param {string} itemId
@@ -270,12 +301,12 @@
         row.addEventListener('click', () => {
             const binding = bindings.get(row);
             // A row a reused sheet dropped (another item's), or one of an older press, is never acted on.
-            if (!row.isConnected || !binding || !stillBound(binding.gen, binding.route)) return;
-            const { gen, route } = binding;
+            if (!row.isConnected || !binding || !stillBound(binding.gen, binding.route) || !sameVersion(binding.page, itemId)) return;
+            const { gen, route, page } = binding;
             setTimeout(() => {
-                if (!stillValid(row, itemId, epoch, kind === 'manage', gen, route)) return;
+                if (!stillValid(row, itemId, epoch, kind === 'manage', gen, route, page)) return;
                 if (kind === 'search') { P.runAutoSearch(itemId); return; }
-                openDialog(kind, itemId, opener, () => row.dataset.jeItemId === itemId && stillBound(gen, route))
+                openDialog(kind, itemId, opener, () => row.dataset.jeItemId === itemId && stillBound(gen, route) && sameVersion(page, itemId))
                     .catch((err) => console.warn(LOG, 'could not open the dialog:', err));
             }, 0);
         });
@@ -303,7 +334,7 @@
         if (!scroller.querySelector(ITEM_ROW_SELECTOR)) return;
         if (existing().length) {
             // The same item's ⋮ again: its rows stay and now belong to this press.
-            for (const row of existing()) bindings.set(row, { gen: ctx.gen, route: ctx.route });
+            for (const row of existing()) bindings.set(row, { gen: ctx.gen, route: ctx.route, page: ctx.page });
             context = null;
             return;
         }
@@ -311,7 +342,9 @@
         let type = ctx.type;
         if (!type && ctx.item) {
             const item = await ctx.item;
+            // Another version selected meanwhile: the type is not that item's, so it gets no rows (like a stale route).
             if (context !== ctx || !scroller.isConnected || !P.isCurrent(ctx.epoch)) return;
+            if (!sameVersion(ctx.page, ctx.itemId)) { context = null; return; }
             type = item?.Type || null;
         }
         const service = P.serviceForType(type);
@@ -319,7 +352,7 @@
         context = null;
         if (!service || !P.serviceConfigured(service) || existing().length) return;
 
-        const { itemId, opener, epoch, gen, route } = ctx;
+        const { itemId, opener, epoch, gen, route, page } = ctx;
         /** @type {[string, 'search'|'interactive'|'manage', string, string][]} */
         const plan = [[ROWS.search, 'search', 'search', JE.t('arr_search_action_search', { service: P.serviceLabel(service) })]];
         if (P.supportsInteractive(type)) plan.push([ROWS.interactive, 'interactive', 'travel_explore', JE.t('arr_search_action_interactive')]);
@@ -330,7 +363,7 @@
         for (const [dataId, kind, icon, text] of plan) {
             const row = buildRow(scroller, dataId, icon, text);
             row.dataset.jeItemId = itemId;
-            bindings.set(row, { gen, route });
+            bindings.set(row, { gen, route, page });
             wire(row, kind, itemId, opener, epoch);
             if (anchor) anchor.before(row); else scroller.appendChild(row);
             last = row;
