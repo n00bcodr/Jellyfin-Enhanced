@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
@@ -10,7 +11,8 @@ internal sealed class ArrManageQueue(ArrHttp http)
 {
     private const int MaxRows = 500;
     private const int RadarrPageSize = 200;
-    private const int SonarrPageSize = 1000;
+    /// <summary>Caps upstream records per instance before item and episode filtering.</summary>
+    private const int MaxReadRows = 1000;
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 64 });
     private long _queueGeneration;
 
@@ -26,17 +28,12 @@ internal sealed class ArrManageQueue(ArrHttp http)
         var truncated = false;
         for (var index = 0; index < snapshots.Length; index++)
         {
-            var (rows, error, partial) = snapshots[index];
+            var (rows, error) = snapshots[index];
             var match = matches[index];
-            var revision = ArrInstanceConfiguration.Revision(item.Service, match.Instance);
+            // An incomplete read keeps any earlier pages and marks this destination as partial.
             if (error != null)
-            {
-                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, error, revision));
-                continue;
-            }
-            // A cut queue read keeps its rows, but the answer is not complete (the rest may be this item's).
-            if (partial != null)
-                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, partial, revision));
+                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, error,
+                    ArrInstanceConfiguration.Revision(item.Service, match.Instance)));
             foreach (var row in rows.Where(row => Includes(item, match, row)))
             {
                 if (result.Items.Count == MaxRows)
@@ -62,37 +59,59 @@ internal sealed class ArrManageQueue(ArrHttp http)
             return cached;
 
         var radarr = service == "radarr";
-        var pageSize = radarr ? RadarrPageSize : SonarrPageSize;
-        var path = radarr
-            ? $"/api/v3/queue?movieIds={match.ArrId}&includeMovie=false&pageSize={pageSize}"
-            : $"/api/v3/queue?seriesIds={match.ArrId}&includeEpisode=true&pageSize={pageSize}";
-        var (node, error) = await http.SendAsync(match.Instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct,
-            generation: generation).ConfigureAwait(false);
-        var records = (node as JsonObject)?["records"];
-        if (records is not JsonArray && error == null)
-            error = "invalid response";
-
+        var filter = radarr
+            ? $"movieIds={match.ArrId}&includeMovie=false&pageSize={RadarrPageSize}"
+            : $"seriesIds={match.ArrId}&includeEpisode=true&pageSize={MaxReadRows}";
+        // Both queue APIs support addition time. The default time-left sort can reorder rows as they progress.
+        var path = $"/api/v3/queue?{filter}&sortKey=added&sortDirection=ascending";
         var revision = ArrInstanceConfiguration.Revision(service, match.Instance);
-        var rows = Objects(records)
-            .Where(row => Int(row[radarr ? "movieId" : "seriesId"]) == match.ArrId)
-            .Take(SonarrPageSize)
-            .Select(row => Map(row, service, match.Instance.Name, revision))
-            .ToArray();
-        var snapshot = new QueueSnapshot(rows, error, error == null ? Partial(node, records) : null);
+        var rows = new List<QueueRow>();
+        var start = Stopwatch.GetTimestamp();
+        var read = 0;
+        long total = 0;
+        string? error = null;
+        for (var page = 1; ; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var remaining = ArrHttp.LookupTimeout - Stopwatch.GetElapsedTime(start);
+            if (remaining <= TimeSpan.Zero)
+            {
+                error = "queue read exceeded the time budget";
+                break;
+            }
+
+            var (node, pageError) = await http.SendAsync(match.Instance, HttpMethod.Get, $"{path}&page={page}", null,
+                remaining, ct, generation: generation).ConfigureAwait(false);
+            var envelope = node as JsonObject;
+            var records = envelope?["records"] as JsonArray;
+            var reportedTotal = LongN(envelope?["totalRecords"]);
+            if (pageError != null || records == null || (IntN(envelope?["page"]) is int actualPage && actualPage != page)
+                || (records.Count == 0 && (reportedTotal ?? total) > read))
+            {
+                var reason = pageError ?? "invalid response";
+                error = page == 1 ? reason : $"queue page {page}: {reason}";
+                break;
+            }
+
+            var take = Math.Min(records.Count, MaxReadRows - read);
+            rows.AddRange(records.Take(take).OfType<JsonObject>()
+                .Where(row => Int(row[radarr ? "movieId" : "seriesId"]) == match.ArrId)
+                .Select(row => Map(row, service, match.Instance.Name, revision)));
+            total = Math.Max(reportedTotal ?? total, read + records.Count);
+            read += take;
+            if (read >= total)
+                break;
+            if (read == MaxReadRows)
+            {
+                error = $"the queue lists {total} rows; only the first {read} were read";
+                break;
+            }
+        }
+
+        var snapshot = new QueueSnapshot(rows.ToArray(), error);
         if (generation == ArrInstanceConfiguration.Generation && queueGeneration == Interlocked.Read(ref _queueGeneration))
             _cache.Set(key, snapshot, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(5) });
         return snapshot;
-    }
-
-    /// <summary>
-    /// Why one queue read is not the whole queue, or null when it is: the arr says it has more
-    /// records (<c>totalRecords</c>) than the page returned, as it does past one page.
-    /// </summary>
-    private static string? Partial(JsonNode? node, JsonNode? records)
-    {
-        var total = LongN((node as JsonObject)?["totalRecords"]);
-        var read = (records as JsonArray)?.Count ?? 0;
-        return total > read ? $"the queue lists {total} rows; only the first {read} were read" : null;
     }
 
     private static bool Includes(ArrResolvedItem item, ArrInstanceMatch match, QueueRow row) => item.Kind switch
@@ -172,7 +191,7 @@ internal sealed class ArrManageQueue(ArrHttp http)
 
     private static string? Canonical(string? value) => value?.Trim().Replace("_", "").Replace("-", "").ToLowerInvariant();
 
-    /// <summary>One instance's queue read: its rows, a failure (no rows), or a reason it is incomplete (rows kept).</summary>
-    private sealed record QueueSnapshot(QueueRow[] Rows, string? Error, string? Partial);
+    /// <summary>One instance's queue rows and the reason a read was incomplete, if any.</summary>
+    private sealed record QueueSnapshot(QueueRow[] Rows, string? Error);
     private sealed record QueueRow(int? EpisodeId, int? TvdbId, ArrItemQueueRowDto Dto);
 }

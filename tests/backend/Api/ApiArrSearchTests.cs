@@ -977,7 +977,7 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Null(row.SeasonNumber);
         Assert.Empty(status.Errors);
         Assert.True(status.IsComplete);
-        Assert.Contains("/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200", _requests);
+        Assert.Contains("/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200&sortKey=added&sortDirection=ascending&page=1", _requests);
         Assert.DoesNotContain(_requests, path => path.Contains("series", StringComparison.Ordinal));
         // The release title and quality tell two downloads apart (N5); nothing else of the record is sent.
         Assert.Equal("Secret.2010.1080p.BluRay", row.ReleaseTitle);
@@ -998,7 +998,7 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(count, status.Items.Count);
         Assert.True(status.IsComplete);
         Assert.Empty(status.Errors);
-        Assert.Contains("/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000", _requests);
+        Assert.Contains("/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000&sortKey=added&sortDirection=ascending&page=1", _requests);
         Assert.Contains(status.Items, row => row.EpisodeNumber == 2 && row.Progress == 50 && row.Status == "importblocked");
         Assert.Contains(status.Items, row => row.EpisodeNumber == 3 && row.Progress == null && row.Status == "unknown");
     }
@@ -1057,37 +1057,69 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1500, false)]
-    [InlineData(1, true)]
-    [InlineData(null, true)]
-    public async Task AQueueReadTheArrSaysIsCutKeepsItsRowsButIsNotComplete(int? totalRecords, bool complete)
+    [InlineData(1)]
+    [InlineData(null)]
+    public async Task QueueStatusIsCompleteWhenTheFirstPageHasAllRows(int? totalRecords)
     {
-        // N3: Radarr pages its queue; past one page totalRecords says more rows exist than were returned.
         var records = JsonSerializer.Serialize(new { totalRecords, records = new[] { new { movieId = 42, status = "queued" } } });
         Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
             ? IntegrationTransport.Response(records) : Standard(request));
         var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
         Assert.Single(status.Items);
-        Assert.Equal(complete, status.IsComplete);
-        if (complete)
-        {
-            Assert.Empty(status.Errors);
-            return;
-        }
-        var error = Assert.Single(status.Errors);
-        Assert.Equal(("movies", "the queue lists 1500 rows; only the first 1 were read"), (error.InstanceName, error.Reason));
+        Assert.True(status.IsComplete);
+        Assert.Empty(status.Errors);
+        Assert.Single(_requests, path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task ACutSonarrQueueIsNotComplete()
+    /// <summary>Additional pages retain item and episode filtering, and a failed page preserves earlier rows.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueueStatusReadsLaterPages(bool sonarr, bool secondPageFails)
     {
+        var first = sonarr
+            ? """{"totalRecords":4,"records":[{"seriesId":7,"episodeId":701,"title":"first"},{"seriesId":7,"episodeId":702,"title":"second"}]}"""
+            : """{"totalRecords":3,"records":[{"movieId":42,"title":"first"},{"movieId":42,"title":"second"}]}""";
+        var second = sonarr
+            ? """{"totalRecords":4,"records":[{"seriesId":7,"episodeId":701,"title":"third"},{"seriesId":7,"episodeId":703,"title":"other episode"}]}"""
+            : """{"totalRecords":3,"records":[{"movieId":42,"title":"third"}]}""";
+        Respond(request => request.RequestUri!.AbsolutePath != "/api/v3/queue" ? Standard(request)
+            : !request.RequestUri.Query.Contains("&page=2", StringComparison.Ordinal) ? IntegrationTransport.Response(first)
+            : secondPageFails ? IntegrationTransport.Response(status: 503) : IntegrationTransport.Response(second));
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(sonarr ? _episode.Id : _movie.Id));
+        Assert.Equal(!secondPageFails, status.IsComplete);
+        Assert.Equal(secondPageFails ? ["first", "second"] : new[] { "first", "second", "third" },
+            status.Items.Select(row => row.ReleaseTitle));
+        if (secondPageFails)
+            Assert.Equal("queue page 2: HTTP 503", Assert.Single(status.Errors).Reason);
+        else
+            Assert.Empty(status.Errors);
+        var prefix = sonarr ? "/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000"
+            : "/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200";
+        Assert.Equal(new[] { prefix + "&sortKey=added&sortDirection=ascending&page=1", prefix + "&sortKey=added&sortDirection=ascending&page=2" },
+            _requests.Where(path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The read cap counts upstream records before filtering or applying the response cap.</summary>
+    [Fact]
+    public async Task QueueStatusStopsAtTheReadCap()
+    {
+        var records = JsonSerializer.Serialize(new
+        {
+            totalRecords = 1001,
+            records = Enumerable.Repeat(new { movieId = 99 }, 199).Append(new { movieId = 42 })
+        });
         Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
-            ? IntegrationTransport.Response("""{"totalRecords":1001,"records":[{"seriesId":7,"episode":{"seasonNumber":1,"episodeNumber":2},"status":"queued"}]}""")
-            : Standard(request));
-        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_series.Id));
-        Assert.Single(status.Items);
+            ? IntegrationTransport.Response(records) : Standard(request));
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.Equal(5, status.Items.Count);
         Assert.False(status.IsComplete);
-        Assert.Equal("the queue lists 1001 rows; only the first 1 were read", Assert.Single(status.Errors).Reason);
+        Assert.Equal("the queue lists 1001 rows; only the first 1000 were read", Assert.Single(status.Errors).Reason);
+        Assert.Equal(5, _requests.Count(path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
     }
 
     [Fact]
