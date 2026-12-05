@@ -167,6 +167,42 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData("grab", true)]
+    [InlineData("add", true)]
+    [InlineData("grab", false)]
+    [InlineData("add", false)]
+    public async Task AProxy502OnAWriteIsUnknownOnlyOnceTheWriteWasSent(string action, bool sent)
+    {
+        // nginx in front of the arr answers 502 when the arr closes the connection after reading the request,
+        // so a sent write may be in. One the proxy refused before the body went out is a plain failure.
+        var list = Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies"));
+        _reply = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return Standard(request);
+            if (sent)
+                await request.Content!.CopyToAsync(Stream.Null, ct);
+            return IntegrationTransport.Response("<html>502 Bad Gateway</html>", 502, "text/html");
+        };
+
+        var result = action == "grab"
+            ? await _controller.Grab(new() { ItemId = _movie.Id, Key = Assert.Single(list.Releases).Key })
+            : await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        var body = JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<ObjectResult>(result).Value);
+        if (sent)
+        {
+            Assert.Equal(ArrHttp.OutcomeUnknown, Reason(result, 504));
+            Assert.True(body.GetProperty("outcomeUnknown").GetBoolean());
+        }
+        else
+        {
+            Assert.Equal(action == "grab" ? "Grab failed: HTTP 502" : "Add failed: HTTP 502", Reason(result, 502));
+            Assert.False(body.TryGetProperty("outcomeUnknown", out _));
+        }
+    }
+
+    [Theory]
     [InlineData("movies")]
     [InlineData("tv")]
     public async Task GrabReturnsExpiredListWhenUpstreamReleaseCacheMisses(string instance)

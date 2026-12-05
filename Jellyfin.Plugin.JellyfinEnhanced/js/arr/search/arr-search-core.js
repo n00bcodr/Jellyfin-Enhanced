@@ -370,8 +370,8 @@
      * HTTP statuses a reverse proxy or CDN answers when it stopped waiting for
      * Jellyfin, which may already have sent the write on: 408 (request
      * timeout), 504 (gateway timeout), 520 (Cloudflare: the origin reset the
-     * connection) and 524 (Cloudflare: the origin took too long). A 502 is not
-     * one: it stays a failure unless its body says outcomeUnknown.
+     * connection) and 524 (Cloudflare: the origin took too long). A 502 is
+     * handled apart (P.isOutcomeUnknown): JE uses it for its own failures.
      */
     const GATEWAY_TIMEOUTS = [408, 504, 520, 524];
 
@@ -379,10 +379,13 @@
      * Whether a failed write may still have gone through: our own client
      * timeout (A8), the server's answer that the arr got the write and did not
      * answer in time (outcomeUnknown in the body), a proxy's gateway timeout
-     * (GATEWAY_TIMEOUTS), or the connection failing with no HTTP answer
-     * (fetch's TypeError) or a success answer that could not be read
-     * (SyntaxError): the request may have reached the server, so a second
-     * grab or add must not look safe.
+     * (GATEWAY_TIMEOUTS), a proxy's 502 (a 502 without JE's JSON
+     * {error: string} body: nginx answers 502 when Jellyfin closes the
+     * connection after reading the request), or the connection failing with
+     * no HTTP answer (fetch's TypeError) or a success answer that could not
+     * be read (SyntaxError): the request may have reached the server, so a
+     * second grab or add must not look safe. JE's own 502 ("Grab failed: …",
+     * "Add failed: …") always carries {error} and stays a failure.
      * @param {any} err
      * @returns {boolean}
      */
@@ -391,6 +394,7 @@
         if (GATEWAY_TIMEOUTS.includes(err?.status)) return true;
         const json = err?.responseJSON;
         if (!!json && typeof json === 'object' && json.outcomeUnknown === true) return true;
+        if (err?.status === 502) return !(!!json && typeof json === 'object' && typeof json.error === 'string');
         return !err?.status && (err?.name === 'TypeError' || err?.name === 'SyntaxError');
     };
 

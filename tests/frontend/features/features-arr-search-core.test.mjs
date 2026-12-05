@@ -197,7 +197,7 @@ test('a read cut off by the client timeout is a timeout (K1), the caller\'s own 
   await assert.rejects(pending, err => { assert.equal(h.P.isAbort(err, ctl.signal), true); assert.equal(h.P.isTimeout(err), false); return true; });
 });
 
-test('a proxy gateway timeout (408, 504, 520, 524), a dropped connection or an unreadable success on a write is an unknown outcome; 502 and 500 stay failures (N2)', async t => {
+test('a proxy gateway timeout (408, 504, 520, 524), a proxy 502, a dropped connection or an unreadable success on a write is an unknown outcome; JE\'s own 502 and a 500 stay failures (N2)', async t => {
   let reply = null;
   const h = setup(t, { routes: { '/arr/search/grab': () => reply(), '/arr/search/add': () => reply(), '/arr/search/monitor': () => reply() } });
   const { P } = h;
@@ -226,7 +226,12 @@ test('a proxy gateway timeout (408, 504, 520, 524), a dropped connection or an u
   await expect(html(504), true, 'a bare 504');
   await expect(() => { throw new TypeError('Failed to fetch'); }, true, 'the connection failed with no answer');
   await expect(() => new Response('<html>signed in</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }), true, 'a 200 that is not JSON');
-  await expect(html(502), false, 'a 502 is a failure');
+  // nginx answers 502 when Jellyfin closes the connection after reading the write: no JE body, so unknown.
+  await expect(html(502), true, 'a proxy 502 with an HTML body');
+  await expect(() => new Response(null, { status: 502 }), true, 'a proxy 502 with no body');
+  await expect(() => jsonResponse({ message: 'Bad Gateway' }, 502), true, 'a 502 whose JSON is not JE\'s {error}');
+  // JE's own failures (Grab failed / Add failed) are 502 with {error}: definite.
+  await expect(() => jsonResponse({ error: 'Add failed: HTTP 500' }, 502), false, 'JE\'s 502 with {error} is a failure');
   await expect(() => jsonResponse({ error: 'Bad gateway', outcomeUnknown: true }, 502), true, 'a 502 whose body says outcomeUnknown');
   await expect(() => jsonResponse({ error: 'Grab failed: HTTP 500' }, 500), false, 'a 500 is a failure');
   await expect(() => jsonResponse({ error: 'bad' }, 400), false, 'a 400 is a refusal');
@@ -260,7 +265,7 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, key: 'k1' });
 
   // Contract 1: the server's 504 with outcomeUnknown is an unknown outcome too, sent once. So is a bare 504
-  // (a reverse proxy's gateway timeout can follow a grab that went through), but a 502 stays a failure.
+  // (a reverse proxy's gateway timeout can follow a grab that went through), but JE's own 502 with {error} stays a failure.
   grabStatus = 504;
   h.P.TIMEOUTS.grab = 45000;
   let unknownBody = true;
@@ -272,8 +277,11 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
   routesRef.grab = () => new Response('<html>Gateway Timeout</html>', { status: 504, headers: { 'Content-Type': 'text/html' } });
   await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(plain(P.describeWriteError(err)).unknown, true, 'a proxy 504 with no JSON body'); return true; });
-  routesRef.grab = () => jsonResponse({ error: 'Bad gateway' }, 502);
-  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(plain(P.describeWriteError(err)).unknown, false, 'a 502 is a failure'); return true; });
+  routesRef.grab = () => jsonResponse({ error: 'Grab failed: HTTP 500' }, 502);
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'Grab failed: HTTP 500', tone: 'error', unknown: false, expired: false }, 'JE\'s 502 is a failure'); return true; });
+  routesRef.grab = () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } });
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(plain(P.describeWriteError(err)).unknown, true, 'a proxy 502 with no JSON body'); return true; });
+  assert.equal(h.requests.length - grabRoute, 5, 'no 502 is retried');
   routesRef.grab = null;
 
   // A9: "auto" (or nothing) is null, an explicit type is sent; numbers and flags are normalised.

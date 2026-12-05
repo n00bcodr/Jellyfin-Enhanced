@@ -112,8 +112,9 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
             if (status is 401 or 403)
                 return new(null, $"authentication failed ({status})");
             // A proxy in front of the arr that stopped waiting for it (or lost it) after the write went out:
-            // the arr may still apply it. The statuses the web client treats the same way in front of Jellyfin.
-            if (content?.Sent == true && status is 408 or 504 or 520 or 524)
+            // the arr may still apply it. 502 is nginx's answer when the arr closes the connection after
+            // reading the request. The statuses the web client treats the same way in front of Jellyfin.
+            if (content?.Sent == true && status is 408 or 502 or 504 or 520 or 524)
                 return new(null, OutcomeUnknown, OutcomeUnknown: true);
             if (!response.IsSuccessStatusCode)
             {

@@ -692,6 +692,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
 
     [Theory]
     [InlineData(408)]
+    [InlineData(502)]
     [InlineData(504)]
     [InlineData(520)]
     [InlineData(524)]
@@ -719,15 +720,19 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [InlineData("grab", 524, true)]
     [InlineData("grab", 520, true)]
     [InlineData("grab", 408, true)]
-    [InlineData("grab", 502, false)]
+    [InlineData("grab", 502, true)]
     [InlineData("grab", 500, false)]
     [InlineData("add", 504, true)]
-    [InlineData("add", 502, false)]
+    [InlineData("add", 502, true)]
+    [InlineData("add", 500, false)]
     [InlineData("monitor", 524, true)]
+    [InlineData("monitor", 502, true)]
     [InlineData("auto", 504, true)]
+    [InlineData("auto", 502, true)]
     public async Task GatewayTimeoutInFrontOfTheArrLeavesASentWriteUnknown(string write, int status, bool unknown)
     {
-        // A proxy in front of Sonarr/Radarr (nginx, Cloudflare) that stopped waiting after the write went out.
+        // A proxy in front of Sonarr/Radarr (nginx, Cloudflare) that stopped waiting after the write went out,
+        // or (502) lost the arr after forwarding it: nginx answers 502 when the upstream closes after reading.
         _reply = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
             ? Standard(request) : IntegrationTransport.Response("<html>gateway</html>", status, "text/html"));
         var key = write == "grab" ? Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key : null;
