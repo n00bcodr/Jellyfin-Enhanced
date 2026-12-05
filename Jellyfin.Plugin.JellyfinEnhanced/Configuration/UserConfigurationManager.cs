@@ -518,19 +518,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// Filters out non-user folders (e.g., <c>.migrated-{ts}</c> forensic
         /// backups, <c>.case-rename-{ts}</c> in-flight rename artifacts)
         /// so admin operations like "Reset to defaults" only iterate real
-        /// users.
+        /// users. Empty when the folder can't be listed (logged).
         /// </summary>
-        public string[] GetAllUserIds()
+        public string[] GetAllUserIds() => TryGetAllUserIds(out var userIds) ? userIds : Array.Empty<string>();
+
+        /// <summary>
+        /// <see cref="GetAllUserIds"/>, telling "no users" apart from a folder
+        /// that could not be listed (permissions, an I/O error on a network
+        /// mount): false then, with an empty list (logged).
+        /// </summary>
+        /// <param name="userIds">The canonical user IDs, or empty on failure.</param>
+        /// <returns>Whether the folder was listed.</returns>
+        public bool TryGetAllUserIds(out string[] userIds)
         {
             try
             {
                 if (!Directory.Exists(_configBaseDir))
                 {
-                    return Array.Empty<string>();
+                    userIds = Array.Empty<string>();
+                    return true;
                 }
 
                 var userDirs = Directory.GetDirectories(_configBaseDir);
-                var userIds = new System.Collections.Generic.List<string>(userDirs.Length);
+                var ids = new System.Collections.Generic.List<string>(userDirs.Length);
 
                 foreach (var dir in userDirs)
                 {
@@ -541,15 +551,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     // dirs) is filtered out so callers like the Reset-to-defaults
                     // admin endpoint don't iterate it and re-create stale layout.
                     if (!CanonicalGuidRe.IsMatch(name)) continue;
-                    userIds.Add(name);
+                    ids.Add(name);
                 }
 
-                return userIds.ToArray();
+                userIds = ids.ToArray();
+                return true;
             }
             catch (Exception ex)
             {
                 _logger.Error($"Failed to get all user IDs: {ex.Message}");
-                return Array.Empty<string>();
+                userIds = Array.Empty<string>();
+                return false;
             }
         }
 

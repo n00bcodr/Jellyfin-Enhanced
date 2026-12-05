@@ -75,10 +75,12 @@
    *
    * Requires both the page and its enclosing tab to be active.
    *
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
    * @returns {HTMLElement|null}
    */
-  function findActiveContainer() {
-    var all = document.querySelectorAll('.jellyfinenhanced.recommendations');
+  function findActiveContainer(matches) {
+    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.recommendations');
     for (var i = all.length - 1; i >= 0; i--) {
       var el = all[i];
       if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
@@ -112,12 +114,16 @@
    * @param {Object} JE - The JellyfinEnhanced global object.
    */
   function watchForContainer(JE) {
-    function tryMount() {
+    /**
+     * @param {NodeList} [matches] - The tab watcher's query of the
+     *   placeholders, when it is the caller.
+     */
+    function tryMount(matches) {
       if (!isOnHomePage()) return;
 
       // A rendered container that is only hidden (another Home tab, or the category page over
       // #indexPage) keeps its content; remounting wiped it and reloaded every row on return.
-      var container = findActiveContainer();
+      var container = findActiveContainer(matches);
       if (!container) return;
 
       var shouldMount = container !== lastMountedContainer
@@ -131,7 +137,7 @@
 
     tryMount();
 
-    JE.helpers.observeTabContainers('recommendations-custom-tab', '.jellyfinenhanced.recommendations', tryMount);
+    JE.helpers.observeTabContainers('recommendations-custom-tab', '.jellyfinenhanced.recommendations', tryMount, { passMatches: true });
   }
 
   waitForRecommendations(function (JE) {

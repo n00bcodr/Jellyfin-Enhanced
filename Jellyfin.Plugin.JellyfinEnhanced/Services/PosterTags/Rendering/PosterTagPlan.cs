@@ -170,7 +170,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
 
         public PosterTagPlan Plan(int imageWidth, int imageHeight, PosterTagLayout layout)
         {
-            var css = new PosterTagCss(layout.Landscape ? PosterTagCss.LandscapeCardWidth : PosterTagCss.PortraitCardWidth, layout.TagScale, layout.TagGap);
+            var cardWidth = layout.Landscape
+                ? imageWidth * PosterTagCss.LandscapeCardHeight / imageHeight
+                : PosterTagCss.PortraitCardWidth;
+            var css = new PosterTagCss(cardWidth, layout.TagScale, layout.TagGap, PosterTagCss.PortraitCardWidth);
             float scale = imageWidth / css.CardWidth;
             float cardHeight = imageHeight / scale;
             var groups = new List<PlannedGroup>();
@@ -189,7 +192,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
                 return new PosterTagPlan(imageWidth, imageHeight, css, bandGroups, bands);
             }
             Place(groups, css, cardHeight, layout.TopRightOffset, layout.EdgeInset);
-            PlaceCentres(groups, css, cardHeight, layout.EdgeInset, layout.TopRightOffset, layout.ProgressBarHeight);
+            PlaceCentres(groups, css, cardHeight, layout.EdgeInset, layout.ProgressBarHeight);
             if (IsExactlyZero(layout.EdgeInset)) ApplyFlushEdges(groups, css.CardWidth, cardHeight - Math.Clamp(layout.ProgressBarHeight, 0, cardHeight));
             return new PosterTagPlan(imageWidth, imageHeight, css, groups);
         }
@@ -444,7 +447,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
             var text = ClampText(tag.Text, false);
             float fontSize = css.ChipFontSize;
             var layout = _text.Layout(text, fontSize, smallCaps: false, letterSpacing: 0.01f * fontSize);
-            float width = PosterTagCss.LuCeil(layout.Width) + 2 * PosterTagCss.Lu(Math.Clamp(css.CardWidth * 0.05f, 5, 10) * css.Scale) + 2;
+            float width = PosterTagCss.LuCeil(layout.Width) + 2 * PosterTagCss.Lu(Math.Clamp(css.SizingWidth * 0.05f, 5, 10) * css.Scale) + 2;
             float height = PosterTagCss.Lu(fontSize * 1.15f) + 2 * PosterTagCss.Lu(css.ChipPaddingV) + 2;
             var colors = styles.Resolve(TagStyleKeys.Status, tag.StyleKey);
             // Identity includes the status family as well as all effective colours and text.
@@ -495,7 +498,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
         /// stack between the occupied corner stacks. All dimensions are CSS px.
         /// Static images omit whole chips that have no room (there is no hover tooltip).
         /// </summary>
-        private void PlaceCentres(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, float inset, bool indicators, float progressHeight)
+        private void PlaceCentres(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, float inset, float progressHeight)
         {
             float gap = css.StackGap;
             // Snapshot intrinsic widths before placing either side, so paint order
@@ -518,13 +521,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
                 if (progressHeight <= 0) bottom = inset;
                 if (IsExactlyZero(inset) && corner == PosterTagCorner.TopCenter)
                 {
-                    // The native indicator occupies the top-right corner. Try
-                    // the symmetric gap first, then move below it if needed.
-                    if (indicators) reserve = Math.Max(reserve, css.IndicatorOffset + gap);
+                    // A flush tab stays on the edge whatever badge the app draws in the
+                    // corner (the web's rides above it); only our own tags move it down.
                     var first = anchor.SelectMany(g => g.Items).FirstOrDefault();
                     if (first != null && first.Width > css.CardWidth - 2 * reserve)
                     {
-                        top = Math.Max(indicators ? css.IndicatorOffset + gap : 0, neighbours.Select(g => g.Y + g.Height + gap).DefaultIfEmpty(0).Max());
+                        top = neighbours.Select(g => g.Y + g.Height + gap).DefaultIfEmpty(0).Max();
                         reserve = 0;
                     }
                 }

@@ -252,6 +252,39 @@ test('the cache rebuild poll redraws only the cache card: a focused Layout or Ru
   assert.equal(polls.length, 0);
 });
 
+test('Overview: an idle server cache says Idle and why, and still offers Rebuild; a live one says On with its count', async t => {
+  let summary = { enabled: true, idle: true, entries: 0, lastModified: 0, rebuilding: false };
+  const h = boot(t, { server: BASE, routes: { '/tag-cache/summary': () => summary } });
+  const root = h.document.getElementById('jeTaRoot');
+  const asked = [];
+  const ctx = h.A.createPage(root, structuredClone(BASE), { confirm: (text) => { asked.push(text); return false; } });
+  h.cleanup.push(() => ctx.dispose());
+  for (let i = 0; i < 5; i++) await h.settle();
+  const state = root.querySelector('[data-ov="cache-state"]');
+  assert.equal(state.textContent, 'Idle');
+  assert.equal(state.dataset.state, 'off');
+  assert.match(root.querySelector('[data-ov="cache"]').textContent, /^Idle: nothing uses the cache \(no poster tag type/);
+  assert.equal(root.querySelector('[data-ov="rebuild"]').disabled, false, 'a rebuild also brings an idle cache back');
+  // Asked to rebuild while idle, it does not promise an existing cache that keeps serving.
+  await h.A.rebuildCache(ctx);
+  assert.match(asked[0], /The cache is idle, so nothing is loaded: until the rebuild is done, browsers fetch tag data page by page\./);
+  assert.doesNotMatch(asked[0], /existing cache/);
+
+  // Live again (a tag type was turned on): the usual count.
+  summary = { enabled: true, idle: false, entries: 4845, lastModified: 0, rebuilding: false };
+  await h.A.cacheSummary(ctx);
+  assert.equal(state.textContent, 'On');
+  assert.equal(state.dataset.state, 'on');
+  assert.match(root.querySelector('[data-ov="cache"]').textContent, /4,845/);
+  await h.A.rebuildCache(ctx);
+  assert.match(asked[1], /Tags keep serving from the existing cache until the rebuild is done\./);
+
+  // A rebuild started while idle shows as a rebuild, not as idle.
+  summary = { enabled: true, idle: false, entries: 0, lastModified: 0, rebuilding: true };
+  await h.A.cacheSummary(ctx);
+  assert.equal(state.textContent, 'Rebuilding');
+});
+
 test('the page shown again while a save is on its way keeps the value being saved, and a later edit saves after it', async t => {
   const server = structuredClone(BASE);
   const gate = deferred();

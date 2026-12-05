@@ -87,6 +87,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // rebuilds/disk saves would be wasted work. The re-enable transition
             // reconciles by item save timestamps, which covers events skipped here.
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true) return;
+            // Idle (nothing reads the cache): the same; the wake reconciles by save timestamps.
+            if (_tagCacheService.IsIdle) return;
 
             var item = e.Item;
             if (item == null) return;
@@ -117,6 +119,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // Server-Side Tag Cache is disabled. Stale removals are swept by the
             // re-enable transition's live-id reconciliation.
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true) return;
+            // Idle: the wake's live-id sweep removes it and repairs its parents.
+            if (_tagCacheService.IsIdle) return;
 
             var item = e.Item;
             if (item == null) return;

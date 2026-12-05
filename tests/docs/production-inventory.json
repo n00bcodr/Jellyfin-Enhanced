@@ -247,6 +247,10 @@
       "category": "Helpers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrResponseCache.cs",
+      "category": "Helpers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrTagSignatureExtractor.cs",
       "category": "Helpers"
     },
@@ -356,6 +360,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheEntry.cs",
+      "category": "Model"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheFacetPatch.cs",
       "category": "Model"
     },
     {
@@ -903,7 +911,15 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheIdle.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheInheritance.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheLeanWire.cs",
       "category": "Services"
     },
     {
@@ -939,6 +955,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheStringCanonicalizer.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagLogoService.cs",
       "category": "Services"
     },
@@ -952,6 +972,14 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/UsageEventCounterService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/UserIdentityCache.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/UserLookupMemo.cs",
       "category": "Services"
     },
     {
@@ -995,6 +1023,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-init.js",
       "category": "js"
     },
@@ -1020,6 +1052,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-entry.js",
       "category": "js"
     },
     {
@@ -1187,6 +1223,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-init.js",
       "category": "js"
     },
@@ -1292,6 +1332,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-entry.js",
       "category": "js"
     },
     {
@@ -1571,6 +1615,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-filter-panel.js",
       "category": "js"
     },
@@ -1635,6 +1683,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-entry.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-actions-tv.js",
       "category": "js"
     },
@@ -1680,6 +1732,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-data.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-entry.js",
       "category": "js"
     },
     {
@@ -10849,6 +10905,10 @@
     },
     {
       "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheIdle.cs"
+    },
+    {
+      "literal": "settings.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheLogos.cs"
     },
     {
@@ -11174,10 +11234,10 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 503,
+    "files": 517,
     "routes": 227,
     "configuration_properties": 808,
-    "storage_references": 91,
+    "storage_references": 92,
     "scheduled_tasks": 17,
     "locales": 33
   }

@@ -67,10 +67,12 @@
    * Finds the catch up container in the visible home tab, or null.
    * Never returns a stale cached copy.
    *
+   * @param {NodeList} [matches] - The tab watcher's own query of this
+   *   selector, made just before; anything else queries the document.
    * @returns {HTMLElement|null}
    */
-  function findActiveContainer() {
-    var all = document.querySelectorAll('.jellyfinenhanced.catchup');
+  function findActiveContainer(matches) {
+    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.catchup');
     for (var i = all.length - 1; i >= 0; i--) {
       var el = all[i];
       if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
@@ -106,7 +108,11 @@
   function watchForContainer(JE) {
     var wasOnHomePage = false;
 
-    function tryMount() {
+    /**
+     * @param {NodeList|Event} [matches] - The tab watcher's query of the
+     *   placeholders; a hashchange passes its event instead.
+     */
+    function tryMount(matches) {
       var onHome = isOnHomePage();
 
       if (!onHome) {
@@ -120,7 +126,7 @@
       var justReturned = !wasOnHomePage;
       wasOnHomePage = true;
 
-      var container = findActiveContainer();
+      var container = findActiveContainer(matches);
       if (!container) {
         if (lastMountedContainer) {
         }
@@ -142,7 +148,7 @@
 
     window.addEventListener('hashchange', tryMount);
 
-    JE.helpers.observeTabContainers('catchup-custom-tab', '.jellyfinenhanced.catchup', tryMount);
+    JE.helpers.observeTabContainers('catchup-custom-tab', '.jellyfinenhanced.catchup', tryMount, { passMatches: true });
   }
 
   waitForCatchUp(function (JE) {

@@ -2,8 +2,11 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 
@@ -20,7 +23,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     // Shares a single HttpContext.Items cache key so a request that triggers
     // BOTH filters (e.g. an /Items batch that ALSO loads images) performs ONE
     // file-read for the per-user spoiler state, not two.
-    public sealed class SpoilerUserResolver
+    public sealed class SpoilerUserResolver : IDisposable
     {
         public const string ContextKeyUserState = "__JE_SpoilerBlur_UserState_Shared";
 
@@ -48,6 +51,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private static readonly ConcurrentDictionary<string, (Guid? CollectionId, DateTime CachedAt)> _collectionScopeCache
             = new(StringComparer.Ordinal);
 
+        // When the memo was last swept for expired entries, on the monotonic clock
+        // (Environment.TickCount64, ms) read when the sweep claims its interval, so
+        // neither a lookup that finishes after a newer one swept nor a wall clock
+        // that moves back can move it backward. A tag-cache walk inserts one entry
+        // per movie, so sweeping on every insert once over 1024 entries enumerated
+        // the whole memo per insert (quadratic per walk); expiry is checked on every
+        // read anyway, the sweep only bounds memory. Sweeping at most this often
+        // keeps an entry resident for at most TTL + interval.
+        private const long CollectionScopeSweepIntervalMs = 5000;
+        private static long _collectionScopeSweptAtMs = -CollectionScopeSweepIntervalMs;
+
         /// <summary>
         /// Drops the cross-request caches for a user so the next request re-reads
         /// spoilerblur.json from disk. MUST be called immediately after any write
@@ -74,10 +88,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         internal static bool IsUserStateCachedForTest(string userIdN)
             => !string.IsNullOrEmpty(userIdN) && _userStateCache.ContainsKey(userIdN);
 
+        // Test helpers over the collection-scope memo and its sweep schedule.
+        internal static void SeedCollectionScopeCacheForTest(string key, Guid? collectionId, DateTime cachedAt)
+            => _collectionScopeCache[key] = (collectionId, cachedAt);
+
+        internal static bool IsCollectionScopeCachedForTest(string key) => _collectionScopeCache.ContainsKey(key);
+
+        internal static DateTime? CollectionScopeCachedAtForTest(string key)
+            => _collectionScopeCache.TryGetValue(key, out var entry) ? entry.CachedAt : null;
+
+        // Sets when the memo was last swept, given as a UTC time (mapped onto the sweep's monotonic clock).
+        internal static void SetCollectionScopeSweptAtForTest(DateTime sweptAt)
+            => Interlocked.Exchange(ref _collectionScopeSweptAtMs,
+                Environment.TickCount64 - (long)(DateTime.UtcNow - sweptAt).TotalMilliseconds);
+
         private readonly UserConfigurationManager _userConfigManager;
         private readonly ILibraryManager _libraryManager;
         private readonly RequestIdentityService _identity;
         private readonly Logger _logger;
+
+        // Moves whenever Jellyfin reports a change that can alter which movies an
+        // opted collection holds: a collection added, updated (its linked children)
+        // or removed, or a movie added or removed (linked children can resolve by
+        // path). A MovieScopeBatch notes it before its first read and reads again
+        // once it has moved, and an answer it gives after a move is not memoised,
+        // so an edit during a request is seen like the per-movie walk sees it.
+        private long _membershipRevision;
 
         public SpoilerUserResolver(
             UserConfigurationManager userConfigManager,
@@ -89,26 +125,56 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _libraryManager = libraryManager;
             _identity = identity;
             _logger = logger;
+
+            _libraryManager.ItemAdded += OnItemAddedOrRemoved;
+            _libraryManager.ItemUpdated += OnItemUpdated;
+            _libraryManager.ItemRemoved += OnItemAddedOrRemoved;
+        }
+
+        /// <summary>Stops listening for library changes.</summary>
+        public void Dispose()
+        {
+            _libraryManager.ItemAdded -= OnItemAddedOrRemoved;
+            _libraryManager.ItemUpdated -= OnItemUpdated;
+            _libraryManager.ItemRemoved -= OnItemAddedOrRemoved;
+        }
+
+        // Library events fire synchronously on the scan thread: O(1) here.
+        private void OnItemAddedOrRemoved(object? sender, ItemChangeEventArgs e)
+        {
+            if (e?.Item is BoxSet or Movie) Interlocked.Increment(ref _membershipRevision);
+        }
+
+        // Only a collection's own update changes its linked children; movies are
+        // updated in bulk by scans and metadata refreshes without changing them.
+        private void OnItemUpdated(object? sender, ItemChangeEventArgs e)
+        {
+            if (e?.Item is BoxSet) Interlocked.Increment(ref _membershipRevision);
         }
 
         // Returns the id of an opted-in collection (BoxSet) that contains the
         // given movie, or null. Shared by the image filter, field-strip filter
         // and controller so the "is this movie in spoiler scope via a collection"
         // rule (and the collection-art lookup) can't drift between them.
-        public Guid? FindOptedInCollectionForMovie(UserSpoilerBlur userState, Guid movieId)
-            => FindOptedInCollectionForMovie(userState, movieId, out _);
+        // A caller resolving many movies for one state in one request passes a
+        // MovieScopeBatch, so each opted collection is read at most once per
+        // request instead of once per movie (same answers, same memo entries).
+        public Guid? FindOptedInCollectionForMovie(UserSpoilerBlur userState, Guid movieId, MovieScopeBatch? batch = null)
+            => FindOptedInCollectionForMovie(userState, movieId, batch, out _);
 
         // As above, for callers that can't treat a failed walk as "not in a collection".
-        private Guid? FindOptedInCollectionForMovie(UserSpoilerBlur userState, Guid movieId, out bool failed)
+        private Guid? FindOptedInCollectionForMovie(UserSpoilerBlur userState, Guid movieId, MovieScopeBatch? batch, out bool failed)
         {
             failed = false;
             if (movieId == Guid.Empty || userState.Collections.Count == 0) return null;
+            // A batch describes one state instance; any other state takes the plain path.
+            if (batch != null && !ReferenceEquals(batch.State, userState)) batch = null;
 
             // F6 memo. The static cache serves BOTH within-request repeats (the
             // 2-3 calls per movie hit the same entry) AND repeats across the
             // page/session, so a separate HttpContext.Items layer would be
             // redundant.
-            var cacheKey = BuildCollectionScopeKey(userState, movieId);
+            var cacheKey = batch != null ? batch.CollectionScopeKey(movieId) : BuildCollectionScopeKey(userState, movieId);
             var now = DateTime.UtcNow;
             if (cacheKey != null
                 && _collectionScopeCache.TryGetValue(cacheKey, out var hit)
@@ -117,13 +183,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return hit.CollectionId;
             }
 
+            Guid? result;
+            var cachedAt = now;
+            var memoise = true;
+            if (batch != null && TryFindInBatch(batch, movieId, now, out result))
+            {
+                // Answered from collections this request read, the oldest at ReadSince.
+                cachedAt = batch.ReadSince;
+                // A collection may have changed since those reads: answer, but don't
+                // store an answer the next lookup could no longer give.
+                if (Interlocked.Read(ref _membershipRevision) != batch.Revision) memoise = false;
+            }
+            else
+            {
+                result = WalkOptedCollections(userState, movieId, out failed);
+                if (failed) return null; // don't cache a transient failure
+            }
+
+            if (cacheKey != null && memoise)
+            {
+                _collectionScopeCache[cacheKey] = (result, cachedAt);
+                SweepExpiredCollectionScopes();
+            }
+            return result;
+        }
+
+        // The per-movie walk: the first opted collection, in the state's key
+        // order, whose linked children include the movie. Sets failed (and
+        // warns, rate-limited) when the walk throws.
+        private Guid? WalkOptedCollections(UserSpoilerBlur userState, Guid movieId, out bool failed)
+        {
+            failed = false;
             Guid? result = null;
             try
             {
                 foreach (var collKeyN in userState.Collections.Keys)
                 {
                     if (!Guid.TryParse(collKeyN, out var collGuid)) continue;
-                    if (_libraryManager.GetItemById(collGuid) is not MediaBrowser.Controller.Entities.Movies.BoxSet bs) continue;
+                    if (_libraryManager.GetItemById(collGuid) is not BoxSet bs) continue;
                     foreach (var child in bs.GetLinkedChildren())
                     {
                         if (child != null && child.Id == movieId) { result = collGuid; break; }
@@ -137,24 +234,87 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     "movie-in-collection:" + ex.GetType().FullName,
                     $"Spoiler Guard: movie-in-collection linked-children walk failed for {movieId}: {ex.Message}");
                 failed = true;
-                return null; // don't cache a transient failure
+                return null;
+            }
+            return result;
+        }
+
+        // Answers from the collections the batch has read so far, reading further
+        // opted collections, in the state's key order, only as far as this movie
+        // needs, so a movie gets the per-movie walk's answer, and a request reads
+        // each opted collection at most once and never further than one walk per
+        // miss would. Reads older than the memo TTL, or from before a library
+        // change that can move members (_membershipRevision), are dropped and
+        // redone. False when a read throws (then and for every later miss), so the
+        // per-movie walk reports and warns as before.
+        private bool TryFindInBatch(MovieScopeBatch batch, Guid movieId, DateTime now, out Guid? result)
+        {
+            result = null;
+            if (batch.Failed) return false;
+            var revision = Interlocked.Read(ref _membershipRevision);
+            if (batch.Keys != null
+                && ((now - batch.ReadSince) >= CollectionScopeCacheTtl || batch.Revision != revision))
+            {
+                batch.Restart();
             }
 
-            if (cacheKey != null)
+            if (batch.TryFindRead(movieId, out result)) return true;
+
+            var keys = batch.Keys;
+            if (keys == null)
             {
-                _collectionScopeCache[cacheKey] = (result, now);
-                // Opportunistic eviction, mirroring the season-watched cache in
-                // SpoilerBlurImageFilter: snapshot-free, only removes expired.
-                if (_collectionScopeCache.Count > 1024)
+                keys = batch.Keys = batch.State.Collections.Keys.ToArray();
+                batch.ReadSince = now;
+                batch.Revision = revision;
+            }
+
+            try
+            {
+                while (batch.KeysRead < keys.Length)
                 {
-                    foreach (var kvp in _collectionScopeCache)
+                    var collKeyN = keys[batch.KeysRead];
+                    var holds = Guid.TryParse(collKeyN, out var collGuid)
+                        && _libraryManager.GetItemById(collGuid) is BoxSet bs
+                        && batch.AddRead(collGuid, bs.GetLinkedChildren(), movieId);
+                    batch.KeysRead++;
+                    if (holds)
                     {
-                        if ((now - kvp.Value.CachedAt) >= CollectionScopeCacheTtl)
-                            _collectionScopeCache.TryRemove(kvp.Key, out _);
+                        result = collGuid;
+                        break;
                     }
                 }
             }
-            return result;
+            catch (Exception)
+            {
+                batch.Failed = true;
+                return false;
+            }
+            batch.Found(movieId, result);
+            return true;
+        }
+
+        // Drops expired memo entries once the memo holds over 1024, at most once
+        // per sweep interval. Expiry is checked on every read, so this only bounds
+        // memory; sweeping on every insert made a tag-cache walk (one insert per
+        // movie) enumerate the whole memo per movie. Both clocks are read here,
+        // not when the lookup started: the interval is claimed on the monotonic
+        // clock, which only moves forward, so a lookup that finishes late never
+        // reopens an interval a newer lookup already claimed.
+        private static void SweepExpiredCollectionScopes()
+        {
+            var sweptAt = Interlocked.Read(ref _collectionScopeSweptAtMs);
+            var nowMs = Environment.TickCount64;
+            if (nowMs - sweptAt < CollectionScopeSweepIntervalMs) return;
+            if (Interlocked.CompareExchange(ref _collectionScopeSweptAtMs, nowMs, sweptAt) != sweptAt) return;
+            if (_collectionScopeCache.Count <= 1024) return;
+            var now = DateTime.UtcNow;
+            // Opportunistic eviction, mirroring the season-watched cache in
+            // SpoilerBlurImageFilter: snapshot-free, only removes expired.
+            foreach (var kvp in _collectionScopeCache)
+            {
+                if ((now - kvp.Value.CachedAt) >= CollectionScopeCacheTtl)
+                    _collectionScopeCache.TryRemove(kvp.Key, out _);
+            }
         }
 
         // Stable memo key for FindOptedInCollectionForMovie: movieId + the
@@ -163,21 +323,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // are vanishingly rare and simply pay the uncached walk.
         private static string? BuildCollectionScopeKey(UserSpoilerBlur userState, Guid movieId)
         {
+            var suffix = CollectionScopeKeySuffix(userState);
+            return suffix == null ? null : movieId.ToString("N") + suffix;
+        }
+
+        // The movie-independent tail of the memo key ("|" + the sorted opted
+        // collection keys), or null when the set is not memoised.
+        internal static string? CollectionScopeKeySuffix(UserSpoilerBlur userState)
+        {
             var count = userState.Collections.Count;
             if (count == 0 || count > 64) return null;
             var keys = new string[count];
             userState.Collections.Keys.CopyTo(keys, 0);
             Array.Sort(keys, StringComparer.OrdinalIgnoreCase);
-            return movieId.ToString("N") + "|" + string.Join(",", keys);
+            return "|" + string.Join(",", keys);
         }
 
         // True when the movie is opted in directly OR is a member of an opted-in
         // collection. The single source of truth for movie spoiler scope.
-        public bool IsMovieInSpoilerScope(UserSpoilerBlur userState, Guid movieId)
+        public bool IsMovieInSpoilerScope(UserSpoilerBlur userState, Guid movieId, MovieScopeBatch? batch = null)
         {
             if (movieId == Guid.Empty) return false;
             return userState.Movies.ContainsKey(movieId.ToString("N"))
-                || FindOptedInCollectionForMovie(userState, movieId).HasValue;
+                || FindOptedInCollectionForMovie(userState, movieId, batch).HasValue;
         }
 
         /// <summary>
@@ -198,7 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return true;
             }
 
-            inScope = FindOptedInCollectionForMovie(userState, movieId, out var failed).HasValue;
+            inScope = FindOptedInCollectionForMovie(userState, movieId, null, out var failed).HasValue;
             return !failed;
         }
 
@@ -345,6 +513,184 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         public static void ClearCorruption(string userKey)
         {
             _corruptionLog.TryRemove(userKey, out _);
+        }
+    }
+
+    /// <summary>
+    /// One request's movie collection-scope lookups for one Spoiler Guard state. A caller that resolves many
+    /// movies for the same state in one response (a tag-cache walk, a tag-data batch, a DTO list) creates one
+    /// and passes it to every lookup on <see cref="SpoilerUserResolver"/>. A memo miss reads the opted
+    /// collections in the state's key order only as far as that movie needs, continuing where the previous
+    /// miss stopped, and the first collection read that holds a movie answers it, which is what the per-movie
+    /// walk answers. The first movie scans the collections it reads like that walk; a second movie indexes the
+    /// members read so far. Reads are dropped once a TTL old or once the library reports a collection or
+    /// movie change, and an answer given after such a change is not memoised. Lookups still read and write
+    /// the shared memo first, so every filter keeps agreeing. Used by one request, one lookup at a time.
+    /// </summary>
+    public sealed class MovieScopeBatch
+    {
+        private const string ContextKey = "__JE_SpoilerBlur_MovieScope";
+
+        // Collections read (in key order) before the members were indexed, with their linked children.
+        private readonly List<(Guid Collection, IReadOnlyList<BaseItem> Children)> _unindexed = new();
+
+        private bool _keySuffixReady;
+        private string? _keySuffix;
+
+        // The first movie looked up since the batch (re)started, and its answer once it has one.
+        private Guid? _firstMovie;
+        private bool _firstFound;
+        private Guid? _firstAnswer;
+
+        /// <summary>Creates a batch for <paramref name="state"/>; lookups with another state ignore it.</summary>
+        /// <param name="state">The Spoiler Guard state this request resolves movies for.</param>
+        public MovieScopeBatch(UserSpoilerBlur state)
+        {
+            State = state;
+        }
+
+        /// <summary>
+        /// The request's batch for <paramref name="state"/>, shared by every response filter that resolves its
+        /// movies (a native client's movie list goes through the field strip and the native poster stamper,
+        /// which run one after the other), so past 64 opted collections, where nothing is memoised, the request
+        /// still reads each collection at most once. A request for another state instance gets a new batch.
+        /// </summary>
+        /// <param name="httpContext">The request.</param>
+        /// <param name="state">The state the request's filters loaded (one instance per user per request).</param>
+        /// <returns>The shared batch.</returns>
+        internal static MovieScopeBatch ForRequest(Microsoft.AspNetCore.Http.HttpContext httpContext, UserSpoilerBlur state)
+        {
+            if (httpContext.Items.TryGetValue(ContextKey, out var cached)
+                && cached is MovieScopeBatch hit
+                && ReferenceEquals(hit.State, state))
+            {
+                return hit;
+            }
+
+            var batch = new MovieScopeBatch(state);
+            httpContext.Items[ContextKey] = batch;
+            return batch;
+        }
+
+        /// <summary>Gets the state instance this batch describes.</summary>
+        internal UserSpoilerBlur State { get; }
+
+        /// <summary>Gets or sets the opted collection keys in the state's order, taken at the first read; null before it.</summary>
+        internal string[]? Keys { get; set; }
+
+        /// <summary>Gets or sets how many of <see cref="Keys"/> have been read, in order.</summary>
+        internal int KeysRead { get; set; }
+
+        /// <summary>
+        /// Gets each member of the collections read so far, mapped to the first of them that holds it. Empty until a
+        /// second movie misses: one movie's lookup scans the collections it reads like the per-movie walk.
+        /// </summary>
+        internal Dictionary<Guid, Guid> Members { get; } = new();
+
+        /// <summary>Gets or sets when the first collection was read: the oldest library read an answer depends on.</summary>
+        internal DateTime ReadSince { get; set; }
+
+        /// <summary>Gets or sets the resolver's membership revision noted before the first read.</summary>
+        internal long Revision { get; set; }
+
+        /// <summary>Gets or sets whether a read threw, so every later miss walks per movie.</summary>
+        internal bool Failed { get; set; }
+
+        /// <summary>Forgets every collection read so far, so the next miss reads them again.</summary>
+        internal void Restart()
+        {
+            Keys = null;
+            KeysRead = 0;
+            Members.Clear();
+            _unindexed.Clear();
+            _firstMovie = null;
+            _firstFound = false;
+            _firstAnswer = null;
+        }
+
+        /// <summary>
+        /// Answers <paramref name="movieId"/> from the collections read so far, when one of them holds it or the movie was
+        /// already answered. The first movie looked up is found by scanning the reads; the next one indexes them all.
+        /// </summary>
+        /// <param name="movieId">The movie.</param>
+        /// <param name="collection">The first collection read that holds it, or null when it was answered as in none.</param>
+        /// <returns>False when the collections read so far don't answer it.</returns>
+        internal bool TryFindRead(Guid movieId, out Guid? collection)
+        {
+            collection = null;
+            if (_firstMovie == movieId)
+            {
+                collection = _firstAnswer;
+                return _firstFound;
+            }
+            if (_firstMovie != null && _unindexed.Count > 0)
+            {
+                // A second movie: index what was read so far, which costs less than reading it again.
+                for (var i = 0; i < _unindexed.Count; i++) Index(_unindexed[i].Collection, _unindexed[i].Children);
+                _unindexed.Clear();
+            }
+            _firstMovie ??= movieId;
+            if (Members.TryGetValue(movieId, out var known))
+            {
+                collection = known;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Records the next opted collection read, in key order.</summary>
+        /// <param name="read">The collection.</param>
+        /// <param name="children">Its linked children.</param>
+        /// <param name="movieId">The movie being looked up.</param>
+        /// <returns>Whether the collection holds the movie.</returns>
+        internal bool AddRead(Guid read, IReadOnlyList<BaseItem> children, Guid movieId)
+        {
+            if (_firstMovie == movieId && Members.Count == 0)
+            {
+                // The first movie's lookup: keep the read, scan it only as far as the movie.
+                _unindexed.Add((read, children));
+                for (var i = 0; i < children.Count; i++)
+                {
+                    if (children[i] is { } child && child.Id == movieId) return true;
+                }
+                return false;
+            }
+            Index(read, children);
+            return Members.TryGetValue(movieId, out var holder) && holder == read;
+        }
+
+        /// <summary>Records the answer of a lookup that read as far as it needed.</summary>
+        /// <param name="movieId">The movie.</param>
+        /// <param name="collection">The first opted collection that holds it, or null.</param>
+        internal void Found(Guid movieId, Guid? collection)
+        {
+            if (_firstMovie != movieId) return;
+            _firstFound = true;
+            _firstAnswer = collection;
+        }
+
+        private void Index(Guid read, IReadOnlyList<BaseItem> children)
+        {
+            for (var i = 0; i < children.Count; i++)
+            {
+                if (children[i] is { } child) Members.TryAdd(child.Id, read);
+            }
+        }
+
+        /// <summary>
+        /// The shared memo key for <paramref name="movieId"/> under this state (the same string the resolver
+        /// builds without a batch), with the movie-independent tail computed once; null when not memoised.
+        /// </summary>
+        /// <param name="movieId">The movie.</param>
+        /// <returns>The memo key, or null.</returns>
+        internal string? CollectionScopeKey(Guid movieId)
+        {
+            if (!_keySuffixReady)
+            {
+                _keySuffix = SpoilerUserResolver.CollectionScopeKeySuffix(State);
+                _keySuffixReady = true;
+            }
+            return _keySuffix == null ? null : movieId.ToString("N") + _keySuffix;
         }
     }
 }

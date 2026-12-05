@@ -140,7 +140,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>One season scan, sorted contributor list and boundary reused by every sibling.</summary>
         private sealed record StatusSiblingFacts(MediaBrowser.Controller.Entities.TV.Episode[] Episodes, string[] Sources, int Last);
 
-        /// <summary>Value comparer used only while restoring shared immutable contributor arrays from JSON.</summary>
+        /// <summary>Value comparer used only while saving and restoring shared immutable contributor arrays (see <see cref="ShareStatusLists"/>).</summary>
         private sealed class StatusSourceComparer : IEqualityComparer<string[]>
         {
             public bool Equals(string[]? a, string[]? b) => ReferenceEquals(a, b)
@@ -221,6 +221,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // (GetCollectionLanguages), and Jellyfin raises no event for the BoxSet when
         // only a member's file changes.
         private readonly ConcurrentDictionary<string, bool> _collectionMemberChanges = new(StringComparer.Ordinal);
+
+        // Keys stored with no entry before them since the last RestampEntriesCountingNewEntries, which
+        // restamps the entries already counting them (see there).
+        private readonly ConcurrentDictionary<string, byte> _firstStored = new(StringComparer.Ordinal);
 
         // The Movie and Series members each collection's languages were last built from
         // (GetCollectionLanguages), by collection key, saved with the snapshot. Matching a
@@ -329,10 +333,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // null, so LoadFromDisk (default options) is unaffected and the file is
         // roughly a third smaller. One shared instance: System.Text.Json caches
         // its type metadata per options object.
+        // Entries leave out StatusEpisodeIds: every episode of a season holds its
+        // season's whole contributor list, so writing it with each entry costs
+        // (episodes in the season)² ids per season, about a fifth of the file on a
+        // real TV library and tens of MB for a 1,000-episode season. The snapshot
+        // stores each distinct list once instead (TagCacheDiskFormat.StatusLists,
+        // see ShareStatusLists and RestoreStatusLists).
         private static readonly JsonSerializerOptions DiskJsonOptions = new()
         {
             WriteIndented = false,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            TypeInfoResolver = System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.WithAddedModifier(
+                new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+                static typeInfo =>
+                {
+                    if (typeInfo.Type != typeof(TagCacheEntry)) return;
+                    foreach (var property in typeInfo.Properties)
+                    {
+                        if (property.AttributeProvider is System.Reflection.PropertyInfo clrProperty
+                            && clrProperty.Name == nameof(TagCacheEntry.StatusEpisodeIds))
+                        {
+                            property.ShouldSerialize = static (_, _) => false;
+                        }
+                    }
+                }),
         };
 
         // Incremental cache maintenance. Library-scan events are recorded here (O(1),
@@ -373,6 +397,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // A schema mismatch discards the stale cache so it can be rebuilt.
         internal const int CurrentCacheSchemaVersion = 53;
 
+        // The snapshot's SchemaVersion now that it stores each distinct StatusEpisodeIds
+        // list once (TagCacheDiskFormat.StatusLists) instead of inside every entry: the
+        // entry schema plus 1000. The entries themselves (and the browsers' stored copies,
+        // which follow CurrentCacheSchemaVersion) are unchanged. A build from before this
+        // layout compares SchemaVersion with its own entry schema, so it discards such a
+        // snapshot and rebuilds instead of loading its entries without their lists, which
+        // would show users Status facts from episodes they cannot see. Derived, so a bump
+        // of CurrentCacheSchemaVersion also discards snapshots of this layout. A snapshot
+        // at CurrentCacheSchemaVersion itself (lists inside the entries, as written before)
+        // still loads, so an upgrade needs no rebuild.
+        internal const int SnapshotSchemaVersion = CurrentCacheSchemaVersion + 1000;
+
+        // A StatusListRefs value for an entry without a contributor list (see ShareStatusLists).
+        private const int NoStatusList = -1;
+
         // Page size for hydrating library items during full builds and
         // reconciliation. Fetching the whole library with one GetItemList call
         // materializes every BaseItem (full metadata, people, streams) at once,
@@ -401,6 +440,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly ConcurrentDictionary<string, UserAccess> _userAccessCache = new();
         private static readonly TimeSpan UserAccessCacheTtl = TimeSpan.FromSeconds(60);
 
+        /// <summary>How long a computed access set is served (<see cref="UserAccessCacheTtl"/>; tests shorten it).</summary>
+        internal TimeSpan AccessSetTtl { get; set; } = UserAccessCacheTtl;
+
+        // The access queries running now, by user key, the access generation they were started under and the
+        // access fingerprint of the user record they query with (see ResolveUserAccess, AccessFingerprint): a
+        // request that misses while one for the same user, generation and access columns runs waits for its
+        // answer instead of sending the same query again.
+        private readonly ConcurrentDictionary<(string User, long Generation, string Access), AccessFlight> _accessFlights = new();
+
+        /// <summary>
+        /// One running access query. Its leader runs the query on its own thread and completes it with the
+        /// result, or with null when the query failed: a failure reaches only the leader's caller, and each
+        /// waiter then runs a query of its own, all of them at once, as every request did before queries
+        /// were shared.
+        /// </summary>
+        private sealed class AccessFlight
+        {
+            private readonly TaskCompletionSource<UserAccess?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            /// <summary>Hand the leader's result (null after a failure) to every waiter.</summary>
+            public void Complete(UserAccess? access) => _done.TrySetResult(access);
+
+            /// <summary>Block until the leader completes; its set, or null when its query failed.</summary>
+            public UserAccess? Wait() => _done.Task.GetAwaiter().GetResult();
+        }
+
+        // Users who have read their own tag cache (GET tag-cache) since startup: 1 while they have read it since
+        // /bootstrap last warmed their access set (see WarmUserAccess), 0 after a warm no read has followed yet,
+        // so a user who stopped reading it costs at most one warm. One small entry per user; lost on restart.
+        private readonly ConcurrentDictionary<Guid, int> _tagCacheReaders = new();
+
+        // The bootstrap warms running now, by user: a second page load meanwhile starts no other.
+        private readonly ConcurrentDictionary<Guid, Task> _accessWarms = new();
+
+        // How many walks of the cache computed an access digest (tests; diagnostics).
+        private long _accessDigestWalks;
+
         /// <summary>
         /// One user's cached access set (see <see cref="_userAccessCache"/>) and,
         /// once a request has walked the cache with it, the excluded-key digest
@@ -408,16 +484,52 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         private sealed class UserAccess
         {
-            public UserAccess(HashSet<string> ids, DateTime cachedAt, long generation)
+            // The newest RowVersion this set is known to serve: the record its query ran with, or a later save
+            // of it that left every fingerprinted column as it was. A copy of that version is served without
+            // computing its fingerprint.
+            private volatile uint _userVersion;
+
+            public UserAccess(HashSet<string> ids, DateTime cachedAt, long generation, uint userVersion, string userFingerprint)
             {
                 Ids = ids;
                 CachedAt = cachedAt;
                 Generation = generation;
+                _userVersion = userVersion;
+                UserFingerprint = userFingerprint;
             }
 
             public HashSet<string> Ids { get; }
             public DateTime CachedAt { get; }
             public long Generation { get; }
+
+            /// <summary>
+            /// The <see cref="AccessFingerprint"/> of the user record the query ran with. Every save of a user
+            /// moves its <c>RowVersion</c>: a policy save, which Jellyfin 10.11 publishes no event for, and also
+            /// the activity save Jellyfin makes at most once a minute per user. So a set is served to a request
+            /// whose copy of the user has the same access columns, whatever its version (see <see cref="Serves"/>).
+            /// </summary>
+            public string UserFingerprint { get; }
+
+            /// <summary>The newest <c>RowVersion</c> of the user record this set is known to serve.</summary>
+            public uint UserVersion => _userVersion;
+
+            /// <summary>
+            /// Whether this set is the access query's answer for <paramref name="user"/>'s copy of the record:
+            /// the same version, or one with the same <see cref="UserFingerprint"/>.
+            /// </summary>
+            /// <param name="user">The request's copy of the user.</param>
+            /// <param name="fingerprint">That copy's <see cref="AccessFingerprint"/>, when the caller has it.</param>
+            public bool Serves(JUser user, string? fingerprint)
+            {
+                var version = user.RowVersion;
+                var known = _userVersion;
+                if (version == known) return true;
+                if (!string.Equals(UserFingerprint, fingerprint ?? AccessFingerprint(user), StringComparison.Ordinal)) return false;
+                // A newer save that left the access columns alone (Jellyfin's activity save): its copies take the
+                // fast path from now on. An older copy a caller kept compares its fingerprint each time.
+                if ((int)(version - known) > 0) _userVersion = version;
+                return true;
+            }
 
             /// <summary>
             /// Memo of the <c>accessRevision</c> this set yields for one cache
@@ -443,27 +555,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// mutation epoch, all taken under <see cref="_publishLock"/>.
         /// <see cref="Quiescent"/> is whether no in-place writer was active
         /// and the epoch did not move while it was taken (see
-        /// CaptureGeneration and IsUnchangedSince).
+        /// CaptureGeneration and IsUnchangedSince). <see cref="FacetFloor"/> is
+        /// the <see cref="_facetFloor"/> the dictionary was published under.
         /// </summary>
-        private readonly record struct CacheGeneration(ConcurrentDictionary<string, TagCacheEntry> Cache, long Version, long Timestamp, long MaxLastUpdated, long Epoch, bool Quiescent);
+        private readonly record struct CacheGeneration(ConcurrentDictionary<string, TagCacheEntry> Cache, long Version, long Timestamp, long MaxLastUpdated, long Epoch, bool Quiescent, long FacetFloor);
 
         /// <summary>
         /// Identifies the content of a shareable serialized <c>items</c> object:
         /// the generation (version/timestamp) and mutation epoch of the cache
-        /// state it was serialized from, and the access digest of the entries
-        /// that state's filter excluded. Only for responses without a Spoiler
+        /// state it was serialized from, the access digest of the entries
+        /// that state's filter excluded, and the form it was written in (default
+        /// or lean, see TagCacheLeanWire). Only for responses without a Spoiler
         /// Guard strip (strip state "none"), the only ones that are shared.
         /// Issued by the service only for a walk that saw its state unchanged
         /// throughout (see GetShareableCacheForUser), so callers can't forge one.
         /// </summary>
         public sealed class SerializedItemsKey
         {
-            internal SerializedItemsKey(long version, long timestamp, long epoch, string accessRevision)
+            internal SerializedItemsKey(long version, long timestamp, long epoch, string accessRevision, bool lean)
             {
                 Version = version;
                 Timestamp = timestamp;
                 Epoch = epoch;
                 AccessRevision = accessRevision;
+                Lean = lean;
             }
 
             public long Version { get; }
@@ -471,8 +586,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             public long Epoch { get; }
             public string AccessRevision { get; }
 
-            internal bool Matches(long version, long timestamp, long epoch, string accessRevision) =>
-                Version == version && Timestamp == timestamp && Epoch == epoch
+            /// <summary>Gets a value indicating whether the bytes are the lean form (TagCacheLeanWire), not the default one.</summary>
+            public bool Lean { get; }
+
+            internal bool Matches(long version, long timestamp, long epoch, string accessRevision, bool lean) =>
+                Version == version && Timestamp == timestamp && Epoch == epoch && Lean == lean
                 && string.Equals(AccessRevision, accessRevision, StringComparison.Ordinal);
         }
 
@@ -515,6 +633,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Drop every cached per-user access set, so the next request filters
         /// with the user's current access. Called when a user's policy changes
+        /// (Jellyfin 12 publishes a policy save; 10.11 does not, and the user-record
+        /// version each set keeps covers that, see UserAccess.UserVersion)
         /// and when library changes are applied to the cache: tag-cache deltas
         /// are filtered by this set and clients keep their copy across page
         /// loads, so a stale set would either skip a newly added item for good
@@ -580,11 +700,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Shared abort condition for every expensive or state-publishing cache
         /// phase (build pages, reconcile rebuild/sweep loops, publishes, saves):
-        /// stop when the admin turned the setting off OR the service is being
+        /// stop when the admin turned the setting off, the cache went idle
+        /// (nothing reads it, see TagCacheIdle.cs) OR the service is being
         /// torn down. Checked mid-run, not just at entry, so neither a disable
         /// nor a shutdown has to wait behind a large-library operation.
         /// </summary>
-        private bool ShouldAbortCacheWork => _disposed || !ServerModeEnabled;
+        private bool ShouldAbortCacheWork => _disposed || !ServerModeEnabled || _idle;
 
         // True whenever the in-memory cache is NOT a published complete state:
         // from construction until the first successful LoadFromDisk/full-build
@@ -668,7 +789,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return false;
             }
 
-            _ = Task.Run(() =>
+            // While idle the rebuild itself brings the cache back (see TagCacheIdle.cs).
+            _ = StartRebuildLeavingIdle(() => Task.Run(() =>
             {
                 try
                 {
@@ -681,18 +803,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 finally
                 {
                     Interlocked.Exchange(ref _manualRebuildInProgress, 0);
+                    // Nothing reads the cache: the grace period runs from the rebuild's end.
+                    OnDemandChanged();
                 }
-            });
+            }));
 
             return true;
         }
 
-        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc)
+        private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups = false, bool inPlace = false)
         {
             Interlocked.Increment(ref _fullBuildsRunning);
             try
             {
-                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc);
+                BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace);
             }
             finally
             {
@@ -700,12 +824,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc)
+        /// <summary>The body of a full build (rebuild lock held).</summary>
+        /// <param name="progress">Task progress, if any.</param>
+        /// <param name="cancellationToken">Stops the build.</param>
+        /// <param name="reconciliationStartedUtc">Recorded as the reconcile marker once published.</param>
+        /// <param name="deferLookups">Build from what the MDBList, TMDB logo and scene stores already hold
+        /// and leave their lookups to the caller (the wake from idle, without a usable snapshot or in place
+        /// of a large catch-up; see <see cref="ReconcileCacheCore"/>).</param>
+        /// <param name="inPlace">Publish into the loaded cache and keep its generation (the wake's large
+        /// catch-up, see <see cref="PublishBuildInPlace"/>) instead of swapping in a new one.</param>
+        private void BuildFullCacheBody(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool deferLookups, bool inPlace)
         {
-            WarmSourceRatings(cancellationToken);
+            if (!deferLookups) WarmSourceRatings(cancellationToken);
             NoteLogoBaseline();
-            WarmLogos(cancellationToken);
-            WarmScenes(cancellationToken);
+            if (!deferLookups)
+            {
+                WarmLogos(cancellationToken);
+                WarmScenes(cancellationToken);
+            }
+
             var customTagsFingerprint = PrepareCustomTagsForBuild();
             _logger.Info("[TagCache] Starting full cache build...");
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -861,6 +998,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _buildingCache = null;
             }
 
+            // Every hydrated stream brought its own copies of the same codecs, languages and titles: share them
+            // before the new generation is published.
+            ShareRepeatedStrings(newCache, "built", cancellationToken);
+
             // Final gate before publishing (the loop check can't run when the
             // setting flips after the last page). The swap below happens while
             // this thread holds _rebuildLock and OnServerModeDisabled also runs
@@ -873,28 +1014,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
-            // Atomic reference swap — readers see old or new cache, never partial.
-            // Flag, swap AND version/timestamp under _saveLock: a stale-armed save
-            // timer can't observe the cleared flag with the placeholder still in
-            // _cache, and a snapshot read (GetCacheForUser) can't pair the new
-            // dictionary with the previous generation's version/timestamp — a
-            // request stamped with a pre-first-publish timestamp of 0 would
-            // permanently disable that client's delta refresh.
-            var newMaxLastUpdated = MaxLastUpdated(newCache);
-            lock (_saveLock)
+            // The pages check the token only before each page: a refresh cancelled after the last one (during the
+            // pass above) publishes and saves nothing, like one cancelled mid-build.
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (inPlace && !_cacheReleased)
             {
-                lock (_publishLock)
+                // The wake's large catch-up: what changed reaches browsers as the delta it replaces would send.
+                PublishBuildInPlace(newCache, customTagsFingerprint);
+            }
+            else
+            {
+                // Atomic reference swap — readers see old or new cache, never partial.
+                // Flag, swap AND version/timestamp under _saveLock: a stale-armed save
+                // timer can't observe the cleared flag with the placeholder still in
+                // _cache, and a snapshot read (GetCacheForUser) can't pair the new
+                // dictionary with the previous generation's version/timestamp — a
+                // request stamped with a pre-first-publish timestamp of 0 would
+                // permanently disable that client's delta refresh.
+                var newMaxLastUpdated = MaxLastUpdated(newCache);
+                lock (_saveLock)
                 {
-                    _cacheReleased = false;
-                    _cache = newCache;
-                    _customTagsFingerprint = customTagsFingerprint;
-                    _collectionMatchesUnreconciled = false;
-                    Interlocked.Increment(ref _version);
-                    Interlocked.Exchange(ref _lastModified, Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), newMaxLastUpdated));
-                    Interlocked.Exchange(ref _maxLastUpdated, newMaxLastUpdated);
-                    ClearTombstones();
-                    Interlocked.Increment(ref _mutationEpoch);
-                    ClearSerializedItems();
+                    lock (_publishLock)
+                    {
+                        _cacheReleased = false;
+                        _cache = newCache;
+                        _customTagsFingerprint = customTagsFingerprint;
+                        _collectionMatchesUnreconciled = false;
+                        Interlocked.Increment(ref _version);
+                        Interlocked.Exchange(ref _lastModified, Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), newMaxLastUpdated));
+                        Interlocked.Exchange(ref _maxLastUpdated, newMaxLastUpdated);
+                        ClearTombstones();
+                        Interlocked.Increment(ref _mutationEpoch);
+                        ClearSerializedItems();
+                    }
                 }
             }
 
@@ -960,7 +1113,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken)
+        /// <summary>
+        /// The upstream lookups a reconcile starts with (MDBList scores, TMDB logos and scenes for every
+        /// due title), each followed by the republish of that facet on every entry from what is stored
+        /// (rebuild lock held). Each republish publishes its own delta and schedules a save.
+        /// </summary>
+        private void WarmAndRefreshLookups(CancellationToken cancellationToken)
+        {
+            WarmSourceRatings(cancellationToken);
+            RefreshSourceRatings();
+            WarmLogos(cancellationToken);
+            WarmScenes(cancellationToken);
+            RefreshLogos();
+            RefreshScenes();
+        }
+
+        /// <summary>The body of <see cref="ReconcileCache"/> (rebuild lock held).</summary>
+        /// <param name="progress">Task progress, if any.</param>
+        /// <param name="cancellationToken">Stops the pass.</param>
+        /// <param name="deferLookups">Skip the upstream lookups here, in the delta reconcile and in the
+        /// full build that replaces it without a usable snapshot: the caller queues them once the
+        /// catch-up is done, outside the rebuild lock (the wake from idle, so its first reader, library
+        /// changes and configuration saves do not wait on TMDB or MDBList).</param>
+        /// <param name="fromIdle">The wake from idle's catch-up (see <see cref="CatchUpAfterIdle"/>): with many items
+        /// saved since the snapshot's marker it runs the full build instead and publishes it in place, keeping the
+        /// snapshot's generation (see <see cref="WakeBuildsInFull"/> and <see cref="PublishBuildInPlace"/>), and a
+        /// pass that found nothing saved and changed nothing leaves the snapshot on disk as it is.</param>
+        private void ReconcileCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, bool deferLookups = false, bool fromIdle = false)
         {
             var reconciliationStartedUtc = DateTime.UtcNow;
             var previousTicks = Interlocked.Read(ref _lastReconciledUtcTicks);
@@ -972,7 +1151,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             if (_cacheReleased || _cache.IsEmpty)
             {
                 _logger.Info("[TagCache] Cache is empty; running full build");
-                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc);
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups);
                 return;
             }
 
@@ -983,12 +1162,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _logger.Info("[TagCache] No previous reconciliation marker; seeding marker and running delta reconciliation");
             }
 
-            WarmSourceRatings(cancellationToken);
-            RefreshSourceRatings();
-            WarmLogos(cancellationToken);
-            WarmScenes(cancellationToken);
-            RefreshLogos();
-            RefreshScenes();
+            if (!deferLookups) WarmAndRefreshLookups(cancellationToken);
             var changedSinceUtc = new DateTime(previousTicks, DateTimeKind.Utc).Subtract(TimeSpan.FromMinutes(2));
             _logger.Info($"[TagCache] Reconciling changes since {changedSinceUtc:O}");
             var languageCacheAtStart = LanguageCacheCounters();
@@ -1005,6 +1179,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 Recursive = true,
                 MinDateLastSaved = changedSinceUtc
             });
+
+            // A wake from a snapshot far behind the library (it grew while the cache was idle, or a large scan
+            // ran since the last reconcile) runs the full build's paged, parallel pass instead of rebuilding the
+            // saved items one at a time (see WakeBuildsInFull). Each saved item is at least one entry to rebuild,
+            // so their count alone can already settle it, before they are read.
+            if (fromIdle && WakeBuildsInFull(changedIds.Count, 0))
+            {
+                _logger.Info($"[TagCache] {changedIds.Count} items saved since then, of {_cache.Count} cached entries; running a full build instead");
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace: true);
+                return;
+            }
 
             // Series/Season go after everything else and share one per-episode
             // memo with it (see BuildFullCacheCore): after a sweeping change this
@@ -1044,6 +1229,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Air dates advance independently of Jellyfin's saved-item timestamps.
             foreach (var id in DueStatusContainers()) containersToRebuild.Add(id);
+
+            // Then with the series and seasons the saved items bring along, now that they are read (nothing has
+            // been changed yet).
+            if (fromIdle && WakeBuildsInFull(itemsToRebuild.Count, containersToRebuild.Count))
+            {
+                _logger.Info($"[TagCache] {itemsToRebuild.Count} items and {containersToRebuild.Count} series and seasons to rebuild of {_cache.Count} cached entries; running a full build instead");
+                BuildFullCacheCore(progress, cancellationToken, reconciliationStartedUtc, deferLookups, inPlace: true);
+                return;
+            }
+
             var idsToRebuild = itemsToRebuild.Concat(containersToRebuild).ToList();
             var episodeScans = new EpisodeScanMemo { Pending = idsToRebuild.ToHashSet() };
             // Everything from here mutates the published dictionary in place
@@ -1185,8 +1380,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
             }
 
+            // Entries counting an item stored here for the first time ride along with it (as in the change flush).
+            changed |= RestampEntriesCountingNewEntries();
             if (changed)
             {
+                // Access sets first, then the timestamp, as the change flush does (see the comment there).
+                InvalidateUserAccess();
                 // Under both locks so a snapshot read pairs the bumped version
                 // with the swept cache state (see the build-publish comment).
                 lock (_saveLock)
@@ -1197,14 +1396,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         TouchLastModified();
                     }
                 }
-
-                InvalidateUserAccess();
             }
 
             Interlocked.Exchange(ref _lastReconciledUtcTicks, reconciliationStartedUtc.Ticks);
             progress?.Report(100);
             LogLanguageCacheUse(languageCacheAtStart);
-            SaveToDisk();
+            // A wake that found no item saved since the marker and changed nothing leaves the snapshot as it is: it
+            // holds these entries already, and the next reconcile, starting from its older marker, reads the same
+            // items it would from this pass's (none was saved in between). Anything unsaved, or an earlier save that
+            // failed, still saves.
+            if (!fromIdle || changed || changedIds.Count > 0 || _dirty || Volatile.Read(ref _collectionMembersDirty) != 0) SaveToDisk();
             // A collection's own save time does not move when only a member changes: queue
             // the collections of the members rebuilt, swept or repaired above. Members with no
             // entry of their own (in an excluded library) are not among the items read above:
@@ -1352,7 +1553,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // (Skipped while a build owns the lock: the batch is deferred anyway.)
                 var warmed = new HashSet<Guid>();
                 var warmDemand = HasRebuildWarmDemand();
-                if (warmDemand && ServerModeEnabled && !_cacheReleased && _rebuildLock.CurrentCount > 0)
+                if (warmDemand && ServerModeEnabled && !_idle && !_cacheReleased && _rebuildLock.CurrentCount > 0)
                 {
                     warmed.UnionWith(_pending.Updates());
                     WarmForRebuild(warmed);
@@ -1377,8 +1578,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // into a released cache would repopulate memory the admin just
                     // freed and mark it dirty for persistence. Discarding is safe —
                     // the re-enable transition reconciles by item save timestamps,
-                    // which covers every id dropped here.
-                    if (!ServerModeEnabled)
+                    // which covers every id dropped here. Idle is the same: the
+                    // wake reconciles by save timestamps too.
+                    if (!ServerModeEnabled || _idle)
                     {
                         Interlocked.Exchange(ref _firstPendingTicks, 0);
                         KeepCollectionRebuilds(_pending.Drain());
@@ -1419,10 +1621,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         var customTagsBefore = CaptureCustomTagsBefore(batch);
                         var changed = ApplyBatch(batch, RebuildWithBatchMemo(batch), RemoveEntry);
                         changed |= ApplyCustomTagFollowUps(batch, customTagsBefore);
+                        changed |= RestampEntriesCountingNewEntries();
                         QueueCollectionsOfChangedMembers();
                         // Any library change may alter who can see an item (added,
                         // removed, moved, re-rated, re-tagged) even when its tag entry
-                        // is unchanged: access sets computed before it are stale.
+                        // is unchanged: access sets computed before it are stale. Before
+                        // TouchLastModified (as the daily reconcile and the due-status refresh
+                        // also order it): a delta served under a stale set then returns a
+                        // cursor older than this batch's stamps, so the next delta re-sends
+                        // them under a fresh set and an access reconcile need not fall back
+                        // to a full load (GetReconcileForUser).
                         InvalidateUserAccess();
                         if (changed)
                         {
@@ -1602,11 +1810,88 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // AddOrUpdate tells a new key from a replaced value, even when a removal races the store.
             var added = false;
             TagCacheEntry? previous = null;
-            _cache.AddOrUpdate(key, _ => { added = true; previous = null; return entry; }, (_, old) => { previous = old; return entry; });
-            if (added) Interlocked.Increment(ref _keySetEpoch);
+            // The content stamp is set before the entry is published (a retried delegate sets it again for the
+            // entry it actually replaces); a new key's content dates from the entry itself.
+            _cache.AddOrUpdate(key, _ =>
+            {
+                added = true;
+                previous = null;
+                if (entry.ContentStamp != 0) entry.ContentStamp = 0;
+                return entry;
+            }, (_, old) =>
+            {
+                previous = old;
+                entry.ContentStamp = ContentStampAfter(old, entry);
+                return entry;
+            });
+            if (added)
+            {
+                Interlocked.Increment(ref _keySetEpoch);
+                _firstStored.TryAdd(key, 0);
+            }
+
             Interlocked.Increment(ref _mutationEpoch);
             // Its collections read its languages and its added date (their "Just Added").
             if (IsCollectionMemberType(entry.Type) && (previous == null || !SameLanguageFacts(previous, entry) || previous.DateCreated != entry.DateCreated)) _collectionMemberChanges.TryAdd(key, false);
+        }
+
+        /// <summary>
+        /// Give a new stamp to every entry that counts a key stored for the first time since the last call (as its
+        /// <see cref="TagCacheEntry.LatestEpisodeId"/>, or in its <see cref="TagCacheEntry.StatusEpisodeIds"/> or
+        /// <see cref="TagCacheEntry.QualityEpisodeIds"/>), unless it is already stamped after the delta cursor.
+        /// Access to an id without an entry is in no filter revision, so a user can gain such an id with no
+        /// reconcile, and their copy of an entry counting it keeps the projection made while it was hidden. A
+        /// rebuild with the same content keeps its stamp (the no-op guard in <see cref="RebuildEntry"/>), and the
+        /// entry may not be rebuilt at all, so without this the delta that carries the id's first entry would not
+        /// carry the entries counting it (see <see cref="GetReconcileForUser"/>). Called by the passes that can
+        /// store new keys, before they drop the access sets and move the timestamp.
+        /// </summary>
+        /// <returns>Whether any entry was restamped.</returns>
+        internal bool RestampEntriesCountingNewEntries()
+        {
+            if (_firstStored.IsEmpty) return false;
+            var added = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var key in _firstStored.Keys)
+            {
+                if (_firstStored.TryRemove(key, out _)) added.Add(key);
+            }
+
+            // An entry stamped after the cursor reaches every client with its next delta anyway (this pass's own
+            // rebuilds, typically: a new episode usually changes its season and series).
+            var cursor = Interlocked.Read(ref _lastModified);
+            // Source lists are shared (one StatusEpisodeIds array per season), so each distinct list is checked once.
+            var counted = new Dictionary<string[], bool>();
+            bool CountsAdded(string[]? ids)
+            {
+                if (ids == null) return false;
+                if (!counted.TryGetValue(ids, out var hit))
+                {
+                    hit = Array.Exists(ids, added.Contains);
+                    counted[ids] = hit;
+                }
+
+                return hit;
+            }
+
+            var restamp = new List<KeyValuePair<string, TagCacheEntry>>();
+            foreach (var kvp in _cache)
+            {
+                var entry = kvp.Value;
+                if (entry.LastUpdated > cursor) continue;
+                if ((entry.LatestEpisodeId != null && added.Contains(entry.LatestEpisodeId)) || CountsAdded(entry.StatusEpisodeIds) || CountsAdded(entry.QualityEpisodeIds)) restamp.Add(kvp);
+            }
+
+            if (restamp.Count == 0) return false;
+            using var writes = BeginInPlaceWrites();
+            foreach (var (key, entry) in restamp)
+            {
+                var copy = entry.Clone();
+                copy.LastUpdated = NextStamp();
+                RaiseMaxLastUpdated(copy.LastUpdated);
+                StoreEntry(key, copy);
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -1768,11 +2053,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
-        /// <summary>Forget every removal: the version changes with this swap, so clients reload anyway.</summary>
+        /// <summary>Forget every removal and first store: the version changes with this swap, so clients reload anyway.</summary>
         private void ClearTombstones()
         {
             _tombstones.Clear();
             Interlocked.Exchange(ref _maxTombstone, 0);
+            _firstStored.Clear();
         }
 
         /// <summary>
@@ -1816,6 +2102,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         // The last LastUpdated stamp handed out (see NextStamp).
         private long _lastStamp;
+
+        // Facet patches (see TagCacheFacetPatch): every stamp this process issues after the last disk load is
+        // above it, and every version loaded or issued before that load is below it. A loaded entry's content
+        // stamp vouches for exactly its own version (a version newer than the snapshot may have been lost with
+        // an unsaved change), so a browser's copy of it qualifies as a patch base only at that exact stamp or at
+        // a stamp from this process. Set by each load, under _publishLock (see CaptureGeneration).
+        private long _facetFloor;
+
+        /// <summary>
+        /// An entry's effective <see cref="TagCacheEntry.ContentStamp"/>: since when every field but its facets
+        /// has been what it is (its own <see cref="TagCacheEntry.LastUpdated"/> when nothing older is known).
+        /// </summary>
+        internal static long EffectiveContentStamp(TagCacheEntry entry) => entry.ContentStamp != 0 ? entry.ContentStamp : entry.LastUpdated;
+
+        /// <summary>
+        /// The <see cref="TagCacheEntry.ContentStamp"/> for <paramref name="entry"/> replacing
+        /// <paramref name="old"/> under the same key: the old entry's when only facets changed, else 0 (its own stamp).
+        /// </summary>
+        private static long ContentStampAfter(TagCacheEntry old, TagCacheEntry entry)
+        {
+            if (ReferenceEquals(old, entry)) return entry.ContentStamp;
+            var kept = EffectiveContentStamp(old);
+            return kept <= entry.LastUpdated && TagCacheEntry.NonFacetEquals(old, entry) ? kept : 0;
+        }
 
         /// <summary>
         /// A LastUpdated stamp later than every stamp already handed out or published and than the delta cursor: the
@@ -2096,6 +2406,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out _, out removed, since, alsoInclude);
 
         /// <summary>
+        /// As <see cref="GetCacheForUser(JUser, out long, out long, out string, out string[], long?, Func{string, TagCacheEntry, bool}?)"/>,
+        /// also naming in <paramref name="facetOnly"/> the returned delta entries a facet patch can carry
+        /// (<see cref="FacetPatchable"/>, and not picked by <paramref name="alsoInclude"/>),
+        /// with their effective content stamps and the generation's floor, from the same walk.
+        /// </summary>
+        public Dictionary<string, TagCacheEntry> GetCacheForUser(JUser user, out long version, out long timestamp, out string accessRevision, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, TagCacheFacetCandidates? facetOnly)
+            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out _, out removed, since, alsoInclude, facetOnly: facetOnly);
+
+        /// <summary>
         /// A whole-cache <see cref="GetCacheForUser(JUser, out long, out long, out string, long?, Func{string, TagCacheEntry, bool}?)"/>
         /// (no delta, no riders) whose serialized form may be shared:
         /// <paramref name="shareKey"/> is set only when the walk saw one
@@ -2106,9 +2425,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// so it must not be shared.
         /// </summary>
         public Dictionary<string, TagCacheEntry> GetShareableCacheForUser(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey)
-            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out shareKey, out _, null, null);
+            => GetShareableCacheForUser(user, false, out version, out timestamp, out accessRevision, out shareKey);
 
-        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude)
+        /// <summary>
+        /// <see cref="GetShareableCacheForUser(JUser, out long, out long, out string, out SerializedItemsKey?)"/>
+        /// whose <paramref name="shareKey"/> files the bytes as the given form:
+        /// the caller serializes the result as the lean form (TagCacheLeanWire)
+        /// when <paramref name="lean"/> is set.
+        /// </summary>
+        public Dictionary<string, TagCacheEntry> GetShareableCacheForUser(JUser user, bool lean, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey)
+            => GetCacheForUserCore(user, out version, out timestamp, out accessRevision, out shareKey, out _, null, null, lean);
+
+        private Dictionary<string, TagCacheEntry> GetCacheForUserCore(JUser user, out long version, out long timestamp, out string accessRevision, out SerializedItemsKey? shareKey, out string[] removed, long? since, Func<string, TagCacheEntry, bool>? alsoInclude, bool lean = false, TagCacheFacetCandidates? facetOnly = null)
         {
             accessRevision = "none";
             shareKey = null;
@@ -2116,6 +2444,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var generation = CaptureGeneration(out var live);
             version = generation.Version;
             timestamp = generation.Timestamp;
+            if (facetOnly != null) facetOnly.Floor = generation.FacetFloor;
             if (!live)
             {
                 return new Dictionary<string, TagCacheEntry>();
@@ -2143,6 +2472,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // 64-bit hash per key, plus the count), so no sort or list is needed.
             ulong excludedSum = 0;
             var excludedCount = 0;
+            Interlocked.Increment(ref _accessDigestWalks);
             foreach (var kvp in generation.Cache)
             {
                 if (!accessibleSet.Contains(kvp.Key))
@@ -2158,6 +2488,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
 
                 result[kvp.Key] = ProjectForUser(kvp.Key, kvp.Value, accessibleSet, generation.Cache);
+                if (facetOnly != null && since.HasValue && FacetPatchable(kvp.Value, since.Value)
+                    && (alsoInclude == null || !alsoInclude(kvp.Key, kvp.Value)))
+                {
+                    facetOnly.ContentStamps[kvp.Key] = EffectiveContentStamp(kvp.Value);
+                }
             }
 
             if (since.HasValue) removed = RemovedSince(since.Value, generation.Cache);
@@ -2170,7 +2505,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // result as shareable.
             if (StoreAccessDigest(access, generation, keyRevision) && !since.HasValue && alsoInclude == null)
             {
-                shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision);
+                shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean);
             }
 
             return result;
@@ -2179,18 +2514,195 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Whether what one user receives for <paramref name="entry"/> depends on their access set beyond the
         /// entry's own visibility: Series/Season facts drawn from episodes (quality and languages, the latest
-        /// episode, the Status facts) and matches made by a collection (Custom Tags, Leaving). Such an entry's
-        /// projection changes with access while its LastUpdated stays, so a delta answering a caller whose
-        /// access revision differs re-sends every one of them (see the controller's tag-data route).
+        /// episode, the Status facts), an Episode's Status facts drawn from its season, a BoxSet's newest member,
+        /// and matches made by a collection (Custom Tags, Leaving). Such an entry's projection changes with
+        /// access while its LastUpdated stays; <see cref="GetReconcileForUser"/> decides which of them a delta
+        /// answering a caller whose access revision differs must re-send.
         /// </summary>
         public static bool ProjectsAccess(TagCacheEntry entry)
             => entry.QualityEpisodeIds != null
                 || entry.LatestEpisodeId != null
                 || entry.StatusEpisodeIds != null
-                || entry.Leaving?.Collections != null
+                || HasCollectionFacts(entry);
+
+        /// <summary>Whether <paramref name="entry"/> carries a fact made by a collection (a collection Custom Tag or Leaving collections).</summary>
+        private static bool HasCollectionFacts(TagCacheEntry entry)
+            => entry.Leaving?.Collections != null
                 || (entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
 
-        /// <summary>One entry as a user with <paramref name="accessibleSet"/> may see it (every per-user projection, in order).</summary>
+        /// <summary>
+        /// Whether a delta since <paramref name="since"/> may carry <paramref name="entry"/> (the published entry)
+        /// as a facet patch: it changed after the cursor, every field but its facets is as it was at the cursor,
+        /// and what a user receives for the fields a patch does not carry is the entry's own value. Not a series'
+        /// or season's quality (it reads the episodes' entries, which can change without restamping it), nor a
+        /// collection-made Custom Tag (it reads collection membership): those go whole, freshly projected, as
+        /// before. Its latest-episode and Status facts depend on whether their source episodes are visible, which
+        /// the filter revision does not pin for a source without a cache entry, so the patch carries them as the
+        /// user receives them now (<see cref="TagCacheFacetPatch"/>). The caller also leaves out Spoiler-Guarded
+        /// entries.
+        /// </summary>
+        /// <param name="entry">The published entry.</param>
+        /// <param name="since">The delta cursor.</param>
+        internal static bool FacetPatchable(TagCacheEntry entry, long since)
+            => entry.LastUpdated > since
+                && EffectiveContentStamp(entry) <= since
+                && entry.QualityEpisodeIds == null
+                && !(entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
+
+        /// <summary>
+        /// The delta for a caller whose copy was made under another access revision (the tag-cache route's access
+        /// reconcile): the entries a <paramref name="since"/> delta carries (changed after the cursor, or asked for
+        /// by <paramref name="alsoInclude"/>: the caller's Spoiler-Guarded entries), plus every visible entry whose
+        /// copy may be out of date, all from one generation capture and projected as a full load projects them.
+        /// The copy was projected under an access set the server no longer knows (only its digest), so an entry
+        /// whose facts depend on access (<see cref="ProjectsAccess"/>) is re-sent when:
+        /// <list type="bullet">
+        /// <item>it has a collection-made fact (the collections' access is in the revision only as a digest);</item>
+        /// <item>a source it draws facts from (<see cref="TagCacheEntry.LatestEpisodeId"/>,
+        /// <see cref="TagCacheEntry.StatusEpisodeIds"/>, <see cref="TagCacheEntry.QualityEpisodeIds"/>) is not visible
+        /// to the user now or has no entry: its projection depends on this access set, or on access to an id the
+        /// revision does not cover;</item>
+        /// <item>a source it draws facts from is re-sent by this delta, and so on (the closure): a re-sent entry may be
+        /// newly visible, which the client would otherwise see as an id missing from its copy.</item>
+        /// </list>
+        /// Any other visible entry draws facts only from visible, cached entries this delta does not carry, so its
+        /// projection is the shared entry. A copy of it made while one of those sources was hidden and cached lacks
+        /// that source, which <paramref name="visible"/> names. That is a grant of an existing, unchanged item: the
+        /// client then asks again with <paramref name="everyProjected"/>, which carries every visible entry that
+        /// depends on access (the rule every reconcile used before), so a granted episode, season, series or
+        /// collection is still reconciled in place, and only a grant that leaves the copy short after that (a
+        /// movie) needs a full load (tags/tag-pipeline.js). A copy made while a source was hidden and had no entry
+        /// is covered by the writers: an entry counting an id that then gets its first entry is restamped with it
+        /// (<see cref="RestampEntriesCountingNewEntries"/>), so the delta that carries the new entry carries the
+        /// entries counting it too, whatever kind of delta that is; before that, a source without an entry never
+        /// settles an entry. A delta served while a stale access set hid a source just stored returns a cursor older
+        /// than its stamp, because the writers that apply library changes drop the access sets before they move the
+        /// timestamp, so the next delta re-sends it with its dependants instead of the client loading in full (in the
+        /// other order the copy still ends right, through that full load). Typically, when an item the user
+        /// cannot see is added or removed, this is only what changed since the cursor; the old rule re-sent every
+        /// series, season and numbered episode the user can see.
+        /// </summary>
+        /// <param name="user">The caller (or the user an administrator reads for).</param>
+        /// <param name="since">The caller's cursor.</param>
+        /// <param name="alsoInclude">Older entries to carry anyway (the guarded rider), or null.</param>
+        /// <param name="everyProjected">Carry every visible entry whose facts depend on access (<see cref="ProjectsAccess"/>), not only those whose copy may be out of date: asked for by a client whose copy lacks a visible id.</param>
+        /// <param name="version">The generation's version.</param>
+        /// <param name="timestamp">The generation's timestamp.</param>
+        /// <param name="accessRevision">The user's access revision for this generation, as <see cref="GetCacheForUser(JUser, out long, out long, out string, long?, Func{string, TagCacheEntry, bool}?)"/> computes it.</param>
+        /// <param name="removed">The keys removed after <paramref name="since"/>.</param>
+        /// <param name="visible">Every key the user can see in this generation, ordinally sorted, from the same access set as the entries and the revision (see <see cref="VisibleKeysOf"/>); null when the cache is not live.</param>
+        /// <returns>The entries to send, projected for <paramref name="user"/>.</returns>
+        public Dictionary<string, TagCacheEntry> GetReconcileForUser(JUser user, long since, Func<string, TagCacheEntry, bool>? alsoInclude, bool everyProjected, out long version, out long timestamp, out string accessRevision, out string[] removed, out string[]? visible)
+        {
+            accessRevision = "none";
+            removed = Array.Empty<string>();
+            visible = null;
+            var generation = CaptureGeneration(out var live);
+            version = generation.Version;
+            timestamp = generation.Timestamp;
+            if (!live)
+            {
+                return new Dictionary<string, TagCacheEntry>();
+            }
+
+            var access = ResolveUserAccess(user);
+            var accessibleSet = access.Ids;
+            var cache = generation.Cache;
+            // A source settles an entry when the user can see it and it has an entry. Source lists are shared (one
+            // StatusEpisodeIds array per season), so each distinct list is checked once.
+            var settledLists = new Dictionary<string[], bool>();
+            bool Settled(string id) => accessibleSet.Contains(id) && cache.ContainsKey(id);
+            bool AllSettled(string[]? ids)
+            {
+                if (ids == null) return true;
+                if (!settledLists.TryGetValue(ids, out var all))
+                {
+                    all = Array.TrueForAll(ids, Settled);
+                    settledLists[ids] = all;
+                }
+
+                return all;
+            }
+
+            // One walk: the entries to send, and the visible entries with settled sources, which only the closure
+            // below can add.
+            var send = new List<KeyValuePair<string, TagCacheEntry>>();
+            var linked = new List<KeyValuePair<string, TagCacheEntry>>();
+            foreach (var kvp in cache)
+            {
+                if (!accessibleSet.Contains(kvp.Key)) continue;
+
+                var entry = kvp.Value;
+                var projects = ProjectsAccess(entry);
+                if (entry.LastUpdated > since
+                    || (alsoInclude != null && alsoInclude(kvp.Key, entry))
+                    || (projects && (everyProjected
+                        || HasCollectionFacts(entry)
+                        || (entry.LatestEpisodeId != null && !Settled(entry.LatestEpisodeId))
+                        || !AllSettled(entry.StatusEpisodeIds)
+                        || !AllSettled(entry.QualityEpisodeIds))))
+                {
+                    send.Add(kvp);
+                }
+                else if (projects)
+                {
+                    linked.Add(kvp);
+                }
+            }
+
+            // The closure, a layer at a time: an entry drawing facts from one added in the previous layer joins the
+            // next (an episode's season siblings, its season and series, then a collection whose newest member is
+            // that series).
+            var frontier = new HashSet<string>(send.Select(kvp => kvp.Key), StringComparer.Ordinal);
+            while (frontier.Count > 0 && linked.Count > 0)
+            {
+                var layer = frontier;
+                var hitLists = new Dictionary<string[], bool>();
+                bool AnyIn(string[]? ids)
+                {
+                    if (ids == null) return false;
+                    if (!hitLists.TryGetValue(ids, out var hit))
+                    {
+                        hit = Array.Exists(ids, layer.Contains);
+                        hitLists[ids] = hit;
+                    }
+
+                    return hit;
+                }
+
+                var next = new HashSet<string>(StringComparer.Ordinal);
+                linked.RemoveAll(kvp =>
+                {
+                    var entry = kvp.Value;
+                    if (!((entry.LatestEpisodeId != null && layer.Contains(entry.LatestEpisodeId)) || AnyIn(entry.StatusEpisodeIds) || AnyIn(entry.QualityEpisodeIds))) return false;
+                    send.Add(kvp);
+                    next.Add(kvp.Key);
+                    return true;
+                });
+                frontier = next;
+            }
+
+            var result = new Dictionary<string, TagCacheEntry>(send.Count);
+            foreach (var kvp in send)
+            {
+                result[kvp.Key] = ProjectForUser(kvp.Key, kvp.Value, accessibleSet, cache);
+            }
+
+            removed = RemovedSince(since, cache);
+            // The excluded-key digest every other walk serves for this set and state (usually memoised by the
+            // controller's first walk), so a reconcile never serves a revision a plain delta would not.
+            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet);
+            // Under the same set: a set resolved again later (access changed meanwhile) could name an id this delta
+            // was not chosen for, and the client would accept a copy no later reconcile repairs.
+            visible = VisibleKeysOf(accessibleSet, cache);
+            return result;
+        }
+
+        /// <summary>
+        /// One entry as a user with <paramref name="accessibleSet"/> may see it (every per-user projection, in order).
+        /// No projection changes Type or SeriesId: a paged full load reads its guarded keys from the stored entries
+        /// (<see cref="GetAccessibleKeysWhere"/>).
+        /// </summary>
         private TagCacheEntry ProjectForUser(string key, TagCacheEntry entry, HashSet<string> accessibleSet, IReadOnlyDictionary<string, TagCacheEntry> cache)
         {
             var visible = WithVisibleLeaving(WithVisibleCustomTags(entry, Guid.TryParse(key, out var itemId) ? itemId : Guid.Empty, accessibleSet), accessibleSet);
@@ -2241,25 +2753,46 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         /// <summary>
-        /// Every cache key <paramref name="user"/> may see in the current generation, ordinally sorted, or null
-        /// when the cache is not live or no longer at <paramref name="version"/> (the client replaces its copy
-        /// then anyway). Sent with a delta whose access revision differs from the client's, so a copy whose only
-        /// change is access can drop what the user can no longer see instead of downloading everything; the
-        /// list names only items the user can see.
+        /// Every key of <paramref name="cache"/> in <paramref name="accessible"/>, ordinally sorted: the <c>visible</c>
+        /// list an access reconcile sends (<see cref="GetReconcileForUser"/>), so a copy whose only change is access
+        /// can drop what the user can no longer see instead of downloading everything. It names only items the user
+        /// can see.
         /// </summary>
-        public string[]? VisibleKeys(JUser user, long version)
+        private string[] VisibleKeysOf(HashSet<string> accessible, ConcurrentDictionary<string, TagCacheEntry> cache)
         {
-            var generation = CaptureGeneration(out var live);
-            if (!live || generation.Version != version) return null;
-            var accessible = ResolveUserAccess(user).Ids;
             // In the shared sorted index's order: no sort per request.
-            var keys = new List<string>(Math.Min(accessible.Count, generation.Cache.Count));
-            foreach (var key in SortedKeys(generation.Cache))
+            var keys = new List<string>(Math.Min(accessible.Count, cache.Count));
+            foreach (var key in SortedKeys(cache))
             {
-                if (accessible.Contains(key) && generation.Cache.ContainsKey(key)) keys.Add(key);
+                if (accessible.Contains(key) && cache.ContainsKey(key)) keys.Add(key);
             }
 
             return keys.ToArray();
+        }
+
+        /// <summary>
+        /// The keys of every entry <paramref name="user"/> may see in the current generation whose stored entry
+        /// <paramref name="predicate"/> accepts, unordered (ordinal set); empty when the cache is not live. The
+        /// predicate sees the shared entry before any per-user projection (which never changes its Type or
+        /// SeriesId), and nothing is projected, cloned or returned but the keys: a paged full load reads its
+        /// Spoiler Guard fingerprint's guarded keys here instead of fetching and stripping every guarded entry
+        /// on each page, and its page strip then treats those keys as guarded.
+        /// </summary>
+        /// <param name="user">The user whose access set filters the keys.</param>
+        /// <param name="predicate">Which entries to name, given the key and the stored entry.</param>
+        /// <returns>The matching keys.</returns>
+        public HashSet<string> GetAccessibleKeysWhere(JUser user, Func<string, TagCacheEntry, bool> predicate)
+        {
+            var generation = CaptureGeneration(out var live);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (!live) return keys;
+            var accessibleSet = ResolveUserAccess(user).Ids;
+            foreach (var kvp in generation.Cache)
+            {
+                if (accessibleSet.Contains(kvp.Key) && predicate(kvp.Key, kvp.Value)) keys.Add(kvp.Key);
+            }
+
+            return keys;
         }
 
         /// <summary>
@@ -2376,6 +2909,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             ulong excludedSum = 0;
             var excludedCount = 0;
+            Interlocked.Increment(ref _accessDigestWalks);
             foreach (var kvp in generation.Cache)
             {
                 if (!access.Ids.Contains(kvp.Key))
@@ -2423,7 +2957,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 quiescent = quiescent
                     && Interlocked.CompareExchange(ref _inPlaceWriters, 0, 0) == 0
                     && Interlocked.Read(ref _mutationEpoch) == epoch;
-                return new CacheGeneration(cache, version, timestamp, maxLastUpdated, epoch, quiescent);
+                return new CacheGeneration(cache, version, timestamp, maxLastUpdated, epoch, quiescent, Interlocked.Read(ref _facetFloor));
             }
         }
 
@@ -2455,31 +2989,110 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// The user's accessible-id set, from <see cref="_userAccessCache"/> while
-        /// its entry is current (same access generation, within the TTL), else
-        /// computed with one GetItemIds query and cached.
+        /// its entry is current (same access generation, within the TTL, a user
+        /// record with the same access columns, see <see cref="AccessFingerprint"/>),
+        /// else computed with one GetItemIds query and cached. Requests that miss
+        /// together for the same user, under the same access generation and with
+        /// the same access columns, share one query (see <see cref="_accessFlights"/>):
+        /// each of them observed that generation and holds a record the query reads
+        /// the same way, so the set is one it could have computed itself. When that
+        /// query fails, each of them runs its own, unshared.
         /// </summary>
-        private UserAccess ResolveUserAccess(JUser user)
+        /// <param name="user">The user, as the caller looked them up.</param>
+        /// <param name="observedGeneration">The access generation the caller read before it looked the user up
+        /// (the bootstrap warm); null reads it now, as every request did before queries were shared.</param>
+        private UserAccess ResolveUserAccess(JUser user, long? observedGeneration = null)
         {
             var userKey = user.Id.ToString("N");
-
-            // Check user access cache
-            if (_userAccessCache.TryGetValue(userKey, out var cached)
-                && cached.Generation == Interlocked.Read(ref _userAccessGeneration)
-                && DateTime.UtcNow - cached.CachedAt < UserAccessCacheTtl)
+            // Computed only when the cached set is not for this exact version of the record.
+            string? fingerprint = null;
+            // Read once, before any wait: a request that waited on a shared query and then queries for itself
+            // stores its set only while the generation it first observed is still current. A user record read
+            // before an access change (a snapshot the change did not touch) then never lands in the cache under
+            // the generation that change started, however long the wait.
+            var accessGeneration = observedGeneration ?? Interlocked.Read(ref _userAccessGeneration);
+            var sharedQueryFailed = false;
+            while (true)
             {
-                return cached;
+                if (TryGetCurrentAccess(userKey, user, fingerprint, out var cached)) return cached;
+                fingerprint ??= AccessFingerprint(user);
+
+                // After a failed shared query, every waiter queries at once instead of lining up behind a new
+                // leader: a query that keeps failing then fails them all in about one more query's time, not
+                // one query's time for each request ahead of them.
+                if (sharedQueryFailed) return QueryUserAccess(user, userKey, accessGeneration, fingerprint);
+
+                var flightKey = (userKey, accessGeneration, fingerprint);
+                var mine = new AccessFlight();
+                var flight = _accessFlights.GetOrAdd(flightKey, mine);
+                if (!ReferenceEquals(flight, mine))
+                {
+                    // The same query is running on another thread (registered by the thread running it,
+                    // never by queued work): wait for its answer. A failed one is not shared: look once
+                    // more, then run this request's own query.
+                    if (flight.Wait() is { } shared) return shared;
+                    sharedQueryFailed = true;
+                    continue;
+                }
+
+                UserAccess? access = null;
+                try
+                {
+                    // A query that finished between the check above and this flight already stored its set.
+                    access = TryGetCurrentAccess(userKey, user, fingerprint, out var stored) ? stored : QueryUserAccess(user, userKey, accessGeneration, fingerprint);
+                    return access;
+                }
+                finally
+                {
+                    // Removed before completing, so a waiter that looks again never finds this flight.
+                    _accessFlights.TryRemove(new KeyValuePair<(string User, long Generation, string Access), AccessFlight>(flightKey, mine));
+                    mine.Complete(access);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The user's cached access set while it is current: same access generation, within the TTL, and computed
+        /// from a user record with the same access columns as <paramref name="user"/>'s copy (any record when null;
+        /// see <see cref="UserAccess.Serves"/>).
+        /// </summary>
+        private bool TryGetCurrentAccess(string userKey, JUser? user, string? fingerprint, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out UserAccess? access)
+        {
+            if (_userAccessCache.TryGetValue(userKey, out access)
+                && access.Generation == Interlocked.Read(ref _userAccessGeneration)
+                && DateTime.UtcNow - access.CachedAt < AccessSetTtl
+                && (user == null || access.Serves(user, fingerprint)))
+            {
+                return true;
             }
 
-            var accessGeneration = Interlocked.Read(ref _userAccessGeneration);
+            access = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Run the user's access query and cache its set (see <see cref="ResolveUserAccess"/>, the only caller).
+        /// When the user's previous set (expired, or from an older generation) holds exactly the same ids and
+        /// has a digest for the current cache state, that set and digest are kept: the digest depends only on
+        /// which cache keys the set excludes, so the next delta needs no walk of the cache to know it.
+        /// </summary>
+        private UserAccess QueryUserAccess(JUser user, string userKey, long accessGeneration, string fingerprint)
+        {
             var accessibleIds = _libraryManager.GetItemIds(new InternalItemsQuery(user)
             {
                 IncludeItemTypes = TaggableTypes.ToArray(),
                 Recursive = true
             });
-            var access = new UserAccess(
-                new HashSet<string>(accessibleIds.Select(id => id.ToString("N").ToLowerInvariant())),
-                DateTime.UtcNow,
-                accessGeneration);
+            var ids = AccessSet(accessibleIds, _cache);
+            var access = new UserAccess(ids, DateTime.UtcNow, accessGeneration, user.RowVersion, fingerprint);
+            if (_userAccessCache.TryGetValue(userKey, out var previous)
+                && previous.Digest is { } digest
+                && digest.Epoch == Interlocked.Read(ref _mutationEpoch)
+                && previous.Ids.Count == ids.Count
+                && ids.SetEquals(previous.Ids))
+            {
+                access = new UserAccess(previous.Ids, access.CachedAt, accessGeneration, access.UserVersion, fingerprint) { Digest = digest };
+            }
 
             // Store under _publishLock with the released flag re-checked:
             // the live check in CaptureGeneration is check-then-act, and a
@@ -2498,6 +3111,202 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             return access;
         }
+
+        /// <summary>
+        /// The access set of <paramref name="ids"/>: each id in N format, sized for the query's answer up front,
+        /// and for every id <paramref name="cache"/> has a key for, that key's own string, so a user's set adds
+        /// no second copy of the library's keys. An id the cache lacks (an excluded library, a virtual item)
+        /// gets a string of its own. Its members are exactly the ids, whatever the cache holds.
+        /// </summary>
+        /// <param name="ids">The ids the access query returned.</param>
+        /// <param name="cache">The published dictionary whose key strings are reused.</param>
+        /// <returns>The set of the ids' N-format strings.</returns>
+        internal static HashSet<string> AccessSet(IReadOnlyList<Guid> ids, ConcurrentDictionary<string, TagCacheEntry> cache)
+        {
+            var set = new HashSet<string>(ids.Count);
+            if (!cache.TryGetAlternateLookup<ReadOnlySpan<char>>(out var keys))
+            {
+                for (var i = 0; i < ids.Count; i++) set.Add(ids[i].ToString("N"));
+                return set;
+            }
+
+            Span<char> text = stackalloc char[32];
+            for (var i = 0; i < ids.Count; i++)
+            {
+                ids[i].TryFormat(text, out _, "N");
+                set.Add(keys.TryGetValue(text, out var key, out _) && text.SequenceEqual(key.AsSpan()) ? key : new string(text));
+            }
+
+            return set;
+        }
+
+        /// <summary>
+        /// The columns of <paramref name="user"/>'s record the access query can read, as one string: every column
+        /// of the user except the ones Jellyfin writes when it records activity or a sign-in (<c>LastActivityDate</c>,
+        /// <c>LastLoginDate</c>, <c>InvalidLoginAttemptCount</c>, <c>RowVersion</c>) and the password hash, which
+        /// no access rule reads, then every permission and preference (kind and value) and access schedule, sorted.
+        /// Copies with the same fingerprint get the same answer from the access query for one library state, so a
+        /// set outlives Jellyfin's activity save (at most once a minute per user) but not a save that changes any
+        /// other column, such as a policy save Jellyfin 10.11 publishes no event for. Every value is
+        /// length-prefixed, so no value can run into the next.
+        /// </summary>
+        /// <param name="user">A copy of the user record.</param>
+        /// <returns>The fingerprint.</returns>
+        internal static string AccessFingerprint(JUser user)
+        {
+            var text = new System.Text.StringBuilder(512);
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            void Add(string? value)
+            {
+                if (value == null) text.Append('-');
+                else text.Append(value.Length).Append(':').Append(value);
+                text.Append(';');
+            }
+
+            void Flag(bool value) => text.Append(value ? "1;" : "0;");
+
+            Add(user.Id.ToString("N"));
+            Add(user.InternalId.ToString(invariant));
+            Add(user.Username); // NormalizedUsername (Jellyfin 12 only) is derived from it
+            Add(user.AuthenticationProviderId);
+            Add(user.PasswordResetProviderId);
+            Flag(user.MustUpdatePassword);
+            Flag(user.EnableLocalPassword);
+            Add(user.LoginAttemptsBeforeLockout?.ToString(invariant));
+            Add(user.MaxActiveSessions.ToString(invariant));
+            Add(user.MaxParentalRatingScore?.ToString(invariant));
+            Add(user.MaxParentalRatingSubScore?.ToString(invariant));
+            Add(user.RemoteClientBitrateLimit?.ToString(invariant));
+            Add(user.SyncPlayAccess.ToString());
+            Add(user.AudioLanguagePreference);
+            Add(user.SubtitleLanguagePreference);
+            Add(user.SubtitleMode.ToString());
+            Flag(user.PlayDefaultAudioTrack);
+            Flag(user.DisplayMissingEpisodes);
+            Flag(user.DisplayCollectionsView);
+            Flag(user.HidePlayedInLatest);
+            Flag(user.RememberAudioSelections);
+            Flag(user.RememberSubtitleSelections);
+            Flag(user.EnableNextEpisodeAutoPlay);
+            Flag(user.EnableAutoLogin);
+            Flag(user.EnableUserPreferenceAccess);
+            Add(user.CastReceiverId);
+
+            Add(user.Permissions.Count.ToString(invariant));
+            foreach (var permission in user.Permissions.OrderBy(p => p.Kind).ThenBy(p => p.Value))
+            {
+                Add(permission.Kind.ToString());
+                Flag(permission.Value);
+            }
+
+            Add(user.Preferences.Count.ToString(invariant));
+            foreach (var preference in user.Preferences.OrderBy(p => p.Kind).ThenBy(p => p.Value, StringComparer.Ordinal))
+            {
+                Add(preference.Kind.ToString());
+                Add(preference.Value);
+            }
+
+            Add(user.AccessSchedules.Count.ToString(invariant));
+            foreach (var schedule in user.AccessSchedules.OrderBy(a => a.DayOfWeek).ThenBy(a => a.StartHour).ThenBy(a => a.EndHour))
+            {
+                Add(schedule.DayOfWeek.ToString());
+                Add(schedule.StartHour.ToString("R", invariant));
+                Add(schedule.EndHour.ToString("R", invariant));
+            }
+
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Record that <paramref name="userId"/> read their own tag cache (GET tag-cache), so their next page
+        /// load's /bootstrap may warm their access set (see <see cref="WarmUserAccess"/>).
+        /// </summary>
+        /// <param name="userId">The reader, who is also the user whose cache was read.</param>
+        public void NoteTagCacheReader(Guid userId) => _tagCacheReaders[userId] = 1;
+
+        /// <summary>
+        /// Called by /bootstrap, which a web page load sends before its tag pipeline asks for a tag-cache delta.
+        /// When <paramref name="userId"/> has read their tag cache since the last warm and that delta would have
+        /// to compute their access set, or its digest for the current cache state, both are computed now in the
+        /// background, so the delta finds them ready or joins the query already running
+        /// (see <see cref="ResolveUserAccess"/>). It computes exactly what the delta would, only earlier, and
+        /// returns nothing; the access TTL, generation and user-record rules apply to it unchanged.
+        /// </summary>
+        /// <param name="userId">The token user of the bootstrap request.</param>
+        /// <param name="lookupUser">Resolves that user (called on the background thread, only when warming).</param>
+        /// <returns>The warm, or a completed task when none was started.</returns>
+        public Task WarmUserAccess(Guid userId, Func<JUser?> lookupUser)
+        {
+            if (_disposed || !ServerModeEnabled || _cacheReleased) return Task.CompletedTask;
+            if (!_tagCacheReaders.TryGetValue(userId, out var read) || read != 1) return Task.CompletedTask;
+            if (HasWarmAccess(userId.ToString("N"))) return Task.CompletedTask;
+            // The warm slot first: while a warm for this user runs, a read that came after it started leaves the
+            // flag set for the next page load instead of being consumed by one that starts no warm.
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_accessWarms.TryAdd(userId, done.Task)) return Task.CompletedTask;
+            // One warm per read: a user whose page loads no longer read the tag cache is warmed at most once more.
+            if (!_tagCacheReaders.TryUpdate(userId, 0, 1))
+            {
+                _accessWarms.TryRemove(new KeyValuePair<Guid, Task>(userId, done.Task));
+                done.TrySetResult();
+                return Task.CompletedTask;
+            }
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    WarmUserAccessNow(userId, lookupUser);
+                }
+                catch (Exception ex)
+                {
+                    // The delta computes the set itself, as it would have without the warm.
+                    _logger.Warning($"[TagCache] Could not prepare a user's access set ahead of their page load: {ex.Message}");
+                }
+                finally
+                {
+                    _accessWarms.TryRemove(new KeyValuePair<Guid, Task>(userId, done.Task));
+                    done.TrySetResult();
+                }
+            });
+            return done.Task;
+        }
+
+        /// <summary>The warm's work (see <see cref="WarmUserAccess"/>): the set through the shared query path, then its digest.</summary>
+        private void WarmUserAccessNow(Guid userId, Func<JUser?> lookupUser)
+        {
+            if (_disposed) return;
+            CaptureGeneration(out var live);
+            if (!live) return;
+            // Read before the lookup, and bound to it: a user record read before an access change (Jellyfin 12
+            // publishes a policy save once it is saved) never lands in the cache under the generation that
+            // change started. A change during the lookup leaves the set to the page's own request.
+            var accessGeneration = Interlocked.Read(ref _userAccessGeneration);
+            var user = lookupUser();
+            if (user == null || user.Id != userId || Interlocked.Read(ref _userAccessGeneration) != accessGeneration) return;
+            var access = ResolveUserAccess(user, accessGeneration);
+            // As TryGetSerializedItems: captured after the query, and only a stable state gets a digest.
+            var generation = CaptureGeneration(out live);
+            if (!live || !generation.Quiescent) return;
+            ResolveAccessDigest(access, generation);
+        }
+
+        /// <summary>
+        /// Whether the user's cached access set is current and has a digest for the current cache state. The user
+        /// is not looked up here, so a set from an older version of their record counts too. Their request uses it
+        /// when that record has the same access columns (after Jellyfin's activity save), and otherwise computes
+        /// its own, as it would have without the warm.
+        /// </summary>
+        private bool HasWarmAccess(string userKey)
+            => TryGetCurrentAccess(userKey, null, null, out var access)
+                && access.Digest is { } digest
+                && digest.Epoch == Interlocked.Read(ref _mutationEpoch);
+
+        /// <summary>Every bootstrap warm running now (tests wait on them).</summary>
+        internal Task AccessWarmsIdle() => Task.WhenAll(_accessWarms.Values);
+
+        /// <summary>How many walks of the cache computed an access digest (see <see cref="_accessDigestWalks"/>).</summary>
+        internal long AccessDigestWalks => Interlocked.Read(ref _accessDigestWalks);
 
         /// <summary>
         /// The memoized accessRevision of <paramref name="access"/> for exactly
@@ -2550,6 +3359,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// request on its own, nothing to share).
         /// </summary>
         public bool TryGetSerializedItems(JUser user, out long version, out long timestamp, out string accessRevision, out byte[] itemsJson, out int count, out bool shareable)
+            => TryGetSerializedItems(user, false, out version, out timestamp, out accessRevision, out itemsJson, out count, out shareable);
+
+        /// <summary>
+        /// <see cref="TryGetSerializedItems(JUser, out long, out long, out string, out byte[], out int, out bool)"/>
+        /// for the bytes of one form: the lean form (TagCacheLeanWire) when
+        /// <paramref name="lean"/> is set, else the default one. The two are
+        /// kept apart, so neither is ever answered with the other.
+        /// </summary>
+        public bool TryGetSerializedItems(JUser user, bool lean, out long version, out long timestamp, out string accessRevision, out byte[] itemsJson, out int count, out bool shareable)
         {
             itemsJson = Array.Empty<byte>();
             count = 0;
@@ -2576,7 +3394,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             {
                 foreach (var entry in _serializedItems)
                 {
-                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, accessRevision))
+                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean))
                     {
                         entry.LastUsedTicks = DateTime.UtcNow.Ticks;
                         itemsJson = entry.Json;
@@ -2608,7 +3426,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // Older states can never be served again; a same-key entry is
                 // replaced (identical bytes, the newer copy just keeps the usage stamp).
                 _serializedItems.RemoveAll(entry => entry.Key.Epoch != key.Epoch
-                    || entry.Key.Matches(key.Version, key.Timestamp, key.Epoch, key.AccessRevision));
+                    || entry.Key.Matches(key.Version, key.Timestamp, key.Epoch, key.AccessRevision, key.Lean));
                 _serializedItems.Add(new SerializedItems(key, itemsJson, count));
 
                 // Bound by count and bytes, evicting the least recently used; the
@@ -2721,6 +3539,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // flush defers while the rebuild lock is held and applies
                     // them to the new cache after the swap.
                     TagCacheMonitor.Instance?.EnsureSubscribed();
+                    // Nothing reads the cache: stay idle (see TagCacheIdle.cs);
+                    // the first reader loads and catches up as this would.
+                    if (StayIdleOnEnable())
+                    {
+                        _logger.Info("[TagCache] Server-Side Tag Cache enabled; idle until a tag type, native poster tags or the audio language sync is on.");
+                        return;
+                    }
+
                     OnServerModeEnabled();
                 }
                 else
@@ -2748,6 +3574,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         internal void OnServerModeDisabled()
         {
+            ReleaseCache();
+            _logger.Info("[TagCache] Server-Side Tag Cache disabled; in-memory cache released (snapshot kept on disk for re-enable).");
+        }
+
+        /// <summary>
+        /// The release shared by the switch going off and the cache going idle
+        /// (see <see cref="OnServerModeDisabled"/>): save if dirty, then drop the
+        /// in-memory cache, queued ids and per-user access sets, under the
+        /// rebuild lock.
+        /// </summary>
+        private void ReleaseCache()
+        {
             _rebuildLock.Wait();
             try
             {
@@ -2771,6 +3609,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     {
                         _cacheReleased = true;
                         _cache = new ConcurrentDictionary<string, TagCacheEntry>();
+                        // The paged load's sorted key index holds the old dictionary: drop it
+                        // too, or the released entries stay in memory.
+                        _sortedKeys = null;
                         Interlocked.Exchange(ref _maxLastUpdated, 0);
                         ClearTombstones();
                         Interlocked.Increment(ref _mutationEpoch);
@@ -2783,8 +3624,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             {
                 _rebuildLock.Release();
             }
-
-            _logger.Info("[TagCache] Server-Side Tag Cache disabled; in-memory cache released (snapshot kept on disk for re-enable).");
         }
 
         /// <summary>
@@ -2829,6 +3668,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
+        /// <summary>
+        /// Give the entries of a cache about to be published (a snapshot just read, a full build's new dictionary)
+        /// one instance of each repeated string (see <see cref="TagCacheStringCanonicalizer"/>). Values stay equal,
+        /// so every response, snapshot and ETag is unchanged. Throws only to cancel: any other failure leaves some
+        /// references replaced and the rest as they were, all equal, and the publish goes ahead. Not used by the
+        /// flush, reconcile or on-demand paths, which change entries in the live cache.
+        /// </summary>
+        /// <param name="items">The unpublished entries.</param>
+        /// <param name="pass">"loaded" or "built", for the log.</param>
+        /// <param name="cancellationToken">The build's token (none for a load).</param>
+        /// <exception cref="OperationCanceledException">The build was cancelled during the pass.</exception>
+        private void ShareRepeatedStrings(IReadOnlyCollection<KeyValuePair<string, TagCacheEntry>> items, string pass, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var distinct = TagCacheStringCanonicalizer.Canonicalize(items, cancellationToken);
+                _logger.Debug($"[TagCache] Shared repeated strings of {items.Count} {pass} entries ({distinct} distinct strings) in {sw.ElapsedMilliseconds} ms");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A cancelled build publishes nothing, as when it is cancelled between pages.
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[TagCache] Could not share repeated strings of the {pass} cache: {ex.Message}");
+            }
+        }
+
         private void LoadFromDiskCore()
         {
             NoteLogoBaseline();
@@ -2856,11 +3725,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // Discard a cache written by an older schema (e.g. predating
                     // SeriesId) rather than serving entries the strip paths can't
                     // process. Starting empty is safe — the refresh task rebuilds it.
-                    if (data.SchemaVersion != CurrentCacheSchemaVersion)
+                    // Both layouts of the current entry schema load (see SnapshotSchemaVersion).
+                    if (data.SchemaVersion != CurrentCacheSchemaVersion && data.SchemaVersion != SnapshotSchemaVersion)
                     {
                         _logger.Info($"[TagCache] On-disk cache schema v{data.SchemaVersion} != current v{CurrentCacheSchemaVersion}; discarding {data.Items.Count} entries and rebuilding on next scan.");
                         return;
                     }
+                    // Entries without their contributor lists would skip the per-user
+                    // Status filter, so a snapshot that can't restore them is discarded.
+                    // Restored before the strings are shared, so the lists a snapshot
+                    // stores once (StatusLists) hold the entry keys' strings too.
+                    if (!RestoreStatusLists(data))
+                    {
+                        _logger.Warning($"[TagCache] On-disk cache is missing contributor lists its entries name; discarding {data.Items.Count} entries and rebuilding on next scan.");
+                        return;
+                    }
+
+                    // JSON gives every value its own string: share them while nothing else holds the entries.
+                    ShareRepeatedStrings(data.Items, "loaded", CancellationToken.None);
                     // Re-gate right before publishing: deserializing a large
                     // snapshot takes long enough for the admin to flip the
                     // setting off mid-load, and publishing then would park the
@@ -2871,15 +3753,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         return;
                     }
 
-                    // JSON duplicates each sibling's array. Intern once while loading
-                    // that payload, so later refreshes compare one list per season.
-                    var contributorLists = new Dictionary<string[], string[]>(new StatusSourceComparer());
-                    foreach (var entry in data.Items.Values)
-                    {
-                        if (entry.StatusEpisodeIds is not { } sources) continue;
-                        if (contributorLists.TryGetValue(sources, out var shared)) entry.StatusEpisodeIds = shared;
-                        else contributorLists.Add(sources, sources);
-                    }
                     var loaded = new ConcurrentDictionary<string, TagCacheEntry>(data.Items);
                     var loadedMaxLastUpdated = MaxLastUpdated(loaded);
 
@@ -2905,6 +3778,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                                 RaiseMax(ref _maxTombstone, stamp);
                                 RaiseMax(ref _lastStamp, stamp);
                             }
+                            // Past every stamp loaded or issued so far; raising the last stamp to it keeps every
+                            // later stamp above it even if the clock goes back (see _facetFloor).
+                            var facetFloor = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                                Math.Max(Math.Max(Interlocked.Read(ref _lastStamp), Interlocked.Read(ref _maxLastUpdated)),
+                                    Math.Max(Interlocked.Read(ref _lastModified), Interlocked.Read(ref _maxTombstone))) + 1);
+                            RaiseMax(ref _lastStamp, facetFloor);
+                            Interlocked.Exchange(ref _facetFloor, facetFloor);
                             Interlocked.Increment(ref _mutationEpoch);
                             ClearSerializedItems();
                         }
@@ -2984,6 +3864,92 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
         }
 
+        /// <summary>
+        /// The snapshot's contributor lists: each distinct <see cref="TagCacheEntry.StatusEpisodeIds"/>
+        /// list of <paramref name="items"/> once (by content, in first-seen order), and for every entry
+        /// the index of its list (an empty one included), or <see cref="NoStatusList"/> when it has none,
+        /// so a ref missing from the file is told apart from an entry without a list. Each entry's list
+        /// is read once, here, so the ref names the list that entry instance holds.
+        /// </summary>
+        private static (string[][] Lists, Dictionary<string, int> Refs) ShareStatusLists(Dictionary<string, TagCacheEntry> items)
+        {
+            var lists = new List<string[]>();
+            var refs = new Dictionary<string, int>(StringComparer.Ordinal);
+            // Episodes of a season share one instance in memory: look each instance up
+            // once, and compare content only for an instance not seen yet (a season's
+            // own list usually has the same episodes as its episodes' list).
+            var byInstance = new Dictionary<string[], int>(ReferenceEqualityComparer.Instance);
+            var byContent = new Dictionary<string[], int>(new StatusSourceComparer());
+            foreach (var (key, entry) in items)
+            {
+                if (entry.StatusEpisodeIds is not { } list)
+                {
+                    refs[key] = NoStatusList;
+                    continue;
+                }
+                if (!byInstance.TryGetValue(list, out var index))
+                {
+                    if (!byContent.TryGetValue(list, out index))
+                    {
+                        index = lists.Count;
+                        lists.Add(list);
+                        byContent.Add(list, index);
+                    }
+                    byInstance.Add(list, index);
+                }
+                refs[key] = index;
+            }
+
+            return (lists.ToArray(), refs);
+        }
+
+        /// <summary>
+        /// Give the loaded entries their contributor lists, one shared instance per distinct
+        /// content (as in memory, where sibling refreshes compare lists by instance): the lists
+        /// inside the entries of a snapshot written before <see cref="SnapshotSchemaVersion"/>,
+        /// or the snapshot's <c>StatusLists</c> through its <c>StatusListRefs</c>. False when a
+        /// snapshot of that layout lacks either field, holds a null list, has a ref to a list or
+        /// an entry it does not hold, or lacks the ref of one of its entries: its entries can't be
+        /// trusted to have their lists (one without would skip the per-user Status filter).
+        /// </summary>
+        private static bool RestoreStatusLists(TagCacheDiskFormat data)
+        {
+            var shared = new Dictionary<string[], string[]>(new StatusSourceComparer());
+            string[] Intern(string[] list)
+            {
+                if (shared.TryGetValue(list, out var known)) return known;
+                shared.Add(list, list);
+                return list;
+            }
+
+            // A snapshot with the lists inside its entries repeats each sibling's
+            // array. Intern once while loading that payload, so later refreshes
+            // compare one list per season.
+            foreach (var entry in data.Items.Values)
+            {
+                if (entry.StatusEpisodeIds is { } sources) entry.StatusEpisodeIds = Intern(sources);
+            }
+
+            if (data.SchemaVersion != SnapshotSchemaVersion) return true;
+            // Every entry has a ref (see ShareStatusLists): with each ref naming an entry,
+            // equal counts mean none is missing.
+            if (data.StatusLists is not { } lists || data.StatusListRefs is not { } refs || refs.Count != data.Items.Count) return false;
+            var restored = new string[lists.Length][];
+            for (var i = 0; i < lists.Length; i++)
+            {
+                if (lists[i] is not { } list) return false;
+                restored[i] = Intern(list);
+            }
+
+            foreach (var (key, index) in refs)
+            {
+                if (index < NoStatusList || index >= restored.Length || !data.Items.TryGetValue(key, out var entry)) return false;
+                entry.StatusEpisodeIds = index == NoStatusList ? null : restored[index];
+            }
+
+            return true;
+        }
+
         /// <summary>Find only containers whose next relevant air date has passed.</summary>
         private Guid[] DueStatusContainers() => _cache
             .Where(pair => pair.Value.NextEpisodePremiere is { } boundary && boundary <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
@@ -3002,8 +3968,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             QueueCollectionsOfChangedMembers();
             if (!changed) return;
             // Changed entries reach clients as a delta (their LastUpdated); only removals and rebuild swaps change the version.
-            TouchLastModified();
+            // Access sets first, then the timestamp, as the change flush does (see the comment there).
             InvalidateUserAccess();
+            TouchLastModified();
             ScheduleDebouncedSave();
         }
 
@@ -3042,7 +4009,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     Interlocked.Exchange(ref _collectionMembersDirty, 0);
                     var data = new TagCacheDiskFormat
                     {
-                        SchemaVersion = CurrentCacheSchemaVersion,
+                        SchemaVersion = SnapshotSchemaVersion,
                         Version = Interlocked.Read(ref _version),
                         LastModified = Interlocked.Read(ref _lastModified),
                         LastReconciledUtcTicks = Interlocked.Read(ref _lastReconciledUtcTicks),
@@ -3056,6 +4023,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                             .ToDictionary(pair => pair.Key, pair => pair.Value.Select(id => id.ToString("N")).ToArray(), StringComparer.Ordinal),
                         CollectionMemberChanges = _collectionMemberChanges.IsEmpty ? null : new Dictionary<string, bool>(_collectionMemberChanges, StringComparer.Ordinal)
                     };
+                    // The lists come from the same copy the entries are written from, so each
+                    // entry is saved with the list it holds. Taken after that copy, which keeps
+                    // the fields above (the Custom tag fingerprint first) read before the entries.
+                    (data.StatusLists, data.StatusListRefs) = ShareStatusLists(data.Items);
 
                     // Serialize straight to the temp file: building the whole
                     // payload as one string first would transiently hold tens of
@@ -3202,6 +4173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // resurrecting a timer after teardown.
             _disposed = true;
             StopScenesRefresh();
+            DisposeIdleTimer();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -3251,6 +4223,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     using (BeginInPlaceWrites())
                     {
                         var applied = ApplyBatch(batch, RebuildWithBatchMemo(batch), RemoveEntry);
+                        applied |= RestampEntriesCountingNewEntries();
                         if (applied)
                         {
                             TouchLastModified();
@@ -4193,8 +5166,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Episodes the sort ranks equal (e.g. two versions of one episode,
             // stored as separate items) have no order of their own in the id
-            // query. A container's scan loaded its items with their image,
-            // provider and user-data rows joined in, and Entity Framework orders
+            // query. A container's scan loads its items with their provider
+            // rows joined in (TagEpisodeSelector's scan options keep that join
+            // for this reason), and Entity Framework orders
             // such a query by the item key after the requested keys, so within
             // its page the scan returned them by id (as stored: the GUID's
             // string form, which orders the same in either letter case). Do the
@@ -4591,6 +5565,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // The Custom tag rules (match fingerprint) the entries' CustomTags follow.
             public string? CustomTagsFingerprint { get; set; }
             public Dictionary<string, TagCacheEntry> Items { get; set; } = new();
+            // Snapshots at SnapshotSchemaVersion: each distinct StatusEpisodeIds list once (the
+            // entries leave it out), and for every entry the index of its list, or NoStatusList.
+            // Absent in older snapshots, whose entries hold their lists themselves.
+            public string[][]? StatusLists { get; set; }
+            public Dictionary<string, int>? StatusListRefs { get; set; }
             // Removed keys and their removal stamps (see _tombstones); absent in older snapshots.
             public Dictionary<string, long>? Tombstones { get; set; }
             // Each collection's members (see _collectionMembers); absent in older snapshots,

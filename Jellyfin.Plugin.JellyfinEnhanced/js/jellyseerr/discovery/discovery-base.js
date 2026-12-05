@@ -23,44 +23,10 @@
 (function(JE) {
     'use strict';
 
-    /**
-     * Extracts the item id from a detail-page URL (#!/details?id=...).
-     * @returns {string|null}
-     */
-    function idFromDetailUrl() {
-        const hash = window.location.hash;
-        if (!hash.includes('/details') || !hash.includes('id=')) {
-            return null;
-        }
-        try {
-            // (The query ends where the page's own fragment starts, see discovery-address.js.)
-            const params = new URLSearchParams((hash.split('?')[1] || '').split('#')[0]);
-            return params.get('id');
-        } catch (error) {
-            return null;
-        }
-    }
-
-    /**
-     * Builds a parser that extracts a query param from a list-page URL
-     * (#!/list?<param>=...).
-     * @param {string} param - e.g. 'genreId', 'studioId'
-     * @returns {() => string|null}
-     */
-    function idFromListParam(param) {
-        return function() {
-            const hash = window.location.hash;
-            if (!hash.includes('/list') || !hash.includes(param + '=')) {
-                return null;
-            }
-            try {
-                const params = new URLSearchParams((hash.split('?')[1] || '').split('#')[0]);
-                return params.get(param);
-            } catch (error) {
-                return null;
-            }
-        };
-    }
+    // The address parsers are discovery-entry.js's (it decides from them, before this group loads,
+    // whether a page needs the sections); the sections use the same functions.
+    const idFromDetailUrl = JE.discoveryEntry.idFromDetailUrl;
+    const idFromListParam = JE.discoveryEntry.idFromListParam;
 
     /**
      * @typedef {object} DiscoverySpec
@@ -116,26 +82,22 @@
         // the first item its list held: it stays the visible page for a moment
         // (stale) until the router swaps pages or re-fills that same element for
         // the new route. Plus the view element the router showed, when it did.
+        // These sections can load after the navigation that brought the viewer
+        // here (a Person page reached from a Movie's): each starts from what
+        // discovery-entry.js, there since the first Seerr page, recorded with
+        // the same listeners, and records its own from then on.
+        const seen = JE.discoveryEntry.navigationState();
         /** @type {Element|null} */
-        let visibleAtNavigation = null;
+        let visibleAtNavigation = seen.visibleAtNavigation;
         /** @type {string} */
-        let visibleContentAtNavigation = '';
+        let visibleContentAtNavigation = seen.visibleContentAtNavigation;
 
-        /**
-         * Cheap signature of what a list page currently shows; React may reuse
-         * the same child nodes for a new route, so compare content, not identity.
-         * @param {Element|null} pageEl
-         */
-        function listSignature(pageEl) {
-            const container = pageEl?.querySelector('.itemsContainer');
-            if (!container) return '';
-            const first = container.firstElementChild;
-            return `${container.childElementCount}|${first?.getAttribute('data-id') || first?.getAttribute('data-index') || first?.textContent?.trim().slice(0, 40) || ''}`;
-        }
+        // Cheap signature of what a list page currently shows (discovery-entry.js).
+        const listSignature = JE.discoveryEntry.listSignature;
         /** @type {HTMLElement|null} */
-        let shownView = null;
+        let shownView = seen.shownView;
         /** @type {string|null} */
-        let shownViewHash = null;
+        let shownViewHash = seen.shownViewHash;
 
         /**
          * The router's 'viewshow' names the page it is showing (including a
@@ -1530,7 +1492,7 @@
         }
 
         /** @type {string|null} */
-        let snapshotHash = null;
+        let snapshotHash = seen.snapshotHash;
 
         /**
          * Records which page is showing the moment a navigation is announced —

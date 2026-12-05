@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Threading;
 using SkiaSharp;
 
@@ -21,7 +23,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     // is bounded by entry count and total bytes; overflow evicts oldest.
     public sealed class ImageBlurService
     {
-        private const int MaxCacheEntries = 256;
+        // Entries are 1-100 KB (stock cards, card-sized blurs and parent art),
+        // so the byte cap is what bounds memory; the entry cap only stops a
+        // flood of tiny entries. 256 filled at ~7 MB, before a single library
+        // page of protected posters fit.
+        private const int MaxCacheEntries = 1024;
         private const long MaxCacheBytes = 64L * 1024 * 1024; // 64 MiB
 
         // Decoded source pixel ceiling (long edge). Episode thumbnails are at
@@ -39,6 +45,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly ConcurrentDictionary<string, CacheEntry> _cache = new();
         private long _cacheBytes;
         private readonly object _evictionLock = new();
+
+        // Parent-art renders in progress, by cache key. Requests that miss
+        // together (a season page loads its episode cards at once) wait for
+        // one read and render instead of each reading the full-size parent
+        // image. An entry lives only while its render runs.
+        private readonly ConcurrentDictionary<string, Lazy<byte[]?>> _resizing = new(StringComparer.Ordinal);
+
+        // Full-decode sizes of the references that decoded, by SHA-256 of
+        // their bytes. Parent art needs the original's size before its cache
+        // lookup, so without this a repeated request for a large original (a
+        // trickplay sheet, a full-size image) would decode every pixel of it
+        // again just to find its cached render. A reference that doesn't
+        // decode isn't kept: it is probed again and gets the 600x900 default.
+        // Entries are ~200 bytes; the map is cleared when it fills.
+        private const int MaxReferenceSizes = 4096;
+        private readonly ConcurrentDictionary<string, (int Width, int Height)> _referenceSizes = new(StringComparer.Ordinal);
+
+        // Tests only: runs before each full decode of a reference.
+        internal Action? ReferenceDecodedForTest { get; set; }
 
         // Hardcoded last-resort fallback served when both the parent-art path
         // AND the SkiaSharp StockCard render fail. A flat-fill 16x16 #101010
@@ -140,29 +165,112 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // episodes, Series Primary for seasons, Collection Primary
         // for collection-opted movies) so the placeholder card
         // doesn't shift the client's grid layout. Cached in the same
-        // LRU as Blur/StockCard.
+        // LRU as Blur/StockCard, under cacheKey plus the target size.
         public byte[]? ResizeToMatch(byte[] source, byte[] referenceBytes, string? cacheKey)
         {
             if (source == null || source.Length == 0) return null;
+            return ResizeSourceToMatch(() => source, referenceBytes, cacheKey);
+        }
 
-            if (!string.IsNullOrEmpty(cacheKey)
-                && _cache.TryGetValue(cacheKey, out var cached))
+        /// <summary>
+        /// Resizes the image <paramref name="readSource"/> returns to the size of
+        /// <paramref name="referenceBytes"/> (see <see cref="ResizeToMatch"/>) and
+        /// caches the result under <paramref name="sourceKey"/> plus that size.
+        /// The output depends only on the source and the target size, so callers
+        /// key the source alone and every request that needs it at the same size
+        /// shares one render. <paramref name="readSource"/> runs only on a cache
+        /// miss, so a hit never reads the (often full-size) source, and callers
+        /// that miss the same key at the same time share one read and render.
+        /// The reference is fully decoded for its size once per distinct bytes.
+        /// </summary>
+        /// <param name="readSource">Reads the source image; may throw, which propagates to every caller waiting on that read. Null or empty means no source: the result is null and nothing is cached.</param>
+        /// <param name="referenceBytes">Encoded image whose width and height the output takes (600x900 if it can't be decoded).</param>
+        /// <param name="sourceKey">Identity of the source image, or null/empty to skip the cache.</param>
+        /// <returns>JPEG bytes, or null when the source is empty or can't be decoded or resized.</returns>
+        public byte[]? ResizeSourceToMatch(Func<byte[]?> readSource, byte[] referenceBytes, string? sourceKey)
+        {
+            var (targetW, targetH) = ProbeTargetSize(referenceBytes);
+            if (string.IsNullOrEmpty(sourceKey))
             {
-                Interlocked.Exchange(ref cached.LastAccessTicks, DateTime.UtcNow.Ticks);
-                return cached.Bytes;
+                return ReadAndResize(readSource, targetW, targetH, null);
             }
 
-            int targetW = 600, targetH = 900;
+            var cacheKey = $"{sourceKey}|{targetW}x{targetH}";
+            if (TryGetCached(cacheKey, out var cached)) return cached;
+
+            // The first caller's render runs once for everyone who misses this
+            // key meanwhile. Failures (null or an exception) are not kept: the
+            // entry goes once that render ends, so a later request tries again.
+            var mine = new Lazy<byte[]?>(() => ReadAndResize(readSource, targetW, targetH, cacheKey), LazyThreadSafetyMode.ExecutionAndPublication);
+            var leader = _resizing.GetOrAdd(cacheKey, mine);
             try
             {
-                if (referenceBytes != null && referenceBytes.Length > 0)
+                return leader.Value;
+            }
+            finally
+            {
+                if (ReferenceEquals(leader, mine))
                 {
-                    using var probe = SKBitmap.Decode(referenceBytes);
-                    if (probe != null && probe.Width > 0 && probe.Height > 0)
-                    {
-                        targetW = probe.Width;
-                        targetH = probe.Height;
-                    }
+                    _resizing.TryRemove(new KeyValuePair<string, Lazy<byte[]?>>(cacheKey, mine));
+                }
+            }
+        }
+
+        // Reads the source and renders it at targetW x targetH, storing the
+        // result under cacheKey (when given). Checks the cache first: a render
+        // that finished between the caller's lookup and this call is reused.
+        private byte[]? ReadAndResize(Func<byte[]?> readSource, int targetW, int targetH, string? cacheKey)
+        {
+            if (cacheKey != null && TryGetCached(cacheKey, out var cached)) return cached;
+
+            var source = readSource();
+            if (source == null || source.Length == 0) return null;
+
+            var output = RenderResized(source, targetW, targetH);
+            if (output == null) return null;
+
+            if (cacheKey != null)
+            {
+                StoreInCache(cacheKey, output);
+            }
+
+            return output;
+        }
+
+        // The cached bytes for key, refreshing their LRU time.
+        private bool TryGetCached(string key, out byte[] bytes)
+        {
+            if (_cache.TryGetValue(key, out var cached))
+            {
+                Interlocked.Exchange(ref cached.LastAccessTicks, DateTime.UtcNow.Ticks);
+                bytes = cached.Bytes;
+                return true;
+            }
+
+            bytes = Array.Empty<byte>();
+            return false;
+        }
+
+        // Width and height of the reference from a full decode (not just its
+        // header): an image whose header reads but whose pixels don't decode
+        // gets the 600x900 default, like an unreadable one. Bytes that decoded
+        // before reuse that size (_referenceSizes) instead of decoding again.
+        private (int Width, int Height) ProbeTargetSize(byte[]? referenceBytes)
+        {
+            if (referenceBytes == null || referenceBytes.Length == 0) return (600, 900);
+
+            var digest = Convert.ToHexString(SHA256.HashData(referenceBytes));
+            if (_referenceSizes.TryGetValue(digest, out var known)) return known;
+
+            try
+            {
+                ReferenceDecodedForTest?.Invoke();
+                using var probe = SKBitmap.Decode(referenceBytes);
+                if (probe != null && probe.Width > 0 && probe.Height > 0)
+                {
+                    if (_referenceSizes.Count >= MaxReferenceSizes) _referenceSizes.Clear();
+                    _referenceSizes[digest] = (probe.Width, probe.Height);
+                    return (probe.Width, probe.Height);
                 }
             }
             catch (Exception ex)
@@ -172,7 +280,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _logger.Debug($"Spoiler Guard parent-art reference probe failed: {ex.GetType().Name}: {ex.Message}. Using default dims 600x900.");
             }
 
-            byte[]? output;
+            return (600, 900);
+        }
+
+        // Decodes `source` and scales it to targetW x targetH (long edge capped
+        // at MaxDecodeEdgePx), re-encoded as JPEG 85. Null on any failure.
+        private byte[]? RenderResized(byte[] source, int targetW, int targetH)
+        {
             try
             {
                 using var srcBitmap = SKBitmap.Decode(source);
@@ -201,20 +315,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 using var image = SKImage.FromBitmap(dst);
                 using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 85);
                 if (encoded == null) return null;
-                output = encoded.ToArray();
+                return encoded.ToArray();
             }
             catch (Exception ex)
             {
                 _logger.Error($"Spoiler Guard parent-art resize failed: {ex.Message}");
                 return null;
             }
-
-            if (!string.IsNullOrEmpty(cacheKey))
-            {
-                StoreInCache(cacheKey, output);
-            }
-
-            return output;
         }
 
         // Blurs <paramref name="input"/> with a Gaussian of <paramref name="requestedSigma"/>

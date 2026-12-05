@@ -55,13 +55,26 @@
     let cacheGeneration = 0;         // bumped whenever memory is replaced or dropped
     let storeGate = null;            // Promise while a restored copy awaits confirmation; lookups wait on it
     let openStoreGate = null;        // resolves storeGate
+    // { promise, expired, release } while restoreStoredCache() reads the stored copy's record and memory is
+    // empty: lookups wait for its decision instead of sending their cards to the batch route, then are
+    // answered from the copy once confirmed, or the batch route as before. RESTORE_GATE_MS bounds the
+    // whole wait of the lookups it held, the copy's confirmation included (see lookupAfterRestore).
+    let restoreGate = null;
+    const RESTORE_GATE_MS = 750;
     const deltaIds = new Set();      // ids memory holds from a delta (newer than the stored copy until persisted)
+    // Spoiler Guard rider digest ({state, generation}): the `stripState` of the last delta memory applied, under
+    // which memory holds every guarded entry. Sent back as `knownStrip` only for that memory generation, so the
+    // server leaves out the guarded entries that did not change (their bytes follow played state, not LastUpdated).
+    // Never taken from the stored copy: another tab may have rewritten its entries.
+    let riderStrip = null;
     let deltaInFlight = null;        // { promise, epoch, generation } of the running fetchDelta(), shared by load and refresh
     let storeBaseServedAt = 0;       // capture time of the stored snapshot this page restored and confirmed
     let storeScope = null;           // `${serverId}:${userId}` while the stored copy backs lookups/writes
     let persistGeneration = 0;       // bumped whenever queued stored-copy writes must stop
     let persistChain = Promise.resolve(); // stored-copy writes run one after another
     const storeMisses = new Set();   // ids the stored copy has no entry for (never ask IndexedDB twice)
+    /** @type {{scope: string, generation: number, parts: ReadAheadPart[]}|null} */
+    let readAhead = null;            // stored entries read ahead for the cards a scan reaches next (see lookupServerEntries)
     let skipStoreThisSession = false; // server answered empty or disabled: don't restore a stored copy
     let perCardThisSession = false;   // a full load could not stay bounded (no stored copy for a large library): cards ask per batch
     let loadInFlight = null;         // Promise of the running loadServerCache(), shared by concurrent callers
@@ -203,9 +216,16 @@
      * @returns {Promise<void>}
      */
     async function lookupItemFacts(ids) {
-        const generation = cacheGeneration;
         const epoch = JE.session?.getEpoch?.();
-        await lookupServerEntries(ids);
+        // A restore still deciding bumps the generation as it installs the copy: take the generation
+        // after its decision, or a restore would read as a replacement and nothing would be fetched.
+        let held = null;
+        while (restoreGate) {
+            held = restoreGate;
+            await held.promise;
+        }
+        const generation = cacheGeneration;
+        await (held ? lookupAfterRestore(ids, held) : lookupServerEntries(ids));
         if (generation !== cacheGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
         const missing = [...new Set(ids)].filter(id => !peekItemFacts(id));
         const userId = ApiClient.getCurrentUserId();
@@ -511,8 +531,10 @@
         storeScope = null;
         storeMisses.clear();
         deltaIds.clear();
+        readAhead = null;
         persistGeneration++;
         releaseStoreGate();
+        releaseRestoreGate();
     }
 
     /**
@@ -526,6 +548,52 @@
         storeGate = null;
         openStoreGate = null;
         if (open) open();
+    }
+
+    /**
+     * Hold lookups while a restore reads the stored copy's record: it releases
+     * this gate once it decides, and so does RESTORE_GATE_MS passing (a slow
+     * or stuck IndexedDB) or dropServerCache(). The same bound also ends the
+     * wait of the lookups it held for the copy's confirmation: `expired`
+     * resolves once it passes, unless the copy was confirmed or dropped first.
+     * @returns {{promise: Promise<void>, expired: Promise<void>, release: (confirmation?: Promise<void>|null) => void}} The new gate.
+     */
+    function openRestoreGate() {
+        releaseRestoreGate();
+        let open;
+        let expire;
+        let timer = null;
+        const end = () => {
+            if (timer !== null) clearTimeout(timer);
+            timer = null;
+        };
+        const gate = {
+            promise: new Promise((resolve) => { open = resolve; }),
+            expired: new Promise((resolve) => { expire = resolve; }),
+            release(confirmation) {
+                open();
+                // A restored copy awaiting confirmation: the bound runs on until it is confirmed or dropped.
+                if (confirmation && timer !== null) confirmation.then(end);
+                else end();
+            },
+        };
+        timer = setTimeout(() => { timer = null; expire(); releaseRestoreGate(gate); }, RESTORE_GATE_MS);
+        restoreGate = gate;
+        return gate;
+    }
+
+    /**
+     * Let lookups waiting for a restore's decision proceed. Always opens the
+     * given gate; clears the current one only when it is that gate, so a late
+     * decision or timer never releases a newer restore's gate.
+     * @param {{promise: Promise<void>, expired: Promise<void>, release: (confirmation?: Promise<void>|null) => void}} [gate] - Omitted: the current gate.
+     * @param {Promise<void>|null} [confirmation] - The restored copy's storeGate, when the decision restored one.
+     * @returns {void}
+     */
+    function releaseRestoreGate(gate = restoreGate, confirmation = null) {
+        if (!gate) return;
+        if (gate === restoreGate) restoreGate = null;
+        gate.release(confirmation);
     }
 
     /**
@@ -625,15 +693,18 @@
      * @param {{timestamp: number, version: number, filterRevision: string}} base - What the delta was requested against.
      * @param {number} timestamp - The delta response's timestamp.
      * @param {number} servedAt - When the server captured the delta (ms, server clock).
+     * @param {string[]} [removed] - Item ids the delta removes.
+     * @param {{state: string|null, omitted: boolean}|null} [strip] - The delta's Spoiler Guard rider digest and
+     *   whether the server may have left unchanged riders out (see tagCacheStore.applyDelta).
      */
-    function persistDelta(entries, base, timestamp, servedAt, removed = []) {
+    function persistDelta(entries, base, timestamp, servedAt, removed = [], strip = null) {
         const scope = storeScope;
         if (!scope || !JE.tagCacheStore?.available()) return;
         const store = JE.tagCacheStore;
         const generation = persistGeneration;
         queuePersist(async () => {
             if (generation !== persistGeneration) return;
-            await store.applyDelta(scope, base, entries, timestamp, servedAt, removed);
+            await store.applyDelta(scope, base, entries, timestamp, servedAt, removed, strip);
         });
     }
 
@@ -649,6 +720,14 @@
         const scope = cacheScope();
         if (!scope) return false;
         const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+        // Nothing in memory answers a lookup until this decides: hold lookups
+        // (scans of the cards already on the page) for the decision rather
+        // than send their cards to the batch route and redraw them from the copy.
+        // Not while the renderers keep their localStorage copies beside the
+        // server cache (turning the server cache off turns that on, and turning
+        // it on again leaves it on): those draw such cards at once, without a request.
+        const gate = serverCache || JE.pluginConfig?.EnableTagsLocalStorageFallback === true ? null : openRestoreGate();
+        let confirmation = null;
         try {
             const meta = await store.getMeta(scope);
             // Other users' copies go in the background (queued ahead of any
@@ -669,12 +748,14 @@
             const clearStamp = JE.pluginConfig?.ClearLocalStorageTimestamp || 0;
             if (clearStamp > (meta.clearStamp || 0)) {
                 console.log(`${logPrefix} Server triggered cache clear; dropping the stored copy`);
+                if (gate) releaseRestoreGate(gate);
                 await store.clearScope(scope);
                 return false;
             }
             // Written under an older entry shape (missing fields a renderer reads).
             if (meta.schema !== STORED_ENTRY_SCHEMA) {
                 console.log(`${logPrefix} Stored copy has entry schema ${meta.schema ?? 'none'}, expected ${STORED_ENTRY_SCHEMA}; dropping it`);
+                if (gate) releaseRestoreGate(gate);
                 await store.clearScope(scope);
                 return false;
             }
@@ -689,15 +770,21 @@
             storeScope = scope;
             storeMisses.clear();
             deltaIds.clear();
+            readAhead = null;
             // Nothing renders from the copy until the first delta confirms its
             // strip revision and version (fetchDelta releases the gate).
             releaseStoreGate();
             storeGate = new Promise((resolve) => { openStoreGate = resolve; });
+            confirmation = storeGate;
             console.log(`${logPrefix} Server cache restored from IndexedDB: ${meta.count} items (v${meta.version}), awaiting confirmation`);
             return true;
         } catch (err) {
             console.warn(`${logPrefix} Could not read the stored server cache:`, err);
             return false;
+        } finally {
+            // Decided: lookups held for it go on, to the copy's confirmation when
+            // one was restored (for what is left of the bound; see lookupAfterRestore).
+            if (gate) releaseRestoreGate(gate, confirmation);
         }
     }
 
@@ -762,6 +849,7 @@
             cacheGeneration++;
             storeMisses.clear();
             deltaIds.clear();
+            readAhead = null;
             skipStoreThisSession = false;
             releaseStoreGate();
             console.log(`${logPrefix} Server cache loaded into the stored copy: ${loaded.stored.count} items (v${serverCacheVersion}, ${pages} pages); memory holds what cards read`);
@@ -787,6 +875,7 @@
         cacheGeneration++;
         storeMisses.clear();
         deltaIds.clear();
+        readAhead = null;
         skipStoreThisSession = false;
         // Memory is complete and current: nothing needs the stored copy now.
         releaseStoreGate();
@@ -819,7 +908,9 @@
             const resp = await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}`, params), dataType: 'json' });
             return JE.session && !JE.session.isCurrent(requestEpoch) ? null : resp;
         };
-        const base = fresh ? { fresh } : {};
+        // lean=true: entries without the stream facts no renderer reads (see leanWireForm). The server binds a
+        // bool, so it must be "true", never 1.
+        const base = { lean: true, ...(fresh ? { fresh } : {}) };
         for (let attempt = 0; attempt <= FULL_LOAD_RESTARTS; attempt++) {
             if (FULL_LOAD_RESTART_DELAYS[attempt]) await new Promise((resolve) => setTimeout(resolve, FULL_LOAD_RESTART_DELAYS[attempt]));
             let entries = [];
@@ -1123,12 +1214,13 @@
     /**
      * Apply a delta whose only filter change is access, when it can correct the copy: the response
      * carries the same filter base and every id the user can see (`visible`), and the copy already
-     * holds each of them (a newly visible item needs a full download). Entries the user can no
-     * longer see are dropped from memory and the stored copy; the cursor and filter move on.
+     * holds each of them or the delta carries it (otherwise fetchDeltaCore asks once more for every
+     * access-dependent entry, then downloads in full). Entries the user can no longer see are dropped
+     * from memory and the stored copy; the cursor and filter move on.
      * @param {object} resp - The delta response.
      * @param {{timestamp: number, version: number, filterRevision: string}} base - What the delta was requested against.
      * @param {number} generation - cacheGeneration when the delta was requested.
-     * @returns {Promise<boolean>} whether the copy was reconciled (false: the caller replaces it)
+     * @returns {Promise<boolean>} whether the copy was reconciled (false: memory was not reconciled)
      */
     async function reconcileAccess(resp, base, generation) {
         const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
@@ -1201,6 +1293,129 @@
         return true;
     }
 
+    // The fields a facet patch replaces (Model/TagCacheFacetPatch.cs on the server, pinned to it by a test): the
+    // five facets a delta can send alone, and the latest-episode and Status facts, which the patch carries as the
+    // user may see them now (hidden with a source episode they cannot see), whatever the held entry shows.
+    const FACET_PATCH_KEYS = ['Ratings', 'Awards', 'Logos', 'Scenes', 'Leaving',
+        'LatestEpisodeAdded', 'EpisodeIndex', 'LatestEpisodeAired', 'LatestEpisodeIndex', 'SeasonPremiere', 'SeasonAddedSpan'];
+
+    /**
+     * Whether a facet patch applies to the entry this copy holds: the entry must be a version whose other
+     * fields the server vouches for, i.e. the version they date from (ContentStamp) or a later one, no newer
+     * than the patch, that the server issued since its last restart (facetFloor). A later version from before
+     * the restart may be one the server lost with an unsaved change.
+     * @param {object|undefined} held - The entry this copy holds.
+     * @param {object} patch - The patch.
+     * @param {number} floor - The response's facetFloor.
+     * @returns {boolean}
+     */
+    function facetBaseFits(held, patch, floor) {
+        const stamp = held?.LastUpdated;
+        if (typeof stamp !== 'number' || typeof patch?.LastUpdated !== 'number' || typeof patch.ContentStamp !== 'number') return false;
+        return stamp <= patch.LastUpdated && (stamp === patch.ContentStamp || stamp >= Math.max(patch.ContentStamp, floor));
+    }
+
+    /**
+     * The whole entry a facet patch makes of the entry this copy holds: its other fields, the patch's facets and
+     * latest-episode and Status facts (one the patch leaves out is removed, as the whole entry would leave it out)
+     * and the patch's stamp. A new object: held entries are never changed in place.
+     * @param {object} held - The entry this copy holds.
+     * @param {object} patch - The patch.
+     * @returns {object}
+     */
+    function applyFacetPatch(held, patch) {
+        const merged = { ...held };
+        for (const key of FACET_PATCH_KEYS) {
+            if (Object.prototype.hasOwnProperty.call(patch, key)) merged[key] = patch[key];
+            else delete merged[key];
+        }
+        merged.LastUpdated = patch.LastUpdated;
+        return merged;
+    }
+
+    /**
+     * Turn a delta's facet patches (`resp.facets`, sent only to a copy current under its filter) into the whole
+     * entries the delta would otherwise have carried, applied to the entries this copy holds: from memory, else
+     * from the stored copy. The stored copy is read directly, not through lookupServerEntries, whose lookups
+     * wait for a restored copy's confirmation, which this very delta gives; its entries count only under the
+     * same rule lookups apply.
+     * @param {object} resp - The delta response.
+     * @param {number} requestEpoch - Session epoch the delta was asked in.
+     * @param {number} generation - cacheGeneration the delta was asked against.
+     * @returns {Promise<Array<[string, object]>|null|false>} [itemId, entry] pairs; null when a patch has no
+     *   entry here to apply to (ask for the delta without patches); false when memory or the user changed
+     *   meanwhile (drop the answer).
+     */
+    async function mergeFacetPatches(resp, requestEpoch, generation) {
+        const floor = typeof resp.facetFloor === 'number' ? resp.facetFloor : Infinity;
+        const merged = [];
+        const unread = [];
+        for (const [id, patch] of Object.entries(resp.facets)) {
+            // A whole entry for the same id wins.
+            if (id in resp.items) continue;
+            const held = serverCache.get(id);
+            if (held) {
+                if (!facetBaseFits(held, patch, floor)) return null;
+                merged.push([id, applyFacetPatch(held, patch)]);
+            } else if (!serverCacheComplete && storeScope && !storeMisses.has(id) && JE.tagCacheStore?.available()) {
+                unread.push(id);
+            } else {
+                return null;
+            }
+        }
+        if (unread.length === 0) return merged;
+        const scope = storeScope;
+        let read;
+        try {
+            read = await JE.tagCacheStore.getMany(scope, unread);
+        } catch (err) {
+            console.warn(`${logPrefix} Stored server cache read failed:`, err);
+            return null;
+        }
+        if (JE.session && !JE.session.isCurrent(requestEpoch)) return false;
+        if (!serverCache || generation !== cacheGeneration || storeScope !== scope) return false;
+        const meta = read?.meta;
+        const usable = !!meta && !meta.pending
+            && meta.version === serverCacheVersion
+            && meta.filterRevision === serverFilterRevision
+            && (meta.servedAt || 0) >= storeBaseServedAt;
+        if (!usable) return null;
+        for (const id of unread) {
+            // A lookup may have read it into memory meanwhile (from the same copy).
+            const held = serverCache.get(id) || (storeMisses.has(id) ? undefined : read.entries.get(id));
+            const patch = resp.facets[id];
+            if (!facetBaseFits(held, patch, floor)) return null;
+            merged.push([id, applyFacetPatch(held, patch)]);
+        }
+        return merged;
+    }
+
+    /**
+     * A delta's facet patches (`facets`), or null when it carries none.
+     * @param {object} resp - The delta response.
+     * @returns {object|null}
+     */
+    function facetsOf(resp) {
+        return resp.facets && typeof resp.facets === 'object' && Object.keys(resp.facets).length > 0 ? resp.facets : null;
+    }
+
+    /**
+     * Ask the server for what changed since the copy's cursor, naming the filter the copy was made under.
+     * @param {string} userId - The signed-in user.
+     * @param {{timestamp: number, filterRevision: string}} base - The copy's cursor and filter revision.
+     * @param {{projected?: boolean, facets?: boolean}} [options] - `projected`: ask an access reconcile to carry every
+     *   visible entry whose facts depend on access, not only those the copy may hold differently; `facets`: accept facet
+     *   patches (see mergeFacetPatches); `knownStrip`: the Spoiler Guard rider digest memory holds its guarded entries under.
+     * @returns {Promise<object>} The delta response.
+     */
+    function requestDelta(userId, base, { projected = false, facets = false, knownStrip = null } = {}) {
+        return ApiClient.ajax({
+            type: 'GET',
+            url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}&lean=true${facets ? '&facets=1' : ''}${projected ? '&projected=true' : ''}${knownStrip ? `&knownStrip=${encodeURIComponent(knownStrip)}` : ''}`),
+            dataType: 'json'
+        });
+    }
+
     async function fetchDeltaCore() {
         const gate = storeGate;
         const confirming = !!gate;
@@ -1218,76 +1433,131 @@
             const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
             const generation = cacheGeneration;
             const base = { timestamp: serverCacheTimestamp, version: serverCacheVersion, filterRevision: serverFilterRevision };
-            const requestedAt = performance.now();
-            const resp = await ApiClient.ajax({
-                type: 'GET',
-                url: ApiClient.getUrl(`/JellyfinEnhanced/tag-cache/${userId}?since=${base.timestamp}&known=${encodeURIComponent(base.filterRevision || '')}`),
-                dataType: 'json'
-            });
-            if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
-            // Memory was replaced while this was in flight (full download,
-            // invalidation): the answer is relative to a cursor that's gone.
-            if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
+            // Memory holds every guarded entry under this digest (a delta of this generation brought them):
+            // the server then sends only the guarded entries that changed.
+            const knownStrip = riderStrip && riderStrip.generation === generation ? riderStrip.state : null;
+            // An entry whose only change is its facets may come as a patch (`facets`, see mergeFacetPatches);
+            // when one finds nothing here to apply to, the same delta is asked again without patches.
+            let askFacets = true;
+            let resp;
+            let patched = [];
+            // The final answer's rider digest (see below).
+            let stripState = null;
+            for (;;) {
+                let requestedAt = performance.now();
+                resp = await requestDelta(userId, base, { facets: askFacets, knownStrip });
+                if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                // Memory was replaced while this was in flight (full download,
+                // invalidation): the answer is relative to a cursor that's gone.
+                if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
 
-            applyReviewRatings(resp, requestedAt);
+                applyReviewRatings(resp, requestedAt);
+                let facets = facetsOf(resp);
 
-            // Full rebuild (a new generation, or more removals than the server
-            // keeps for deltas), or this user's filter changed since memory was made
-            // (library access revoked, Spoiler Guard list or policy changed,
-            // possibly on another device): the copy can't be patched — replace it.
-            const revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
-            // A cursor older than the one asked about means the server's cache
-            // went back (restored from an older save or backup): entries this
-            // copy got since may disagree with it, and a delta can't say which.
-            const rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
-            // Only access changed (an item this user cannot see was added, or one they could see was
-            // hidden): drop what they can no longer see instead of downloading everything again.
-            if (resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
-                && await reconcileAccess(resp, base, generation)) {
-                settled = true;
-                if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
-                return;
-            }
-            if (resp.version !== serverCacheVersion || revision !== serverFilterRevision || rolledBack) {
-                const why = resp.version !== serverCacheVersion ? 'Cache version changed'
-                    : rolledBack ? 'Server cache went back in time' : 'Access or Spoiler Guard filter changed';
-                if (confirming) {
-                    // A restored copy that never rendered: download instead.
-                    // Cards may still show what the batch fallback drew while
-                    // the copy was being restored, so this is a replacement
-                    // under them too.
-                    console.log(`${logPrefix} ${why}; replacing the stored copy with a full download`);
-                    await downloadFullCache({ fresh: true });
-                    settled = true;
-                    for (const [, renderer] of renderers) {
-                        if (renderer.onServerCacheRefresh) {
-                            try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
+                // Full rebuild (a new generation, or more removals than the server
+                // keeps for deltas), or this user's filter changed since memory was made
+                // (library access revoked, Spoiler Guard list or policy changed,
+                // possibly on another device): the copy can't be patched — replace it.
+                let revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
+                // A cursor older than the one asked about means the server's cache
+                // went back (restored from an older save or backup): entries this
+                // copy got since may disagree with it, and a delta can't say which.
+                let rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                // The delta's rider digest: every guarded entry it describes is in memory once the delta is applied
+                // (a reconcile always carries them all; a plain delta leaves out only those memory holds unchanged).
+                stripState = typeof resp.stripState === 'string' && resp.stripState ? resp.stripState : null;
+                // Only access changed (an item this user cannot see was added, or one they could see was
+                // hidden): drop what they can no longer see instead of downloading everything again.
+                // (Never with facet patches: the server sends them only to a copy current under its filter.)
+                if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision) {
+                    if (await reconcileAccess(resp, base, generation)) {
+                        riderStrip = stripState ? { state: stripState, generation } : null;
+                        settled = true;
+                        if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
+                        return;
+                    }
+                    // The copy lacks an item the user can see now (access granted to an existing item), and the
+                    // delta carried only entries the copy may hold differently. Ask once more for every visible entry
+                    // whose facts depend on access, so a granted episode, season, series or collection is still
+                    // reconciled in place; only what that leaves out (a movie) needs the full download below.
+                    if (Array.isArray(resp.visible) && serverFilterBase && resp.filterBase === serverFilterBase) {
+                        requestedAt = performance.now();
+                        resp = await requestDelta(userId, base, { projected: true, facets: askFacets, knownStrip });
+                        if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                        if (!resp || !resp.items || !serverCache || generation !== cacheGeneration) return;
+                        applyReviewRatings(resp, requestedAt);
+                        facets = facetsOf(resp);
+                        revision = typeof resp.filterRevision === 'string' ? resp.filterRevision : '';
+                        rolledBack = typeof resp.timestamp === 'number' && resp.timestamp < base.timestamp;
+                        stripState = typeof resp.stripState === 'string' && resp.stripState ? resp.stripState : null;
+                        if (!facets && resp.version === serverCacheVersion && !rolledBack && revision !== serverFilterRevision
+                            && await reconcileAccess(resp, base, generation)) {
+                            riderStrip = stripState ? { state: stripState, generation } : null;
+                            settled = true;
+                            if (confirming) console.log(`${logPrefix} Stored copy confirmed current after an access change`);
+                            return;
                         }
                     }
-                    refreshVisibleCards();
-                } else if (revision !== serverFilterRevision) {
-                    // Cards already show entries stripped the old way: the full
-                    // invalidation also removes their overlays. Not awaited — it
-                    // runs its own load, which may wait for this delta.
-                    console.log(`${logPrefix} ${why}; reloading the full cache`);
-                    setTimeout(() => { JE.tagPipeline.invalidateServerCache().catch(() => {}); }, 0);
-                } else {
-                    console.log(`${logPrefix} ${why}, reloading full cache`);
-                    await downloadFullCache({ fresh: true });
-                    // Clear derived caches and redraw cards from the replacement.
-                    for (const [, renderer] of renderers) {
-                        if (renderer.onServerCacheRefresh) {
-                            try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
-                        }
-                    }
-                    refreshVisibleCards();
                 }
-                return;
+                if (resp.version !== serverCacheVersion || revision !== serverFilterRevision || rolledBack) {
+                    const why = resp.version !== serverCacheVersion ? 'Cache version changed'
+                        : rolledBack ? 'Server cache went back in time' : 'Access or Spoiler Guard filter changed';
+                    if (confirming) {
+                        // A restored copy that never rendered: download instead.
+                        // Cards may still show what the batch fallback drew while
+                        // the copy was being restored, so this is a replacement
+                        // under them too.
+                        console.log(`${logPrefix} ${why}; replacing the stored copy with a full download`);
+                        await downloadFullCache({ fresh: true });
+                        settled = true;
+                        for (const [, renderer] of renderers) {
+                            if (renderer.onServerCacheRefresh) {
+                                try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
+                            }
+                        }
+                        refreshVisibleCards();
+                    } else if (revision !== serverFilterRevision) {
+                        // Cards already show entries stripped the old way: the full
+                        // invalidation also removes their overlays. Not awaited — it
+                        // runs its own load, which may wait for this delta.
+                        console.log(`${logPrefix} ${why}; reloading the full cache`);
+                        setTimeout(() => { JE.tagPipeline.invalidateServerCache().catch(() => {}); }, 0);
+                    } else {
+                        console.log(`${logPrefix} ${why}, reloading full cache`);
+                        await downloadFullCache({ fresh: true });
+                        // Clear derived caches and redraw cards from the replacement.
+                        for (const [, renderer] of renderers) {
+                            if (renderer.onServerCacheRefresh) {
+                                try { renderer.onServerCacheRefresh(null, { replaced: true }); } catch {}
+                            }
+                        }
+                        refreshVisibleCards();
+                    }
+                    return;
+                }
+
+                if (facets) {
+                    const merged = await mergeFacetPatches(resp, requestEpoch, generation);
+                    // Memory or the user changed while the stored entries were read, or while the merge's answer
+                    // was handed back: the answer is for a copy that's gone.
+                    if (merged === false) return;
+                    if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
+                    if (!serverCache || generation !== cacheGeneration) return;
+                    if (merged === null) {
+                        if (!askFacets) return;
+                        console.log(`${logPrefix} A facet patch has no matching entry here; asking for the delta in full`);
+                        askFacets = false;
+                        continue;
+                    }
+                    patched = merged;
+                }
+                break;
             }
 
-            const newEntries = Object.entries(resp.items);
+            const newEntries = Object.entries(resp.items).concat(patched);
             // Items removed after the cursor (the server leaves out any stored again since).
-            const removed = Array.isArray(resp.removed) ? resp.removed.filter(id => typeof id === 'string' && !(id in resp.items)) : [];
+            const removed = Array.isArray(resp.removed) ? resp.removed.filter(id => typeof id === 'string' && !(id in resp.items)
+                && !(resp.facets && typeof resp.facets === 'object' && id in resp.facets)) : [];
             if (newEntries.length > 0 || removed.length > 0) {
                 const redrawn = [];
                 for (const [id, entry] of newEntries) {
@@ -1305,7 +1575,8 @@
                     storeMisses.add(id);
                 }
                 serverCacheTimestamp = resp.timestamp;
-                persistDelta(newEntries, base, resp.timestamp, typeof resp.servedAt === 'number' ? resp.servedAt : 0, removed);
+                persistDelta(newEntries, base, resp.timestamp, typeof resp.servedAt === 'number' ? resp.servedAt : 0, removed,
+                    { state: stripState, omitted: !!knownStrip && stripState === knownStrip });
                 // Notify renderers to invalidate derived caches for updated and removed items
                 const changedIds = newEntries.map(e => e[0]).concat(removed);
                 for (const [, renderer] of renderers) {
@@ -1314,8 +1585,9 @@
                     }
                 }
                 refreshVisibleCards(redrawn.concat(removed));
-                console.log(`${logPrefix} Server cache updated: +${newEntries.length} items, -${removed.length} removed`);
+                console.log(`${logPrefix} Server cache updated: +${newEntries.length} items${patched.length ? ` (${patched.length} from facet patches)` : ''}, -${removed.length} removed`);
             }
+            riderStrip = stripState ? { state: stripState, generation } : null;
             settled = true;
             if (confirming) console.log(`${logPrefix} Stored copy confirmed current`);
         } catch (err) {
@@ -1332,18 +1604,242 @@
         }
     }
 
+    // Read-ahead of the stored copy for the cards a scan reaches next. A slice
+    // reading its own entries costs one IndexedDB transaction, and the next
+    // slice only begins once that read is back. So a slice whose own read the
+    // copy answered as confirmed also reads the entries of the next
+    // READ_AHEAD_IDS cards, in parts of READ_AHEAD_PART (the next slice waits
+    // for its part only), and later slices take theirs from what was read
+    // ahead, topping it up as they go.
+    // Only scan slices use it (processChunk). What a slice takes goes through
+    // the same install step as a read of its own; the meta each part was read
+    // with is checked against this page's current state then, and a part read
+    // under a snapshot the page no longer confirms is dropped, never counted
+    // as entries the copy lacks. Another tab can change the copy after a part
+    // was read, so a part is used only within READ_AHEAD_MAX_AGE_MS of its
+    // read, and the read-ahead is dropped on a page change.
+    const READ_AHEAD_IDS = 160;
+    const READ_AHEAD_PART = 40;
+    const READ_AHEAD_MAX_AGE_MS = 10000;
+    /**
+     * @typedef {Object} ReadAheadPart
+     * @property {Set<string>} ids - Ids read and not yet taken by a slice.
+     * @property {{entries: Map<string, object>, meta: object|null}|null} read - The answer; null while reading.
+     * @property {number} readAt - performance.now() when the answer came back.
+     * @property {Promise<void>} done - Settles when the read is back (a failed part is dropped).
+     */
+
+    /**
+     * Whether entries read from the stored copy may be used: the snapshot
+     * they were read from is the one this page confirmed (same version and
+     * filter revision, complete). Another tab may be rewriting it or may have
+     * replaced it with data filtered differently. Never captured before the
+     * snapshot this page restored (older entries could miss updates its
+     * deltas already skipped).
+     * @param {object|null} meta - The scope's meta record, read with the entries.
+     * @returns {boolean}
+     */
+    function storedUsable(meta) {
+        return !!meta && !meta.pending
+            && meta.version === serverCacheVersion
+            && meta.filterRevision === serverFilterRevision
+            && (meta.servedAt || 0) >= storeBaseServedAt;
+    }
+
+    /**
+     * Put what the stored copy holds for ids memory lacked into memory and
+     * `found`. A delta or removal that landed since they were asked for wins;
+     * an id the copy has no entry for is never asked for again.
+     * @param {string[]} missing - The ids memory lacked.
+     * @param {Map<string, object>} stored - Their stored entries; empty when the read is not usable.
+     * @param {Map<string, object>} found - The lookup's answer, filled in.
+     */
+    function installStored(missing, stored, found) {
+        if (serverCache.size + stored.size > MEMORY_SOFT_CAP) {
+            // Reset, but keep what deltas installed: the stored copy may
+            // not have those yet (its write is queued, or another tab owns it).
+            const keep = [];
+            for (const id of deltaIds) {
+                const entry = serverCache.get(id);
+                if (entry) keep.push([id, entry]);
+            }
+            serverCache.clear();
+            for (const [id, entry] of keep) serverCache.set(id, entry);
+        }
+        for (const id of missing) {
+            // A delta that landed while reading is newer than the copy.
+            const current = serverCache.get(id);
+            if (current) {
+                found.set(id, current);
+                continue;
+            }
+            // So is a removal that landed while reading.
+            if (storeMisses.has(id)) continue;
+            const entry = stored.get(id);
+            if (entry) {
+                found.set(id, entry);
+                serverCache.set(id, entry);
+            } else {
+                storeMisses.add(id);
+            }
+        }
+    }
+
+    /**
+     * The read-ahead of this copy and memory, without the parts read more
+     * than READ_AHEAD_MAX_AGE_MS ago (another tab may have changed the copy
+     * since); null when the read-ahead is of other memory or there is none.
+     * @param {string} scope - The copy the lookup reads.
+     * @param {number} generation - The memory it reads for.
+     * @returns {{scope: string, generation: number, parts: ReadAheadPart[]}|null}
+     */
+    function currentReadAhead(scope, generation) {
+        if (!readAhead || readAhead.scope !== scope || readAhead.generation !== generation) return null;
+        const now = performance.now();
+        readAhead.parts = readAhead.parts.filter((part) => !part.read || now - part.readAt <= READ_AHEAD_MAX_AGE_MS);
+        return readAhead;
+    }
+
+    /**
+     * The read-ahead parts holding every one of `ids`, or null when one of
+     * them was not read ahead (or the read-ahead is of other memory).
+     * @param {string[]} ids
+     * @param {string} scope - The copy the lookup reads.
+     * @param {number} generation - The memory it reads for.
+     * @returns {ReadAheadPart[]|null}
+     */
+    function readAheadParts(ids, scope, generation) {
+        const current = currentReadAhead(scope, generation);
+        if (!current) return null;
+        const parts = [];
+        for (const id of ids) {
+            const part = current.parts.find((p) => p.ids.has(id));
+            if (!part) return null;
+            if (!parts.includes(part)) parts.push(part);
+        }
+        return parts;
+    }
+
+    /**
+     * Take what the (read) parts hold for `ids` out of the read-ahead.
+     * @param {string[]} ids
+     * @param {ReadAheadPart[]} parts - From readAheadParts, every one read.
+     * @returns {Map<string, object>} The stored entries among them.
+     */
+    function takeReadAhead(ids, parts) {
+        const stored = new Map();
+        for (const part of parts) {
+            for (const id of ids) {
+                if (!part.ids.delete(id)) continue;
+                const entry = part.read.entries.get(id);
+                if (entry) stored.set(id, entry);
+                part.read.entries.delete(id);
+            }
+        }
+        readAhead.parts = readAhead.parts.filter((part) => part.ids.size > 0);
+        return stored;
+    }
+
+    /**
+     * Keep the read-ahead READ_AHEAD_IDS cards ahead of a scan: forget the
+     * ids it holds that the scan no longer reaches, then read the entries of
+     * the next cards memory lacks, in parts of READ_AHEAD_PART. Unless
+     * `force`, nothing happens while it still holds more than a part short of
+     * the window, and it reads whole parts only (a smaller one would cost a
+     * transaction of its own for a few ids) until fewer cards are left; when
+     * forced, the window has a gap, so it fills up to READ_AHEAD_IDS.
+     * @param {string} scope - The copy the slice read.
+     * @param {number} generation - The memory it read for.
+     * @param {() => (string[]|null)} upcoming - The scan's next card ids; null once a newer scan took over.
+     * @param {boolean} force - The slice had to read its own entries.
+     */
+    function topUpReadAhead(scope, generation, upcoming, force) {
+        const current = currentReadAhead(scope, generation);
+        if (!force && current) {
+            let held = 0;
+            for (const part of current.parts) held += part.ids.size;
+            if (held > READ_AHEAD_IDS - READ_AHEAD_PART) return;
+        }
+        const next = upcoming();
+        if (!next) return;
+        const target = current || (readAhead = { scope, generation, parts: [] });
+        const ahead = new Set(next);
+        const held = new Set();
+        for (const part of target.parts) {
+            for (const id of part.ids) {
+                if (ahead.has(id)) held.add(id);
+                else {
+                    part.ids.delete(id);
+                    part.read?.entries.delete(id);
+                }
+            }
+        }
+        target.parts = target.parts.filter((part) => part.ids.size > 0);
+        const room = READ_AHEAD_IDS - held.size;
+        const wanted = force ? room : room - (room % READ_AHEAD_PART);
+        const ids = [];
+        for (const id of ahead) {
+            if (ids.length >= wanted) break;
+            if (held.has(id) || serverCache.has(id) || storeMisses.has(id)) continue;
+            ids.push(id);
+        }
+        for (let i = 0; i < ids.length; i += READ_AHEAD_PART) {
+            /** @type {ReadAheadPart} */
+            const part = { ids: new Set(ids.slice(i, i + READ_AHEAD_PART)), read: null, readAt: 0, done: null };
+            part.done = JE.tagCacheStore.getMany(scope, [...part.ids]).then((read) => {
+                // Ids forgotten while it read are never taken.
+                for (const id of [...read.entries.keys()]) if (!part.ids.has(id)) read.entries.delete(id);
+                part.read = read;
+                part.readAt = performance.now();
+            }, () => {
+                // A failed read loses only the read-ahead: slices read their own.
+                target.parts = target.parts.filter((p) => p !== part);
+            });
+            target.parts.push(part);
+        }
+    }
+
+    /**
+     * Answer a lookup that waited for a restore's decision. A copy it restored
+     * renders nothing until confirmed, which can take a whole replacement
+     * download (the copy was outdated) or never come (the delta hangs): a
+     * lookup held since before the decision waits for that only until the
+     * gate's bound passes, then answers with nothing, so its cards take the
+     * batch route as they would have without the hold. Anything else is
+     * answered like any other lookup.
+     * @param {string[]} ids
+     * @param {{expired: Promise<void>}} gate - The restore gate the lookup waited for.
+     * @param {() => (string[]|null)} [upcoming] - As for lookupServerEntries (scan slices only).
+     * @returns {Map<string, object>|Promise<Map<string, object>>}
+     */
+    function lookupAfterRestore(ids, gate, upcoming) {
+        const confirming = storeGate;
+        if (restoreGate || !confirming) return lookupServerEntries(ids, upcoming);
+        return Promise.race([confirming.then(() => true), gate.expired.then(() => false)])
+            .then((confirmed) => (confirmed ? lookupServerEntries(ids, upcoming) : new Map()));
+    }
+
     /**
      * Server cache entries for a set of item ids: from memory, then from the
      * stored copy for ids memory hasn't seen. Ids without an entry are absent
      * from the result. Returns the Map itself when no IndexedDB read is needed
-     * (the common case once entries are in memory) so the caller can render
-     * synchronously, and a Promise of it otherwise.
+     * (the common case once entries are in memory, and a scan slice whose
+     * entries were read ahead) so the caller can render synchronously, and a
+     * Promise of it otherwise.
      * @param {string[]} ids
+     * @param {() => (string[]|null)} [upcoming] - Scan slices only: the item ids
+     *   of the cards the scan reaches next, null once a newer scan took over.
+     *   With it the slice reads ahead for them and takes its own from what was.
      * @returns {Map<string, object>|Promise<Map<string, object>>}
      */
-    function lookupServerEntries(ids) {
+    function lookupServerEntries(ids, upcoming) {
+        // A restore still deciding whether there is a copy to read from.
+        if (restoreGate) {
+            const gate = restoreGate;
+            return gate.promise.then(() => lookupAfterRestore(ids, gate, upcoming));
+        }
         // A restored copy renders nothing until the delta confirms it.
-        if (storeGate) return storeGate.then(() => lookupServerEntries(ids));
+        if (storeGate) return storeGate.then(() => lookupServerEntries(ids, upcoming));
         const found = new Map();
         if (!serverCache) return found;
         let missing = null;
@@ -1359,52 +1855,35 @@
 
         const scope = storeScope;
         const generation = cacheGeneration;
+        if (upcoming) {
+            const parts = readAheadParts(missing, scope, generation);
+            if (parts) {
+                const pending = parts.filter((part) => !part.read);
+                if (pending.length) return Promise.all(pending.map((part) => part.done)).then(() => lookupServerEntries(ids, upcoming));
+                // Rechecked now: the filter may have moved on since (an access change).
+                if (parts.every((part) => storedUsable(part.read.meta))) {
+                    installStored(missing, takeReadAhead(missing, parts), found);
+                    topUpReadAhead(scope, generation, upcoming, false);
+                    return found;
+                }
+                // Read under a snapshot the page no longer confirms: drop it.
+                // The slice reads its own, as it always did.
+                readAhead = null;
+            }
+        }
         return JE.tagCacheStore.getMany(scope, missing).then(({ entries: read, meta }) => {
             // Memory was replaced (user switch, full download, invalidation)
             // while reading: what was read may predate it. Answer again from
             // the current state instead.
             if (storeScope !== scope || !serverCache || generation !== cacheGeneration) {
-                return lookupServerEntries(ids);
+                return lookupServerEntries(ids, upcoming);
             }
             // Only use the stored entries while the stored snapshot is the one
-            // this page confirmed (same version and filter revision, complete):
-            // another tab may be rewriting it or may have replaced it with data
-            // filtered differently. Anything else counts as not stored.
-            // Never captured before the snapshot this page restored (older
-            // entries could miss updates its deltas already skipped).
-            const usable = !!meta && !meta.pending
-                && meta.version === serverCacheVersion
-                && meta.filterRevision === serverFilterRevision
-                && (meta.servedAt || 0) >= storeBaseServedAt;
-            const stored = usable ? read : new Map();
-            if (serverCache.size + stored.size > MEMORY_SOFT_CAP) {
-                // Reset, but keep what deltas installed: the stored copy may
-                // not have those yet (its write is queued, or another tab owns it).
-                const keep = [];
-                for (const id of deltaIds) {
-                    const entry = serverCache.get(id);
-                    if (entry) keep.push([id, entry]);
-                }
-                serverCache.clear();
-                for (const [id, entry] of keep) serverCache.set(id, entry);
-            }
-            for (const id of missing) {
-                // A delta that landed while reading is newer than the copy.
-                const current = serverCache.get(id);
-                if (current) {
-                    found.set(id, current);
-                    continue;
-                }
-                // So is a removal that landed while reading.
-                if (storeMisses.has(id)) continue;
-                const entry = stored.get(id);
-                if (entry) {
-                    found.set(id, entry);
-                    serverCache.set(id, entry);
-                } else {
-                    storeMisses.add(id);
-                }
-            }
+            // this page confirmed; anything else counts as not stored.
+            const usable = storedUsable(meta);
+            installStored(missing, usable ? read : new Map(), found);
+            // The copy answered as confirmed: read the next cards' entries ahead.
+            if (usable && upcoming) topUpReadAhead(scope, generation, upcoming, true);
             return found;
         }).catch((err) => {
             console.warn(`${logPrefix} Stored server cache read failed:`, err);
@@ -1468,13 +1947,187 @@
         return new Promise((resolve) => scheduleIdle(resolve));
     }
 
+    // What the next scan owes (see queueScan). A scan scheduled by anything
+    // but the body subscriber (scheduleScan, runScan) walks the whole page and
+    // resumes every scanned card, as every scan once did. A batch that adds
+    // something other than JE's own tag nodes owes the walk too, and resumes
+    // only the scanned cards in what it added (takeResumeRoots). A batch of JE's
+    // own tag hosts and caption strips owes neither: the chain that drew them
+    // is still going through the page.
+    let walkOwed = false;       // look for unscanned cards on the whole page
+    let resumeAllOwed = false;  // resume every scanned card (resumePresentation)
+    /** @type {Node[]} Nodes the page added since the last walk, other than JE's own tag nodes. */
+    let addedRoots = [];
+    let addedRootsOverflow = false;
+    // Past this many added roots a scan resumes every scanned card instead
+    // (one page-wide pass then costs less than a query per root).
+    const ADDED_ROOTS_MAX = 256;
+    // What JE itself adds to a card when it draws its tags: the tag host
+    // (resolveRenderTarget, core/tag-layout.js ensureHost) and the caption strip
+    // under the image (core/tag-layout.js ensureOutlet), with the chips in them.
+    const OWN_TAG_NODES = '.je-tag-host, .je-tag-caption';
+    /**
+     * Card images the scan chain went past without marking them scanned: a
+     * hidden card or row (je-hidden), or one nothing names the item of yet.
+     * Only a class or attribute change makes them due, which no batch of added
+     * nodes reports, so a batch of JE's own tag nodes looks at them
+     * (passedOverDue). Emptied by each walk, which goes past them again.
+     * @type {Set<HTMLElement>}
+     */
+    let passedOver = new Set();
+
+    /**
+     * Scan the page (walk it for unscanned cards and resume every scanned
+     * one) once the browser is idle. Coalesces with any scan already queued.
+     */
     function scheduleScan() {
+        walkOwed = true;
+        resumeAllOwed = true;
+        queueScan();
+    }
+
+    /**
+     * Queue the idle pass that does what is owed by then: the walk (a scan)
+     * when one is owed or a card the chain passed over is due, else only
+     * the resume pass. Coalesces multiple batches into one pass.
+     */
+    function queueScan() {
         if (scanScheduled) return;
         scanScheduled = true;
         scheduleIdle(() => {
             scanScheduled = false;
-            runScan();
+            if (walkOwed || passedOverDue()) runScan(true);
+            else resumeOnly();
         });
+    }
+
+    /**
+     * Whether a card image the chain passed over would now be scanned: back
+     * in view (no longer je-hidden) or named (an item id arrived on its
+     * card). Ones gone from the page or scanned since are forgotten (a card
+     * put back on the page is added, which owes a walk).
+     * @returns {boolean}
+     */
+    function passedOverDue() {
+        for (const el of passedOver) {
+            if (!el.isConnected || processedCards.has(el)) {
+                passedOver.delete(el);
+                continue;
+            }
+            if (isHiddenCard(el)) continue;
+            if (awaitingIdentity.has(el) && !getItemId(el)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a card image is in a card or list row hidden by Hidden Content.
+     * @param {HTMLElement} el - Card image or list row image.
+     * @returns {boolean}
+     */
+    function isHiddenCard(el) {
+        const card = el.closest('.card');
+        if (card && card.classList.contains('je-hidden')) return true;
+        const listItem = el.closest('.listItem');
+        return !!(listItem && listItem.classList.contains('je-hidden'));
+    }
+
+    /**
+     * Whether a mutation record only added JE's own tag nodes: every added
+     * node is a tag host or caption strip, or the record is inside one.
+     * @param {MutationRecord} record
+     * @returns {boolean}
+     */
+    function addsOnlyOwnTagNodes(record) {
+        for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || !(/** @type {Element} */ (node)).matches(OWN_TAG_NODES)) {
+                const target = /** @type {Element} */ (record.target);
+                return target.nodeType === 1 && !!target.closest(OWN_TAG_NODES);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Add the elements a batch added, other than JE's own tag nodes, to
+     * `into` (nothing but an element holds a card).
+     * @param {MutationRecord[]} records
+     * @param {Node[]} into
+     * @returns {boolean} False when they did not fit under ADDED_ROOTS_MAX (`into` is then incomplete).
+     */
+    function collectAddedRoots(records, into) {
+        for (const record of records) {
+            if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
+            for (const node of record.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (into.length >= ADDED_ROOTS_MAX) return false;
+                into.push(node);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Take what the coming resume pass resumes: null for every scanned card
+     * on the page, else the roots added since the last pass. Every card is
+     * resumed when the pass is not the body subscriber's, when too much was
+     * added, without the card identity observer (a card rewritten in place
+     * for another item is then only found by resuming it), and when the
+     * layout controller has a card to take up again that came back on the
+     * page (core/tag-layout.js resumeDue). Otherwise resuming is only needed
+     * for a card that came back showing another item, which came back in
+     * something added: the batches heard so far, and the ones the body
+     * observer holds for its next flush.
+     * @param {boolean} gated - The pass comes from the body subscriber.
+     * @returns {Node[]|null}
+     */
+    function takeResumeRoots(gated) {
+        const roots = addedRoots;
+        const all = !gated || resumeAllOwed || addedRootsOverflow;
+        addedRoots = [];
+        addedRootsOverflow = false;
+        resumeAllOwed = false;
+        if (all || !identityObserver || JE.core.tagLayout?.resumeDue?.() !== false) return null;
+        const pending = JE.core.dom?.pendingMutations?.();
+        if (pending?.length && !collectAddedRoots(pending, roots)) return null;
+        return roots;
+    }
+
+    /**
+     * Resume the scanned card images in the given added roots (see runScan).
+     * @param {Node[]} roots
+     */
+    function resumeIn(roots) {
+        const layout = JE.core.tagLayout;
+        if (!layout?.resumePresentation) return;
+        for (const root of roots) {
+            if (root.nodeType !== 1 || !root.isConnected) continue;
+            const el = /** @type {HTMLElement} */ (root);
+            if (el.matches(CARD_IMAGE_SELECTOR) && processedCards.has(el)) layout.resumePresentation(el.closest('.cardScalable') || el);
+            for (const image of el.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+                if (processedCards.has(image)) layout.resumePresentation(image.closest('.cardScalable') || image);
+            }
+        }
+    }
+
+    /**
+     * The idle pass after a batch of JE's own tag nodes, with no walk owed and
+     * no passed-over card due: only the resume pass a scan starts with (every
+     * scanned card when the layout controller has one to take up again).
+     */
+    function resumeOnly() {
+        if (isInvalidating || !hasAnyEnabledRenderer() || typeof ApiClient === 'undefined') return;
+        const roots = takeResumeRoots(true);
+        if (roots) {
+            resumeIn(roots);
+            return;
+        }
+        const layout = JE.core.tagLayout;
+        if (!layout?.resumePresentation) return;
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
+            if (processedCards.has(el)) layout.resumePresentation(el.closest('.cardScalable') || el);
+        }
     }
 
     /**
@@ -1681,41 +2334,234 @@
         return anyCacheHit;
     }
 
+    // ── Viewport tiers ─────────────────────────────────────────────────
+    //
+    // A scan draws the cards on screen first, then those a swipe or a scroll
+    // away, then the rest. In document order a Home row's offscreen cards
+    // came before every card of the rows below it, so the visible cards of
+    // the second and third rows waited for all of them, slice after slice
+    // on a slow device. Within a tier the cards keep document order, and
+    // cards above the screen are drawn with the visible ones, ahead of them,
+    // as they always were: a caption strip reserved on one makes it taller,
+    // and drawn later it would push the visible cards down after they were
+    // drawn. (A row on screen can still grow after the rows below it are
+    // drawn when only its cards off the side reserve a strip, which "Where to
+    // show" can make so; it moves them no further than in document order.)
+    // A card is on screen when it is inside the screen and inside the
+    // scrolling row that holds it, which clips the cards scrolled out of it.
+    // Only the order changes: which cards are drawn, and everything checked
+    // before one is, stays as it was.
+
+    /**
+     * This many cards or fewer are left in document order, and no box is read for them: a slice takes at least
+     * this many (CHUNK_MIN_CARDS), so they are drawn in one slice whatever their order. The same holds for the
+     * last cards of a longer scan, which are not read again either.
+     */
+    const TIER_MIN_CARDS = CHUNK_MIN_CARDS;
+    /**
+     * More cards than this are left in document order too, and no box is read for them: every remaining
+     * card's box is read again each TIER_TTL_MS, which for thousands of cards takes several slices' budget
+     * on a slow device. Pages that big are library grids and lists (paging off), whose document order
+     * already runs top to bottom; a Home page holds far fewer.
+     */
+    const TIER_MAX_CARDS = 500;
+    /** Tiers are read again once they are this old (ms): the page may have scrolled, or a row been swiped, since. */
+    const TIER_TTL_MS = 250;
+    /** The tier of a card image that is not laid out (display: none: a cached view, an inactive tab) or cannot be measured: after every other. */
+    const TIER_UNSEEN = 3;
+    /** Sort key of a card: its tier times this, plus its place in document order (a page holds far fewer cards). */
+    const TIER_STRIDE = 1e7;
+    /** @type {WeakMap<Element, number>} card image → its tier, as read since tiersReadAt (shared by every scan: it holds no item or user) */
+    let cardTiers = new WeakMap();
+    let tiersReadAt = -Infinity;
+    /**
+     * jellyfin-web's scrolling rows (Home sections, a details page's rows, in both layouts): each clips the cards
+     * in it to its own box, natively scrolled or slid by a transform.
+     */
+    const TIER_ROW_SELECTOR = '.emby-scroller';
+
+    /**
+     * Where a card image lies against the screen.
+     * @param {Element} el
+     * @param {number} vw - The viewport's width (CSS px).
+     * @param {number} vh - The viewport's height (CSS px).
+     * @param {Map<Element, DOMRect|null>} rows - The boxes of the rows read so far in this pass (see besideRow).
+     * @returns {number} 0 on screen or above it, 1 within one screen more (either side, or below), 2 further, TIER_UNSEEN not laid out.
+     */
+    function viewportTier(el, vw, vh, rows) {
+        let r;
+        try { r = el.getBoundingClientRect(); } catch { return TIER_UNSEEN; }
+        if (!r || (r.width === 0 && r.height === 0)) return TIER_UNSEEN;
+        if (r.bottom <= 0) return 0;
+        if (r.top < vh && r.right > 0 && r.left < vw && !besideRow(el, r, rows)) return 0;
+        if (r.top < 2 * vh && r.right > -vw && r.left < 2 * vw) return 1;
+        return 2;
+    }
+
+    /**
+     * Whether a card image lies wholly to one side of the scrolling row that
+     * holds it, which clips it away. A row narrower than the screen (a
+     * details page's rows start at the page's left padding; a theme can
+     * inset any row) leaves room on the screen for cards scrolled out of it:
+     * such a card is a swipe away, not on screen.
+     * @param {Element} el - A card image inside the screen.
+     * @param {{left: number, right: number}} r - Its box.
+     * @param {Map<Element, DOMRect|null>} rows - Row boxes read so far in this pass; one read per row.
+     * @returns {boolean}
+     */
+    function besideRow(el, r, rows) {
+        const row = el.closest(TIER_ROW_SELECTOR);
+        if (!row) return false;
+        let box = rows.get(row);
+        if (box === undefined) {
+            try { box = row.getBoundingClientRect(); } catch { box = null; }
+            rows.set(row, box || null);
+        }
+        if (!box || (box.width === 0 && box.height === 0)) return false;
+        return r.right <= box.left || r.left >= box.right;
+    }
+
+    /**
+     * Put the cards a scan has still to take in drawing order: by tier, and
+     * by place in document order within a tier (never by the order they are
+     * in now, which an earlier sort made). Boxes are read all in one go,
+     * before the slice writes anything; those read less than TIER_TTL_MS ago
+     * (by this scan or an earlier one) are not read again. TIER_MIN_CARDS or
+     * fewer left go in one slice, and are left as they are.
+     * @param {Element[]} cards - The scan's card images; reordered in place from `from` on.
+     * @param {number} from - The first one the scan has not taken yet.
+     * @param {Map<Element, number>} position - Each one's place in document order.
+     * @returns {number} The time it took (ms): the slice it starts counts it against its budget.
+     */
+    function orderByTier(cards, from, position) {
+        if (cards.length - from <= TIER_MIN_CARDS) return 0;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        if (!(vw > 0 && vh > 0)) return 0;
+        const now = performance.now();
+        if (now - tiersReadAt >= TIER_TTL_MS) {
+            cardTiers = new WeakMap();
+            tiersReadAt = now;
+        }
+        /** @type {Array<[number, Element]>} */
+        const keyed = [];
+        /** @type {Map<Element, DOMRect|null>} */
+        const rows = new Map();
+        for (let i = from; i < cards.length; i++) {
+            const el = cards[i];
+            let tier = cardTiers.get(el);
+            if (tier === undefined) {
+                tier = viewportTier(el, vw, vh, rows);
+                cardTiers.set(el, tier);
+            }
+            keyed.push([tier * TIER_STRIDE + /** @type {number} */ (position.get(el)), el]);
+        }
+        keyed.sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < keyed.length; i++) cards[from + i] = keyed[i][1];
+        return performance.now() - now;
+    }
+
     /**
      * Scan all unprocessed cards. Uses chunked processing to avoid jank:
      * each idle slice classifies a chunk of cards (cheap DOM reads), looks up
      * their server entries (synchronously from memory, or from the stored copy)
-     * and renders them, then yields. A generation counter ensures stale chunk
+     * and renders them, then yields. The cards are taken in viewport-tier
+     * order (orderByTier, when there are more than TIER_MIN_CARDS and at most
+     * TIER_MAX_CARDS): those on screen first, each tier in document order,
+     * read again as the scan goes on. A generation counter ensures stale chunk
      * chains from previous scans are cancelled when a new scan starts (e.g.,
      * rapid page changes); a chain cancelled while waiting for the stored copy
      * releases its cards so the newer scan picks them up.
+     *
+     * Before that, scanned cards are resumed (core/tag-layout.js
+     * resumePresentation): every one of them, or with `gated` only those
+     * takeResumeRoots names.
+     * @param {boolean} [gated=false] - Called for the body subscriber's batches (queueScan).
      */
     let isInvalidating = false;
-    function runScan() {
+    function runScan(gated = false) {
         // While a server-cache invalidation is in flight (after a Spoiler Guard
         // toggle), suppress concurrent scans so cards aren't processed against a
         // half-loaded cache and marked done before the fresh data arrives.
-        if (isInvalidating) return;
-        if (!hasAnyEnabledRenderer()) return;
-        if (typeof ApiClient === 'undefined') return;
+        // A scan that cannot run now is owed in full by the next one, whatever
+        // starts it (a batch of JE's own tag nodes included), as it always was.
+        if (isInvalidating || !hasAnyEnabledRenderer() || typeof ApiClient === 'undefined') {
+            walkOwed = true;
+            resumeAllOwed = true;
+            return;
+        }
 
-        const elements = document.querySelectorAll('.cardImageContainer, div.listItemImage');
+        const roots = takeResumeRoots(gated);
+        walkOwed = false;
+        passedOver = new Set();
+        const elements = document.querySelectorAll(CARD_IMAGE_SELECTOR);
         const unprocessed = [];
         for (const el of elements) {
             if (!processedCards.has(el)) unprocessed.push(el);
-            else JE.core.tagLayout?.resumePresentation?.(el.closest('.cardScalable') || el);
+            else if (!roots) JE.core.tagLayout?.resumePresentation?.(el.closest('.cardScalable') || el);
         }
+        if (roots) resumeIn(roots);
         if (unprocessed.length === 0) return;
 
         // Cancel any in-progress chunk chain from a previous scan
         const myGeneration = ++scanGeneration;
         let index = 0;
 
+        // The cards on screen first (orderByTier). Their places in document
+        // order break ties, now and whenever the tiers are read again.
+        /** @type {Map<Element, number>|null} */
+        const position = unprocessed.length > TIER_MIN_CARDS && unprocessed.length <= TIER_MAX_CARDS
+            ? new Map(unprocessed.map((el, i) => [el, i])) : null;
+        /** Time spent reading the tiers since the last slice began (ms): the next slice counts it against its budget. */
+        let tierMs = position ? orderByTier(unprocessed, 0, position) : 0;
+
+        /**
+         * Run a step of this chain. A step that throws ends the chain: the
+         * cards it had left are owed a walk, which the next batch of anything
+         * added then starts (as every batch once did).
+         * @param {Function} step
+         */
+        function guard(step) {
+            try {
+                step();
+            } catch (err) {
+                walkOwed = true;
+                throw err;
+            }
+        }
+
+        /**
+         * Item ids of the cards this scan reaches next, for the stored copy's
+         * read-ahead (see lookupServerEntries): up to READ_AHEAD_IDS from
+         * where the scan stands, or null once a newer scan took over. It
+         * leaves out the cards processChunk skips without a lookup (hidden,
+         * skipped contexts, non-media types), but only reads: nothing is
+         * marked or watched.
+         * @returns {string[]|null}
+         */
+        function upcomingIds() {
+            if (myGeneration !== scanGeneration) return null;
+            const upcoming = [];
+            for (let i = index; i < unprocessed.length && upcoming.length < READ_AHEAD_IDS; i++) {
+                const el = unprocessed[i];
+                if (processedCards.has(el) || !el.isConnected) continue;
+                if (el.closest('.card')?.classList.contains('je-hidden')) continue;
+                if (el.closest('.listItem')?.classList.contains('je-hidden')) continue;
+                if (shouldSkipElement(el)) continue;
+                const itemId = getItemId(el);
+                if (!itemId) continue;
+                const itemType = getItemType(el);
+                if (itemType && !MEDIA_TYPES.has(itemType)) continue;
+                upcoming.push(itemId);
+            }
+            return upcoming;
+        }
+
         /** Continue with the next slice, or schedule the batch fetch once every card is done. */
         function continueScan() {
             if (index < unprocessed.length) {
                 // More cards to process — yield and continue when browser is idle
-                scheduleIdle(processChunk);
+                scheduleIdle(() => guard(processChunk));
             } else {
                 // All cards processed — schedule batch fetch for cache misses
                 scheduleFetch();
@@ -1758,8 +2604,15 @@
         function processChunk() {
             // Abort if a newer scan has started
             if (myGeneration !== scanGeneration) return;
+            // The page may have moved since the tiers were read (a scroll, a swipe, a D-pad move):
+            // read the rest again before this slice writes anything. Reading them comes out of its budget,
+            // in whole cards: a read that took less than a card costs leaves the slice as it was.
+            if (position && performance.now() - tiersReadAt >= TIER_TTL_MS) tierMs += orderByTier(unprocessed, index, position);
+            const perCard = Math.max(msPerCard, 0.05);
+            const forReading = Math.floor(tierMs / perCard);
+            tierMs = 0;
 
-            const limit = Math.max(CHUNK_MIN_CARDS, Math.min(CHUNK_MAX_CARDS, Math.floor(CHUNK_BUDGET_MS / Math.max(msPerCard, 0.05))));
+            const limit = Math.max(CHUNK_MIN_CARDS, Math.min(CHUNK_MAX_CARDS, Math.floor(CHUNK_BUDGET_MS / perCard) - forReading));
             const chunk = [];
             const ids = [];
 
@@ -1769,10 +2622,10 @@
                 // Skip elements no longer in the DOM (page changed)
                 if (!el.isConnected) continue;
 
-                const card = el.closest('.card');
-                if (card && card.classList.contains('je-hidden')) continue;
-                const listItem = el.closest('.listItem');
-                if (listItem && listItem.classList.contains('je-hidden')) continue;
+                if (isHiddenCard(el)) {
+                    passedOver.add(el);
+                    continue;
+                }
 
                 // Skip contexts that should never have tags
                 if (shouldSkipElement(el)) {
@@ -1782,10 +2635,11 @@
 
                 const itemId = getItemId(el);
                 if (!itemId) {
-                    // Nothing else would bring the scan back to it: JE's own chips landing in other
-                    // cards no longer wake the body subscribers.
+                    // Its artwork arriving brings the scan back to it (releaseReusedCards), an item id
+                    // arriving on its card the next batch of anything added (passedOverDue).
                     awaitingIdentity.add(el);
                     watchArtwork(el);
+                    passedOver.add(el);
                     continue;
                 }
 
@@ -1805,12 +2659,12 @@
                 return;
             }
 
-            const lookup = lookupServerEntries(ids);
+            const lookup = lookupServerEntries(ids, upcomingIds);
             if (lookup instanceof Map) {
                 renderChunk(chunk, lookup);
                 return;
             }
-            lookup.then((entries) => {
+            lookup.then((entries) => guard(() => {
                 if (myGeneration !== scanGeneration) {
                     // Superseded while waiting: release the cards and scan again.
                     // The newer scan took its snapshot while these were still
@@ -1821,10 +2675,10 @@
                     return;
                 }
                 renderChunk(chunk, entries);
-            });
+            }));
         }
 
-        processChunk();
+        guard(processChunk);
     }
 
     /**
@@ -1982,13 +2836,53 @@
      * Spoiler Guard every guarded entry rides along with each delta, mostly
      * unchanged; their cards must not be torn down and redrawn every time.
      * An entry memory does not hold (a restored copy not yet read) counts as changed.
+     * A held entry read from a copy stored from a full-form response, against the
+     * lean form the delta brings with the same LastUpdated, is compared in the lean
+     * form: that difference is one of form only, and nothing drawn reads it.
      * @param {object|undefined} held - The entry in memory before the delta.
      * @param {object} entry - The entry the delta brought.
      * @returns {boolean}
      */
     function entryChanged(held, entry) {
         if (!held) return true;
-        try { return JSON.stringify(held) !== JSON.stringify(entry); } catch { return true; }
+        // Every update carries a new stamp: only a copy that already holds this version compares the rest,
+        // field by field (an entry made from a facet patch keeps its fields in another order), in the lean
+        // form (a stored full-form copy and a lean answer of the same version are the same entry).
+        if (held.LastUpdated !== entry.LastUpdated) return true;
+        try {
+            if (JSON.stringify(held) === JSON.stringify(entry)) return false;
+            const a = leanWireForm(held);
+            const b = leanWireForm(entry);
+            const keys = Object.keys(a);
+            if (keys.length !== Object.keys(b).length) return true;
+            return keys.some(key => !Object.prototype.hasOwnProperty.call(b, key) || JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+        } catch { return true; }
+    }
+
+    /**
+     * An entry as GET tag-cache with lean=true writes it (Services/TagCacheLeanWire.cs):
+     * no subtitle streams (the subtitle chips read SubtitleLanguages), and inside a
+     * stream no IsHearingImpaired, IsInterlaced only when true, Language only on audio
+     * and CodecTag only on video. Key order is kept, so equal entries stringify equally.
+     * @param {object} entry - A server tag-cache entry, full or lean.
+     * @returns {object} The entry itself when it has no streams, else a lean copy.
+     */
+    function leanWireForm(entry) {
+        const streams = entry?.StreamData?.Streams;
+        if (!Array.isArray(streams)) return entry;
+        const leanStream = (stream) => {
+            if (!stream || typeof stream !== 'object') return stream;
+            const lean = {};
+            for (const key of Object.keys(stream)) {
+                if (key === 'IsHearingImpaired'
+                    || (key === 'IsInterlaced' && stream[key] !== true)
+                    || (key === 'Language' && stream.Type !== 'Audio')
+                    || (key === 'CodecTag' && stream.Type !== 'Video')) continue;
+                lean[key] = stream[key];
+            }
+            return lean;
+        };
+        return { ...entry, StreamData: { ...entry.StreamData, Streams: streams.filter(stream => stream?.Type !== 'Subtitle').map(leanStream) } };
     }
 
     /**
@@ -2065,6 +2959,20 @@
     }
 
     /**
+     * Put queued cards in document order. The sort is stable: cards no longer
+     * on the page keep their order, after the others (the drain drops them).
+     * @param {Array<{el: HTMLElement}>} queue - Reordered in place.
+     * @returns {void}
+     */
+    function inDocumentOrder(queue) {
+        /** @type {Map<Element, number>} */
+        const rank = new Map();
+        for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) rank.set(el, rank.size);
+        const gone = rank.size;
+        queue.sort((a, b) => (rank.get(a.el) ?? gone) - (rank.get(b.el) ?? gone));
+    }
+
+    /**
      * Drain the request queue in SERVER_BATCH_LIMIT-sized chunks.
      * @returns {Promise<void>}
      */
@@ -2081,6 +2989,11 @@
             // Chunk into batches of SERVER_BATCH_LIMIT to avoid 400 errors
             while (requestQueue.length > 0) {
                 if (myGeneration !== batchGeneration) break; // navigation happened
+                // More than one batch's worth is split in document order, the order the scan queued
+                // cards in before it took the visible ones first: which cards share a batch decides
+                // which series its response already carries, and so which parent-series lookups
+                // follow (and what a card shows if one fails).
+                if (requestQueue.length > SERVER_BATCH_LIMIT) inDocumentOrder(requestQueue);
                 const batch = requestQueue.splice(0, SERVER_BATCH_LIMIT)
                     // Drop cards invalidated or removed from the DOM since they were queued (e.g. a
                     // page like search re-renders its whole result set on every
@@ -2361,13 +3274,35 @@
         // Register as body mutation subscriber at priority 0 (after hidden-content and prefetch).
         // Only trigger scans when nodes were actually added to the DOM — ignore attribute
         // changes, text changes, and hover/focus effects which cause jank if we scan on each.
+        // The tag hosts and caption strips each render slice adds are JE's own: they owe no
+        // walk of the page (the chain that drew them goes on through it), only a look at the
+        // cards it passed over and the resume pass (queueScan). Anything else added owes a
+        // walk, and resuming the scanned cards inside it.
         JE.helpers.onBodyMutation('tag-pipeline', (mutations) => {
+            let added = false;
             for (let i = 0; i < mutations.length; i++) {
                 if (mutations[i].addedNodes.length > 0) {
-                    scheduleScan();
-                    return;
+                    added = true;
+                    break;
                 }
             }
+            if (!added) return;
+            // Without the identity observer a card rewritten in place for another item is
+            // only found by resuming every scanned card: every batch scans in full.
+            if (!identityObserver) {
+                scheduleScan();
+                return;
+            }
+            for (let i = 0; i < mutations.length; i++) {
+                if (mutations[i].addedNodes.length === 0 || addsOnlyOwnTagNodes(mutations[i])) continue;
+                walkOwed = true;
+                if (!addedRootsOverflow && !collectAddedRoots(mutations.slice(i), addedRoots)) {
+                    addedRootsOverflow = true;
+                    addedRoots = [];
+                }
+                break;
+            }
+            queueScan();
         }, { priority: 0 });
 
         // Cards reused in place for another item (see releaseReusedCards):
@@ -2410,6 +3345,11 @@
                 // directly — let stale batches finish naturally and discard results)
                 advanceBatchGeneration();
                 scanGeneration++;
+                // Another page lies elsewhere: its cards' tiers are read afresh.
+                tiersReadAt = -Infinity;
+                // What was read ahead for the old page's cards is not reused
+                // when they come back: the copy may have changed since.
+                readAhead = null;
                 // Cancelled work is not processed: surviving/re-attached cards
                 // must be eligible for the scan scheduled below.
                 for (const entry of [...requestQueue, ...activeBatch]) processedCards.delete(entry.el);
@@ -2583,9 +3523,13 @@
         // For reinitialize support
         clearProcessed() {
             processedCards = new WeakSet(); // Create fresh WeakSet so all cards get re-scanned
+            // Every card is unscanned and the chain is cancelled below: the next scan, whatever
+            // starts it, walks the page (a batch of JE's own tag nodes included).
+            walkOwed = true;
             requestQueue = [];
             advanceBatchGeneration();
             scanGeneration++; // a scan chain waiting on the stored copy would render into the old set
+            readAhead = null; // read for the scan it replaces
             firstEpisodeCache.clear();
             parentSeriesCache.clear();
         },
@@ -2612,6 +3556,7 @@
                 dropServerCache();
                 tagStripRevision = null;
                 processedCards = new WeakSet();
+                walkOwed = true;
                 requestQueue = [];
                 advanceBatchGeneration();
                 scanGeneration++;

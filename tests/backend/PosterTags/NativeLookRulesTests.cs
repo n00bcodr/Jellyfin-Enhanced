@@ -170,4 +170,43 @@ public class NativeLookRulesTests
         });
         Assert.Null(stamper.Begin(http, user.Id));
     }
+
+    [Theory]
+    [InlineData(ImageType.Primary)]
+    [InlineData(ImageType.Thumb)]
+    public void AnEpisodeImageUnderASeriesLookGetsATokenTheImageFilterAccepts(ImageType imageType)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.NativePosterTagsEnabled = true;
+        f.Plugin.Configuration.NativePosterTagsWebClientNames = "";
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var seriesId = Guid.NewGuid();
+        var episode = new Episode { Id = Guid.NewGuid(), Name = "Episode", SeriesId = seriesId };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(episode.Id)).Returns(episode);
+        f.Core.Manager.SaveUserConfiguration(user.Id.ToString("N"), "settings.json", new JellyfinEnhancedUserSettings
+        {
+            QualityTagsEnabled = true, GenreTagsEnabled = true, TagLayoutSettingsVersion = 1,
+            TagLayoutLocks = new() { [seriesId.ToString("N")] = new TagLayoutLock { Layout = "bands", Density = "compact" } },
+        });
+        var userCache = new PosterTagUserCache(users.Object);
+        using var provider = new PosterTagSettingsProvider(f.Core.Manager, userCache);
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        using var data = new PosterTagDataProvider(cache, library.Object, null!, null!, null!, f.Core.Logger);
+        var tokens = PosterTagVariantToken.CreateForPath(Path.Combine(f.Core.Root, "native-key"), _ => { });
+        var stamper = new NativePosterTagStamper(new NativeClientPolicy(), provider, tokens, data, new SpoilerIdentityService(users.Object, f.Core.Logger), null!, null!, userCache, library.Object);
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-Client", "Jellyfin for Android TV")], "test")) };
+        var dto = new BaseItemDto { Id = episode.Id, Type = BaseItemKind.Episode, SeriesId = seriesId, ImageTags = new() { [imageType] = "base" } };
+
+        stamper.StampItem(dto, stamper.Begin(http, user.Id)!);
+
+        // The settings PosterTagImageFilter verifies with: the episode inherits its series' look on every image.
+        var settings = provider.Get(user.Id).ForItem(episode.Id, seriesId.ToString("N"));
+        Assert.NotEqual(provider.Get(user.Id).Digest, settings.Digest);
+        var token = ImageTagDecoration.GetVariant(dto.ImageTags[imageType]);
+        Assert.NotNull(token);
+        Assert.True(PosterTagImageFilter.VerifyToken(tokens, token!, user.Id, episode.Id, settings, DateTimeOffset.UtcNow, out _));
+    }
 }

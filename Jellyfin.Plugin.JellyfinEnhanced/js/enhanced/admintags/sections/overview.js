@@ -30,7 +30,7 @@
      * server) shows "…" until its own answer, never an earlier view's counts.
      * seq numbers the requests: only the newest answer counts, and a page torn
      * down (dispose bumps it) ignores answers still on their way.
-     * @type {WeakMap<Object, {summary: {enabled: boolean, entries: number, lastModified: number, rebuilding: boolean}|null, error: boolean, seq: number, timer: ReturnType<typeof setTimeout>|null}>}
+     * @type {WeakMap<Object, {summary: {enabled: boolean, idle?: boolean, entries: number, lastModified: number, rebuilding: boolean}|null, error: boolean, seq: number, timer: ReturnType<typeof setTimeout>|null}>}
      */
     const summaries = new WeakMap();
 
@@ -84,7 +84,11 @@
         const unsaved = () => { if (ctx.isCurrent()) ctx.snack(A.fmt('Not rebuilt: changes on this page are not saved yet. Retry the save, or choose Keep mine or Take theirs, then rebuild again.')); };
         if (!(await ctx.flush())) { unsaved(); return; }
         if (!ctx.isCurrent()) return;
-        const ok = await ctx.confirm(A.fmt('This re-scans the whole library in the background and may take a few minutes. Tags keep serving from the existing cache until the rebuild is done.'), A.fmt('Rebuild the server tag cache?'));
+        // An idle cache has nothing loaded to serve while it rebuilds.
+        const idle = summaryOf(ctx).summary?.idle === true;
+        const ok = await ctx.confirm(A.fmt(idle
+            ? 'This re-scans the whole library in the background and may take a few minutes. The cache is idle, so nothing is loaded: until the rebuild is done, browsers fetch tag data page by page.'
+            : 'This re-scans the whole library in the background and may take a few minutes. Tags keep serving from the existing cache until the rebuild is done.'), A.fmt('Rebuild the server tag cache?'));
         if (!ok) return;
         if (!(await ctx.flush())) { unsaved(); return; }
         if (!ctx.isCurrent()) return;
@@ -137,13 +141,16 @@
         const { summary, error: summaryError } = summaryOf(ctx);
         const state = /** @type {HTMLElement|null} */ (grid.querySelector('[data-ov="cache-state"]'));
         if (state) {
-            state.dataset.state = cacheOn ? (summary?.rebuilding ? 'warn' : 'on') : 'off';
-            state.textContent = t(cacheOn ? (summary?.rebuilding ? 'Rebuilding' : 'On') : 'Off');
+            // Idle: on, but nothing shows poster tags yet, so the server keeps no copy loaded.
+            const idle = cacheOn && summary?.idle === true && !summary?.rebuilding;
+            state.dataset.state = cacheOn ? (summary?.rebuilding ? 'warn' : idle ? 'off' : 'on') : 'off';
+            state.textContent = t(cacheOn ? (summary?.rebuilding ? 'Rebuilding' : idle ? 'Idle' : 'On') : 'Off');
         }
         const excluded = c.TagCacheExcludeLibraries === true ? String(c.TagCacheExcludedLibraryIds || '').split(',').filter(Boolean).length : 0;
         const body = grid.querySelector('[data-ov="cache"]');
         if (body) body.innerHTML = !cacheOn ? `<p class="je-ta-hint">${ctx.tx('Off: browsers fetch tag data page by page and keep their own copy.')}</p>`
             : summaryError ? `<p class="je-ta-hint">${ctx.tx('The cache state could not be read. Check the server log.')}</p>`
+            : summary?.idle === true && !summary?.rebuilding ? `<p class="je-ta-hint">${ctx.tx('Idle: nothing uses the cache (no poster tag type is on for anyone, native poster tags and the audio language sync are off), so the server keeps no copy in memory. It loads and catches up as soon as something needs it.')}</p>`
             : `<div class="je-ta-stat"><strong>${ctx.esc(summary ? Number(summary.entries).toLocaleString(uiLocale()) : '…')}</strong><span>${ctx.tx('items cached')}</span></div>`
                 + `<dl class="je-ta-ov-dl"><dt>${ctx.tx('Last change')}</dt><dd>${ctx.esc(summary ? ago(summary.lastModified) : '…')}</dd>`
                 + `<dt>${ctx.tx('Excluded')}</dt><dd>${ctx.esc(excluded ? t('{n} {n|library|libraries}', { n: excluded }) : t('None'))}</dd></dl>`;

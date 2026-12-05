@@ -6,8 +6,8 @@
 
     const moreInfoModal = JE.jellyseerrMoreInfo = JE.jellyseerrMoreInfo || {};
     JE.internals = JE.internals || {};
-    // Shared state is seeded by more-info-modal-data.js, which plugin.js loads
-    // first in this group.
+    // Shared state is seeded by more-info-modal-data.js, which loads with the
+    // seerr group, before this one (seerr-more-info).
     const internal = JE.internals.moreInfoModal;
     const state = internal.state;
     const logPrefix = '🪼 Jellyfin Enhanced: Jellyseerr More Info:';
@@ -317,6 +317,10 @@ function closeCurrentModal() {
         // Clean up Escape key listener if exists
         if (state.currentModal._cleanupEscapeListener) {
             state.currentModal._cleanupEscapeListener();
+        }
+        // Cancel the actions' pending season check (Request More)
+        if (state.currentModal._abortSeasonCheck) {
+            state.currentModal._abortSeasonCheck();
         }
         state.currentModal.classList.remove('active');
         // A replacement can open during the exit animation. Remove only the

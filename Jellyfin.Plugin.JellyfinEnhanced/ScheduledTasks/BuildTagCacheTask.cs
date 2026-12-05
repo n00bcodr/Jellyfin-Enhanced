@@ -69,6 +69,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 return Task.CompletedTask;
             }
 
+            // Idle (nothing reads the cache): only look again for a reader — a
+            // settings.json edited by hand raises no event. Found one: come back
+            // with the same load and catch-up as turning the cache on.
+            if (_tagCacheService.IsIdle)
+            {
+                var wake = _tagCacheService.RescanDemandWhileIdle();
+                if (wake == null)
+                {
+                    _logger.Info("[TagCache] Idle: nothing reads the tag cache; skipping cache refresh.");
+                }
+                else
+                {
+                    wake.Wait(cancellationToken);
+                }
+
+                progress.Report(100);
+                return Task.CompletedTask;
+            }
+
             // Subscribe BEFORE building, not after: on the first run after
             // re-enabling the setting, no monitor is attached yet, and a long
             // full build would miss every item changed while it runs. Subscribed

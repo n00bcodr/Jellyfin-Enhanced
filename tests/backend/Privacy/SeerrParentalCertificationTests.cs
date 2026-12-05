@@ -61,6 +61,7 @@ public class SeerrParentalCertificationTests
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Kid { get; } = new("kid", "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 12 };
+        public Mock<IUserManager> Users { get; } = new();
         public Dictionary<string, string> Details { get; } = new(StringComparer.Ordinal);
         public List<HttpMethod> Methods { get; } = new();
         public IntegrationTransport Transport { get; }
@@ -85,14 +86,14 @@ public class SeerrParentalCertificationTests
                 if (request.Method == HttpMethod.Post) return Task.FromResult(IntegrationTransport.Response("{\"id\":99}"));
                 return Task.FromResult(Details.TryGetValue(path, out var body) ? IntegrationTransport.Response(body) : IntegrationTransport.Response("{}", 404));
             });
-            var users = new Mock<IUserManager>();
+            var users = Users;
             users.Setup(u => u.GetUserById(Kid.Id)).Returns(Kid);
             var localization = new Mock<ILocalizationManager>();
             localization.Setup(l => l.GetRatingScore(It.IsAny<string>(), It.IsAny<string?>())).Returns((string r, string? c) => Score(r, c));
             var server = new Mock<IServerConfigurationManager>();
             server.Setup(s => s.Configuration).Returns(new ServerConfiguration { MetadataCountryCode = country });
             var filter = new SeerrParentalFilter(Transport, users.Object, localization.Object, server.Object, Plugin.Core.Logger);
-            Controller = ApiAssetTests.Controller(Plugin.Core, Transport, users.Object, filter);
+            Controller = ApiAssetTests.Controller(Plugin.Core, Transport, users.Object, filter, Plugin.Core.Manager);
             Controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("Jellyfin-UserId", Kid.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
         }
@@ -134,6 +135,37 @@ public class SeerrParentalCertificationTests
         // Within the limit through the US rating, and the local rating still wins over the US one.
         Assert.False(Refused(await lab.Controller.GetMovie(502)));
         Assert.False(Refused(await lab.Controller.GetMovie(503)));
+    }
+
+    private static string WithProviders(string json)
+    {
+        var title = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        title["watchProviders"] = System.Text.Json.Nodes.JsonNode.Parse("[{\"iso_3166_1\":\"US\",\"flatrate\":[{\"id\":8,\"name\":\"Netflix\",\"logoPath\":\"/n.png\"}]}]");
+        return title.ToJsonString();
+    }
+
+    // Without a TMDB key a watch-providers batch reads each title's Seerr detail as the caller. That
+    // used to read the caller from the database for the batch, then again per title for the parental
+    // gate, the admin check and the parental filter. Each title is still gated; the caller is read once.
+    [Fact]
+    public async Task ASeerrWatchProvidersBatchGatesEveryTitleWithOneCallerRead()
+    {
+        using var lab = new Lab(blockUnrated: false, country: "US");
+        lab.Details["/api/v1/movie/501"] = WithProviders(Movie(501, ("US", "R")));
+        lab.Details["/api/v1/movie/502"] = WithProviders(Movie(502, ("US", "PG")));
+        lab.Details["/api/v1/tv/601"] = WithProviders(Series(601, ("US", "TV-PG")));
+        lab.Details["/api/v1/tv/602"] = WithProviders(Series(602, ("US", "TV-MA")));
+        var result = Assert.IsType<ContentResult>(await lab.Controller.GetWatchProvidersBatch("movie:501,movie:502,tv:601,tv:602", "US"));
+        using var body = JsonDocument.Parse(result.Content!);
+        var results = body.RootElement.GetProperty("results");
+        // Above the child's limit of 12: refused (null), as before.
+        Assert.Equal(JsonValueKind.Null, results.GetProperty("movie:501").ValueKind);
+        Assert.Equal(JsonValueKind.Null, results.GetProperty("tv:602").ValueKind);
+        foreach (var allowed in new[] { "movie:502", "tv:601" })
+        {
+            Assert.Equal("Netflix", Assert.Single(results.GetProperty(allowed).EnumerateArray()).GetProperty("provider_name").GetString());
+        }
+        lab.Users.Verify(u => u.GetUserById(lab.Kid.Id), Times.Once);
     }
 
     [Fact]
@@ -227,5 +259,25 @@ public class SeerrParentalCertificationTests
         Assert.Equal(refused, Refused(await lab.Controller.GetMovie(504)));
         Assert.Equal(refused, Refused(await lab.Controller.GetMovie(505)));
         Assert.Equal(refused, Refused(await lab.Controller.GetTvShow(604)));
+    }
+
+    // The calendar's Requests filter asks for its own requests as bare keys (fields=keys); the parental
+    // gate still removes the rows above the user's limit before any key is answered.
+    [Fact]
+    public async Task TheCalendarsKeysOnlyRequestListLeavesOutTheSameTitlesAsTheFullList()
+    {
+        using var lab = new Lab(blockUnrated: false);
+        lab.Details["/api/v1/movie/501"] = Movie(501, ("US", "R"));
+        lab.Details["/api/v1/movie/502"] = Movie(502, ("US", "PG"));
+        lab.Details["/api/v1/request"] = "{\"pageInfo\":{\"results\":2},\"results\":["
+            + "{\"id\":1,\"type\":\"movie\",\"status\":1,\"media\":{\"tmdbId\":501,\"mediaType\":\"movie\",\"status\":2},\"requestedBy\":{\"id\":27}},"
+            + "{\"id\":2,\"type\":\"movie\",\"status\":1,\"media\":{\"tmdbId\":502,\"mediaType\":\"movie\",\"status\":2},\"requestedBy\":{\"id\":27}}]}";
+
+        static List<int> TmdbIds(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value)
+            .GetProperty("requests").EnumerateArray().Select(r => r.GetProperty("tmdbId").GetInt32()).ToList();
+        var keys = TmdbIds(await lab.Controller.GetRequests(userOnly: true, fields: "keys"));
+        var full = TmdbIds(await lab.Controller.GetRequests(userOnly: true));
+        Assert.Equal(new[] { 502 }, keys);
+        Assert.Equal(full, keys);
     }
 }

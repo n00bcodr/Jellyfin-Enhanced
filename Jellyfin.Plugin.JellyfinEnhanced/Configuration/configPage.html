@@ -777,6 +777,11 @@
                         setTimeout(wait, 150);
                     })();
                 }).then(function () {
+                    // The preview and editors are the settings panel's Media Tags code, a component group of its own:
+                    // wait until it has run (the loader's ensure resolves once it has, and never rejects).
+                    var loader = window.JellyfinEnhanced.loader;
+                    return loader && typeof loader.ensure === 'function' ? loader.ensure(['settings-media-tags']) : null;
+                }).then(function () {
                     var css = document.getElementById('jeTagAdminCss');
                     var styled = css ? Promise.resolve() : new Promise(function (resolve) {
                         css = document.createElement('link');

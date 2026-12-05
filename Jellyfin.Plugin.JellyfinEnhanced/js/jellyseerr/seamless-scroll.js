@@ -639,6 +639,195 @@
     }
 
     // ============================================================================
+    // BATCHES BUILT IN SHORT SLICES
+    // ============================================================================
+    // A load can bring 80-160 cards, and building them all in one go was one
+    // long task. The cards that land where the viewer can see them (or within
+    // half a screen of it) are still built and appended at once. The rest of
+    // the batch, which the scroll engine renders well below the fold, is built
+    // off-document in slices of BUILD_SLICE_MS with the browser free to handle
+    // input and draw frames in between, then appended in one go — so it is
+    // still laid out in a single frame: every frame that changes the page costs
+    // a share proportional to the whole page (layout, paint, layerization), and
+    // appending slice by slice would pay that share once per slice.
+    const BUILD_SLICE_MS = 8;
+
+    // Task-queue yield (no timer clamping, no throttling in hidden tabs).
+    const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+    const yieldWaiters = [];
+    if (yieldChannel) {
+        yieldChannel.port1.onmessage = () => {
+            const resume = yieldWaiters.shift();
+            if (resume) resume();
+        };
+    }
+
+    /**
+     * Resolves in a later task, letting the browser run input handlers and
+     * render a frame in between.
+     * @returns {Promise<void>}
+     */
+    function yieldToBrowser() {
+        if (!yieldChannel) return new Promise(resolve => setTimeout(resolve, 0));
+        return new Promise((resolve) => {
+            yieldWaiters.push(resolve);
+            yieldChannel.port2.postMessage(null);
+        });
+    }
+
+    /**
+     * The viewport box of the first of `elements` that has a size.
+     * @param {Array<Element|null>} elements - Candidates, innermost first
+     * @returns {DOMRect|null} Null when none is laid out with a size
+     */
+    function firstSizedBox(elements) {
+        for (const el of elements) {
+            if (!el) continue;
+            const box = el.getBoundingClientRect();
+            if (box.width > 0 && box.height > 0) return box;
+        }
+        return null;
+    }
+
+    /**
+     * How many cards appended to the end of a container would land on screen
+     * or within half a screen past its edge: the part of a batch that must be
+     * appended at once so nothing pops in where the viewer is looking. While
+     * the container holds no card to measure (e.g. filtering removed every
+     * card of the first page), there is no telling how many cards cover the
+     * screen, so a container in view takes the whole batch at once.
+     * @param {HTMLElement} container - Element holding the .card elements
+     * @param {object} [options]
+     * @param {boolean} [options.horizontal=false] - A horizontal row (cards extend to the right)
+     * @returns {number} May be Infinity (every card of the batch)
+     */
+    function cardsInView(container, options = {}) {
+        const scroll = JE.seamlessScroll;
+        if (!scroll?.cardsNeeded || !container.isConnected) return 0;
+        const rect = container.getBoundingClientRect();
+        if (options.horizontal) {
+            // A row above or below the screen shows none of its new cards. An
+            // empty track measures zero high while its row (header, scroller)
+            // is on screen: judge the row by its scroller or section then.
+            const row = firstSizedBox([container, container.closest('.emby-scroller'), container.closest('.verticalSection')]);
+            if (!row || row.bottom <= 0 || row.top >= window.innerHeight) return 0;
+            let last = container.lastElementChild;
+            while (last && !last.classList.contains('card')) last = last.previousElementSibling;
+            const end = last ? last.getBoundingClientRect().right : rect.left;
+            const gapPx = window.innerWidth * 1.5 - end;
+            return gapPx > 0 ? scroll.cardsNeeded(container, { deficitPx: gapPx, horizontal: true }, Infinity) : 0;
+        }
+        const gapPx = window.innerHeight * 1.5 - rect.bottom;
+        return gapPx > 0 ? scroll.cardsNeeded(container, { deficitPx: gapPx }, Infinity) : 0;
+    }
+
+    /**
+     * Appends cards for `items` to the end of `container`: the first
+     * `syncCount` (the ones in view) at once, the rest built in short slices
+     * across tasks and appended together at the end. The returned promise
+     * settles once every card is in, so a caller reporting to the scroll
+     * engine measures the whole batch. A card that fails to build rejects
+     * the promise with the batch's cards taken out again (a batch built in
+     * one go added nothing either); a dropped batch keeps the cards already
+     * appended. Either way the posters of the cards left out are released.
+     * @param {HTMLElement} container
+     * @param {Array} items - Items to render, in order
+     * @param {function(Object): (HTMLElement|null)} createCard - Builds one item's card
+     * @param {object} [options]
+     * @param {number} [options.syncCount=0] - Cards that must be appended synchronously
+     * @param {function(): boolean} [options.isCurrent] - False once the batch is
+     *   superseded (navigation, re-sort): the cards not appended yet are dropped
+     * @returns {Promise<number>} Number of cards appended
+     */
+    async function appendInSlices(container, items, createCard, options = {}) {
+        const { syncCount = 0, isCurrent = () => true } = options;
+        let index = 0;
+        /**
+         * Builds cards into a fragment: at least `minCount`, then more while
+         * the slice is under `budgetMs` of script time.
+         * @param {DocumentFragment} fragment
+         * @param {number} minCount
+         * @param {number} budgetMs
+         * @returns {number} Cards built
+         */
+        const build = (fragment, minCount, budgetMs) => {
+            const start = performance.now();
+            let count = 0;
+            while (index < items.length && (count < minCount || performance.now() - start < budgetMs)) {
+                const card = createCard(items[index++]);
+                if (card) {
+                    fragment.appendChild(card);
+                    count++;
+                }
+            }
+            return count;
+        };
+
+        // Cards built but not in the container yet.
+        let pending = document.createDocumentFragment();
+        // The cards appended at once.
+        let syncCards = [];
+        let settled = false;
+        try {
+            let appended = 0;
+            if (syncCount > 0) {
+                appended = build(pending, syncCount, 0);
+                if (appended > 0) {
+                    syncCards = Array.from(pending.children);
+                    container.appendChild(pending);
+                }
+                pending = document.createDocumentFragment();
+            }
+            let built = build(pending, 0, BUILD_SLICE_MS);
+            while (index < items.length) {
+                await yieldToBrowser();
+                if (!isCurrent()) {
+                    // Dropped: the cards built so far are released below.
+                    settled = true;
+                    return appended;
+                }
+                built += build(pending, 1, BUILD_SLICE_MS);
+            }
+            if (built > 0) container.appendChild(pending);
+            settled = true;
+            return appended + built;
+        } finally {
+            // Stop watching the posters of cards that never made it in (the
+            // poster sweep leaves cards inside a fragment alone).
+            if (pending.firstChild) JE.jellyseerrUI?.releasePosters?.(pending);
+            if (!settled && syncCards.length > 0) {
+                syncCards.forEach(card => card.remove());
+                JE.jellyseerrUI?.releasePosters?.();
+            }
+        }
+    }
+
+    // ============================================================================
+    // THE LINE THAT SAYS SEERR DID NOT ANSWER
+    // ============================================================================
+
+    /**
+     * Adds the rules of the line that says Seerr did not answer, with its retry
+     * button, to the page (once): the retry row above (Seerr search and the
+     * discovery sections) and the discovery sections' own message rows. They
+     * load with the scroll engine, which every Seerr page has, at the place in
+     * the cascade the discovery stylesheet held them.
+     */
+    function injectSectionMessageStyles() {
+        if (document.getElementById('jellyseerr-section-message-styles') || !document.head) return;
+        const style = document.createElement('style');
+        style.id = 'jellyseerr-section-message-styles';
+        style.textContent = `
+            .jellyseerr-section-message { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1em; padding: .9em 0; color: var(--jf-palette-text-secondary, rgba(255,255,255,.7)); }
+            .jellyseerr-section-message-action { margin: 0; flex: none; }
+            .jellyseerr-section-message-inline { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; white-space: normal; padding: 1em 1.5em; max-width: 14em; text-align: center; }
+        `;
+        document.head.appendChild(style);
+    }
+
+    injectSectionMessageStyles();
+
+    // ============================================================================
     // EXPOSE API
     // ============================================================================
 
@@ -646,6 +835,8 @@
         // Helpers
         createDeduplicator,
         cardsNeeded,
+        cardsInView,
+        appendInSlices,
 
         // Simple API (backward compatible)
         setupInfiniteScroll,

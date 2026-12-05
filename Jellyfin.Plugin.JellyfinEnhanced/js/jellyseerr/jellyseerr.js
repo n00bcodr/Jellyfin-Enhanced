@@ -656,7 +656,7 @@
 
                 if (results.length > 0 && itemsContainer) {
                     const createCard = item => createJellyseerrCard(item, isJellyseerrActive, jellyseerrUserFound);
-                    const slices = JE.discoveryFilter?.appendInSlices;
+                    const slices = JE.seamlessScroll?.appendInSlices;
                     if (slices) {
                         // The cards in view go in at once; the rest of the batch
                         // (off to the right of the row) is built in short slices
@@ -665,7 +665,7 @@
                         const rowId = collectionRowId;
                         const isCurrent = () => rowId === collectionRowId && lastProcessedQuery === query && itemsContainer.isConnected;
                         const rendering = slices(itemsContainer, results, createCard, {
-                            syncCount: JE.discoveryFilter.cardsInView(itemsContainer, { horizontal: true }),
+                            syncCount: JE.seamlessScroll.cardsInView(itemsContainer, { horizontal: true }),
                             isCurrent
                         });
                         batchRendering = rendering;
@@ -1010,8 +1010,8 @@
                     // sessionStorage, e.g. after a reload)
                     if (isJellyseerrActive && JE.pluginConfig?.JellyseerrShowGenreDiscovery !== false) {
                         Promise.all([
-                            JE.discoveryFilter?.fetchTmdbGenreList?.('tv', {})?.catch(() => {}),
-                            JE.discoveryFilter?.fetchTmdbGenreList?.('movie', {})?.catch(() => {})
+                            JE.discoveryEntry?.fetchTmdbGenreList?.('tv', {})?.catch(() => {}),
+                            JE.discoveryEntry?.fetchTmdbGenreList?.('movie', {})?.catch(() => {})
                         ]).catch(() => {});
                     }
                 } else if (Date.now() - startTime > timeout) {
