@@ -1079,6 +1079,22 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/awards/awards.js",
       "category": "js"
     },
@@ -11234,7 +11250,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 517,
+    "files": 521,
     "routes": 227,
     "configuration_properties": 808,
     "storage_references": 92,

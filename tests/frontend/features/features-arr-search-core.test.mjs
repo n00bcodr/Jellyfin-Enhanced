@@ -1,0 +1,395 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHarness, jsonResponse, plain } from '../helpers/harness.mjs';
+
+const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+/**
+ * The arr Search core over the real UI kit and API client, with fetch faked: `routes` maps a
+ * path (after /JellyfinEnhanced) to a response or a function of the request; requests are recorded.
+ */
+function setup(t, { config = {}, routes = {}, admin = true, html = '' } = {}) {
+  const requests = [];
+  const userChange = new Map();
+  const session = { epoch: 1 };
+  const h = createHarness({
+    html,
+    JE: {
+      pluginConfig: { ArrSearchEnabled: true, ArrSearchManageEnabled: true, ToastDuration: 1500, RadarrInstances: [{ Name: 'movies', Url: 'http://r', Enabled: true }], SonarrInstances: [{ Name: 'tv', Url: 'http://s', Enabled: true }], ...config },
+      t: (key, params) => params ? `${key}:${Object.values(params).join('|')}` : key,
+      helpers: { isAdmin: () => admin },
+      session: { getEpoch: () => session.epoch, isCurrent: e => e === session.epoch, onUserChange: (name, fn) => userChange.set(name, fn) },
+      internals: { features: {} },
+    },
+    fetch: async (url, init = {}) => {
+      const u = new URL(url);
+      const path = u.pathname.replace(/^\/JellyfinEnhanced/, '');
+      const request = { path, query: Object.fromEntries(u.searchParams), method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null, signal: init.signal };
+      requests.push(request);
+      const route = routes[path];
+      if (route === undefined) return jsonResponse({ error: 'no route' }, 404);
+      const value = typeof route === 'function' ? await route(request) : route;
+      return value instanceof Response ? value : jsonResponse(value);
+    },
+  });
+  t.after(() => h.close());
+  for (const file of ['enhanced/config.js', 'core/navigation.js', 'core/ui-kit.js', 'core/api-client.js', 'arr/search/arr-search-core.js']) h.load(file);
+  const P = h.JE.internals.arrSearch;
+  const settle = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const toasts = () => Array.from(h.document.querySelectorAll('.jellyfin-enhanced-toast')).map(el => el.innerHTML);
+  const switchUser = () => { session.epoch += 1; for (const fn of userChange.values()) fn(); };
+  return { ...h, P, requests, settle, wait, toasts, switchUser };
+}
+
+/** A fetch that only ends when its signal aborts (as a browser's does). */
+const hang = ({ signal }) => new Promise((resolve, reject) => {
+  signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+});
+
+test('formatSize and formatAge match the arr UIs (base 1024; compact ages); unknown is a dash', t => {
+  const { P } = setup(t);
+  const sizes = [[0, '—'], [512, '512 B'], [2048, '2 KB'], [5 * 1024 ** 2, '5.0 MB'], [1.5 * 1024 ** 3, '1.50 GB'], [21128010988, '19.68 GB'], [-1, '—'], [NaN, '—'], [null, '—']];
+  for (const [bytes, text] of sizes) assert.equal(P.formatSize(bytes), text, `size ${bytes}`);
+  const ages = [[5, '5h'], [24, '1d'], [240, '10d'], [21 * 24, '3w'], [90 * 24, '3mo'], [400 * 24, '1.1y'], [0, '—'], [-3, '—']];
+  for (const [hours, text] of ages) assert.equal(P.formatAge(hours), text, `age ${hours}`);
+  assert.equal(P.formatTimeRemaining('00:05:09'), '5m 9s');
+  assert.equal(P.formatTimeRemaining('01:02:03'), '1h 2m 3s');
+  assert.equal(P.formatTimeRemaining('2.03:04:05'), '2d 3h 4m');
+  assert.equal(P.formatTimeRemaining('00:00:07.1234567'), '7s');
+  assert.equal(P.formatTimeRemaining(''), '');
+  assert.equal(P.formatTimeRemaining('soon'), 'soon');
+});
+
+test('queueStatus labels, colours and ranks every lifecycle state, any case, unknown last', t => {
+  const { P } = setup(t);
+  const expected = {
+    downloading: 'downloads_status_downloading', queued: 'downloads_status_queued', paused: 'downloads_status_paused', delay: 'downloads_status_delayed',
+    importpending: 'arr_search_status_import_pending', importing: 'downloads_status_importing', importblocked: 'arr_search_status_import_blocked',
+    failed: 'downloads_status_failed', downloadclientunavailable: 'downloads_status_client_unavailable', unknown: 'downloads_status_unknown',
+    completed: 'downloads_status_completed', warning: 'downloads_status_warning', fallback: 'downloads_status_fallback',
+  };
+  for (const [status, key] of Object.entries(expected)) {
+    const s = P.queueStatus(status);
+    assert.equal(s.key, key, status);
+    assert.equal(s.label, key);
+    assert.match(s.color, /^(#|rgba)/, `${status} has a colour`);
+  }
+  assert.equal(P.queueStatus('downloadClientUnavailable').key, 'downloads_status_client_unavailable');
+  assert.equal(P.queueStatus('Unknown').key, 'downloads_status_unknown');
+  assert.equal(P.queueStatus(null).key, 'downloads_status_unknown');
+  assert.equal(P.queueStatus('somethingNew').key, 'downloads_status_unknown');
+  assert.equal(P.queueStatus('somethingNew').color, P.queueStatus('unknown').color);
+  assert.ok(P.queueStatus('downloading').rank < P.queueStatus('queued').rank);
+  assert.ok(P.queueStatus('failed').rank < P.queueStatus('unknown').rank);
+  assert.equal(P.queueStatus('downloading').color, '#00a4dc', 'active transfers use the accent');
+});
+
+test('groupQueue folds three or more same-state rows of a season into one, sorted by state; titles never use release names', t => {
+  const { P } = setup(t);
+  const ep = (e, status = 'downloading', progress = 40) => ({ instanceName: 'tv', service: 'sonarr', status, progress, seasonNumber: 1, episodeNumber: e });
+  const rows = [ep(3), ep(1), { instanceName: 'movies', service: 'radarr', status: 'queued', progress: null }, ep(2), ep(4, 'failed', 0), ep(5, 'failed', 0)];
+  const groups = P.groupQueue(rows);
+  assert.deepEqual(plain(groups.map(g => [g.type, g.count, g.item.status])), [['seasonPack', 3, 'downloading'], ['single', 1, 'queued'], ['single', 1, 'failed'], ['single', 1, 'failed']]);
+  assert.deepEqual(plain(groups[0].episodes.map(r => r.episodeNumber)), [1, 2, 3]);
+  assert.equal(P.queueTitle(groups[0], 'Show'), 'arr_search_season_pack:1|3');
+  assert.equal(P.queueTitle(groups[1], 'The Movie'), 'The Movie');
+  assert.equal(P.queueTitle(groups[2], 'Show'), 'S01E04');
+  assert.equal(P.queueTitle({ type: 'single', item: { service: 'radarr' }, count: 1 }, ''), '—');
+  assert.deepEqual(plain(P.groupQueue(null)), []);
+});
+
+test('the subtitle, scope labels and file labels say what the dialog acts on', t => {
+  const { P } = setup(t);
+  assert.equal(P.subtitle({ kind: 'season', name: 'Show', seasonNumber: 2 }), 'Show · arr_search_season:2');
+  assert.equal(P.subtitle({ kind: 'episode', name: 'Show', seasonNumber: 1, episodeNumber: 2 }), 'Show · S01E02');
+  assert.equal(P.subtitle({ kind: 'episode', name: 'Show', seasonNumber: 1, episodeNumber: null }), 'Show · S01');
+  assert.equal(P.subtitle({ kind: 'movie', name: 'Film' }), 'Film');
+  assert.equal(P.subtitle(null), '');
+  assert.equal(P.monitorScopeLabel('season'), 'arr_search_monitor_scope_season');
+  assert.equal(P.monitorScopeLabel('movie'), 'arr_search_monitor_scope_movie');
+  assert.equal(P.targetFileLabel('movie', { hasFile: true }), 'arr_search_has_file');
+  assert.equal(P.targetFileLabel('episode', { hasFile: false }), '');
+  assert.equal(P.targetFileLabel('series', { hasFile: true, episodeFileCount: 4, episodeCount: 10 }), 'arr_search_episode_counts:4|10');
+  assert.equal(P.targetFileLabel('season', { hasFile: false, episodeFileCount: null, episodeCount: 8 }), 'arr_search_episode_counts:0|8');
+  assert.equal(P.targetFileLabel('series', { hasFile: true, episodeFileCount: null, episodeCount: null }), '', 'no "Downloaded" for a series (U13)');
+  assert.equal(P.addSeriesHint('episode'), 'arr_search_add_series_hint_episode');
+  assert.equal(P.addSeriesHint('movie'), '');
+});
+
+test('serviceConfigured needs an enabled instance with an address (a legacy one has no Enabled flag); gates follow the switches and admin', t => {
+  const h = setup(t, { config: { RadarrInstances: [{ Name: 'Radarr', Url: 'http://legacy' }], SonarrInstances: [{ Name: 'a', Url: 'http://s', Enabled: false }, { Name: 'b', Url: '  ', Enabled: true }] } });
+  const { P } = h;
+  assert.equal(P.serviceConfigured('radarr'), true);
+  assert.equal(P.serviceConfigured('sonarr'), false);
+  h.JE.pluginConfig.SonarrInstances = null;
+  assert.equal(P.serviceConfigured('sonarr'), false);
+  assert.equal(P.serviceForType('Movie'), 'radarr');
+  assert.equal(P.serviceForType('Episode'), 'sonarr');
+  assert.equal(P.serviceForType('BoxSet'), null);
+  assert.equal(P.supportsInteractive('Series'), false);
+  assert.equal(P.searchEnabled() && P.manageEnabled() && P.isAdmin(), true);
+  h.JE.pluginConfig.ArrSearchEnabled = false;
+  assert.equal(P.manageEnabled(), false, 'Manage needs Search on');
+});
+
+test('fetchStatus never reports a convincing success from a partial answer', async t => {
+  const h = setup(t, { routes: { '/arr/search/status': { items: 'nope' } } });
+  assert.deepEqual(JSON.parse(JSON.stringify(await h.P.fetchStatus(MOVIE))), { items: [], errors: [], isComplete: false });
+  assert.deepEqual(h.requests.map(r => [r.path, r.query.itemId]), [['/arr/search/status', MOVIE]]);
+});
+
+test('a read cut off by the client timeout is a timeout (K1), the caller\'s own abort is an abort', async t => {
+  const h = setup(t, { routes: { '/arr/search/context': hang } });
+  h.P.TIMEOUTS.context = 5;
+  await assert.rejects(h.P.fetchContext(MOVIE), err => { assert.equal(h.P.isTimeout(err), true); assert.equal(h.P.errorMessage(err), 'arr_search_timeout'); return true; });
+  h.P.TIMEOUTS.context = 30000;
+  const ctl = new h.window.AbortController();
+  const pending = h.P.fetchContext(MOVIE, ctl.signal);
+  ctl.abort();
+  await assert.rejects(pending, err => { assert.equal(h.P.isAbort(err, ctl.signal), true); assert.equal(h.P.isTimeout(err), false); return true; });
+});
+
+test('writes go once (no retry on a 502); a write timeout is an unknown outcome (A8); 410 is an expired list', async t => {
+  let grabStatus = 502;
+  const h = setup(t, {
+    routes: {
+      '/arr/search/auto': () => jsonResponse({ error: 'boom' }, 502),
+      '/arr/search/grab': req => grabStatus ? jsonResponse({ error: grabStatus === 410 ? 'This release list has expired. Search again.' : 'Grab failed: HTTP 500' }, grabStatus) : hang(req),
+      '/arr/search/add': ({ body }) => ({ ok: true, arrId: 7, echo: body }),
+      '/arr/search/monitor': { dispatched: [{ instanceName: 'tv', commandName: 'monitor' }], errors: [] },
+    },
+  });
+  const { P } = h;
+  await assert.rejects(P.autoSearch(MOVIE), err => err.status === 502);
+  assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 1, 'never retried');
+  assert.deepEqual(h.requests[0].body, { itemId: MOVIE, instanceName: null });
+
+  await assert.rejects(P.grab(MOVIE, 'k1'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'Grab failed: HTTP 500', tone: 'error', unknown: false, expired: false }); return true; });
+  grabStatus = 410;
+  await assert.rejects(P.grab(MOVIE, 'k1'), err => { const d = P.describeWriteError(err); assert.equal(d.expired, true); assert.equal(d.text, 'arr_search_grab_expired'); return true; });
+  grabStatus = 0;
+  P.TIMEOUTS.grab = 5;
+  await assert.rejects(P.grab(MOVIE, 'k1'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
+  assert.equal(h.requests.filter(r => r.path === '/arr/search/grab').length, 3);
+  assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, key: 'k1' });
+
+  // A9: "auto" (or nothing) is null, an explicit type is sent; numbers and flags are normalised.
+  await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: '4', rootFolderPath: '/tv', seriesType: 'auto', monitored: false });
+  assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', monitored: false, searchOnAdd: true, minimumAvailability: null, seriesType: null });
+  await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'anime' });
+  assert.equal(h.requests.at(-1).body.seriesType, 'anime');
+
+  // A2: monitor needs an instance and an explicit boolean; nothing is sent otherwise.
+  const before = h.requests.length;
+  await assert.rejects(P.setMonitored(MOVIE, true, ''));
+  await assert.rejects(P.setMonitored(MOVIE, 'yes', 'tv'));
+  assert.equal(h.requests.length, before);
+  await P.setMonitored(MOVIE, false, 'tv');
+  assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, monitored: false, instanceName: 'tv' });
+});
+
+test('errorMessage: permission, the server\'s error, a ProblemDetails title, then the message', t => {
+  const { P } = setup(t);
+  assert.equal(P.errorMessage({ status: 403 }), 'arr_search_error_forbidden');
+  assert.equal(P.errorMessage({ status: 401 }), 'arr_search_error_forbidden');
+  assert.equal(P.errorMessage({ status: 400, responseJSON: { error: 'instanceName is required.' }, message: 'HTTP 400' }), 'instanceName is required.');
+  assert.equal(P.errorMessage({ status: 400, responseJSON: { title: 'One or more validation errors occurred.' } }), 'One or more validation errors occurred.');
+  assert.equal(P.errorMessage({ message: 'HTTP 500' }), 'HTTP 500');
+  assert.equal(P.errorMessage(null), 'unknown_error');
+});
+
+test('runAutoSearch toasts the outcome, escaped; nothing for a user who signed out meanwhile', async t => {
+  let answer = { dispatched: [{ instanceName: 'a' }, { instanceName: 'b' }], errors: [] };
+  const h = setup(t, { routes: { '/arr/search/auto': () => answer } });
+  await h.P.runAutoSearch(MOVIE);
+  assert.deepEqual(h.toasts(), ['arr_search_started:2']);
+  h.JE.pluginConfig.DownloadsPageEnabled = true;
+  await h.P.runAutoSearch(MOVIE);
+  assert.equal(h.toasts().at(-1), 'arr_search_started_downloads:2');
+  answer = { dispatched: [], errors: [{ instanceName: 'movies', reason: '<b>HTTP 500</b>' }] };
+  await h.P.runAutoSearch(MOVIE);
+  assert.equal(h.toasts().at(-1), 'arr_search_none_started: movies: &lt;b&gt;HTTP 500&lt;/b&gt;');
+  answer = { dispatched: [], errors: [] };
+  await h.P.runAutoSearch(MOVIE);
+  assert.equal(h.toasts().at(-1), 'arr_search_not_tracked');
+  const count = h.toasts().length;
+  const late = h.P.runAutoSearch(MOVIE);
+  h.switchUser();
+  assert.equal(await late, null);
+  assert.equal(h.toasts().length, count, 'dropped for the next user');
+});
+
+test('with toasts off, a report the user would otherwise miss falls back to a Jellyfin notification (K17)', async t => {
+  const h = setup(t, { config: { ToastDuration: 0 }, routes: { '/arr/search/auto': { dispatched: [{}], errors: [] } } });
+  const shown = [];
+  h.JE.internals.features.showNotification = (message, type) => shown.push([message, type]);
+  await h.P.runAutoSearch(MOVIE);
+  assert.deepEqual(h.toasts(), []);
+  assert.deepEqual(shown, [['arr_search_started:1', 'success']]);
+});
+
+test('the dialog shell: labelled modal above the sheet, own keys, TV focus container; X, Escape and the backdrop close and return focus', async t => {
+  const h = setup(t, { html: '<button id="opener">⋮</button>' });
+  const { P } = h;
+  const opener = h.document.getElementById('opener');
+  const handle = P.openDialog({ title: 'Manage', icon: 'dns', opener });
+  const dialog = h.document.querySelector('.je-as-dialog');
+  assert.equal(dialog.getAttribute('role'), 'dialog');
+  assert.equal(dialog.getAttribute('aria-modal'), 'true');
+  assert.equal(h.document.getElementById(dialog.getAttribute('aria-labelledby')).textContent, 'dnsManage');
+  assert.ok(dialog.hasAttribute('data-je-own-keys'), 'K5');
+  assert.ok(dialog.classList.contains('focuscontainer'), 'K6');
+  assert.match(h.document.getElementById('je-arr-search').textContent, /\.je-as-backdrop\{[^}]*z-index:1000001/, 'U2');
+  assert.equal(h.document.activeElement, dialog);
+  assert.equal(h.document.querySelector('.je-as-x').getAttribute('aria-label'), 'arr_search_close');
+  handle.setSubtitle('<img src=x onerror=alert(1)>');
+  assert.equal(h.document.querySelector('.je-as-subtitle').textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(h.document.querySelector('.je-as-subtitle img'), null);
+  let closes = 0;
+  handle.onClose(() => closes++);
+  h.document.querySelector('.je-as-x').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null);
+  assert.equal(closes, 1);
+  assert.equal(handle.isActive(), false);
+  assert.equal(h.document.activeElement, opener, 'focus returns to the opener');
+  handle.close();
+  assert.equal(closes, 1, 'close is idempotent');
+
+  P.openDialog({ title: 'A', opener });
+  h.document.querySelector('.je-as-dialog').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null, 'Escape closes');
+
+  P.openDialog({ title: 'B', opener });
+  h.document.querySelector('.je-as-dialog').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+  assert.ok(h.document.querySelector('.je-as-backdrop'), 'a click inside stays open');
+  h.document.querySelector('.je-as-backdrop').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null, 'the backdrop closes');
+
+  const first = P.openDialog({ title: 'first' });
+  const second = P.openDialog({ title: 'second' });
+  assert.equal(first.isActive(), false, 'a second dialog closes the first');
+  assert.equal(h.document.querySelectorAll('.je-as-backdrop').length, 1);
+  h.switchUser();
+  assert.equal(second.isActive(), false, 'a user switch closes it');
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null);
+  await h.wait(30);
+});
+
+test('Tab wraps inside the dialog and focus that escapes is pulled back', async t => {
+  const h = setup(t, { html: '<button id="outside">x</button>' });
+  const handle = h.P.openDialog({ title: 'T' });
+  const a = h.P.button({ text: 'A' });
+  const b = h.P.button({ text: 'B' });
+  handle.body.append(a);
+  handle.foot.append(b);
+  const x = h.document.querySelector('.je-as-x');
+  b.focus();
+  b.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(h.document.activeElement, x, 'Tab from the last control wraps to the first');
+  x.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(h.document.activeElement, b, 'Shift+Tab from the first wraps to the last');
+  h.document.getElementById('outside').focus();
+  assert.equal(h.document.activeElement, handle.dialog, 'focus outside is pulled back');
+  handle.close();
+  await h.wait(30);
+});
+
+test('the status line reports in the dialog (U1), a late result becomes a toast (U11), another user\'s is dropped', async t => {
+  const h = setup(t);
+  const handle = h.P.openDialog({ title: 'T' });
+  let again = 0;
+  assert.equal(h.P.report(handle, 'arr_search_grab_expired', 'error', { action: { label: 'arr_search_search_again', icon: 'refresh', onClick: () => again++ } }), 'status');
+  const status = h.document.querySelector('.je-as-status');
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.getAttribute('aria-live'), 'polite');
+  assert.ok(status.classList.contains('je-as-status-error'));
+  assert.equal(status.querySelector('.je-as-status-text').textContent, 'arr_search_grab_expired');
+  status.querySelector('.je-as-status-action').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(again, 1);
+  assert.deepEqual(h.toasts(), []);
+  handle.clearStatus();
+  assert.equal(status.textContent, '');
+  handle.close();
+  assert.equal(h.P.report(handle, 'Added <b>', 'success'), 'toast');
+  assert.deepEqual(h.toasts(), ['Added &lt;b&gt;']);
+  h.switchUser();
+  assert.equal(h.P.report(handle, 'late', 'success'), 'dropped');
+  await h.wait(30);
+});
+
+test('phone Back closes the dialog: its history entry is pushed only after the item menu has gone (U6, K10)', async t => {
+  const h = setup(t, { html: '<div class="dialog actionSheet" id="sheet"></div>' });
+  const startHref = h.window.location.href;
+  const handle = h.P.openDialog({ title: 'T' });
+  await h.wait(80);
+  assert.equal(h.window.history.state?.jeArrSearch, undefined, 'nothing pushed while the sheet is still there');
+  // The closing sheet's own history step changes the address: that must not close the dialog.
+  h.window.location.hash = '#!/details?id=1&dlg=1';
+  await h.wait(10);
+  assert.equal(handle.isActive(), true);
+  h.window.history.replaceState(null, '', startHref);
+  h.document.getElementById('sheet').remove();
+  await h.wait(80);
+  assert.ok(h.window.history.state?.jeArrSearch, 'pushed once the sheet is gone');
+  assert.equal(h.window.location.href, startHref, 'same address');
+  h.window.history.back();
+  await h.wait(30);
+  assert.equal(handle.isActive(), false, 'Back closed it');
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null);
+
+  // X with our entry on top takes the entry back off.
+  const second = h.P.openDialog({ title: 'U' });
+  await h.wait(30);
+  assert.ok(h.window.history.state?.jeArrSearch);
+  const length = h.window.history.length;
+  await second.close();
+  assert.equal(h.window.history.state?.jeArrSearch, undefined);
+  assert.equal(h.window.history.length, length, 'back, not a new entry');
+
+  // Navigating elsewhere once armed closes it.
+  const third = h.P.openDialog({ title: 'V' });
+  await h.wait(30);
+  h.window.location.hash = '#!/movies';
+  await h.wait(10);
+  assert.equal(third.isActive(), false);
+});
+
+test('buildSelect makes a labelled emby-select; on the TV layout it opens an in-dialog picker that Back closes alone (U8)', async t => {
+  const h = setup(t);
+  h.document.documentElement.classList.add('layout-tv');
+  const handle = h.P.openDialog({ title: 'T' });
+  const changes = [];
+  const { field, select } = h.P.buildSelect({ label: 'arr_search_sort', options: [{ value: 'default', label: 'Best' }, { value: 'size', label: 'Size <b>' }], value: 'default', onChange: v => changes.push(v) });
+  handle.body.append(field);
+  assert.equal(select.getAttribute('is'), 'emby-select');
+  assert.ok(select.classList.contains('emby-select'), 'class set first, so emby-select adds no label of its own');
+  assert.equal(field.querySelector('label').htmlFor, select.id);
+  assert.equal(select.options[1].textContent, 'Size <b>');
+  select.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const picker = h.document.querySelector('.je-as-tv-picker');
+  assert.ok(picker, 'picker opened');
+  assert.deepEqual(Array.from(picker.querySelectorAll('button')).map(b => [b.textContent, b.getAttribute('aria-selected')]), [['Best', 'true'], ['Size <b>', 'false']]);
+  picker.querySelectorAll('button')[1].dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(select.value, 'size');
+  assert.deepEqual(changes, ['size']);
+  assert.equal(h.document.querySelector('.je-as-tv-picker'), null);
+  select.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.ok(h.document.querySelector('.je-as-tv-picker'));
+  h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(h.document.querySelector('.je-as-tv-picker'), null, 'Back closed the picker');
+  assert.equal(handle.isActive(), true, 'and not the dialog');
+  assert.equal(h.document.activeElement, select);
+  handle.close();
+  await h.wait(30);
+});
+
+test('JE\'s shortcuts skip keys typed in the dialog (K5)', async t => {
+  const h = setup(t);
+  const handle = h.P.openDialog({ title: 'T' });
+  const { field, select } = h.P.buildSelect({ label: 'x', options: [{ value: 'a', label: 'a' }] });
+  handle.body.append(field);
+  assert.ok(select.closest('[data-je-own-keys]'), 'a select inside is under data-je-own-keys');
+  handle.close();
+  await h.wait(30);
+});
