@@ -90,9 +90,14 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         if (episodeError != null || episodes is not JsonArray)
             return (null, episodeError ?? "invalid response");
         var rows = Objects(episodes).Where(row => Int(row["id"]) > 0).ToList();
-        var first = rows.Find(row => item.EpisodeTvdbId > 0 && IntN(row["tvdbId"]) == item.EpisodeTvdbId)
+        var providerMatch = rows.Find(row => item.EpisodeTvdbId > 0 && IntN(row["tvdbId"]) == item.EpisodeTvdbId);
+        if (item.EpisodeNumberEnd > item.EpisodeNumber && providerMatch != null
+            && (IntN(providerMatch["seasonNumber"]) != item.SeasonNumber
+                || IntN(providerMatch["episodeNumber"]) != item.EpisodeNumber))
+            return (null, "Sonarr numbers this multi-episode file differently; act on it in Sonarr");
+
+        var first = providerMatch
             ?? rows.Find(row => IntN(row["seasonNumber"]) == item.SeasonNumber && IntN(row["episodeNumber"]) == item.EpisodeNumber);
-        // Prefer the first episode's provider match, then add the remaining Jellyfin range in episode order.
         var range = rows.Where(row => item.IncludesEpisodeNumber(IntN(row["seasonNumber"]), IntN(row["episodeNumber"]))
                                       && IntN(row["episodeNumber"]) > item.EpisodeNumber)
             .OrderBy(row => Int(row["episodeNumber"]));

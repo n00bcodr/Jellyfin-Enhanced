@@ -113,12 +113,12 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [Theory]
     [InlineData(null, null, 701)]
     [InlineData(900, null, 901)]
-    [InlineData(900, 3, 901, 702)]
+    [InlineData(800, 3, 701, 702)]
     public async Task EpisodeUsesProviderMatchThenExpandsRange(int? providerId, int? end, params int[] expected)
     {
         Respond(request => request.Path.StartsWith("/api/v3/episode?", StringComparison.Ordinal)
             ? IntegrationTransport.Response("""
-                [{"id":701,"seasonNumber":1,"episodeNumber":2},{"id":702,"seasonNumber":1,"episodeNumber":3},
+                [{"id":701,"seasonNumber":1,"episodeNumber":2,"tvdbId":800},{"id":702,"seasonNumber":1,"episodeNumber":3},
                  {"id":901,"seasonNumber":2,"episodeNumber":8,"tvdbId":900}]
                 """)
             : Standard(request));
@@ -126,6 +126,36 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal("EpisodeSearch", Assert.Single(result.Dispatched).CommandName);
         var sent = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
         Assert.Equal(JsonSerializer.Serialize(expected), sent.Body!["episodeIds"]!.ToJsonString());
+    }
+
+    /// <summary>Conflicting episode ordering blocks writes and queue reads for that Sonarr instance.</summary>
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(1, 8)]
+    public async Task RefusesMultiEpisodeFileWhenProviderMatchUsesDifferentNumbers(int season, int episode)
+    {
+        var rows = JsonSerializer.Serialize(new[]
+        {
+            new { id = 901, seasonNumber = season, episodeNumber = episode, tvdbId = 900 },
+            new { id = 702, seasonNumber = 1, episodeNumber = 3, tvdbId = 801 }
+        });
+        Respond(request => request.Path.StartsWith("/api/v3/episode?", StringComparison.Ordinal)
+            ? IntegrationTransport.Response(rows)
+            : Standard(request));
+        var item = Episode with { EpisodeTvdbId = 900, EpisodeNumberEnd = 3 };
+
+        var search = await _service.DispatchAutoSearchAsync(item, Snapshot, "tv", default);
+        var status = await _service.GetStatusAsync(item, Snapshot, default);
+
+        const string reason = "Sonarr numbers this multi-episode file differently; act on it in Sonarr";
+        Assert.Empty(search.Dispatched);
+        var error = Assert.Single(search.Errors);
+        Assert.Equal(("tv", reason), (error.InstanceName, error.Reason));
+        Assert.False(status.IsComplete);
+        Assert.Empty(status.Items);
+        Assert.Equal(reason, Assert.Single(status.Errors).Reason);
+        Assert.All(_requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+        Assert.DoesNotContain(_requests, request => request.Path.StartsWith("/api/v3/queue", StringComparison.Ordinal));
     }
 
     [Fact]
