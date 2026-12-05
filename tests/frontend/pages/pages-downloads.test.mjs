@@ -89,3 +89,10 @@ test('downloads approval uses a single non-retried mutation then refreshes permi
   const h=setup(t,{api:async()=>({requests:[],canApproveRequests:false})});h.document.body.innerHTML='<button data-request-id="17"><span class="material-icons">check</span></button>';
   await h.P.handleRequestAction(h.document.querySelector('button'),'approve');assert.equal(h.calls[0][0],'/arr/requests/17/approve');assert.deepEqual(plain(h.calls[0][1]),{method:'POST',skipRetry:true});assert.equal(h.calls.length,2);assert.equal(h.P.state.canApproveRequests,false);
 });
+
+test('downloads filter and search belong to the account that chose them', async t => {
+  const h = setup(t);
+  Object.assign(h.P.state, { downloadsActiveTab: 'completed', downloadsSearchQuery: 'abc', downloadsSearchVisible: true });
+  h.switchUser();
+  assert.deepEqual([h.P.state.downloadsActiveTab, h.P.state.downloadsSearchQuery, h.P.state.downloadsSearchVisible], ['all', '', false]);
+});

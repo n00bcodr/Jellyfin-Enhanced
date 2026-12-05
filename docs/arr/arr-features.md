@@ -421,9 +421,9 @@ Download cards show title, progress, downloaded/total size, ETA where available,
 
 1. Open **Requests** from your configured entry point.
 2. Check the cards under **Downloads**.
-3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The search toggle appears only in this multiple-status layout.
+3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The tabs and search toggle appear when several statuses are present, when a status is picked, or while search is open.
 
-Statuses include **Downloading**, **Queued**, **Paused**, **Importing**, **Completed**, **Warning**, **Failed**, and **Unknown**.
+Statuses include **Downloading**, **Queued**, **Paused**, **Delayed**, **Importing**, **Completed**, **Warning**, **Failed**, **Download client unavailable**, **Fallback**, and **Unknown**. A selected tab stays selected after a refresh, even when the queue is empty; if its rows have moved on it shows a count of 0 next to **All** until you pick another tab. On an empty queue the search toggle shows only if search is already open.
 
 ### Downloads settings
 
@@ -432,9 +432,9 @@ Admin (server) section and refresh settings; every option and default is in [*ar
 ??? info "Card details, status priority, and queue limits"
     Hover the source icon on an ordinary card to see the instance name. Grouped **Season** cards show only **Sonarr**. Cards do not show quality.
 
-    An upstream tracked warning takes priority. Tracked import/failure states override transfer status. A completed transfer can still be importing or require intervention before Jellyfin can show it.
+    A tracked failure (failed or failing) shows **Failed**. Otherwise a tracked warning or error, or an import Sonarr/Radarr has blocked, shows **Warning**. Then import states show **Importing**, and anything else shows the transfer status. A completed transfer can still be importing or require intervention before Jellyfin can show it.
 
-    Three or more Sonarr entries sharing title, season, progress, and instance name collapse into a **Season** card. Grouped entries may still be separate downloads. Sizes are counted once only if every grouped entry has identical total and remaining sizes; otherwise they are summed. JE reads one queue page of up to 1,000 records per instance.
+    Three or more Sonarr entries sharing title, season, progress, instance name and status collapse into a **Season** card, labelled with their episodes (gaps shown, for example `E01-E03, E05`). Grouped entries may still be separate downloads. Sizes are counted once only if every grouped entry has identical total and remaining sizes; otherwise they are summed. JE reads one queue page of up to 1,000 records per instance.
 
 ### Download History
 

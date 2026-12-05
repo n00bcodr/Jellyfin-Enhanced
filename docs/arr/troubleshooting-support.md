@@ -167,7 +167,7 @@ Requests can refresh itself while you follow a download. If its status looks sta
 
     Queue and History have separate shared server caches with a lifetime tied to the interval, clamped to 5–300 seconds internally. A manual refresh may still return cached data.
 
-**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
+**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. A finished download that Sonarr/Radarr won't import (import blocked) or flags as an error shows as **Warning**, not **Completed**; one they have marked as failed shows **Failed**. **Delayed**, **Download client unavailable** and **Fallback** are shown as Sonarr/Radarr report them. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
 
 #### History missing or shorter than expected
 
