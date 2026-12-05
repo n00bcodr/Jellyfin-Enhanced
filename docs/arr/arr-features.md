@@ -342,7 +342,7 @@ Download cards show title, progress, downloaded/total size, ETA where available,
 
 1. Open **Requests** from your configured entry point.
 2. Check the cards under **Downloads**.
-3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The search toggle appears only in this multiple-status layout.
+3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The tabs and search toggle appear when several statuses are present, when a status is picked, or while search is open.
 
 Statuses include **Downloading**, **Queued**, **Paused**, **Delayed**, **Importing**, **Completed**, **Warning**, **Failed**, **Download client unavailable**, **Fallback**, and **Unknown**. A selected tab stays selected after a refresh; if its rows have moved on it shows a count of 0 until you pick another tab or **All**.
 

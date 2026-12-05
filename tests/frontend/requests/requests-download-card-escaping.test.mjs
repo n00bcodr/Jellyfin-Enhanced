@@ -164,3 +164,26 @@ test('a season pack counts distinct episodes, matching its label', t => {
   assert.equal(pack.episodeCount, 2);
   assert.equal(String(pack.episodeRange), 'E01, E03');
 });
+
+test('a refresh of an empty queue keeps All and the picked tab on screen while it loads', t => {
+  const h = cards(t, { page: true });
+  Object.assign(h.P.state, { downloads: [], downloadsActiveTab: 'completed', isLoading: true });
+  h.P.renderPage();
+  assert.equal(h.document.querySelector('.je-empty-state'), null); // still loading, not "no downloads"
+  assert.deepEqual([...h.document.querySelectorAll('.je-downloads-tab')].map(b => [b.dataset.tab, b.classList.contains('active')]), [['all', false], ['completed', true]]);
+});
+
+test('an open search keeps the toggle that closes it after All is picked with a single status left', t => {
+  const h = cards(t, { page: true });
+  h.load('arr/requests/requests-page-actions.js');
+  Object.assign(h.P.state, { downloads: [{ source: 'Radarr', title: 'A', status: 'completed' }], downloadsActiveTab: 'completed', downloadsSearchVisible: true, downloadsSearchQuery: 'A' });
+  h.P.renderPage();
+  h.document.querySelector('.je-downloads-tab[data-tab="all"]').click();
+  assert.equal(h.P.state.downloadsActiveTab, 'all');
+  const toggle = h.document.querySelector('.je-downloads-search-toggle');
+  assert.ok(toggle, 'search toggle still rendered');
+  assert.ok(h.document.querySelector('.je-downloads-search-input'));
+  toggle.click();
+  assert.equal(h.P.state.downloadsSearchVisible, false);
+  assert.equal(h.document.querySelector('.je-downloads-search-input'), null);
+});
