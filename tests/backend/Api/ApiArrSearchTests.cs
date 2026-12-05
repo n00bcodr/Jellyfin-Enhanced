@@ -431,6 +431,57 @@ public sealed class ApiArrSearchTests : IDisposable
         }
     }
 
+    /// <summary>A monitor request from an open Manage dialog is bound to the destination it displayed.</summary>
+    [Theory]
+    [InlineData("changed", "http://127.0.0.2", true)]
+    [InlineData("removed", null, true)]
+    [InlineData("equivalent", "http://LOCALHOST:80", false)]
+    [InlineData("omitted", "http://127.0.0.2", false)]
+    public async Task MonitorRevisionBindsTheSwitchToItsInstance(string change, string? url, bool refused)
+    {
+        var original = new ArrInstance { Name = "tv", Url = "http://localhost", ApiKey = "sk" };
+        Config.SonarrInstances = JsonSerializer.Serialize(new[] { original });
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_series.Id));
+        var target = JsonSerializer.SerializeToElement(Assert.Single(context.Targets), JsonDefaults.Options);
+        // Exercise the monitor contract even on a server that omits the context revision.
+        var revision = target.TryGetProperty("revision", out var field)
+            ? field.GetString() : ArrInstanceConfiguration.Revision("sonarr", original);
+
+        _fixture.Plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            ArrSearchEnabled = true,
+            ArrSearchManageEnabled = true,
+            SonarrInstances = url == null ? "[]" : JsonSerializer.Serialize(new[] { new ArrInstance { Name = "tv", Url = url, ApiKey = "new-key" } })
+        });
+        var request = new Dictionary<string, object?>
+        {
+            ["itemId"] = _series.Id, ["instanceName"] = "tv", ["monitored"] = false
+        };
+        if (change != "omitted")
+            request["revision"] = revision;
+
+        var before = _transport.Calls;
+        var result = Ok<ArrDispatchResultDto>(await _controller.Monitor(
+            JsonSerializer.Deserialize<ArrMonitorRequest>(JsonSerializer.Serialize(request))!));
+        if (refused)
+        {
+            Assert.Equal(before, _transport.Calls);
+            Assert.Empty(result.Dispatched);
+            var error = JsonSerializer.SerializeToElement(Assert.Single(result.Errors), JsonDefaults.Options);
+            Assert.Equal("tv", error.GetProperty("instanceName").GetString());
+            Assert.Equal("configurationChanged", error.GetProperty("code").GetString());
+            Assert.Equal("instance configuration changed; try again", error.GetProperty("reason").GetString());
+            Assert.False(error.GetProperty("outcomeUnknown").GetBoolean());
+            Assert.Contains("(failed: instance configuration changed; try again)", Assert.Single(AuditLines()));
+        }
+        else
+        {
+            Assert.Equal(before + 2, _transport.Calls);
+            Assert.Equal("unmonitor", Assert.Single(result.Dispatched).CommandName);
+            Assert.Empty(result.Errors);
+        }
+    }
+
     [Theory]
     [InlineData("<html>signed in</html>")]
     [InlineData("\"unterminated")]
@@ -759,6 +810,18 @@ public sealed class ApiArrSearchTests : IDisposable
         var error = Assert.Single(status.Errors);
         Assert.Equal("extra", error.InstanceName);
         Assert.Equal(lookupFailure ? "HTTP 503" : "two instances share this name; rename one in the *arr settings", error.Reason);
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        foreach (var instanceError in new[] { error, Assert.Single(context.Errors) })
+        {
+            var json = JsonSerializer.SerializeToElement(instanceError, JsonDefaults.Options);
+            if (lookupFailure)
+            {
+                var extra = Config.GetRadarrInstances().Single(instance => instance.Name == "extra");
+                Assert.Equal(ArrInstanceConfiguration.Revision("radarr", extra), json.GetProperty("revision").GetString());
+            }
+            else
+                Assert.False(json.TryGetProperty("revision", out _));
+        }
     }
 
     [Fact]
@@ -871,6 +934,30 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal("Series", Ok<ArrContextDto>(await _controller.GetContext(_episode.Id)).Name);
         _controller.HttpContext.User = Principal(true, Guid.NewGuid());
         Assert.Equal("Episode spoiler", Ok<ArrContextDto>(await _controller.GetContext(_episode.Id)).Name);
+    }
+
+    /// <summary>Context targets, status rows and queue errors identify the same destination as Add options.</summary>
+    [Fact]
+    public async Task ManageResponsesUseTheAddOptionsRevision()
+    {
+        const string revision = "84fd04791a0e8db8";
+        var options = Ok<ArrAddOptionsDto>(await _controller.GetAddOptions(_movie.Id, "movies"));
+        Assert.Equal(revision, options.Revision);
+
+        // Error first, then change the key to invalidate that queue snapshot without changing the revision.
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response(status: 500) : Standard(request));
+        var failure = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response("""{"records":[{"movieId":42}]}""") : Standard(request));
+        Config.RadarrInstances = """[{"Name":"movies","Url":"http://127.0.0.1","ApiKey":"new-key"}]""";
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        foreach (var entry in new object[] { Assert.Single(context.Targets), Assert.Single(status.Items), Assert.Single(failure.Errors) })
+        {
+            var json = JsonSerializer.SerializeToElement(entry, JsonDefaults.Options);
+            Assert.Equal(revision, json.GetProperty("revision").GetString());
+        }
     }
 
     [Fact]

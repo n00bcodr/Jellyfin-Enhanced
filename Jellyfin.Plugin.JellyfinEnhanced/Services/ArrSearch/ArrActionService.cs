@@ -69,6 +69,7 @@ public sealed class ArrActionService
             result.Targets.Add(new ArrTargetDto
             {
                 InstanceName = match.Instance.Name,
+                Revision = Revision(item.Service, match.Instance),
                 Service = item.Service,
                 Monitored = match.Monitored,
                 HasFile = match.HasFile,
@@ -264,12 +265,20 @@ public sealed class ArrActionService
     }
 
     internal async Task<ArrDispatchResultDto> SetMonitoredAsync(
-        ArrResolvedItem item, ArrSearchConfiguration config, bool monitored, string instanceName, CancellationToken ct)
+        ArrResolvedItem item, ArrSearchConfiguration config, bool monitored, string instanceName, CancellationToken ct, string? revision = null)
     {
+        const string configurationChangedCode = "configurationChanged";
         var result = new ArrDispatchResultDto();
         if (config.Generation != Generation)
         {
-            result.Errors.Add(DispatchError(instanceName, ConfigurationChanged));
+            result.Errors.Add(DispatchError(instanceName, ConfigurationChanged, code: configurationChangedCode));
+            return result;
+        }
+
+        var pool = config.For(item);
+        if (revision != null && (pool.Find(instanceName) is not { } instance || revision != Revision(item.Service, instance)))
+        {
+            result.Errors.Add(DispatchError(instanceName, ConfigurationChanged, code: configurationChangedCode));
             return result;
         }
 
@@ -279,7 +288,6 @@ public sealed class ArrActionService
         ArrHttpResult write;
         try
         {
-            var pool = config.For(item);
             var (match, reason) = await ResolveNamedAsync(item, pool, instanceName, budget.Token).ConfigureAwait(false);
             write = match == null
                 ? new ArrHttpResult(null, reason)
@@ -295,7 +303,8 @@ public sealed class ArrActionService
         if (write.Error == "not attempted (time budget)")
             write = write with { Error = "timeout" };
         if (write.Error != null)
-            result.Errors.Add(DispatchError(instanceName, write.Error, write.IsWriteUncertain));
+            result.Errors.Add(DispatchError(instanceName, write.Error, write.IsWriteUncertain,
+                code: write.Error == ConfigurationChanged ? configurationChangedCode : null));
         else
             result.Dispatched.Add(new ArrDispatchDto { InstanceName = instanceName, CommandName = monitored ? "monitor" : "unmonitor" });
         return result;
@@ -678,8 +687,8 @@ public sealed class ArrActionService
     private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, long generation, CancellationToken ct) =>
         _http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct, generation: generation);
 
-    private static ArrDispatchErrorDto DispatchError(string instance, string reason, bool outcomeUnknown = false)
-        => new() { InstanceName = instance, Reason = reason, OutcomeUnknown = outcomeUnknown };
+    private static ArrDispatchErrorDto DispatchError(string instance, string reason, bool outcomeUnknown = false, string? code = null)
+        => new() { InstanceName = instance, Reason = reason, OutcomeUnknown = outcomeUnknown, Code = code };
 
     private sealed class SeriesMonitorLock
     {

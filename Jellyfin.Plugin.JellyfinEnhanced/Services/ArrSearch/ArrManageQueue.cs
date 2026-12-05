@@ -28,14 +28,15 @@ internal sealed class ArrManageQueue(ArrHttp http)
         {
             var (rows, error, partial) = snapshots[index];
             var match = matches[index];
+            var revision = ArrInstanceConfiguration.Revision(item.Service, match.Instance);
             if (error != null)
             {
-                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, error));
+                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, error, revision));
                 continue;
             }
             // A cut queue read keeps its rows, but the answer is not complete (the rest may be this item's).
             if (partial != null)
-                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, partial));
+                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, partial, revision));
             foreach (var row in rows.Where(row => Includes(item, match, row)))
             {
                 if (result.Items.Count == MaxRows)
@@ -71,10 +72,11 @@ internal sealed class ArrManageQueue(ArrHttp http)
         if (records is not JsonArray && error == null)
             error = "invalid response";
 
+        var revision = ArrInstanceConfiguration.Revision(service, match.Instance);
         var rows = Objects(records)
             .Where(row => Int(row[radarr ? "movieId" : "seriesId"]) == match.ArrId)
             .Take(SonarrPageSize)
-            .Select(row => Map(row, service, match.Instance.Name))
+            .Select(row => Map(row, service, match.Instance.Name, revision))
             .ToArray();
         var snapshot = new QueueSnapshot(rows, error, error == null ? Partial(node, records) : null);
         if (generation == ArrInstanceConfiguration.Generation && queueGeneration == Interlocked.Read(ref _queueGeneration))
@@ -102,7 +104,7 @@ internal sealed class ArrManageQueue(ArrHttp http)
         _ => true
     };
 
-    private static QueueRow Map(JsonObject row, string service, string instance)
+    private static QueueRow Map(JsonObject row, string service, string instance, string revision)
     {
         var episode = row["episode"] as JsonObject;
         var size = ByteSize(row["size"]);
@@ -116,6 +118,7 @@ internal sealed class ArrManageQueue(ArrHttp http)
         var dto = new ArrItemQueueRowDto
         {
             InstanceName = instance,
+            Revision = revision,
             Service = service,
             GroupKey = string.IsNullOrWhiteSpace(downloadId) ? null
                 : ArrInstanceConfiguration.Hash($"{instance.Length}:{instance}{downloadId}")[..16],
