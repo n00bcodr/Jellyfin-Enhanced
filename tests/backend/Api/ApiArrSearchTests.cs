@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
+using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Controllers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
@@ -163,6 +164,54 @@ public sealed class ApiArrSearchTests : IDisposable
         {
             ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies"
         }), 502));
+    }
+
+    [Theory]
+    [InlineData("movies")]
+    [InlineData("tv")]
+    public async Task GrabReturnsExpiredListWhenUpstreamReleaseCacheMisses(string instance)
+    {
+        var itemId = instance == "movies" ? _movie.Id : _episode.Id;
+        var releases = Ok<ArrReleaseListDto>(await _controller.ListReleases(itemId, instance));
+        Respond(request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/api/v3/release"
+            ? IntegrationTransport.Response("""{"message":"Couldn't find requested release in cache, try searching again"}""", status: 404)
+            : Standard(request));
+
+        var result = await _controller.Grab(new() { ItemId = itemId, Key = Assert.Single(releases.Releases).Key });
+        Assert.Equal("This release list has expired. Search again.", Reason(result, 410));
+    }
+
+    [Theory]
+    [InlineData(ArrMediaKind.Series, true, 7, 20)]
+    [InlineData(ArrMediaKind.Season, true, 0, 8)]
+    [InlineData(ArrMediaKind.Series, false, null, null)]
+    [InlineData(ArrMediaKind.Season, false, null, null)]
+    [InlineData(ArrMediaKind.Movie, true, null, null)]
+    [InlineData(ArrMediaKind.Episode, true, null, null)]
+    public async Task ContextReturnsEpisodeCountsForTheMatchingScope(
+        ArrMediaKind kind, bool hasStatistics, int? episodeFileCount, int? episodeCount)
+    {
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/series"
+            ? IntegrationTransport.Response(hasStatistics
+                ? """
+                    [{"id":7,"tvdbId":81189,"statistics":{"episodeFileCount":7,"episodeCount":20,"totalEpisodeCount":24},
+                      "seasons":[{"seasonNumber":2,"statistics":{"episodeFileCount":7,"episodeCount":12}},
+                                 {"seasonNumber":1,"statistics":{"episodeFileCount":0,"episodeCount":8}}]}]
+                    """
+                : """[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":1}]}]""")
+            : Standard(request));
+        var itemId = kind switch
+        {
+            ArrMediaKind.Movie => _movie.Id,
+            ArrMediaKind.Series => _series.Id,
+            ArrMediaKind.Season => _season.Id,
+            _ => _episode.Id
+        };
+
+        var context = Ok<ArrContextDto>(await _controller.GetContext(itemId));
+        var target = JsonSerializer.SerializeToElement(Assert.Single(context.Targets), JsonDefaults.Options);
+        Assert.Equal(episodeFileCount, target.GetProperty("episodeFileCount").Deserialize<int?>());
+        Assert.Equal(episodeCount, target.GetProperty("episodeCount").Deserialize<int?>());
     }
 
     [Fact]

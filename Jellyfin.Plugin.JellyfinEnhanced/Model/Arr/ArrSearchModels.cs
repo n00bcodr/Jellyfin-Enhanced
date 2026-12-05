@@ -54,6 +54,14 @@ public sealed class ArrTargetDto
 
     [JsonPropertyName("hasFile")]
     public bool HasFile { get; set; }
+
+    [JsonPropertyName("episodeFileCount")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public int? EpisodeFileCount { get; set; }
+
+    [JsonPropertyName("episodeCount")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public int? EpisodeCount { get; set; }
 }
 
 public sealed class ArrErrorDto

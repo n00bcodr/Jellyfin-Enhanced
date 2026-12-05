@@ -60,12 +60,16 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         if (series == null || seriesId <= 0)
             return (null, seriesError);
 
-        if (item.Kind == ArrMediaKind.Series)
-            return (new(instance, seriesId, Array.Empty<int>(), Bool(series["monitored"]), HasEpisodeFile(series)), null);
-        if (item.Kind == ArrMediaKind.Season)
+        if (item.Kind is ArrMediaKind.Series or ArrMediaKind.Season)
         {
-            var season = Objects(series["seasons"]).FirstOrDefault(row => IntN(row["seasonNumber"]) == item.SeasonNumber);
-            return (new(instance, seriesId, Array.Empty<int>(), Bool(season?["monitored"]), HasEpisodeFile(season)), null);
+            var target = item.Kind == ArrMediaKind.Series
+                ? series
+                : Objects(series["seasons"]).FirstOrDefault(row => IntN(row["seasonNumber"]) == item.SeasonNumber);
+            var statistics = target?["statistics"] as JsonObject;
+            var episodeFileCount = IntN(statistics?["episodeFileCount"]);
+            var episodeCount = IntN(statistics?["episodeCount"]);
+            return (new(instance, seriesId, Array.Empty<int>(), Bool(target?["monitored"]),
+                episodeFileCount > 0, episodeFileCount, episodeCount), null);
         }
 
         var seasonFilter = item.EpisodeTvdbId > 0 ? string.Empty : $"&seasonNumber={item.SeasonNumber}";
@@ -122,10 +126,9 @@ internal sealed class ArrTargetResolver(ArrHttp http)
             ?? (node is JsonArray { Count: 1 } array && array[0] is JsonObject only && only[provider] == null ? only : null);
     }
 
-    private static bool HasEpisodeFile(JsonObject? row) => Int((row?["statistics"] as JsonObject)?["episodeFileCount"]) > 0;
-
     private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, CancellationToken ct)
         => http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct);
 }
 
-internal sealed record ArrInstanceMatch(ArrInstance Instance, int ArrId, IReadOnlyList<int> EpisodeIds, bool Monitored, bool HasFile);
+internal sealed record ArrInstanceMatch(ArrInstance Instance, int ArrId, IReadOnlyList<int> EpisodeIds, bool Monitored,
+    bool HasFile, int? EpisodeFileCount = null, int? EpisodeCount = null);

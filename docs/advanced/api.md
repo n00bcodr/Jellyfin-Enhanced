@@ -1730,11 +1730,13 @@ These routes require a Jellyfin administrator session or an administrator API ke
 | GET | `arr/search/context` | Query `itemId` → item kind, service, name, season and episode numbers, identity and feature flags, tracking targets, addable instance names and per-instance errors. Episode names respect the caller's Spoiler Guard. |
 | POST | `arr/search/auto` | JSON `{itemId,instanceName?}` → `{dispatched,errors}`. Omit the name or pass whitespace to search every eligible tracking instance. |
 | GET | `arr/search/releases` | Query `itemId,instanceName` → `{instanceName,service,releases,truncated,error}`. Accepts movies, seasons and episodes. Each release includes an opaque `key`. |
-| POST | `arr/search/grab` | JSON `{itemId,key}` → `{ok:true}`. Returns `410` for a stale key, `400` for an item mismatch and `502` for an upstream failure. |
+| POST | `arr/search/grab` | JSON `{itemId,key}` → `{ok:true}`. Returns `410` with `{"error":"This release list has expired. Search again."}` for a stale key or a `404` from Sonarr or Radarr when grabbing. Returns `400` for an item mismatch and `502` for other upstream failures. |
 | POST | `arr/search/monitor` | JSON `{itemId,instanceName,monitored}` → `{dispatched,errors}`. The name and boolean are required. |
 | GET | `arr/search/add-options` | Query `itemId,instanceName` → `{service,instanceName,qualityProfiles,rootFolders,minimumAvailabilityOptions,error}`. Accepts movies and series. |
 | POST | `arr/search/add` | JSON `{itemId,instanceName,qualityProfileId,rootFolderPath,monitored?,searchOnAdd?,minimumAvailability?,seriesType?}` → `{ok:true,arrId}`. Validation failures return `400`. Upstream failures return `502`. |
 | GET | `arr/search/status` | Query `itemId` → `{items,errors,isComplete}`. Queue reads use the item IDs in each tracking instance and cache results for five seconds. Results cap at 500 rows. |
+
+Each context target includes nullable `episodeFileCount` and `episodeCount` integers. Sonarr supplies them from the series' `statistics` for series targets and from the matching season's `seasons[].statistics` for season targets. Each count is `null` when its statistic is unavailable. Both counts are `null` for movie and episode targets.
 
 Each dispatch names its `instanceName` and `commandName`. Per-instance errors contain `instanceName` and `reason`. Releases and add options report a single instance failure in `error`. Transport reasons include `URL rejected by SSRF guard`, `redirected (redirects are not followed)`, `authentication failed (NNN)`, `HTTP NNN`, `response too large`, `timeout`, `network error`, `invalid response` and `internal error`. Add recognizes a few upstream validation failures and returns fixed messages for them. Other validation text from Sonarr and Radarr stays on the upstream server. Configure the final Sonarr or Radarr URL when a reverse proxy redirects HTTP to HTTPS.
 

@@ -55,7 +55,12 @@ public sealed class ArrActionService
         {
             result.Targets.Add(new ArrTargetDto
             {
-                InstanceName = match.Instance.Name, Service = item.Service, Monitored = match.Monitored, HasFile = match.HasFile
+                InstanceName = match.Instance.Name,
+                Service = item.Service,
+                Monitored = match.Monitored,
+                HasFile = match.HasFile,
+                EpisodeFileCount = match.EpisodeFileCount,
+                EpisodeCount = match.EpisodeCount
             });
         }
 
@@ -214,7 +219,7 @@ public sealed class ArrActionService
         var (_, error) = await _http.SendAsync(instance, HttpMethod.Post, "/api/v3/release",
             new JsonObject { ["guid"] = entry.Guid, ["indexerId"] = entry.IndexerId },
             ArrHttp.MutateTimeout, ct, generation: pool.Generation).ConfigureAwait(false);
-        if (error == ConfigurationChanged)
+        if (error is ConfigurationChanged or "HTTP 404")
             return (Expired, 410, instance.Name);
         if (error == null)
             InvalidateQueue();
