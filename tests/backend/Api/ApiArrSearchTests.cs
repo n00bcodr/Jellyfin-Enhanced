@@ -436,6 +436,7 @@ public sealed class ApiArrSearchTests : IDisposable
     [InlineData("changed", "http://127.0.0.2", true)]
     [InlineData("removed", null, true)]
     [InlineData("equivalent", "http://LOCALHOST:80", false)]
+    [InlineData("equivalent-dot", "http://localhost.:80", false)]
     [InlineData("omitted", "http://127.0.0.2", false)]
     public async Task MonitorRevisionBindsTheSwitchToItsInstance(string change, string? url, bool refused)
     {
@@ -650,17 +651,18 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel, bool alias)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "http://localhost:80")]
+    [InlineData(false, "http://localhost.")]
+    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel, string? aliasUrl)
     {
-        if (alias)
+        if (aliasUrl != null)
         {
             Config.SonarrInstances = JsonSerializer.Serialize(new[]
             {
                 new ArrInstance { Name = "tv", Url = "http://LOCALHOST", ApiKey = "sk" },
-                new ArrInstance { Name = "tv-alias", Url = "http://localhost:80", ApiKey = "sk" }
+                new ArrInstance { Name = "tv-alias", Url = aliasUrl, ApiKey = "sk" }
             });
         }
 
@@ -708,7 +710,7 @@ public sealed class ApiArrSearchTests : IDisposable
         await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var second = _controller.Monitor(new()
         {
-            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = alias ? "tv-alias" : "tv", Monitored = false
+            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = aliasUrl != null ? "tv-alias" : "tv", Monitored = false
         });
         try
         {
@@ -1024,12 +1026,41 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task StatusListsTrackingInstancesWithRevisionsWhenTheQueueIsEmpty()
+    {
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response("""{"records":[],"totalRecords":0}""")
+            : Standard(request));
+
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.Empty(status.Items);
+        Assert.True(status.IsComplete);
+        var targets = JsonSerializer.SerializeToElement(status, JsonDefaults.Options).GetProperty("targets");
+        var target = Assert.Single(targets.EnumerateArray());
+        Assert.Equal("movies", target.GetProperty("instanceName").GetString());
+        Assert.Equal(Assert.Single(context.Targets).Revision, target.GetProperty("revision").GetString());
+    }
+
+    [Fact]
+    public async Task StatusReportsAnEmptyTrackingSetAfterTheOnlyInstanceIsRemoved()
+    {
+        Assert.Single(Ok<ArrContextDto>(await _controller.GetContext(_movie.Id)).Targets);
+        Config.RadarrInstances = "[]";
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.True(status.IsComplete);
+        Assert.Empty(JsonSerializer.SerializeToElement(status, JsonDefaults.Options).GetProperty("targets").EnumerateArray());
+    }
+
+    [Fact]
     public async Task StatusWithoutIdentityDoesNotLookUp()
     {
         var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_unidentified));
         Assert.Empty(status.Items);
         Assert.Empty(status.Errors);
         Assert.True(status.IsComplete);
+        Assert.False(JsonSerializer.SerializeToElement(status, JsonDefaults.Options).TryGetProperty("targets", out _));
         Assert.Equal(0, _transport.Calls);
     }
 

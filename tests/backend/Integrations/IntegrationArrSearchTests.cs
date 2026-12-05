@@ -421,14 +421,24 @@ public sealed class IntegrationArrSearchTests : IDisposable
         }
     }
 
-    /// <summary>A sent season or series monitor write can still apply after its caller times out.</summary>
+    /// <summary>A sent Sonarr monitor write can still apply after its caller times out.</summary>
     [Theory]
-    [InlineData(ArrMediaKind.Season, false)]
-    [InlineData(ArrMediaKind.Series, false)]
-    [InlineData(ArrMediaKind.Season, true)]
-    public async Task UncertainSeriesMonitorRefusesTheNextWriteUntilExpiryOrSettingsSave(ArrMediaKind firstKind, bool saveSettings)
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Season, false)]
+    [InlineData(ArrMediaKind.Series, ArrMediaKind.Season, false)]
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Season, true)]
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Episode, false)]
+    [InlineData(ArrMediaKind.Episode, ArrMediaKind.Season, false)]
+    public async Task UncertainSeriesMonitorRefusesTheNextWriteUntilExpiryOrSettingsSave(
+        ArrMediaKind firstKind, ArrMediaKind secondKind, bool saveSettings)
     {
         var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var firstItem = firstKind switch
+        {
+            ArrMediaKind.Season => season,
+            ArrMediaKind.Episode => Episode,
+            _ => Series
+        };
+        var secondItem = secondKind == ArrMediaKind.Episode ? Episode : season;
         var writes = 0;
         _reply = async (request, ct) =>
         {
@@ -442,10 +452,10 @@ public sealed class IntegrationArrSearchTests : IDisposable
                 : Standard(request);
         };
 
-        var first = await _service.SetMonitoredAsync(firstKind == ArrMediaKind.Season ? season : Series, Snapshot, false, "tv", default);
+        var first = await _service.SetMonitoredAsync(firstItem, Snapshot, false, "tv", default);
         Assert.True(Assert.Single(first.Errors).OutcomeUnknown);
 
-        var second = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        var second = await _service.SetMonitoredAsync(secondItem, Snapshot, false, "tv", default);
         Assert.Empty(second.Dispatched);
         var refusal = Assert.Single(second.Errors);
         Assert.False(refusal.OutcomeUnknown);
@@ -456,10 +466,52 @@ public sealed class IntegrationArrSearchTests : IDisposable
             ArrInstanceConfiguration.Invalidate();
         else
             _clock.Now += TimeSpan.FromMinutes(2);
-        var retry = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        var retry = await _service.SetMonitoredAsync(secondItem, Snapshot, false, "tv", default);
         Assert.Empty(retry.Errors);
         Assert.Single(retry.Dispatched);
         Assert.Equal(2, writes);
+    }
+
+    [Fact]
+    public async Task EpisodeMonitorWaitsForAHeldSeasonWrite()
+    {
+        var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var seasonWriting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishSeason = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var episodeResolved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = new ConcurrentQueue<string>();
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                if (request.Path == "/api/v3/series/7")
+                {
+                    seasonWriting.SetResult();
+                    await finishSeason.Task.WaitAsync(ct);
+                }
+                writes.Enqueue(request.Path);
+            }
+            if (request.Path == "/api/v3/episode?seriesId=7&seasonNumber=1")
+                episodeResolved.SetResult();
+            return request.Path == "/api/v3/series/7"
+                ? IntegrationTransport.Response("""{"id":7,"seasons":[{"seasonNumber":1,"monitored":true}]}""")
+                : Standard(request);
+        };
+
+        var first = _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        Task<ArrDispatchResultDto> second;
+        try
+        {
+            await seasonWriting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            second = _service.SetMonitoredAsync(Episode, Snapshot, true, "tv", default);
+            await episodeResolved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAny(second, Task.Delay(100));
+        }
+        finally { finishSeason.TrySetResult(); }
+
+        Assert.Single((await first).Dispatched);
+        Assert.Single((await second).Dispatched);
+        Assert.Equal(new[] { "/api/v3/series/7", "/api/v3/episode/monitor" }, writes);
     }
 
     [Fact]
@@ -616,6 +668,66 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(count, _transport.Calls);
         await _service.DispatchAutoSearchAsync(Movie, Snapshot, " ", default);
         Assert.DoesNotContain(_requests, request => request.Key is "blank" or "one" or "two");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolutionBudgetReturnsCompletedTargetsAndReportsUnfinishedInstances(bool status)
+    {
+        _config.RadarrInstances = JsonSerializer.Serialize(Enumerable.Range(1, 13)
+            .Select(index => Instance($"slow-{index}", $"slow-{index}"))
+            .Prepend(Instance("healthy", "healthy")));
+        var gateFull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        _reply = async (request, ct) =>
+        {
+            if (request.Key.StartsWith("slow-", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref active) == 4)
+                    gateFull.SetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)
+                ? IntegrationTransport.Response("""{"records":[{"movieId":42,"status":"queued"}],"totalRecords":1}""")
+                : Standard(request);
+        };
+
+        using var caller = new CancellationTokenSource();
+        var pending = ReadAsync();
+        List<ArrErrorDto> errors;
+        try
+        {
+            await gateFull.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            _clock.ExpireResolution?.Invoke();
+            errors = await pending.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally { caller.Cancel(); }
+
+        Assert.Equal(4, errors.Count(error => error.Reason == "timeout"));
+        Assert.Equal(9, errors.Count(error => error.Reason == "not checked in time"));
+        Assert.Equal(Enumerable.Range(1, 13).Select(index => $"slow-{index}"), errors.Select(error => error.InstanceName));
+        Assert.All(errors, error => Assert.NotNull(error.Revision));
+        Assert.Equal(4, _requests.Count(request => request.Key.StartsWith("slow-", StringComparison.Ordinal)));
+
+        async Task<List<ArrErrorDto>> ReadAsync()
+        {
+            if (status)
+            {
+                var result = await _service.GetStatusAsync(Movie, Snapshot, caller.Token);
+                Assert.False(result.IsComplete);
+                var tracking = JsonSerializer.SerializeToElement(result).GetProperty("targets");
+                Assert.Equal("healthy", Assert.Single(tracking.EnumerateArray()).GetProperty("instanceName").GetString());
+                Assert.Equal("healthy", Assert.Single(result.Items).InstanceName);
+                return result.Errors;
+            }
+
+            var context = await _service.BuildContextAsync(Movie, Snapshot, caller.Token);
+            Assert.False(context.ResolutionComplete);
+            Assert.Equal("healthy", Assert.Single(context.Targets).InstanceName);
+            Assert.Empty(context.AddableInstances);
+            return context.Errors;
+        }
     }
 
     [Fact]
@@ -782,8 +894,10 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(1, _transport.Calls);
     }
 
-    [Fact]
-    public async Task CallerCancellationPropagates()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CallerCancellationPropagates(bool status)
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _reply = async (_, ct) =>
@@ -793,7 +907,8 @@ public sealed class IntegrationArrSearchTests : IDisposable
             return IntegrationTransport.Response();
         };
         using var cancellation = new CancellationTokenSource();
-        var call = _service.BuildContextAsync(Movie, Snapshot, cancellation.Token);
+        Task call = status ? _service.GetStatusAsync(Movie, Snapshot, cancellation.Token)
+            : _service.BuildContextAsync(Movie, Snapshot, cancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
@@ -1072,11 +1187,14 @@ public sealed class IntegrationArrSearchTests : IDisposable
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
         public Action? ExpireBudget { get; private set; }
+        public Action? ExpireResolution { get; private set; }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             if (dueTime == TimeSpan.FromSeconds(45))
                 ExpireBudget = () => callback(state);
+            if (dueTime == TimeSpan.FromSeconds(15))
+                ExpireResolution = () => callback(state);
             return base.CreateTimer(callback, state, dueTime, period);
         }
     }

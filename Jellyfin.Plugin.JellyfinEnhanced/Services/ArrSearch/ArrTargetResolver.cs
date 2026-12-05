@@ -16,8 +16,9 @@ internal sealed class ArrTargetResolver(ArrHttp http)
     private readonly object _seriesCacheLock = new();
     private readonly MemoryCache _seriesLists = new(new MemoryCacheOptions { SizeLimit = MaxResolvedInstances });
 
+    /// <summary>Returns completed checks when the optional budget expires. Caller cancellation still aborts resolution.</summary>
     public async Task<(List<ArrInstanceMatch> Matches, List<ArrErrorDto> Errors, List<ArrErrorDto> Absent)> ResolveAsync(
-        ArrResolvedItem item, IReadOnlyList<ArrInstance> instances, long generation, CancellationToken ct)
+        ArrResolvedItem item, IReadOnlyList<ArrInstance> instances, long generation, CancellationToken ct, CancellationToken budget = default)
     {
         var errors = new List<ArrErrorDto>();
         var matches = new List<ArrInstanceMatch>();
@@ -28,16 +29,28 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         if (instances.Count > MaxResolvedInstances)
             errors.Add(ArrInstanceConfiguration.Error(item.ServiceLabel, "resolution is limited to 32 configured instances"));
 
+        using var linked = budget.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, budget) : null;
+        var token = linked?.Token ?? ct;
         var results = await Task.WhenAll(instances.Take(MaxResolvedInstances).Select(async instance =>
         {
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            var started = false;
             try
             {
-                ct.ThrowIfCancellationRequested();
-                return (instance, Result: await ResolveOneAsync(item, instance, generation, ct).ConfigureAwait(false));
+                await _gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    started = true;
+                    return (instance, Result: await ResolveOneAsync(item, instance, generation, token).ConfigureAwait(false));
+                }
+                finally { _gate.Release(); }
             }
-            finally { _gate.Release(); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+            {
+                return (instance, Result: (Match: (ArrInstanceMatch?)null, Error: started ? "timeout" : "not checked in time"));
+            }
         })).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         foreach (var (instance, result) in results)
         {
             if (result.Match != null)
