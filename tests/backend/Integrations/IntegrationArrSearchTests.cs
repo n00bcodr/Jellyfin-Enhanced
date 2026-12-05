@@ -690,6 +690,43 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(write == "monitor" ? 1 : 2, _requests.Count(request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData("grab", 504, true)]
+    [InlineData("grab", 524, true)]
+    [InlineData("grab", 520, true)]
+    [InlineData("grab", 408, true)]
+    [InlineData("grab", 502, false)]
+    [InlineData("grab", 500, false)]
+    [InlineData("add", 504, true)]
+    [InlineData("add", 502, false)]
+    [InlineData("monitor", 524, true)]
+    [InlineData("auto", 504, true)]
+    public async Task GatewayTimeoutInFrontOfTheArrLeavesASentWriteUnknown(string write, int status, bool unknown)
+    {
+        // A proxy in front of Sonarr/Radarr (nginx, Cloudflare) that stopped waiting after the write went out.
+        _reply = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? Standard(request) : IntegrationTransport.Response("<html>gateway</html>", status, "text/html"));
+        var key = write == "grab" ? Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key : null;
+
+        switch (write)
+        {
+            case "grab":
+                Assert.Equal(unknown ? (ArrHttp.OutcomeUnknown, 504) : ($"Grab failed: HTTP {status}", 502),
+                    Pair(await _service.GrabAsync(Movie, Snapshot, key!, Caller, default)));
+                break;
+            case "add":
+                var (error, _, refusal, outcomeUnknown) = await _service.AddAsync(Movie, Snapshot, AddRequest(true), default);
+                Assert.Equal((unknown ? ArrHttp.OutcomeUnknown : $"HTTP {status}", false, unknown), (error, refusal, outcomeUnknown));
+                break;
+            case "monitor":
+                Assert.Equal(unknown, Assert.Single((await _service.SetMonitoredAsync(Movie, Snapshot, false, "movies", default)).Errors).OutcomeUnknown);
+                break;
+            default:
+                Assert.Equal(unknown, Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default)).Errors).OutcomeUnknown);
+                break;
+        }
+    }
+
     /// <summary>A success answer whose body read is cancelled (the caller left after the arr accepted the write).</summary>
     private sealed class CancelledBody : HttpContent
     {
