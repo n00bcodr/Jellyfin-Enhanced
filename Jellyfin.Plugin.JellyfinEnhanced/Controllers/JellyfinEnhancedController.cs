@@ -11289,11 +11289,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// the X-JE-Poster-Tags-Artwork: original header states. Renders even when the user or the master switch
         /// has the feature off; the X-JE-Poster-Tags-* headers report that state. Never cached.
         /// </summary>
-        /// <param name="itemId">Item whose Primary image to draw on.</param>
+        /// <param name="itemId">Item whose image to draw on.</param>
         /// <param name="userId">User whose settings, library access and Spoiler Guard state apply.</param>
         /// <param name="width">Maximum image width in pixels (default 360, 32–2048).</param>
         /// <param name="height">Optional maximum image height in pixels (32–2048).</param>
         /// <param name="topRightOffset">Force the played/unplayed indicator offset; default as native clients get it (played, or unplayed items left).</param>
+        /// <param name="imageType">The item's own image to draw on: Primary (default) or Thumb, which native clients also get tagged.</param>
         [HttpGet("native-poster-tags/preview/{itemId}")]
         [Authorize]
         public async Task<IActionResult> PreviewNativePosterTags(
@@ -11304,9 +11305,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             [FromQuery] bool? topRightOffset,
             [FromServices] Services.PosterTags.PosterTagComposer composer,
             [FromServices] Services.PosterTags.PosterTagSettingsProvider posterTagSettings,
-            [FromServices] MediaBrowser.Controller.Drawing.IImageProcessor imageProcessor)
+            [FromServices] MediaBrowser.Controller.Drawing.IImageProcessor imageProcessor,
+            [FromQuery] string? imageType = null)
         {
             if (!IsAdminUser()) return Forbid();
+
+            ImageType previewType;
+            if (string.IsNullOrEmpty(imageType) || string.Equals(imageType, nameof(ImageType.Primary), StringComparison.OrdinalIgnoreCase))
+                previewType = ImageType.Primary;
+            else if (string.Equals(imageType, nameof(ImageType.Thumb), StringComparison.OrdinalIgnoreCase))
+                previewType = ImageType.Thumb;
+            else
+                return BadRequest(new { message = "imageType must be Primary or Thumb." });
 
             var targetUserId = userId is { } requested && requested != Guid.Empty
                 ? requested
@@ -11320,9 +11330,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (!Services.TagCacheService.TaggableTypes.Contains(item.GetBaseItemKind()))
                 return BadRequest(new { message = "Native poster tags only apply to movies, series, seasons, episodes, collections and videos." });
 
-            var imageInfo = item.GetImageInfo(ImageType.Primary, 0);
-            if (imageInfo == null) return NotFound(new { message = "Item has no Primary image." });
-            if (!imageInfo.IsLocalFile) return BadRequest(new { message = "Item's Primary image is not stored locally yet." });
+            var imageInfo = item.GetImageInfo(previewType, 0);
+            if (imageInfo == null) return NotFound(new { message = $"Item has no {previewType} image." });
+            if (!imageInfo.IsLocalFile) return BadRequest(new { message = $"Item's {previewType} image is not stored locally yet." });
 
             try
             {

@@ -52,8 +52,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
     {
         /// <summary>Composition/pixel revision within the renderer version (part of every composite key).</summary>
         // 8.5 tightens code-only language padding while keeping the shared chip font; 8.6 fits band rows
-        // as a priority prefix within a height budget (RowBudget), like the web.
-        public const string CompositionVersion = "6";
+        // as a priority prefix within a height budget (RowBudget), like the web. 7 sizes tags on wide images
+        // as on a poster of the same height.
+        public const string CompositionVersion = "7";
 
         /// <summary>
         /// Every version that changes a composite's pixels and is not already part of

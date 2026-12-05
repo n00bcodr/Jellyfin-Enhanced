@@ -6,7 +6,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
 {
     /// <summary>
-    /// The web tags' CSS, evaluated for one logical card width. Every length is in CSS px of a card
+    /// The web tags' CSS, evaluated for one logical card. Every length is in CSS px of a card
     /// <see cref="CardWidth"/> px wide (the container-query rules in tag-pipeline.js, ageratingtags.js and logotags.js);
     /// the renderer scales them to the image afterwards.
     /// </summary>
@@ -15,8 +15,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
         /// <summary>Logical card width of a portrait poster, in CSS px.</summary>
         public const float PortraitCardWidth = 180f;
 
-        /// <summary>Logical card width of a landscape (thumb) card, in CSS px.</summary>
-        public const float LandscapeCardWidth = 290f;
+        /// <summary>
+        /// Logical card height of a landscape (thumb, episode still) card, in CSS px: a portrait poster's (2:3). Native
+        /// apps show wide cards and posters in rows of one height, so equal logical heights give tags one physical size
+        /// on both. The wide card is as wide as its aspect makes it (480 for 16:9); tags are still sized as on a poster
+        /// (<see cref="PortraitCardWidth"/>).
+        /// </summary>
+        public const float LandscapeCardHeight = PortraitCardWidth * 1.5f;
 
         /// <summary>Default distance of every tag container from the two edges of its corner (<c>PosterTagLayout.EdgeInset</c> sets it per layout).</summary>
         public const float CornerInset = 6f;
@@ -55,14 +60,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
         public const float OverflowRadius = 3f;
         public float OverflowLineHeight => Lu(OverflowFontSize * 1.15f);
 
-        public PosterTagCss(float cardWidth, string tagScale = "default", string tagGap = "default")
+        public PosterTagCss(float cardWidth, string tagScale = "default", string tagGap = "default", float? sizingWidth = null)
         {
             CardWidth = cardWidth;
+            SizingWidth = sizingWidth ?? cardWidth;
             Scale = TagLayoutRules.ScaleFactor(tagScale);
             Gap = TagLayoutRules.GapFactor(tagGap);
             StackGap = CornerStackGap * Scale * Gap;
             IndicatorOffset = TopRightIndicatorOffset * Scale;
-            float cqw = cardWidth / 100f;
+            float cqw = SizingWidth / 100f;
 
             QualityFontSize = Clamp(9f, 6.6f * cqw, 13.6f) * Scale;
             QualityPaddingV = Clamp(0f, 0.6f * cqw, 2f) * Scale;
@@ -90,6 +96,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
         }
 
         public float CardWidth { get; }
+
+        /// <summary>The card width that sizes the tags themselves (the web's container-query unit).</summary>
+        public float SizingWidth { get; }
+
         public float Scale { get; }
         public float Gap { get; }
         public float StackGap { get; }

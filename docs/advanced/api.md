@@ -1410,11 +1410,11 @@ Groups are `quality`, `ageRating`, `rating`, `genre`, `status`, `language`, `awa
 
 Catalog (administrator) has `quality:[{label,background,color}]`, `age:[{id,background,border,color,ratings,sample}]`, `presets` (ids in editor order), `groups` (`{group:[{key,name}]}`), `genreIcons` (`{genreLabel: glyph}`, the icon each genre label's tile shows; `other` has the default `theaters`) and `palettes` (`{preset:{"group:label":{background,border,color}}}`, every colour concrete: the preset's colour where it sets one, else the built-in colour; for `poster`, the colours an example red poster gives every tag but flags) and `poster` (`{worstContrast, example:{background,border,color}}`: the lowest text contrast the Poster preset's normalisation can produce over any artwork, and the example colours). It provides shipped defaults and palettes, rather than a user's effective styles. Under `poster`, `GET tag-styles` returns `preset: "poster"` with only the group and tag colours the administrator set; the web takes everything else from each card's artwork.
 
-Native preview accepts a Jellyfin item GUID, optional target `userId` (missing/empty uses caller), `width=360`, optional `height`, nullable boolean `topRightOffset`. Dimensions clamp to `32..2048` pixels.
+Native preview accepts a Jellyfin item GUID, optional target `userId` (missing/empty uses caller), `width=360`, optional `height`, nullable boolean `topRightOffset`, and `imageType` (`Primary`, the default, or `Thumb`: the item's own Thumb, tagged as native apps get it). Dimensions clamp to `32..2048` pixels.
 
 A credential without an existing caller must supply a real target user. Target access/parental policy applies; a missing user/item/artwork returns `404`.
 
-Unsupported type or nonlocal Primary artwork returns `400`. Supported types are Movie, Series, Season, Episode, BoxSet, Video.
+Unsupported type, another `imageType` or nonlocal artwork returns `400`. Supported types are Movie, Series, Season, Episode, BoxSet, Video.
 
 ```bash
 curl -H "Authorization: MediaBrowser Token=\"$TOKEN\"" \

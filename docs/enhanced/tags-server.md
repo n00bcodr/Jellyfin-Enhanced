@@ -162,7 +162,7 @@ If a custom web wrapper shows tags twice, add its name as shown under **Dashboar
 
 ??? info "Layout, Spoiler Guard, and image caching"
 
-    - **Static layout:** genre hover names and **Hide tags on hover** do not apply. Size follows the image width rather than the app's final display size; landscape episode images use an adjusted layout.
+    - **Static layout:** genre hover names and **Hide tags on hover** do not apply. Size follows the image rather than the app's final display size. Wide images (episode stills, Thumbs) are tagged for rows where they are as tall as posters, so their tags come out the same size as poster tags there; an app that shows wide cards smaller than that shows smaller tags.
     - **No page or row context:** **Disable Tags on Search Page** and the **Continue Watching row** / **Next Up row** switches of **Where to show** do not apply. Its item-type switches still apply. Tags can appear anywhere the app reuses that Primary image, including search and detail pages. If an episode card uses a series poster, its tags describe that image's owner.
     - **Spoiler-safe data:** native composition applies the user's Spoiler Guard stripping policy. Artwork follows the configured stock-card/blur policy, rather than always using blur. Spoiler-scoped responses use `no-store` so an old poster is not retained under a changed policy.
     - **Remote status:** cold or expired trending/schedule snapshots omit remote badges for that render and refresh in the background; image delivery never waits for TMDB. Queued series schedules refresh in batches of 16, up to four TMDB lookups at once within the shared rate limit, and each batch shows on the next poster request as soon as it finishes.
@@ -180,7 +180,7 @@ If a custom web wrapper shows tags twice, add its name as shown under **Dashboar
     On Unix, new keys use owner-only read/write permissions. There is no setting for this internal key.
 
 ??? info "Administrator preview route"
-    Administrators can diagnose composition with `GET /JellyfinEnhanced/native-poster-tags/preview/{itemId}`. It requires an accessible supported item, an existing target user, and a local Primary image.
+    Administrators can diagnose composition with `GET /JellyfinEnhanced/native-poster-tags/preview/{itemId}`. It requires an accessible supported item, an existing target user, and a local image of the requested type: `imageType=Primary` (default) or `Thumb`.
 
     Optional `userId` defaults to the caller. `width` defaults to 360, and width/optional height are clamped to 32–2048. Optional `topRightOffset` controls indicator clearance.
 
