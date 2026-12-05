@@ -32,6 +32,7 @@
      * @property {boolean} hasFile
      * @property {number|null} [episodeFileCount] Series/season only (U13).
      * @property {number|null} [episodeCount] Series/season only (U13).
+     * @property {string} [revision] Contract C4: which configured destination the instance name stood for when read (absent from older servers).
      */
 
     /**
@@ -47,7 +48,7 @@
      * @property {boolean} canManage
      * @property {ArrTarget[]} targets
      * @property {string[]} addableInstances
-     * @property {{instanceName: string, reason: string}[]} errors
+     * @property {{instanceName: string, reason: string, revision?: string}[]} errors
      * @property {boolean} [resolutionComplete] Contract C3: false when an instance did not answer or was misconfigured while the targets were found, so an empty targets list does not mean "not tracked". Absent from older servers.
      */
 
@@ -65,6 +66,7 @@
      * @property {string|null} [groupKey] Opaque id of the arr download the row belongs to (null: none given).
      * @property {string|null} [quality] The release's quality name (e.g. Bluray-1080p).
      * @property {string|null} [releaseTitle] The download's release title; shown only to tell alike rows apart.
+     * @property {string} [revision] Contract C4: the destination of the instance the row was read from (absent from older servers).
      */
 
     /**
@@ -72,12 +74,13 @@
      * @property {string} instanceName
      * @property {string} reason
      * @property {boolean} [outcomeUnknown] The instance got the write but did not answer in time.
+     * @property {string} [code] 'configurationChanged' (contract C4): the instance's settings changed since the dialog read it, nothing was sent.
      */
 
     /**
      * @typedef {Object} StatusAnswer
      * @property {QueueRow[]} items
-     * @property {{instanceName: string, reason: string}[]} errors
+     * @property {{instanceName: string, reason: string, revision?: string}[]} errors Per-instance ones carry the instance's revision (contract C4).
      * @property {boolean} isComplete
      */
 
@@ -311,14 +314,21 @@
      * Turn monitoring on or off on one named instance (A2: never a fan-out). A write: sent once.
      * A 2xx answer without JE's dispatched and errors arrays (an empty body, or a
      * proxy's own) rejects with outcomeUnknown (S7): the change may have been made.
+     * revision is the switch's target's own (contract C4), sent only when the
+     * context gave one: when the instance under that name is no longer the one
+     * the switch was read from, the server sends nothing and answers with a
+     * dispatch error whose code is configurationChanged
+     * (P.isConfigurationChangedError).
      * @param {string} itemId
      * @param {boolean} monitored
      * @param {string} instanceName
+     * @param {string|null} [revision]
      * @returns {Promise<{dispatched: any[], errors: DispatchError[]}>}
      */
-    P.setMonitored = async (itemId, monitored, instanceName) => {
+    P.setMonitored = async (itemId, monitored, instanceName, revision = null) => {
         if (typeof monitored !== 'boolean' || !String(instanceName || '').trim()) throw new Error(JE.t('unknown_error'));
-        const res = await call('/arr/search/monitor', { method: 'POST', body: { itemId, monitored, instanceName }, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
+        const body = { itemId, monitored, instanceName, ...(typeof revision === 'string' && revision !== '' ? { revision } : {}) };
+        const res = await call('/arr/search/monitor', { method: 'POST', body, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
         if (!isDispatchResult(res)) throw unacknowledged();
         return { dispatched: res.dispatched, errors: res.errors };
     };
@@ -480,6 +490,15 @@
     };
 
     /**
+     * Whether a dispatch error is the server's refusal because the instance's
+     * configuration changed since the dialog read it (contract C4: a monitor
+     * write with a revision that no longer matches). Nothing was sent to the arr.
+     * @param {any} e One entry of a dispatch answer's errors.
+     * @returns {boolean}
+     */
+    P.isConfigurationChangedError = (e) => !!e && typeof e === 'object' && e.code === 'configurationChanged' && e.outcomeUnknown !== true;
+
+    /**
      * How to report a failed write (grab, monitor, add, search): an unknown
      * outcome (P.isOutcomeUnknown) is a warning, not a failure (A8); 410 is an
      * expired release list (K11).
@@ -533,10 +552,32 @@
         return 'toast';
     };
 
+    /** How many definite failures a search report names one by one; the rest are "+N more". */
+    const REPORTED_FAILURES = 3;
+
     /**
-     * Say what an automatic search did. Instances whose answer did not come in
-     * time (outcomeUnknown) are "may still have started" (a warning), never
-     * failures: searching again could start a second search.
+     * The definite failures of a search, each with its own instance and reason,
+     * the first REPORTED_FAILURES of them, then "+N more".
+     * @param {DispatchError[]} failed
+     * @param {(e: DispatchError) => string} format One failure's words.
+     * @param {string} separator
+     * @returns {string}
+     */
+    function failureList(failed, format, separator) {
+        const shown = failed.slice(0, REPORTED_FAILURES).map(format);
+        if (failed.length > REPORTED_FAILURES) shown.push(JE.t('arr_search_more_failed', { count: failed.length - REPORTED_FAILURES }));
+        return shown.join(separator);
+    }
+
+    /**
+     * Say what an automatic search did, instance by instance (r4 S8): how many
+     * started, where it may have started (instances whose answer did not come in
+     * time, outcomeUnknown: a warning, never a failure, as searching again could
+     * start a second search) and each definite failure with its instance and
+     * reason (the first three, then "+N more"). Success only when every instance
+     * started; an error only when it started nowhere and nowhere may have; a
+     * warning for every mix. "Couldn't start the search: …" is the wording only
+     * when nothing started or may have started.
      * @param {{dispatched: any[], errors: DispatchError[]}} result
      * @param {DialogHandle|null} [handle]
      * @param {number} [epoch]
@@ -546,22 +587,35 @@
         const errors = result.errors.filter((e) => !!e && typeof e === 'object');
         const unknown = errors.filter((e) => e.outcomeUnknown === true);
         const failed = errors.filter((e) => e.outcomeUnknown !== true);
-        if (unknown.length > 0) {
-            const names = unknown.map((e) => String(e.instanceName || '').trim()).filter(Boolean).join(', ');
-            /** @type {string[]} */
-            const parts = [];
-            if (count > 0) parts.push(JE.t('arr_search_started', { count }));
-            parts.push(names ? JE.t('arr_search_outcome_unknown_on', { instance: names }) : JE.t('arr_search_outcome_unknown'));
-            if (count === 0 && failed.length > 0) parts.push(`${JE.t('arr_search_none_started')}: ${failed[0].instanceName || ''}: ${failed[0].reason || ''}`);
-            P.report(handle, parts.join(' '), 'warning', { epoch });
-        } else if (count > 0) {
-            P.report(handle, P.downloadsAvailable() ? JE.t('arr_search_started_downloads', { count }) : JE.t('arr_search_started', { count }), 'success', { epoch });
-        } else if (failed.length > 0) {
-            const first = failed[0];
-            P.report(handle, `${JE.t('arr_search_none_started')}: ${first.instanceName || ''}: ${first.reason || ''}`, 'error', { epoch });
-        } else {
-            P.report(handle, JE.t('arr_search_not_tracked'), 'info', { epoch });
+        /**
+         * @param {DispatchError} e
+         * @returns {string} The instance it is about, or ''.
+         */
+        const name = (e) => String(e.instanceName || '').trim();
+        if (count === 0 && unknown.length === 0) {
+            if (failed.length === 0) { P.report(handle, JE.t('arr_search_not_tracked'), 'info', { epoch }); return; }
+            const list = failureList(failed, (e) => `${e.instanceName || ''}: ${e.reason || ''}`, '; ');
+            P.report(handle, `${JE.t('arr_search_none_started')}: ${list}`, 'error', { epoch });
+            return;
         }
+        if (unknown.length === 0 && failed.length === 0) {
+            P.report(handle, P.downloadsAvailable() ? JE.t('arr_search_started_downloads', { count }) : JE.t('arr_search_started', { count }), 'success', { epoch });
+            return;
+        }
+        /** @type {string[]} */
+        const parts = [];
+        if (count > 0) parts.push(JE.t('arr_search_started', { count }));
+        if (unknown.length > 0) {
+            const names = unknown.map(name).filter(Boolean).join(', ');
+            parts.push(names ? JE.t('arr_search_outcome_unknown_on', { instance: names }) : JE.t('arr_search_outcome_unknown'));
+        }
+        if (failed.length > 0) {
+            // An error that names no instance (a configuration error) keeps the unscoped words.
+            parts.push(failureList(failed, (e) => (name(e)
+                ? JE.t('arr_search_not_started_on', { instance: name(e), reason: String(e.reason || '') })
+                : `${JE.t('arr_search_none_started')}: ${e.reason || ''}`), ' '));
+        }
+        P.report(handle, parts.join(' '), 'warning', { epoch });
     };
 
     /**
@@ -799,10 +853,22 @@
     };
 
     /**
+     * A context target's, status row's or error's destination revision (contract C4).
+     * @param {any} x
+     * @returns {string|null} null when it carries none (an older server, or an error not about one instance).
+     */
+    P.revisionOf = (x) => (!!x && typeof x === 'object' && typeof x.revision === 'string' && x.revision !== '' ? x.revision : null);
+    const revisionOf = P.revisionOf;
+
+    /**
      * Take a status answer as what Manage shows (contract item 2): a complete
      * answer replaces the rows; an incomplete one also keeps the previous rows of
      * every instance its errors name (by instanceName) and that it has no rows of
      * its own for, so known progress never turns into "nothing in the queue".
+     * A previous row is kept only for the same destination (contract C4): when
+     * both the row and the failing instance's error carry a revision, they must
+     * be equal (a name now standing for another server does not inherit the old
+     * one's downloads); a row or error without one keeps the name-only rule.
      *
      * An instance that sent any rows is current, even when its answer is partial
      * (the arr listed more queue rows than were read): only its new rows are
@@ -822,8 +888,25 @@
         const isComplete = response?.isComplete === true;
         if (isComplete) return { items, errors, isComplete, kept: [] };
         const answered = new Set(items.map((row) => row.instanceName));
-        const failing = new Set(errors.map((e) => e.instanceName).filter((name) => typeof name === 'string' && name !== '' && !answered.has(name)));
-        const previous = (Array.isArray(prevItems) ? prevItems : []).filter((row) => !!row && typeof row === 'object' && failing.has(row.instanceName));
+        /** @type {Map<string, (string|null)[]>} Each failing instance's error revisions (null: none given). */
+        const failing = new Map();
+        for (const e of errors) {
+            const name = e.instanceName;
+            if (typeof name !== 'string' || name === '' || answered.has(name)) continue;
+            if (!failing.has(name)) failing.set(name, []);
+            /** @type {(string|null)[]} */ (failing.get(name)).push(revisionOf(e));
+        }
+        /**
+         * @param {any} row
+         * @returns {boolean} Its instance is failing, and for the same destination.
+         */
+        const keep = (row) => {
+            const revisions = failing.get(row.instanceName);
+            if (!revisions) return false;
+            const own = revisionOf(row);
+            return own === null || revisions.some((r) => r === null || r === own);
+        };
+        const previous = (Array.isArray(prevItems) ? prevItems : []).filter((row) => !!row && typeof row === 'object' && keep(row));
         const kept = Array.from(new Set(previous.map((row) => row.instanceName)));
         return { items: items.concat(previous), errors, isComplete, kept };
     };

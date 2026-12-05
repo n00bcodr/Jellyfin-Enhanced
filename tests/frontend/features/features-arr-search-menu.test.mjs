@@ -418,3 +418,101 @@ test('a user switch drops the captured item and closes an open dialog', async t 
   assert.deepEqual(h.rowIds(), []);
   await new Promise(resolve => setTimeout(resolve, 30));
 });
+
+/** A detail page with its version selector (jellyfin-web's `.selectSource`) and ⋮. */
+const detailPage = (options, { hidden = false } = {}) => `<div id="itemDetailPage" class="page${hidden ? ' hide' : ''}"><select class="selectSource">${options.map(([value, selected]) => `<option value="${value}"${selected ? ' selected' : ''}>v</option>`).join('')}</select><button class="btnMoreCommands">⋮</button></div>`;
+const dashed = id => `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+const detailUrl = id => `http://jellyfin.test/web/index.html#!/details?id=${id}&serverId=s`;
+
+test('the detail page ⋮ acts on the version selected in its own page\'s version selector, as jellyfin-web\'s More menu does (r4 S2)', async t => {
+  // A cached detail page of another item is still in the document; the ⋮ pressed is the visible page's.
+  const html = detailPage([[BOXSET, true]], { hidden: true }) + detailPage([[MOVIE, false], [dashed(MOVIE2), true]]);
+  const h = setup(t, { html, url: detailUrl(MOVIE), routes: { '/arr/search/auto': { dispatched: [{ instanceName: 'movies' }], errors: [] } } });
+  const press = async () => {
+    h.closeSheets();
+    h.click(h.$$('.btnMoreCommands')[1]);
+    h.openSheet(['play', 'share']);
+    await h.frame();
+    await h.settle();
+  };
+  await press();
+  assert.deepEqual(h.itemLookups, [MOVIE2], 'the type is the selected version\'s');
+  assert.deepEqual(h.$$('[data-id^="je-arr-"]').map(r => r.dataset.jeItemId), [MOVIE2, MOVIE2, MOVIE2]);
+  h.click(h.$('[data-id="je-arr-search"]'));
+  await h.settle(10);
+  assert.deepEqual(h.requests.map(r => r.body), [{ itemId: MOVIE2, instanceName: null }]);
+
+  await press();
+  h.click(h.$('[data-id="je-arr-manage"]'));
+  await h.settle();
+  assert.deepEqual(h.opened.map(o => [o[0], o[1]]), [['manage', MOVIE2]]);
+});
+
+test('without a selected version (no selector, an empty one, or the item\'s own single source) the detail page ⋮ acts on the route\'s item (r4 S2)', async t => {
+  const pages = [
+    `<div id="itemDetailPage"><button class="btnMoreCommands">⋮</button></div>`,
+    `<div id="itemDetailPage"><select class="selectSource"></select><button class="btnMoreCommands">⋮</button></div>`,
+    detailPage([[dashed(MOVIE), true]]),
+  ];
+  for (const html of pages) {
+    const h = setup(t, { html, url: detailUrl(MOVIE) });
+    h.click(h.$('.btnMoreCommands'));
+    h.openSheet(['play', 'share']);
+    await h.frame();
+    await h.settle();
+    assert.deepEqual(h.itemLookups, [MOVIE], html);
+    assert.deepEqual(h.$$('[data-id^="je-arr-"]').map(r => r.dataset.jeItemId), [MOVIE, MOVIE, MOVIE], html);
+  }
+});
+
+test('another version selected while the item or the dialogs load: no rows, and no dialog for the old version (r4 S2)', async t => {
+  const html = detailPage([[MOVIE, false], [MOVIE2, true]]);
+  const select = h => h.$('.selectSource');
+
+  // The type lookup is still running when the admin picks another version.
+  const a = setup(t, { html, url: detailUrl(MOVIE) });
+  let releaseItem = null;
+  const cached = a.JE.helpers.getItemCached;
+  a.JE.helpers.getItemCached = async (id) => { await new Promise(resolve => { releaseItem = resolve; }); return cached(id); };
+  a.click(a.$('.btnMoreCommands'));
+  a.openSheet(['play', 'share']);
+  await a.frame();
+  await a.settle();
+  assert.equal(typeof releaseItem, 'function', 'the item is loading');
+  select(a).value = MOVIE;
+  releaseItem();
+  await a.settle();
+  assert.deepEqual(a.rowIds(), [], 'no rows for a version no longer selected');
+
+  // The dialogs are still loading when the admin picks another version.
+  const b = setup(t, { html, url: detailUrl(MOVIE) });
+  const ensure = b.JE.loader.ensure;
+  let release = null;
+  b.JE.loader.ensure = async (ids) => { await new Promise(resolve => { release = resolve; }); await ensure(ids); };
+  b.click(b.$('.btnMoreCommands'));
+  b.openSheet(['play', 'share']);
+  await b.frame();
+  await b.settle();
+  assert.deepEqual(b.$$('[data-id^="je-arr-"]').map(r => r.dataset.jeItemId), [MOVIE2, MOVIE2, MOVIE2]);
+  b.click(b.$('[data-id="je-arr-manage"]'));
+  b.closeSheets();
+  await b.settle();
+  assert.equal(typeof release, 'function', 'the dialogs are loading');
+  select(b).value = MOVIE;
+  release();
+  await b.settle();
+  assert.deepEqual(b.opened, [], 'nothing opens for the version no longer selected');
+
+  // Left alone, it opens for the selected version.
+  select(b).value = MOVIE2;
+  b.click(b.$('.btnMoreCommands'));
+  b.openSheet(['play', 'share']);
+  await b.frame();
+  await b.settle();
+  b.click(b.$('[data-id="je-arr-manage"]'));
+  b.closeSheets();
+  await b.settle();
+  release();
+  await b.settle();
+  assert.deepEqual(b.opened.map(o => [o[0], o[1]]), [['manage', MOVIE2]]);
+});

@@ -564,6 +564,85 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
   await s.done();
 });
 
+test('the Monitored switch sends its target\'s revision; a configurationChanged refusal reloads the context, focus kept, and says nothing was changed (r4 S1, C4)', async t => {
+  let revision = 'aaaa';
+  let monitored = true;
+  const context = () => ({ ...EPISODE_CTX, targets: [{ ...EPISODE_CTX.targets[0], monitored, revision }, EPISODE_CTX.targets[1]] });
+  let monitor = () => ({ dispatched: [], errors: [{ instanceName: 'TV', reason: 'instance configuration changed; try again', outcomeUnknown: false, code: 'configurationChanged' }] });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/monitor': () => monitor() } });
+  await s.open();
+  const switches = () => Array.from(s.body().querySelectorAll('input[role="switch"]'));
+
+  // "TV" now points at another Sonarr, where the item is not monitored.
+  revision = 'bbbb';
+  monitored = false;
+  switches()[0].click();
+  await s.until(() => s.calls('/arr/search/context').length === 2 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'the context reload');
+  assert.deepEqual(s.calls('/arr/search/monitor').map(r => r.body), [{ itemId: ITEM, monitored: false, instanceName: 'TV', revision: 'aaaa' }]);
+  assert.ok(s.status().classList.contains('je-as-status-warning'), 'not a failure');
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_monitor_config_changed:TV');
+  assert.equal(switches()[0].checked, false, 'the switch shows the instance the name stands for now');
+  assert.equal(switches()[0].disabled, false);
+  assert.equal(s.document.activeElement, switches()[0], 'focus back on that instance\'s switch');
+  assert.deepEqual(s.toasts(), []);
+
+  // The next flip carries the new revision; a target without one (an older server) sends none.
+  monitor = () => ({ dispatched: [{ instanceName: 'TV' }], errors: [] });
+  switches()[0].click();
+  await s.until(() => s.status().classList.contains('je-as-status-success'));
+  switches()[1].click();
+  await s.until(() => s.calls('/arr/search/monitor').length === 3);
+  assert.deepEqual(s.calls('/arr/search/monitor').slice(1).map(r => r.body), [
+    { itemId: ITEM, monitored: true, instanceName: 'TV', revision: 'bbbb' },
+    { itemId: ITEM, monitored: true, instanceName: 'Backup TV' },
+  ]);
+  await s.done();
+});
+
+test('a status poll showing that a tracked instance\'s name now stands for another destination reloads the context, within the poll budget, and keeps no last known row from the old one (r4 S6, C4)', async t => {
+  const row = (revision) => ({ instanceName: 'TV', service: 'sonarr', status: 'downloading', progress: 40, seasonNumber: 1, episodeNumber: 2, groupKey: null, revision });
+  let ctxRevision = 'aaaa';
+  let status = { items: [row('aaaa')], errors: [], isComplete: true };
+  const context = () => ({ ...EPISODE_CTX, targets: [{ ...EPISODE_CTX.targets[0], revision: ctxRevision }, EPISODE_CTX.targets[1]] });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': () => status } });
+  await s.open();
+  const poll = async (expected) => {
+    s.setVisibility('hidden');
+    s.setVisibility('visible');
+    await s.until(() => s.calls('/arr/search/status').length >= expected, `poll ${expected}`);
+    await s.wait(10);
+  };
+  // Same destination, or a row or error without a revision: no context read.
+  status = { items: [{ ...row('aaaa'), revision: undefined }], errors: [], isComplete: true };
+  await poll(2);
+  status = { items: [row('aaaa')], errors: [{ instanceName: 'Backup TV', reason: 'x' }], isComplete: false };
+  await poll(3);
+  assert.equal(s.calls('/arr/search/context').length, 1);
+
+  // TV now points at an unreachable server: its error carries the new revision.
+  status = { items: [], errors: [{ instanceName: 'TV', reason: 'connection refused', revision: 'bbbb' }], isComplete: false };
+  ctxRevision = 'bbbb';
+  s.body().querySelector('input[role="switch"]').focus();
+  await poll(4);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'the context reload');
+  assert.equal(s.body().querySelector('.je-as-q'), null, 'the old server\'s download is not shown as TV\'s last known');
+  assert.equal(s.document.activeElement, s.body().querySelector('input[role="switch"]'), 'focus kept on the switch');
+  // Converged: the next poll reads no context.
+  await poll(s.calls('/arr/search/status').length + 1);
+  assert.equal(s.calls('/arr/search/context').length, 2);
+  await s.done();
+
+  // A row under the new revision while the context keeps the old one: each poll reloads, but the budget is not reset.
+  ctxRevision = 'aaaa';
+  status = { items: [row('cccc')], errors: [], isComplete: true };
+  const f = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: { '/arr/search/context': context, '/arr/search/status': () => status } });
+  await f.open();
+  await f.until(() => f.calls('/arr/search/context').length >= 4, 'three polls, each with a reload');
+  await f.wait(40);
+  assert.equal(f.calls('/arr/search/context').length, 4, 'the reloads do not extend the poll budget');
+  await f.done();
+});
+
 test('a monitor write that settles after the view was rebuilt is reconciled with the switch on screen, never a detached one (S8)', async t => {
   let monitor = null;
   const arr = { movies: true };
