@@ -219,11 +219,16 @@
             || instanceNames(next.errors) !== instanceNames(ctx.errors));
 
         /**
-         * Contract C4: whether a status answer names an instance the context on
-         * screen tracks with a different destination revision (its settings were
-         * saved to point the name elsewhere since the context was read), in a row
-         * or an error. A revision missing on either side tells nothing.
-         * @param {{items: any[], errors: any[]}} status
+         * Contract C4/C6: whether a status answer shows that the instances tracking the
+         * item are no longer the ones the context on screen names. C4: a row or an error
+         * names a context target with a different destination revision (its settings were
+         * saved to point the name elsewhere since the context was read). C6: the status's
+         * own tracking set (`targets`, a newer server) names a context target with a
+         * different revision, or, when the answer is complete, is a different set of
+         * names (an instance removed, repointed away, or newly tracking), which also
+         * shows with an empty queue. A revision missing on either side tells nothing;
+         * without `targets` only the C4 rule applies.
+         * @param {{items: any[], errors: any[], isComplete?: boolean, targets?: any}} status
          * @returns {boolean}
          */
         const destinationMoved = (status) => {
@@ -233,12 +238,15 @@
                 const revision = P.revisionOf(target);
                 if (revision !== null) known.set(String(target.instanceName), revision);
             }
-            if (!known.size) return false;
-            return [...(status.items || []), ...(status.errors || [])].some((x) => {
+            const tracking = Array.isArray(status.targets) ? status.targets : null;
+            const named = [...(status.items || []), ...(status.errors || []), ...(tracking || [])];
+            const revisionChanged = known.size > 0 && named.some((x) => {
                 const revision = P.revisionOf(x);
                 const before = known.get(String(x?.instanceName));
                 return revision !== null && before !== undefined && before !== revision;
             });
+            if (revisionChanged) return true;
+            return !!tracking && status.isComplete === true && instanceNames(tracking) !== instanceNames(ctx?.targets);
         };
 
         /**
@@ -521,8 +529,9 @@
          * full load redraws the view only when that answer changed (contextChanged),
          * keeping focus on the focused switch and the poll budget left. A status
          * answer showing that a tracked instance's name now stands for another
-         * destination (destinationMoved, contract C4) reloads the same way, so its
-         * switch and counts are the new destination's.
+         * destination, or that the set of tracking instances changed (destinationMoved,
+         * contracts C4/C6), reloads the same way, so its switch and counts are the
+         * new destination's.
          * @returns {Promise<void>}
          */
         const pollStatus = async () => {
