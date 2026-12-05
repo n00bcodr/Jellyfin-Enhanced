@@ -436,6 +436,7 @@ public sealed class ApiArrSearchTests : IDisposable
     [InlineData("changed", "http://127.0.0.2", true)]
     [InlineData("removed", null, true)]
     [InlineData("equivalent", "http://LOCALHOST:80", false)]
+    [InlineData("equivalent-dot", "http://localhost.:80", false)]
     [InlineData("omitted", "http://127.0.0.2", false)]
     public async Task MonitorRevisionBindsTheSwitchToItsInstance(string change, string? url, bool refused)
     {
@@ -650,17 +651,18 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel, bool alias)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "http://localhost:80")]
+    [InlineData(false, "http://localhost.")]
+    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel, string? aliasUrl)
     {
-        if (alias)
+        if (aliasUrl != null)
         {
             Config.SonarrInstances = JsonSerializer.Serialize(new[]
             {
                 new ArrInstance { Name = "tv", Url = "http://LOCALHOST", ApiKey = "sk" },
-                new ArrInstance { Name = "tv-alias", Url = "http://localhost:80", ApiKey = "sk" }
+                new ArrInstance { Name = "tv-alias", Url = aliasUrl, ApiKey = "sk" }
             });
         }
 
@@ -708,7 +710,7 @@ public sealed class ApiArrSearchTests : IDisposable
         await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var second = _controller.Monitor(new()
         {
-            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = alias ? "tv-alias" : "tv", Monitored = false
+            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = aliasUrl != null ? "tv-alias" : "tv", Monitored = false
         });
         try
         {

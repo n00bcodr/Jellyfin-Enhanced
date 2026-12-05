@@ -71,12 +71,12 @@ internal static class ArrInstanceConfiguration
         return new ArrInstancePool(generation, enabled.Count > 0, instances, errors);
     }
 
-    /// <summary>Normalizes equivalent URL spellings for destination comparisons, preserving base path case.</summary>
+    /// <summary>Normalizes equivalent URL spellings, including trailing DNS dots, while preserving base path case.</summary>
     internal static string Destination(string url)
     {
         var trimmed = url.Trim().TrimEnd('/');
         return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
-            ? string.Create(CultureInfo.InvariantCulture, $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.ToLowerInvariant()}:{uri.Port}{uri.AbsolutePath.TrimEnd('/')}")
+            ? string.Create(CultureInfo.InvariantCulture, $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.TrimEnd('.').ToLowerInvariant()}:{uri.Port}{uri.AbsolutePath.TrimEnd('/')}")
             : trimmed;
     }
 

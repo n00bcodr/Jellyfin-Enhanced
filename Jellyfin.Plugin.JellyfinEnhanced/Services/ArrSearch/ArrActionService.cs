@@ -10,7 +10,7 @@ public sealed class ArrActionService
 {
     private const int MaxMonitorLocks = 64;
 
-    /// <summary>How long to defer further full-series monitoring writes after one ends uncertain.</summary>
+    /// <summary>How long to defer series, season and episode monitoring writes after one ends uncertain.</summary>
     private static readonly TimeSpan MonitorFenceDuration = TimeSpan.FromMinutes(2);
 
     /// <summary>A definite refusal while an earlier change can still be applying in Sonarr.</summary>
@@ -291,7 +291,7 @@ public sealed class ArrActionService
             var (match, reason) = await ResolveNamedAsync(item, pool, instanceName, budget.Token).ConfigureAwait(false);
             write = match == null
                 ? new ArrHttpResult(null, reason)
-                : item.Kind is ArrMediaKind.Series or ArrMediaKind.Season
+                : item.IsSonarr
                     ? await MonitorSeriesAsync(item, match, monitored, pool.Generation, ct, budget.Token).ConfigureAwait(false)
                     : await MonitorAsync(item, match, monitored, pool.Generation, ct, budget.Token).ConfigureAwait(false);
         }
@@ -310,10 +310,11 @@ public sealed class ArrActionService
         return result;
     }
 
+    /// <summary>Serializes all Sonarr monitoring changes for the resolved series and fences uncertain writes.</summary>
     private async Task<ArrHttpResult> MonitorSeriesAsync(
         ArrResolvedItem item, ArrInstanceMatch match, bool monitored, long generation, CancellationToken ct, CancellationToken budget)
     {
-        // Names, host case and explicit default ports can differ for the same Sonarr destination.
+        // Names, host case, trailing DNS dots and explicit default ports can differ for the same Sonarr destination.
         var key = (Destination(match.Instance.Url), match.ArrId);
         SeriesMonitorLock entry;
         lock (_monitorGate)

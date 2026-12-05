@@ -421,14 +421,24 @@ public sealed class IntegrationArrSearchTests : IDisposable
         }
     }
 
-    /// <summary>A sent season or series monitor write can still apply after its caller times out.</summary>
+    /// <summary>A sent Sonarr monitor write can still apply after its caller times out.</summary>
     [Theory]
-    [InlineData(ArrMediaKind.Season, false)]
-    [InlineData(ArrMediaKind.Series, false)]
-    [InlineData(ArrMediaKind.Season, true)]
-    public async Task UncertainSeriesMonitorRefusesTheNextWriteUntilExpiryOrSettingsSave(ArrMediaKind firstKind, bool saveSettings)
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Season, false)]
+    [InlineData(ArrMediaKind.Series, ArrMediaKind.Season, false)]
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Season, true)]
+    [InlineData(ArrMediaKind.Season, ArrMediaKind.Episode, false)]
+    [InlineData(ArrMediaKind.Episode, ArrMediaKind.Season, false)]
+    public async Task UncertainSeriesMonitorRefusesTheNextWriteUntilExpiryOrSettingsSave(
+        ArrMediaKind firstKind, ArrMediaKind secondKind, bool saveSettings)
     {
         var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var firstItem = firstKind switch
+        {
+            ArrMediaKind.Season => season,
+            ArrMediaKind.Episode => Episode,
+            _ => Series
+        };
+        var secondItem = secondKind == ArrMediaKind.Episode ? Episode : season;
         var writes = 0;
         _reply = async (request, ct) =>
         {
@@ -442,10 +452,10 @@ public sealed class IntegrationArrSearchTests : IDisposable
                 : Standard(request);
         };
 
-        var first = await _service.SetMonitoredAsync(firstKind == ArrMediaKind.Season ? season : Series, Snapshot, false, "tv", default);
+        var first = await _service.SetMonitoredAsync(firstItem, Snapshot, false, "tv", default);
         Assert.True(Assert.Single(first.Errors).OutcomeUnknown);
 
-        var second = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        var second = await _service.SetMonitoredAsync(secondItem, Snapshot, false, "tv", default);
         Assert.Empty(second.Dispatched);
         var refusal = Assert.Single(second.Errors);
         Assert.False(refusal.OutcomeUnknown);
@@ -456,10 +466,52 @@ public sealed class IntegrationArrSearchTests : IDisposable
             ArrInstanceConfiguration.Invalidate();
         else
             _clock.Now += TimeSpan.FromMinutes(2);
-        var retry = await _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        var retry = await _service.SetMonitoredAsync(secondItem, Snapshot, false, "tv", default);
         Assert.Empty(retry.Errors);
         Assert.Single(retry.Dispatched);
         Assert.Equal(2, writes);
+    }
+
+    [Fact]
+    public async Task EpisodeMonitorWaitsForAHeldSeasonWrite()
+    {
+        var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var seasonWriting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishSeason = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var episodeResolved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = new ConcurrentQueue<string>();
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                if (request.Path == "/api/v3/series/7")
+                {
+                    seasonWriting.SetResult();
+                    await finishSeason.Task.WaitAsync(ct);
+                }
+                writes.Enqueue(request.Path);
+            }
+            if (request.Path == "/api/v3/episode?seriesId=7&seasonNumber=1")
+                episodeResolved.SetResult();
+            return request.Path == "/api/v3/series/7"
+                ? IntegrationTransport.Response("""{"id":7,"seasons":[{"seasonNumber":1,"monitored":true}]}""")
+                : Standard(request);
+        };
+
+        var first = _service.SetMonitoredAsync(season, Snapshot, false, "tv", default);
+        Task<ArrDispatchResultDto> second;
+        try
+        {
+            await seasonWriting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            second = _service.SetMonitoredAsync(Episode, Snapshot, true, "tv", default);
+            await episodeResolved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAny(second, Task.Delay(100));
+        }
+        finally { finishSeason.TrySetResult(); }
+
+        Assert.Single((await first).Dispatched);
+        Assert.Single((await second).Dispatched);
+        Assert.Equal(new[] { "/api/v3/series/7", "/api/v3/episode/monitor" }, writes);
     }
 
     [Fact]
