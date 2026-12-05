@@ -324,7 +324,7 @@ test('Interactive Search and Manage load the dialogs once per click, then open t
   assert.deepEqual(plain(Object.keys(h.JE.arrSearch).sort()), ['ROWS', 'inject', 'openInteractive', 'openManage', 'runAutoSearch']);
 });
 
-test('a Manage or Interactive click whose dialogs are still loading is dropped by a navigation or a newer ⋮ press (R1 S3)', async t => {
+test('a Manage or Interactive click whose dialogs are still loading is dropped by a navigation, a newer ⋮ press or a Home tab switch (R1 S3, S7)', async t => {
   const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') });
   const ensure = h.JE.loader.ensure;
   let release = null;
@@ -352,6 +352,18 @@ test('a Manage or Interactive click whose dialogs are still loading is dropped b
   release();
   await h.settle();
   assert.deepEqual(h.opened, [], 'a newer ⋮ press cancels it');
+
+  // S7: Manage or Interactive for A, then a Home tab switch (Favorites) while they load. jellyfin-web's emby-tabs
+  // dispatches a non-bubbling beforetabchange on the tab strip, and a clicked tab leaves the address alone.
+  const tabs = h.document.body.appendChild(h.document.createElement('div'));
+  tabs.className = 'emby-tabs';
+  for (const row of ['je-arr-interactive', 'je-arr-manage']) {
+    await pick(row);
+    tabs.dispatchEvent(new h.window.CustomEvent('beforetabchange', { detail: { selectedTabIndex: 1, previousIndex: 0 } }));
+    release();
+    await h.settle();
+    assert.deepEqual(h.opened, [], `a tab switch cancels ${row}`);
+  }
 
   // Left alone, it opens for A.
   await pick('je-arr-manage');
