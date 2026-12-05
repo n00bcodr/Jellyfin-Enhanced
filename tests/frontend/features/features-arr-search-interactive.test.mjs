@@ -343,7 +343,7 @@ test('grab: one POST {itemId, key}; pending and grabbed survive re-renders (U3);
 });
 
 test('a failed grab (502) is sent once, reports the reason and re-enables the button', async t => {
-  const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': () => jsonResponse({ error: 'Grab failed: <i>HTTP 500</i>' }, 502) } });
+  const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': () => jsonResponse({ error: 'Grab failed: <i>HTTP 500</i>', outcomeUnknown: false }, 502) } });
   await h.open();
   h.click(h.$('.je-as-grab'));
   await h.settle();
@@ -354,6 +354,22 @@ test('a failed grab (502) is sent once, reports the reason and re-enables the bu
   assert.equal(button.disabled, false);
   assert.equal(button.querySelector('.material-icons').textContent, 'download');
   assert.equal(h.$('.je-as-grab.je-as-grabbed'), null);
+});
+
+test('a proxy\'s JSON 502 {"error":"Bad Gateway"} after a grab is an unknown outcome: the Grab stays off and a second click sends nothing (S2/C1)', async t => {
+  const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': () => jsonResponse({ error: 'Bad Gateway' }, 502) } });
+  await h.open();
+  h.click(h.$('.je-as-grab'));
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1);
+  assert.equal(h.status().text, 'arr_search_outcome_unknown');
+  assert.equal(h.status().cls, 'je-as-status je-as-status-warning');
+  const button = h.$('.je-as-grab');
+  assert.equal(button.disabled, true, 'no blind second grab');
+  assert.ok(button.classList.contains('je-as-unknown'));
+  h.click(button);
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');
 });
 
 test('410: the list expired: status line with Search again, no automatic reload, every Grab off until it reloads (K11, U10)', async t => {
@@ -404,7 +420,7 @@ test('a grab the server answers 504 outcomeUnknown: warning with View in Downloa
     routes: {
       '/arr/search/context': movieCtx(),
       '/arr/search/releases': { releases: [rel('k1', { size: 1 }), rel('k2', { size: 9 })] },
-      '/arr/search/grab': () => unknown ? jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) : jsonResponse({ error: 'Gateway <b>error</b>' }, 502),
+      '/arr/search/grab': () => unknown ? jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) : jsonResponse({ error: 'Gateway <b>error</b>', outcomeUnknown: false }, 502),
     },
   });
   const handle = await h.open();
@@ -486,7 +502,7 @@ test('a grab result that settles after a switch to another instance names its in
   assert.equal(h.$('.je-as-grab').disabled, false, 'b\'s release is not the unknown one');
 
   await grabAThenSwitch();
-  gates.at(-1).resolve(jsonResponse({ error: 'Grab failed: <i>x</i>' }, 502));
+  gates.at(-1).resolve(jsonResponse({ error: 'Grab failed: <i>x</i>', outcomeUnknown: false }, 502));
   await h.settle();
   assert.deepEqual(h.status(), { text: 'arr_search_result_on:a|Grab failed: <i>x</i>', cls: 'je-as-status je-as-status-error', action: '' });
   assert.equal(h.$('.je-as-status i'), null);
@@ -536,7 +552,7 @@ test('a capped release list (truncated) carries a standing notice; count and no-
 
 test('a grab that settles after the dialog closed is a toast (U11), escaped; after a user switch it is dropped', async t => {
   let gate = deferred();
-  const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': async () => { await gate.promise; return jsonResponse({ error: 'Grab failed: <b>x</b>' }, 502); } } });
+  const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': async () => { await gate.promise; return jsonResponse({ error: 'Grab failed: <b>x</b>', outcomeUnknown: false }, 502); } } });
   await h.open();
   h.click(h.$('.je-as-grab'));
   await h.settle();

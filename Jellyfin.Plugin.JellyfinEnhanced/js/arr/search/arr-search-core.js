@@ -371,7 +371,8 @@
      * Jellyfin, which may already have sent the write on: 408 (request
      * timeout), 504 (gateway timeout), 520 (Cloudflare: the origin reset the
      * connection) and 524 (Cloudflare: the origin took too long). A 502 is
-     * handled apart (P.isOutcomeUnknown): JE uses it for its own failures.
+     * handled apart (P.isOutcomeUnknown): JE uses it for its own failures,
+     * marked with outcomeUnknown: false.
      */
     const GATEWAY_TIMEOUTS = [408, 504, 520, 524];
 
@@ -379,13 +380,20 @@
      * Whether a failed write may still have gone through: our own client
      * timeout (A8), the server's answer that the arr got the write and did not
      * answer in time (outcomeUnknown in the body), a proxy's gateway timeout
-     * (GATEWAY_TIMEOUTS), a proxy's 502 (a 502 without JE's JSON
-     * {error: string} body: nginx answers 502 when Jellyfin closes the
-     * connection after reading the request), or the connection failing with
+     * (GATEWAY_TIMEOUTS), a proxy's 502, or the connection failing with
      * no HTTP answer (fetch's TypeError) or a success answer that could not
      * be read (SyntaxError): the request may have reached the server, so a
-     * second grab or add must not look safe. JE's own 502 ("Grab failed: …",
-     * "Add failed: …") always carries {error} and stays a failure.
+     * second grab or add must not look safe.
+     *
+     * A 502 is a definite failure only when its body is JE's own marked
+     * refusal (contract C1): a JSON object with outcomeUnknown === false and a
+     * string error, as JE sends for "Grab failed: …" and "Add failed: …".
+     * Every other 502 is unknown: an HTML or empty page (nginx answers 502
+     * when Jellyfin closes the connection after reading the request) and a
+     * proxy's or gateway's own JSON such as {"error":"Bad Gateway"} (Spring
+     * Cloud Gateway, Fastify, hapi), which carries no marker. A JE server
+     * too old to send the marker is read as unknown too: a warning, the safe
+     * side.
      * @param {any} err
      * @returns {boolean}
      */
@@ -394,7 +402,7 @@
         if (GATEWAY_TIMEOUTS.includes(err?.status)) return true;
         const json = err?.responseJSON;
         if (!!json && typeof json === 'object' && json.outcomeUnknown === true) return true;
-        if (err?.status === 502) return !(!!json && typeof json === 'object' && typeof json.error === 'string');
+        if (err?.status === 502) return !(!!json && typeof json === 'object' && json.outcomeUnknown === false && typeof json.error === 'string');
         return !err?.status && (err?.name === 'TypeError' || err?.name === 'SyntaxError');
     };
 
