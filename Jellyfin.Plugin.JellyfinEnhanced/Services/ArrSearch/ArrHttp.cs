@@ -56,7 +56,7 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         throw new SocketException((int)SocketError.HostUnreachable);
     }
 
-    internal const string OutcomeUnknown = "No answer from the server. The action may still have gone through — check Downloads before retrying.";
+    internal const string OutcomeUnknown = "Couldn't confirm the result. The action may still have gone through — check Downloads before retrying.";
 
     public async Task<(JsonNode? Node, string? Error)> SendAsync(ArrInstance instance, HttpMethod method,
         string pathAndQuery, JsonNode? body, TimeSpan timeout, CancellationToken ct, long? generation = null)

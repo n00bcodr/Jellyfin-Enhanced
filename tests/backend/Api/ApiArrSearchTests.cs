@@ -330,7 +330,7 @@ public sealed class ApiArrSearchTests : IDisposable
         if (sent)
         {
             Assert.True(body.GetProperty("outcomeUnknown").GetBoolean());
-            Assert.Equal("No answer from the server. The action may still have gone through — check Downloads before retrying.", reason);
+            Assert.Equal("Couldn't confirm the result. The action may still have gone through — check Downloads before retrying.", reason);
         }
         else
             Assert.False(body.GetProperty("outcomeUnknown").GetBoolean());

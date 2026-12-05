@@ -171,7 +171,7 @@ Manage reads additional queue pages for the title within a ten-second budget and
 
     If the server or an instance doesn't answer in time after the request was sent, or drops the connection before answering, or a reverse proxy or CDN answers that it stopped waiting or lost the server (HTTP 408, 502, 504, or Cloudflare's 520 or 524), or the connection to Jellyfin fails with no answer, a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure. JE’s grab and add failure responses include `outcomeUnknown: false` on HTTP 502. The warning says to check Downloads before retrying:
 
-    - A grab or add shows **No answer from the server. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
+    - A grab or add shows **Couldn't confirm the result. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
     - A search names the instances that didn't answer: **No answer from {instance} in time. The search may still have started there…**
     - A monitoring change keeps the switch and reads the instance again, so the switch shows what the instance reports.
 
