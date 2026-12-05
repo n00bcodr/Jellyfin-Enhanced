@@ -1218,6 +1218,7 @@
     "arr_search_search_on_add": "Search on add",
     "arr_search_add_missing_fields": "Choose a quality profile and root folder.",
     "arr_search_add_success": "Added to {name}.",
+    "arr_search_add_config_changed": "The settings of {name} changed, so nothing was added. Check the choices below and add again.",
     "arr_search_search_now": "Search now",
     "arr_search_view_downloads": "View in Downloads",
     "arr_search_started": "Search started on {count} instances.",

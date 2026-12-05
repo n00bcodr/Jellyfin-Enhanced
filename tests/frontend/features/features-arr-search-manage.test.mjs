@@ -753,6 +753,61 @@ test('Add with an unknown outcome warns and reloads the context, also when the f
   await s.done();
 });
 
+test('Add sends the options\' revision; a configurationChanged refusal reloads that instance\'s options and says nothing was added (S5/C2)', async t => {
+  let revision = 'aaaaaaaaaaaaaaaa';
+  let add = () => jsonResponse({ error: 'instance configuration changed; try again', code: 'configurationChanged' }, 400);
+  const s = setup(t, {
+    routes: {
+      '/arr/search/context': MOVIE_CTX,
+      '/arr/search/status': EMPTY,
+      '/arr/search/add-options': () => ({ ...RADARR_OPTIONS, revision, qualityProfiles: revision === 'aaaaaaaaaaaaaaaa' ? RADARR_OPTIONS.qualityProfiles : [{ id: 4, name: 'Remux' }] }),
+      '/arr/search/add': () => add(),
+    },
+  });
+  await s.open();
+  s.click(s.body().querySelector('.je-as-section:last-child .je-as-btn'));
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  revision = 'bbbbbbbbbbbbbbbb';
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/add-options').length === 2 && s.body().querySelector('.je-as-form'), 'the form reloads from the current instance');
+  assert.deepEqual(s.calls('/arr/search/add').map(r => r.body), [{ itemId: ITEM, instanceName: '4k', qualityProfileId: 4, rootFolderPath: '/movies', monitored: true, searchOnAdd: true, minimumAvailability: 'released', seriesType: null, revision: 'aaaaaaaaaaaaaaaa' }]);
+  assert.deepEqual(plain(s.calls('/arr/search/add-options')[1].query), { itemId: ITEM, instanceName: '4k' });
+  assert.ok(s.status().classList.contains('je-as-status-warning'));
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_add_config_changed:4k');
+  assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-form select')[0].options).map(o => o.textContent), ['Remux'], 'the replacement\'s profiles');
+  assert.equal(s.calls('/arr/search/context').length, 1, 'stays on the form, no reload of the main view');
+
+  // The next add carries the new revision.
+  add = () => ({ ok: true });
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-target'));
+  assert.equal(s.calls('/arr/search/add')[1].body.revision, 'bbbbbbbbbbbbbbbb');
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_add_success:4k');
+
+  // A plain 400 (no code) is still an ordinary refusal: the form stays to fix, no options reload.
+  add = () => jsonResponse({ error: 'Already in 4k.' }, 400);
+  s.click(s.body().querySelector('.je-as-section:last-child .je-as-btn'));
+  await s.until(() => s.calls('/arr/search/add-options').length === 3 && s.body().querySelector('.je-as-form'));
+  const submit = s.foot().querySelectorAll('button')[1];
+  s.click(submit);
+  await s.until(() => s.status().classList.contains('je-as-status-error'));
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'Already in 4k.');
+  assert.equal(submit.disabled, false);
+  assert.equal(s.calls('/arr/search/add-options').length, 3);
+  await s.done();
+});
+
+test('Add from an older server\'s options (no revision) sends none', async t => {
+  const s = setup(t, { routes: { '/arr/search/context': MOVIE_CTX, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': { ok: true } } });
+  await s.open();
+  s.click(s.body().querySelector('.je-as-section:last-child .je-as-btn'));
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/add').length === 1 && s.calls('/arr/search/context').length === 2);
+  assert.equal('revision' in s.calls('/arr/search/add')[0].body, false);
+  await s.done();
+});
+
 test('every server and arr string goes in as text', async t => {
   const evil = '<img src=x onerror=alert(1)>';
   const ctx = { ...EPISODE_CTX, name: `<b>${evil}</b>`, targets: [{ instanceName: evil, service: 'sonarr', monitored: true, hasFile: true }], addableInstances: [], errors: [{ instanceName: 'Backup TV', reason: `<i>${evil}</i>` }] };

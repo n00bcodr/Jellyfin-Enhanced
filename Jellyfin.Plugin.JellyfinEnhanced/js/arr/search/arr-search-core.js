@@ -283,7 +283,10 @@
      * @param {string} itemId
      * @param {string} instanceName
      * @param {AbortSignal} [signal]
-     * @returns {Promise<{service: string, instanceName: string, qualityProfiles: {id: number, name: string}[], rootFolders: {path: string, freeSpace: number}[], minimumAvailabilityOptions: string[]|null, error: string|null}>}
+     * revision identifies the instance these options came from (contract C2):
+     * P.addItem sends it back, so an add the form built from a replaced instance
+     * is refused instead of applied to whatever now has that name.
+     * @returns {Promise<{service: string, instanceName: string, revision?: string, qualityProfiles: {id: number, name: string}[], rootFolders: {path: string, freeSpace: number}[], minimumAvailabilityOptions: string[]|null, error: string|null}>}
      */
     P.fetchAddOptions = async (itemId, instanceName, signal) => {
         const q = `itemId=${encodeURIComponent(itemId)}&instanceName=${encodeURIComponent(instanceName)}`;
@@ -300,7 +303,11 @@
     /**
      * Add the movie or series to one instance. A write: sent once. seriesType
      * 'auto' (or none) is sent as null: the server keeps the lookup's (A9).
-     * @param {{itemId: string, instanceName: string, qualityProfileId: number|string, rootFolderPath: string, monitored?: boolean, searchOnAdd?: boolean, minimumAvailability?: string|null, seriesType?: string|null}} body
+     * revision is the add options' own (contract C2), sent only when the server
+     * gave one: the server refuses with 400 code configurationChanged when the
+     * instance under that name is no longer the one the options came from
+     * (P.isConfigurationChanged).
+     * @param {{itemId: string, instanceName: string, qualityProfileId: number|string, rootFolderPath: string, monitored?: boolean, searchOnAdd?: boolean, minimumAvailability?: string|null, seriesType?: string|null, revision?: string|null}} body
      * @returns {Promise<{ok: boolean, arrId?: number|null}>}
      */
     P.addItem = (body) => call('/arr/search/add', {
@@ -314,6 +321,7 @@
             searchOnAdd: body.searchOnAdd !== false,
             minimumAvailability: body.minimumAvailability || null,
             seriesType: body.seriesType && body.seriesType !== 'auto' ? body.seriesType : null,
+            ...(typeof body.revision === 'string' && body.revision !== '' ? { revision: body.revision } : {}),
         },
         skipRetry: true,
         timeoutMs: P.TIMEOUTS.add,
@@ -404,6 +412,18 @@
         if (!!json && typeof json === 'object' && json.outcomeUnknown === true) return true;
         if (err?.status === 502) return !(!!json && typeof json === 'object' && json.outcomeUnknown === false && typeof json.error === 'string');
         return !err?.status && (err?.name === 'TypeError' || err?.name === 'SyntaxError');
+    };
+
+    /**
+     * Whether the server refused a write because the instance's configuration
+     * changed since the dialog read it (contract C2: HTTP 400 with code
+     * configurationChanged). Nothing was sent to the arr.
+     * @param {any} err
+     * @returns {boolean}
+     */
+    P.isConfigurationChanged = (err) => {
+        const json = err?.responseJSON;
+        return err?.status === 400 && !!json && typeof json === 'object' && json.code === 'configurationChanged';
     };
 
     /**

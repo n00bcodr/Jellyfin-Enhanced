@@ -735,7 +735,9 @@
             /**
              * Send the add. A success reloads the view; an unknown outcome (our timeout, or the
              * server's outcomeUnknown answer) reloads too, so the view shows what the arr has; a
-             * refusal leaves the form to fix.
+             * refusal leaves the form to fix. A configurationChanged refusal (contract C2: the
+             * instance was replaced since the options were read) reloads the form from the
+             * current instance's options.
              * @returns {Promise<void>}
              */
             const doAdd = async () => {
@@ -758,12 +760,20 @@
                         searchOnAdd: wantsSearch,
                         minimumAvailability: availability ? availability.select.value : null,
                         seriesType: seriesType ? seriesType.select.value : null,
+                        revision: typeof opts.revision === 'string' ? opts.revision : null,
                     });
                     P.report(handle, JE.t('arr_search_add_success', { name: instanceName }), 'success');
                     if (!handle.isActive()) return;
                     if (wantsSearch) waitPolls = WAIT_POLLS;
                     if (mine === seq || view === 'main') void load();
                 } catch (err) {
+                    if (P.isConfigurationChanged(err)) {
+                        // Contract C2: the instance under this name changed since the options were read, and
+                        // nothing was added. Read the current instance's options again for the admin to check.
+                        P.report(handle, JE.t('arr_search_add_config_changed', { name: instanceName }), 'warning');
+                        if (handle.isActive() && mine === seq) void openAddForm(instanceName);
+                        return;
+                    }
                     const d = P.describeWriteError(err);
                     P.report(handle, d.text, d.tone);
                     if (!handle.isActive()) return;

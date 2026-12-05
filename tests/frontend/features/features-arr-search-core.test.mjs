@@ -296,6 +296,15 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', monitored: false, searchOnAdd: true, minimumAvailability: null, seriesType: null });
   await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'anime' });
   assert.equal(h.requests.at(-1).body.seriesType, 'anime');
+  // C2: the add options' revision goes back with the add; an empty or missing one is not sent.
+  await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', revision: '0123456789abcdef' });
+  assert.equal(h.requests.at(-1).body.revision, '0123456789abcdef');
+  await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', revision: '' });
+  assert.equal('revision' in h.requests.at(-1).body, false);
+  assert.equal(P.isConfigurationChanged({ status: 400, responseJSON: { error: 'x', code: 'configurationChanged' } }), true);
+  assert.equal(P.isConfigurationChanged({ status: 400, responseJSON: { error: 'x' } }), false);
+  assert.equal(P.isConfigurationChanged({ status: 502, responseJSON: { error: 'x', code: 'configurationChanged' } }), false);
+  assert.equal(P.isConfigurationChanged(null), false);
 
   // A2: monitor needs an instance and an explicit boolean; nothing is sent otherwise.
   const before = h.requests.length;
