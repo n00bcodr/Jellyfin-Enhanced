@@ -383,6 +383,20 @@ test('while not every instance could be checked, the context is retried on the p
   await s.done();
 });
 
+test('unresolved context: an instance that answers the retry but not the reload cannot extend the poll budget (r5 S5, C3)', async t => {
+  const down = { ...EPISODE_CTX, kind: 'season', episodeNumber: null, targets: [], resolutionComplete: false, errors: [{ instanceName: 'TV', reason: 'timeout' }] };
+  const up = { ...down, targets: [{ instanceName: 'TV', service: 'sonarr', monitored: true, hasFile: false }], resolutionComplete: true, errors: [] };
+  let n = 0;
+  // Read 1 (open) is down; every poll retry (even reads) answers; every reload after it (odd reads) is down again.
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: { '/arr/search/context': () => (++n % 2 === 0 ? up : down), '/arr/search/status': EMPTY } });
+  await s.open();
+  await s.until(() => s.calls('/arr/search/context').length >= 7, 'three retries, each answered and each followed by a failing reload');
+  await s.wait(60);
+  assert.equal(s.calls('/arr/search/context').length, 7, 'the reloads do not refill the budget');
+  assert.match(s.body().textContent, /arr_search_tracking_unknown/);
+  await s.done();
+});
+
 test('tracked on one instance while another did not answer: Try again beside Search now; each poll reads the context too and redraws only when it changed, focus kept (S5)', async t => {
   const TV = EPISODE_CTX.targets[0];
   const down = { ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }, { instanceName: 'Anime', reason: 'season not found' }] };
@@ -636,6 +650,65 @@ test('a status poll showing that a tracked instance\'s name now stands for anoth
   ctxRevision = 'aaaa';
   status = { items: [row('cccc')], errors: [], isComplete: true };
   const f = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: { '/arr/search/context': context, '/arr/search/status': () => status } });
+  await f.open();
+  await f.until(() => f.calls('/arr/search/context').length >= 4, 'three polls, each with a reload');
+  await f.wait(40);
+  assert.equal(f.calls('/arr/search/context').length, 4, 'the reloads do not extend the poll budget');
+  await f.done();
+});
+
+test('a status poll whose tracking set no longer matches the context reloads it, also with an empty queue: a repoint, a removed instance, a newly tracking one; within the poll budget (r5 S1, C6)', async t => {
+  const tv = (revision, monitored = true) => ({ ...EPISODE_CTX.targets[0], revision, monitored });
+  const backup = { ...EPISODE_CTX.targets[1], revision: 'cccc' };
+  let targets = [tv('aaaa'), backup];
+  let status = { items: [], errors: [], isComplete: true, targets: [{ instanceName: 'TV', revision: 'aaaa' }, { instanceName: 'Backup TV', revision: 'cccc' }] };
+  const s = setup(t, { routes: { '/arr/search/context': () => ({ ...EPISODE_CTX, targets }), '/arr/search/status': () => status } });
+  await s.open();
+  const switches = () => Array.from(s.body().querySelectorAll('input[role="switch"]'));
+  const poll = async () => {
+    const expected = s.calls('/arr/search/status').length + 1;
+    s.setVisibility('hidden');
+    s.setVisibility('visible');
+    await s.until(() => s.calls('/arr/search/status').length >= expected, `poll ${expected}`);
+    await s.wait(10);
+  };
+  const settled = (contexts, what) => s.until(() => s.calls('/arr/search/context').length === contexts && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), what);
+
+  // Same set, same revisions (in any order): no context read.
+  status = { ...status, targets: [...status.targets].reverse() };
+  await poll();
+  // An older server (no targets): today's rule, no context read for an empty queue.
+  status = EMPTY;
+  await poll();
+  // TV did not answer this poll: its absence from the set is not a change (the answer is incomplete).
+  status = { items: [], errors: [{ instanceName: 'TV', reason: 'connection refused', revision: 'aaaa' }], isComplete: false, targets: [{ instanceName: 'Backup TV', revision: 'cccc' }] };
+  await poll();
+  assert.equal(s.calls('/arr/search/context').length, 1, 'no reload while the tracking set matches or is unknown');
+
+  // TV repointed to a healthy server whose queue is empty: reloads, focus kept, the new destination's switch.
+  status = { items: [], errors: [], isComplete: true, targets: [{ instanceName: 'TV', revision: 'bbbb' }, { instanceName: 'Backup TV', revision: 'cccc' }] };
+  targets = [tv('bbbb', false), backup];
+  switches()[0].focus();
+  await poll();
+  await settled(2, 'the reload after the repoint');
+  assert.equal(switches()[0].checked, false, 'the new destination\'s monitored state');
+  assert.equal(s.document.activeElement, switches()[0], 'focus kept on TV\'s switch');
+  await poll();
+  assert.equal(s.calls('/arr/search/context').length, 2, 'converged: no further reload');
+
+  // TV removed: reloads and its switch is gone.
+  status = { items: [], errors: [], isComplete: true, targets: [{ instanceName: 'Backup TV', revision: 'cccc' }] };
+  targets = [backup];
+  await poll();
+  await settled(3, 'the reload after the removal');
+  assert.deepEqual(switches().map(x => x.getAttribute('aria-label')), ['arr_search_monitored_in:Backup TV']);
+  await s.done();
+
+  // A newly tracking instance the context keeps missing: each poll reloads, but the budget is not reset.
+  const f = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: {
+    '/arr/search/context': () => ({ ...EPISODE_CTX, targets: [backup] }),
+    '/arr/search/status': () => ({ items: [], errors: [], isComplete: true, targets: [{ instanceName: 'Backup TV', revision: 'cccc' }, { instanceName: 'Anime', revision: 'dddd' }] }),
+  } });
   await f.open();
   await f.until(() => f.calls('/arr/search/context').length >= 4, 'three polls, each with a reload');
   await f.wait(40);

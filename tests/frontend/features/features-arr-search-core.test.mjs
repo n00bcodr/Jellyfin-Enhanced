@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHarness, jsonResponse, plain } from '../helpers/harness.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -428,6 +429,15 @@ test('Search reports instances that got the request but did not answer in time a
   assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 7);
   handle.close();
   await h.wait(30);
+});
+
+test('unknown-outcome wording never claims a timeout: a proxy\'s 502/520 or a lost connection answers at once (r5 S6)', () => {
+  const en = JSON.parse(readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url)));
+  for (const key of ['arr_search_outcome_unknown', 'arr_search_outcome_unknown_on', 'arr_search_monitor_outcome_unknown', 'arr_search_grab_unknown']) {
+    assert.match(en[key], /^Couldn't confirm/, key);
+    assert.doesNotMatch(en[key], /in time|No answer/i, key);
+  }
+  assert.match(en.arr_search_outcome_unknown_on, /\{instance\}/);
 });
 
 test('Search reports every outcome by instance: started, may have started, and each definite failure on its own instance (r4 S8)', async t => {

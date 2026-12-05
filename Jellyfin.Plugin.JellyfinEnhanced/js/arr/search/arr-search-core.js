@@ -82,6 +82,7 @@
      * @property {QueueRow[]} items
      * @property {{instanceName: string, reason: string, revision?: string}[]} errors Per-instance ones carry the instance's revision (contract C4).
      * @property {boolean} isComplete
+     * @property {{instanceName: string, revision?: string}[]} [targets] Contract C6: every instance the status call found tracking the item, with its revision, also when the queue is empty (absent from older servers and when nothing was resolved).
      */
 
     /**
@@ -391,9 +392,11 @@
     /**
      * The item's rows in the download queues of the instances that track it.
      * A missing isComplete is "not complete", never a convincing success.
+     * targets (contract C6: the instances found tracking the item, with their
+     * revisions) is passed on only when the server sent a list: absent means unknown.
      * @param {string} itemId
      * @param {AbortSignal} [signal]
-     * @returns {Promise<{items: QueueRow[], errors: {instanceName: string, reason: string}[], isComplete: boolean}>}
+     * @returns {Promise<StatusAnswer>}
      */
     P.fetchStatus = async (itemId, signal) => {
         const x = await call(`/arr/search/status?itemId=${encodeURIComponent(itemId)}`, { timeoutMs: P.TIMEOUTS.status }, signal);
@@ -401,6 +404,7 @@
             items: Array.isArray(x?.items) ? x.items : [],
             errors: Array.isArray(x?.errors) ? x.errors : [],
             isComplete: x?.isComplete === true,
+            ...(Array.isArray(x?.targets) ? { targets: x.targets } : {}),
         };
     };
 
@@ -571,8 +575,9 @@
 
     /**
      * Say what an automatic search did, instance by instance (r4 S8): how many
-     * started, where it may have started (instances whose answer did not come in
-     * time, outcomeUnknown: a warning, never a failure, as searching again could
+     * started, where it may have started (instances whose answer JE couldn't
+     * confirm: a timeout, a proxy's 408/502/504/520/524 or a connection lost after
+     * sending, outcomeUnknown: a warning, never a failure, as searching again could
      * start a second search) and each definite failure with its instance and
      * reason (the first three, then "+N more"). Success only when every instance
      * started; an error only when it started nowhere and nowhere may have; a
