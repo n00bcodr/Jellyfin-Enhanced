@@ -384,15 +384,154 @@ test('410: the list expired: status line with Search again, no automatic reload,
   assert.equal(h.status().text, 'arr_search_grab_sent');
 });
 
-test('a grab cut off by the client timeout is an unknown outcome, not a failure (A8)', async t => {
+test('a grab cut off by the client timeout is an unknown outcome, not a failure (A8); its button stays off', async t => {
   const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': hang } });
   await h.open();
   h.P.TIMEOUTS.grab = 10;
   h.click(h.$('.je-as-grab'));
   await h.wait(40);
   await h.settle();
-  assert.deepEqual(h.status(), { text: 'arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: '' });
+  assert.deepEqual(h.status(), { text: 'arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: '' }, 'no Downloads page, no action');
+  assert.equal(h.$('.je-as-grab').disabled, true, 'no blind retry');
+  assert.equal(h.$('.je-as-grab').title, 'arr_search_grab_unknown');
+  h.P.TIMEOUTS.grab = 30000;
+});
+
+test('a grab the server answers 504 outcomeUnknown: warning with View in Downloads, the release stays off over re-renders; a plain 504 is a failure', async t => {
+  let unknown = true;
+  const h = setup(t, {
+    config: { DownloadsPageEnabled: true },
+    routes: {
+      '/arr/search/context': movieCtx(),
+      '/arr/search/releases': { releases: [rel('k1', { size: 1 }), rel('k2', { size: 9 })] },
+      '/arr/search/grab': () => jsonResponse(unknown ? { error: 'No answer in time.', outcomeUnknown: true } : { error: 'Gateway <b>timeout</b>' }, 504),
+    },
+  });
+  const handle = await h.open();
+  const button = title => h.$$('.je-as-grab')[h.titles().indexOf(title)];
+  h.click(button('Release k1'));
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1, 'sent once');
+  assert.deepEqual(h.status(), { text: 'arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: 'downloadarr_search_view_downloads' });
+  const check = () => {
+    const b = button('Release k1');
+    assert.equal(b.disabled, true);
+    assert.ok(b.classList.contains('je-as-unknown'));
+    assert.ok(!b.classList.contains('je-as-grabbed'));
+    assert.equal(b.getAttribute('aria-busy'), null);
+    assert.equal(b.querySelector('.material-icons').textContent, 'help_outline');
+    assert.equal(b.title, 'arr_search_grab_unknown');
+  };
+  check();
+  h.change(h.sortSelect(), 'size');
+  assert.deepEqual(h.titles(), ['Release k2', 'Release k1']);
+  check();
+  h.click(button('Release k1'));
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');
+  assert.equal(button('Release k2').disabled, false, 'another release stays grabbable');
+
+  unknown = false;
+  h.click(button('Release k2'));
+  await h.settle();
+  assert.deepEqual(h.status(), { text: 'Gateway <b>timeout</b>', cls: 'je-as-status je-as-status-error', action: '' }, 'a 504 without outcomeUnknown is a failure');
+  assert.equal(button('Release k2').disabled, false);
+  assert.ok(!button('Release k2').classList.contains('je-as-unknown'));
+
+  unknown = true;
+  h.click(button('Release k2'));
+  await h.settle();
+  h.click(h.$('.je-as-status-action'));
+  await h.wait(30);
+  assert.equal(handle.isActive(), false, 'View in Downloads opens the Downloads page');
+  assert.equal(h.pages.at(-1)[0], 'requests-page');
+
+  await h.open();
+  assert.ok(h.$$('.je-as-grab').every(b => !b.disabled), 'a new listing starts clean');
+});
+
+test('a grab result that settles after a switch to another instance names its instance and offers no Search again (S9)', async t => {
+  const gates = [];
+  const h = setup(t, {
+    config: { DownloadsPageEnabled: true },
+    routes: {
+      '/arr/search/context': movieCtx({ targets: [{ instanceName: 'a' }, { instanceName: 'b' }] }),
+      '/arr/search/releases': ({ query }) => ({ releases: [rel(`${query.instanceName}1`)] }),
+      '/arr/search/grab': async () => { const g = deferred(); gates.push(g); return g.promise; },
+    },
+  });
+  await h.open();
+  const pick = async name => { h.change(h.$('.je-as-toolbar select'), name); await h.settle(); };
+  const grabAThenSwitch = async () => {
+    await pick('a');
+    h.click(h.$('.je-as-grab'));
+    await h.settle();
+    await pick('b');
+    assert.deepEqual(h.titles(), ['Release b1']);
+  };
+
+  await grabAThenSwitch();
+  const releasesBefore = h.of('/arr/search/releases').length;
+  gates.at(-1).resolve(jsonResponse({ error: 'This release list has expired. Search again.' }, 410));
+  await h.settle();
+  assert.deepEqual(h.status(), { text: 'arr_search_result_on:a|arr_search_grab_expired', cls: 'je-as-status je-as-status-error', action: '' }, 'no Search again against b\'s list');
+  assert.ok(h.$$('.je-as-grab').every(b => !b.disabled && b.title === 'arr_search_grab'), 'b\'s list stays valid');
+  await h.wait(20);
+  assert.equal(h.of('/arr/search/releases').length, releasesBefore, 'nothing reloads');
+
+  await grabAThenSwitch();
+  gates.at(-1).resolve(jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504));
+  await h.settle();
+  assert.deepEqual(h.status(), { text: 'arr_search_result_on:a|arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: 'downloadarr_search_view_downloads' });
+  assert.equal(h.$('.je-as-grab').disabled, false, 'b\'s release is not the unknown one');
+
+  await grabAThenSwitch();
+  gates.at(-1).resolve(jsonResponse({ error: 'Grab failed: <i>x</i>' }, 502));
+  await h.settle();
+  assert.deepEqual(h.status(), { text: 'arr_search_result_on:a|Grab failed: <i>x</i>', cls: 'je-as-status je-as-status-error', action: '' });
+  assert.equal(h.$('.je-as-status i'), null);
+
+  await grabAThenSwitch();
+  gates.at(-1).resolve(jsonResponse({ ok: true }));
+  await h.settle();
+  assert.deepEqual(h.status(), { text: 'arr_search_result_on:a|arr_search_grab_sent_downloads', cls: 'je-as-status je-as-status-success', action: 'downloadarr_search_view_downloads' });
   assert.equal(h.$('.je-as-grab').disabled, false);
+});
+
+test('a capped release list (truncated) carries a standing notice; count and no-matches speak of the returned releases (S11)', async t => {
+  const h = setup(t, {
+    routes: {
+      '/arr/search/context': movieCtx({ targets: [{ instanceName: 'big' }, { instanceName: 'small' }] }),
+      '/arr/search/releases': ({ query }) => query.instanceName === 'big'
+        ? { releases: [rel('a', { title: 'Alpha 1080p' }), rel('b', { title: 'Beta 2160p' }), rel('c', { title: 'Gamma 1080p' })], truncated: true }
+        : { releases: [rel('d', { title: 'Delta 1080p' })], truncated: false },
+    },
+  });
+  await h.open();
+  const notice = () => h.$('.je-as-truncated:not([hidden])');
+  assert.equal(notice()?.textContent, 'infoarr_search_releases_truncated:3');
+  assert.equal(notice().getAttribute('role'), 'note');
+  assert.equal(h.$('.je-as-count').textContent, 'arr_search_release_count_partial:3|3');
+  const filter = h.$('.je-as-filter input');
+  h.type(filter, '1080p');
+  await h.wait(5);
+  assert.equal(h.$('.je-as-count').textContent, 'arr_search_release_count_partial:2|3');
+  h.change(h.sortSelect(), 'size');
+  assert.ok(notice(), 'the notice stays over filter and sort changes');
+  h.type(filter, 'zzz');
+  await h.wait(5);
+  assert.equal(h.$('.je-as-list .je-as-msg').textContent, 'infoarr_search_no_matches_partial:3');
+  assert.ok(notice());
+
+  h.type(filter, '');
+  await h.wait(5);
+  h.change(h.$('.je-as-toolbar select'), 'small');
+  await h.settle();
+  assert.equal(notice(), null, 'a complete list has no notice');
+  assert.equal(h.$('.je-as-count').textContent, 'arr_search_release_count:1|1');
+  h.type(filter, 'zzz');
+  await h.wait(5);
+  assert.equal(h.$('.je-as-list .je-as-msg').textContent, 'infoarr_search_no_matches');
 });
 
 test('a grab that settles after the dialog closed is a toast (U11), escaped; after a user switch it is dropped', async t => {

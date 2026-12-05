@@ -12,8 +12,14 @@
 // opaque key, which the server binds to this item and this listing (a 410 means
 // the listing expired: the status line offers "Search again", nothing reloads
 // by itself, K11). Results show in the dialog's status line while it is open
-// (U1) and as a toast when a grab settles after it closed (U11). A client
-// timeout on a grab is an unknown outcome, not a failure (A8).
+// (U1) and as a toast when a grab settles after it closed (U11); a result that
+// settles after the dialog moved to another listing names its instance and
+// offers no "Search again" (that would sweep the new listing). A grab whose
+// outcome is unknown (our client timeout, or the server's 504 with
+// outcomeUnknown) is a warning, not a failure (A8), and its Grab button stays
+// off until a new listing: sending the same release again could grab it twice.
+// A release list the server capped (truncated) carries a standing notice, and
+// its count and "no matches" speak of the returned releases only.
 //
 // Uses only the shared helpers on P = JE.internals.arrSearch (arr-search-core.js).
 (function (JE) {
@@ -55,6 +61,9 @@
 .je-as-grab.je-as-pending .material-icons{opacity:.8}
 .je-as-interactive .je-as-errors{margin-top:0}
 .je-as-more[hidden]{display:none}
+.je-as-truncated{display:flex;align-items:center;gap:8px;font-size:.85em;opacity:.8;margin:6px 0;overflow-wrap:anywhere}
+.je-as-truncated[hidden]{display:none}
+.je-as-truncated .material-icons{font-size:1.2em}
 `;
 
     /**
@@ -185,7 +194,8 @@
         let releases = [];
         // Listing state: replaced as a whole on every load, so a late grab result
         // lands on its own (discarded) listing, never on a newer one.
-        let listing = { seq: 0, instance: /** @type {string|null} */ (null), grabState: /** @type {Map<string, 'pending'|'done'>} */ (new Map()), expired: false };
+        // grabState 'unknown': the grab got no answer in time and may have gone through (A8).
+        let listing = { seq: 0, instance: /** @type {string|null} */ (null), grabState: /** @type {Map<string, 'pending'|'done'|'unknown'>} */ (new Map()), expired: false, truncated: false };
         let loadSeq = 0;
         let shown = timing.chunk;
         /** @type {AbortController|null} */
@@ -196,6 +206,10 @@
         let slowTimer = null;
 
         const toolbar = P.el('div', 'je-as-toolbar');
+        // The capped-list notice (S11): stays over filter and sort changes, goes with the listing.
+        const partial = P.el('div', 'je-as-truncated');
+        partial.setAttribute('role', 'note');
+        partial.hidden = true;
         const count = P.el('div', 'je-as-count');
         count.setAttribute('aria-live', 'polite');
         const list = P.el('div', 'je-as-list');
@@ -266,7 +280,7 @@
 
         handle.body.replaceChildren();
         appendErrors(handle.body, errors);
-        handle.body.append(toolbar, count, list, moreSlot);
+        handle.body.append(toolbar, partial, count, list, moreSlot);
         handle.onClose(() => {
             applyFilter.cancel();
             clearTimeout(slowTimer);
@@ -313,10 +327,12 @@
             relCtl = myCtl;
             const inst = instance;
             releases = [];
-            listing = { seq, instance: null, grabState: new Map(), expired: false };
+            listing = { seq, instance: null, grabState: new Map(), expired: false, truncated: false };
             rowButtons = new Map();
             shown = timing.chunk;
             count.textContent = '';
+            partial.hidden = true;
+            partial.replaceChildren();
             handle.clearStatus();
             showLoading();
             let res;
@@ -339,6 +355,11 @@
             }
             releases = res.releases.filter((r) => r && typeof r === 'object');
             listing.instance = inst;
+            listing.truncated = res.truncated === true;
+            if (listing.truncated) {
+                partial.replaceChildren(P.icon('info'), P.el('span', '', JE.t('arr_search_releases_truncated', { total: releases.length })));
+                partial.hidden = false;
+            }
             renderList(false);
         }
 
@@ -353,10 +374,12 @@
             const icon = button.querySelector('.material-icons');
             button.classList.toggle('je-as-pending', state === 'pending');
             button.classList.toggle('je-as-grabbed', state === 'done');
+            button.classList.toggle('je-as-unknown', state === 'unknown');
+            // Any state (pending, done, unknown) keeps it off: an unknown grab may have gone through.
             button.disabled = !release.key || !!state || listing.expired;
             if (state === 'pending') button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
-            if (icon) icon.textContent = state === 'pending' ? 'hourglass_empty' : state === 'done' ? 'check' : 'download';
-            button.title = state === 'done' ? JE.t('arr_search_grabbed') : listing.expired ? JE.t('arr_search_grab_expired') : JE.t('arr_search_grab');
+            if (icon) icon.textContent = state === 'pending' ? 'hourglass_empty' : state === 'done' ? 'check' : state === 'unknown' ? 'help_outline' : 'download';
+            button.title = state === 'done' ? JE.t('arr_search_grabbed') : state === 'unknown' ? JE.t('arr_search_grab_unknown') : listing.expired ? JE.t('arr_search_grab_expired') : JE.t('arr_search_grab');
         }
 
         /** Repaint every rendered Grab button (after a grab settles or the listing expires). */
@@ -365,8 +388,32 @@
         }
 
         /**
+         * The status-line "View in Downloads" action, or null when the Downloads page is off.
+         * @returns {{label: string, icon: string, onClick: () => void}|null}
+         */
+        function downloadsAction() {
+            return P.downloadsAvailable() ? { label: JE.t('arr_search_view_downloads'), icon: 'download', onClick: () => { P.openDownloads(handle); } } : null;
+        }
+
+        /**
+         * A grab result's words, scoped to the listing it came from (S9): once the
+         * dialog shows another listing (another instance, or after Search again), the
+         * result names its own instance, so it never reads as news about the list on
+         * screen.
+         * @param {typeof listing} own The listing the grab was sent from.
+         * @param {string} text
+         * @returns {string}
+         */
+        function scoped(own, text) {
+            return own === listing ? text : JE.t('arr_search_result_on', { instance: own.instance || '', message: text });
+        }
+
+        /**
          * Grab one release of the current listing. Sent once; the result goes to the
-         * status line (or a toast when the dialog has closed meanwhile).
+         * status line (or a toast when the dialog has closed meanwhile). An expiry
+         * offers "Search again" only while its own listing is still the one shown;
+         * an unknown outcome keeps the button off (state 'unknown') and points to
+         * Downloads instead of inviting a second grab.
          * @param {ArrRelease} release
          * @param {typeof listing} own The listing the clicked row was rendered from.
          * @returns {Promise<void>}
@@ -383,20 +430,22 @@
                 own.grabState.set(key, 'done');
                 if (handle.isActive() && own === listing) repaintGrabs();
                 const downloads = P.downloadsAvailable();
-                P.report(handle, downloads ? JE.t('arr_search_grab_sent_downloads') : JE.t('arr_search_grab_sent'), 'success', {
+                P.report(handle, scoped(own, downloads ? JE.t('arr_search_grab_sent_downloads') : JE.t('arr_search_grab_sent')), 'success', {
                     epoch,
-                    action: downloads ? { label: JE.t('arr_search_view_downloads'), icon: 'download', onClick: () => { P.openDownloads(handle); } } : null,
+                    action: downloadsAction(),
                 });
             } catch (err) {
-                own.grabState.delete(key);
                 const d = P.describeWriteError(err);
+                if (d.unknown) own.grabState.set(key, 'unknown'); else own.grabState.delete(key);
                 if (d.expired) own.expired = true;
-                if (handle.isActive() && own === listing) repaintGrabs();
-                console.warn(LOG, 'grab failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
-                P.report(handle, d.text, d.tone, {
-                    epoch,
-                    action: d.expired ? { label: JE.t('arr_search_search_again'), icon: 'refresh', onClick: () => { load(); } } : null,
-                });
+                const current = own === listing;
+                if (handle.isActive() && current) repaintGrabs();
+                console.warn(LOG, 'grab failed:', d.unknown ? 'outcome unknown' : (/** @type {any} */ (err)?.status || ''));
+                /** @type {{label: string, icon?: string, onClick: () => void}|null} */
+                let action = null;
+                if (d.expired && current) action = { label: JE.t('arr_search_search_again'), icon: 'refresh', onClick: () => { if (handle.isActive() && own === listing) load(); } };
+                else if (d.unknown) action = downloadsAction();
+                P.report(handle, scoped(own, d.text), d.tone, { epoch, action });
             }
         }
 
@@ -457,7 +506,8 @@
             if (!handle.isActive() || listing.instance === null) return;
             if (resetChunk) shown = timing.chunk;
             const { visible, hiddenRejected } = selectReleases(releases, view);
-            count.textContent = JE.t('arr_search_release_count', { shown: visible.length, total: releases.length });
+            // A capped list (S11): the count and "no matches" speak of the returned releases only.
+            count.textContent = JE.t(listing.truncated ? 'arr_search_release_count_partial' : 'arr_search_release_count', { shown: visible.length, total: releases.length });
             rowButtons = new Map();
             moreSlot.hidden = true;
             moreSlot.replaceChildren();
@@ -480,7 +530,7 @@
                     list.replaceChildren(note);
                     return;
                 }
-                list.replaceChildren(P.message('info', JE.t('arr_search_no_matches')));
+                list.replaceChildren(P.message('info', listing.truncated ? JE.t('arr_search_no_matches_partial', { total: releases.length }) : JE.t('arr_search_no_matches')));
                 return;
             }
             const frag = document.createDocumentFragment();

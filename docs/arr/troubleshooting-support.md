@@ -198,12 +198,12 @@ The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage*
 | `redirected (redirects are not followed)` | Search and Manage don't follow HTTP redirects, so the API key never goes to another address. Enter the final address in the instance's **URL**: the right scheme (`https://`), host, port, and base path. Item links and Downloads may still work with the old address because they follow redirects. |
 | `two instances share this name; rename one in the *arr settings` | Give each Sonarr or Radarr instance its own name and save. Instances that share a name are skipped. |
 | **This release list has expired.** | Click **Search again**. Lists expire after 30 minutes, after many newer searches, when JE's settings are saved, or when the arr no longer has the release. |
-| **No answer from the server. The action may still have gone through…** | The action may have reached the arr. Check **Downloads** or the arr's queue before trying again. |
+| **No answer from the server. The action may still have gone through…** or **No answer from {instance} in time…** | The action may have reached the arr. Check **Downloads** or the arr's queue before trying again. |
 | **Some Sonarr or Radarr instances couldn't be read.** | A tracking instance failed to answer; the named lines below the message say which. Use **Test** on that card. |
 | Season or episode actions hit the wrong season | Jellyfin's season and episode numbers differ from Sonarr's, for example DVD order against aired order. Episodes with their own TVDB id still match correctly. |
 
 ??? info "What Search and Manage read and send"
-    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. The browser never receives arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout shows the "no answer" message instead of an error. Manage reads only the tracking instances' download queues and refreshes them every 10 seconds, for about 10 minutes at a time, while the dialog is open.
+    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout after the request was sent shows the "no answer" message instead of an error. Manage reads only the tracking instances' download queues and refreshes them every 10 seconds, for about 10 minutes at a time, while the dialog is open.
 
 ### Hidden Content filtering
 

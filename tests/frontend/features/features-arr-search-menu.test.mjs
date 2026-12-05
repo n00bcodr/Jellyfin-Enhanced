@@ -324,6 +324,58 @@ test('Interactive Search and Manage load the dialogs once per click, then open t
   assert.deepEqual(plain(Object.keys(h.JE.arrSearch).sort()), ['ROWS', 'inject', 'openInteractive', 'openManage', 'runAutoSearch']);
 });
 
+test('a Manage or Interactive click whose dialogs are still loading is dropped by a navigation or a newer ⋮ press (R1 S3)', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') });
+  const ensure = h.JE.loader.ensure;
+  let release = null;
+  h.JE.loader.ensure = async (ids) => { await new Promise(resolve => { release = resolve; }); await ensure(ids); };
+  const pick = async (row) => {
+    release = null;
+    await h.open(MOVIE);
+    h.click(h.$(`[data-id="${row}"]`));
+    h.closeSheets();
+    await h.settle();
+    assert.equal(typeof release, 'function', 'the dialogs are loading');
+  };
+
+  // Manage for A, then the user goes to B's page while the dialogs load.
+  await pick('je-arr-manage');
+  h.window.history.pushState({}, '', `#!/details?id=${MOVIE2}`);
+  release();
+  await h.settle();
+  assert.deepEqual(h.opened, [], 'no Manage for A over B\'s page');
+
+  // Interactive for A, then the ⋮ of another card is pressed while they load.
+  h.window.history.pushState({}, '', '#!/home');
+  await pick('je-arr-interactive');
+  h.click(h.$(`.card[data-id="${MOVIE2}"] [data-action="menu"]`));
+  release();
+  await h.settle();
+  assert.deepEqual(h.opened, [], 'a newer ⋮ press cancels it');
+
+  // Left alone, it opens for A.
+  await pick('je-arr-manage');
+  release();
+  await h.settle();
+  assert.deepEqual(h.opened.map(o => [o[0], o[1]]), [['manage', MOVIE]]);
+});
+
+test('Search on an instance that did not answer in time says it may have started, escaped, not that it failed (contract 1)', async t => {
+  let answer = { dispatched: [], errors: [{ instanceName: '<b>movies</b>', reason: 'no answer', outcomeUnknown: true }] };
+  const h = setup(t, { html: card(MOVIE, 'Movie'), routes: { '/arr/search/auto': () => answer } });
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-arr-search"]'));
+  await h.settle(10);
+  assert.deepEqual(h.toasts(), ['arr_search_outcome_unknown_on:&lt;b&gt;movies&lt;/b&gt;']);
+  answer = jsonResponse({ error: 'No answer', outcomeUnknown: true }, 504);
+  h.closeSheets();
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-arr-search"]'));
+  await h.settle(10);
+  assert.equal(h.toasts().at(-1), 'arr_search_outcome_unknown');
+  assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 2);
+});
+
 test('a user switch while the dialogs load opens nothing; a missing dialog reports an error', async t => {
   const h = setup(t, { html: card(MOVIE, 'Movie') });
   const ensure = h.JE.loader.ensure;

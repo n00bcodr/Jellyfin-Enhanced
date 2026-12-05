@@ -139,10 +139,10 @@ Interactive Search lists the releases one instance's indexers return for the mov
 3. Narrow the list with **Filter releases…** and **Sort** (**Best match**, **Size**, **Age**, **Seeders**, or **Format score**).
 4. Click a release's download button to grab it. Sonarr or Radarr sends it to its download client, and the button turns into a check mark.
 
-Each release shows its title, quality, size, age, indexer, seeders and leechers (torrents), release group, custom format score, and languages. **Hide rejected** is on by default; when it hides every release, **Show** brings them back. Rejected releases show the arr's reasons and can still be grabbed, as in the arr's own interface. Long lists show 100 releases at a time; use **Show more** for the rest.
+Each release shows its title, quality, size, age, indexer, seeders and leechers (torrents), release group, custom format score, and languages. **Hide rejected** is on by default; when it hides every release, **Show** brings them back. Rejected releases show the arr's reasons and can still be grabbed, as in the arr's own interface. Long lists show 100 releases at a time; use **Show more** for the rest. JE lists at most 2,000 releases; when the indexers return more, a notice says so, and the count, filter, and sort cover only the listed ones.
 
 ??? info "When a release list expires"
-    JE keeps each release list on the server for 30 minutes. A list also expires after many newer searches, when you save JE's settings, or when the arr no longer has the release. Grabbing from an expired list shows **This release list has expired.** with **Search again**; nothing reloads by itself.
+    JE keeps each release list on the server for 30 minutes. A list also expires after many newer searches, when you save JE's settings, or when the arr no longer has the release. Grabbing from an expired list shows **This release list has expired.** with **Search again**; nothing reloads by itself. A grab result that arrives after you switch to another instance or search again names the instance it came from and offers no **Search again**.
 
 ### Manage
 
@@ -150,7 +150,7 @@ Manage shows what each instance has for the title and lets you change it.
 
 - **Tracked in** lists each instance that has the title: **Downloaded** for a movie or episode with a file, or how many episodes it has for a series or season (for example **8 of 16 episodes**). Its switch (**Monitor this movie**, **Monitor this series**, and so on) turns monitoring on or off in that instance.
 - **Add to** lists the instances that don't have a movie or series yet. **Add** opens a form with **Quality profile**, **Root folder** (with its free space), **Minimum availability** (Radarr; **Released** by default), **Series type** (Sonarr; **Automatic** keeps the type Sonarr's lookup suggests), **Monitored**, and **Search on add**. A season or episode can't be added on its own; add its series from the series' menu.
-- **Downloads** lists the title's rows in the tracking instances' download queues, with status, progress, time left, and instance. Three or more episodes from one season pack show as one **Season N · k episodes** row.
+- **Downloads** lists the title's rows in the tracking instances' download queues, with status, progress, time left, and instance. Three or more episodes of one season-pack download show as one **Season N · k episodes** row; episodes queued separately stay separate rows. The instances and switches show as soon as they are read; **Checking the download queue…** shows until the queue is read. When an instance's queue can't be read, its earlier rows stay, dimmed and marked **Last known**, beside **Some Sonarr or Radarr instances couldn't be read.**
 - **Search now** starts the same automatic search as **Search in Sonarr/Radarr**. **View in Downloads** opens the [Downloads page](#downloads-page) when it is on and the queue has rows.
 
 Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens, after **Search now**, or after an add, and pause while the browser tab is hidden. After **Search now**, or an add with **Search on add**, **Sent. Waiting for Sonarr or Radarr to pick it up…** shows until a row appears or three refreshes pass.
@@ -166,7 +166,11 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
 ??? info "Messages, phones, and TV"
     While a dialog is open, results appear in its status line. **Search in Sonarr/Radarr** reports with a toast, or a Jellyfin alert when toasts are off. A result that arrives after you close the dialog appears as a toast.
 
-    If the server doesn't answer in time, a search, grab, add, or monitoring change shows **No answer from the server. The action may still have gone through — check Downloads before retrying.**
+    If the server or an instance doesn't answer in time after the request was sent, a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure:
+
+    - A grab or add shows **No answer from the server. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
+    - A search names the instances that didn't answer: **No answer from {instance} in time. The search may still have started there…**
+    - A monitoring change keeps the switch and reads the instance again, so the switch shows what the instance reports.
 
     On a phone the dialogs fill the screen and the Back button closes them. On the TV layout, a remote's menu button or the details page's **More** button opens the item menu; drop-down lists open as a list inside the dialog, and Back closes it.
 
@@ -178,7 +182,7 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
     Instances are picked by name. Each must have a name that no other instance of the same service uses; instances that don't are skipped and named in the dialog's errors.
 
 ??? info "Privacy"
-    The browser never receives Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden.
+    Search, Interactive Search, and Manage run on the server: their answers never contain Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. (JE's settings page and arr links still load instance addresses in an administrator's browser.) Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden.
 
 ## ARR Tags
 

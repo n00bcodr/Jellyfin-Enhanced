@@ -153,6 +153,14 @@
         let disposed = false;
         let waitPolls = 0;
         let searching = false;
+        // The status read of the current load has not settled yet (S7: the context shows meanwhile).
+        let statusPending = false;
+        /** @type {Set<string>} Instances whose rows are last-known ones: their status read failed (contract item 2). */
+        let keptInstances = new Set();
+        /** @type {Map<string, HTMLInputElement>} The Monitored switch of each instance in the current view. */
+        const switches = new Map();
+        /** @type {Set<string>} Instances with a monitor write out. */
+        const monitorPending = new Set();
 
         /** Abort the context, status and add-options reads in flight. */
         const abortReads = () => {
@@ -194,13 +202,16 @@
         };
 
         /**
-         * Take a status answer as the current one.
+         * Take a status answer as the current one. An incomplete answer keeps the
+         * last rows of the instances it could not read (P.mergeStatus, contract item 2).
          * @param {{items: any[], errors: any[], isComplete: boolean}} status
          */
         const applyStatus = (status) => {
-            queue = Array.isArray(status.items) ? status.items.filter((row) => row && typeof row === 'object') : [];
-            queueErrors = Array.isArray(status.errors) ? status.errors.slice() : [];
-            queueComplete = status.isComplete === true;
+            const merged = P.mergeStatus(queue, status);
+            queue = merged.items;
+            queueErrors = merged.errors;
+            queueComplete = merged.isComplete;
+            keptInstances = new Set(merged.kept);
         };
 
         /**
@@ -235,6 +246,11 @@
             }
 
             const meta = P.el('div', 'je-as-q-meta');
+            const stale = keptInstances.has(row.instanceName);
+            if (stale) {
+                box.classList.add('je-as-q-stale');
+                meta.appendChild(P.el('span', '', JE.t('arr_search_status_last_known')));
+            }
             if (progress !== null) meta.appendChild(P.el('span', '', `${progress.toFixed(0)}%`));
             const time = P.formatTimeRemaining(row.timeRemaining);
             if (time) meta.appendChild(P.el('span', '', JE.t('arr_search_time_remaining', { time })));
@@ -249,12 +265,19 @@
             if (!host || !handle.isActive() || !ctx) return;
             /** @type {HTMLElement[]} */
             const parts = [];
-            if (transportError) parts.push(inlineMessage('error', JE.t('arr_search_status_refresh_failed'), true));
-            const errors = relevantErrors(queueErrors);
+            // Still reading the queue (S7): say so, and claim nothing about it yet.
+            const pending = statusPending && ctx.targets.length > 0;
+            if (pending) {
+                const loading = P.el('p', 'je-as-hint je-as-dim je-as-q-loading', JE.t('arr_search_queue_loading'));
+                loading.setAttribute('role', 'status');
+                parts.push(loading);
+            }
+            if (transportError && !pending) parts.push(inlineMessage('error', JE.t('arr_search_status_refresh_failed'), true));
+            const errors = pending ? [] : relevantErrors(queueErrors);
             // Errors only from instances that do not track the item leave the answer complete (K18).
-            const complete = queueComplete || (queueErrors.length > 0 && errors.length === 0);
+            const complete = !pending && (queueComplete || (queueErrors.length > 0 && errors.length === 0));
             // A failed read is already said above; "degraded" without a named instance would repeat it.
-            if (errors.length || (!complete && !transportError)) {
+            if (errors.length || (!complete && !transportError && !pending)) {
                 const notice = P.el('div', 'je-as-notice');
                 notice.setAttribute('role', 'status');
                 notice.appendChild(inlineMessage('error', JE.t('arr_search_status_degraded')));
@@ -265,6 +288,8 @@
                 const box = section(JE.t('requests_downloads'));
                 for (const group of P.groupQueue(queue)) box.appendChild(queueRow(group));
                 parts.push(box);
+            } else if (pending) {
+                // The loading line above is all there is to say.
             } else if (ctx.targets.length && waitPolls > 0) {
                 parts.push(P.el('p', 'je-as-hint je-as-waiting', JE.t('arr_search_waiting_for_arr')));
             } else if (ctx.targets.length && complete) {
@@ -289,12 +314,16 @@
             handle.foot.replaceChildren(...buttons);
         };
 
-        /** Focus the first control once content is in, unless the user is already in one. */
-        const focusFirst = () => {
+        /**
+         * Focus the first control once content is in (or the preferred one), unless the user is already in one.
+         * @param {HTMLElement|null} [preferred] Focused instead when it is in the view and enabled.
+         */
+        const focusFirst = (preferred = null) => {
             if (!handle.isActive()) return;
             const active = document.activeElement;
             if (active && active !== handle.dialog && handle.dialog.contains(active)) return;
-            const first = /** @type {HTMLElement|null} */ (handle.body.querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])')
+            const usable = preferred && preferred.isConnected && !(/** @type {any} */ (preferred).disabled) ? preferred : null;
+            const first = /** @type {HTMLElement|null} */ (usable || handle.body.querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])')
                 || handle.foot.querySelector('button:not([disabled])'));
             first?.focus();
         };
@@ -321,8 +350,9 @@
                 ariaLabel: JE.t('arr_search_monitored_in', { instance: target.instanceName }),
                 onChange: (checked, box) => { void toggleMonitor(target, checked, box); },
             });
-            // The server refuses monitor writes once Manage is switched off.
-            if (ctx.canManage === false) input.disabled = true;
+            // The server refuses monitor writes once Manage is switched off; a write still out keeps it busy (S8).
+            if (ctx.canManage === false || monitorPending.has(String(target.instanceName))) input.disabled = true;
+            switches.set(String(target.instanceName), input);
             row.append(name, field);
             return row;
         };
@@ -344,12 +374,16 @@
             return row;
         };
 
-        /** Draw the main view from the context and the last status. */
-        const render = () => {
+        /**
+         * Draw the main view from the context and the last status.
+         * @param {string|null} [focusName] Focus this instance's Monitored switch (a reload after its write).
+         */
+        const render = (focusName = null) => {
             if (!handle.isActive() || !ctx) return;
             handle.setSubtitle(P.subtitle(ctx));
             handle.foot.replaceChildren();
             progressHost = null;
+            switches.clear();
             const guard = (ctx.kind === 'unknown' || !ctx.service) ? JE.t('arr_search_not_arr_item')
                 : !ctx.hasIdentity ? JE.t('arr_search_no_identity')
                     : !ctx.serviceConfigured ? JE.t('arr_search_service_not_configured')
@@ -384,7 +418,7 @@
             handle.body.replaceChildren(...parts);
             renderProgress();
             renderFooter();
-            focusFirst();
+            focusFirst(focusName ? switches.get(focusName) || null : null);
         };
 
         /**
@@ -397,11 +431,15 @@
             const ctl = new AbortController();
             pollCtl?.abort();
             pollCtl = ctl;
+            // A poll supersedes the load's own status read (an older answer must not land after it).
+            statusCtl?.abort();
+            statusCtl = null;
             const hadRows = queue.length > 0;
             try {
                 const status = await P.fetchStatus(itemId, ctl.signal);
                 if (!pollingEnabled || !handle.isActive() || ctl.signal.aborted) return;
                 applyStatus(status);
+                statusPending = false;
                 transportError = false;
                 if (queue.length) waitPolls = 0;
                 else if (waitPolls > 0) waitPolls -= 1;
@@ -412,6 +450,7 @@
                 // A failed refresh is not an empty queue: keep the last rows and say so.
                 console.warn(LOG, 'status refresh failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
                 transportError = true;
+                statusPending = false;
                 if (waitPolls > 0) waitPolls -= 1;
                 renderProgress();
             } finally {
@@ -470,10 +509,13 @@
         };
 
         /**
-         * Read the context and the status (separate controllers, A11) and draw the main view.
+         * Read the context and the status (separate controllers, A11). The main view
+         * is drawn as soon as the context is in (S7); the queue section says it is
+         * loading until the status read settles, then fills in on its own.
+         * @param {string|null} [focusName] Focus this instance's Monitored switch once drawn.
          * @returns {Promise<void>}
          */
-        const load = async () => {
+        const load = async (focusName = null) => {
             if (!handle.isActive()) return;
             const mine = ++seq;
             view = 'main';
@@ -484,17 +526,19 @@
             const sCtl = new AbortController();
             ctxCtl = cCtl;
             statusCtl = sCtl;
-            const lastKnown = { items: queue.slice(), errors: queueErrors.slice(), isComplete: false };
             progressHost = null;
+            switches.clear();
+            statusPending = true;
             handle.body.replaceChildren(P.spinner());
             // A stale Search now / Downloads button must not outlive the view it belonged to.
             handle.foot.replaceChildren();
 
             const statusRead = P.fetchStatus(itemId, sCtl.signal).then(
-                (status) => ({ status, failed: false }),
+                (status) => ({ status, failed: false, cancelled: false }),
                 (err) => {
-                    if (!P.isAbort(err, sCtl.signal)) console.warn(LOG, 'status read failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
-                    return { status: lastKnown, failed: true };
+                    const cancelled = P.isAbort(err, sCtl.signal);
+                    if (!cancelled) console.warn(LOG, 'status read failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
+                    return { status: null, failed: !cancelled, cancelled };
                 },
             );
 
@@ -513,19 +557,36 @@
                 handle.body.replaceChildren(P.message('error', P.errorMessage(err)));
                 return;
             }
-            const read = await statusRead;
             if (ctxCtl === cCtl) ctxCtl = null;
-            if (statusCtl === sCtl) statusCtl = null;
             if (mine !== seq || !handle.isActive()) return;
             ctx = next;
-            applyStatus(read.status);
-            transportError = read.failed;
-            render();
+            render(focusName);
+
+            const read = await statusRead;
+            if (statusCtl === sCtl) statusCtl = null;
+            // A newer load, close, or a poll that replaced this read owns the queue now.
+            if (mine !== seq || !handle.isActive() || read.cancelled || view !== 'main') return;
+            const hadRows = queue.length > 0;
+            if (read.status) {
+                applyStatus(read.status);
+                transportError = false;
+            } else {
+                // A failed read is not an empty queue: keep the last rows and say so.
+                queueComplete = false;
+                transportError = true;
+            }
+            statusPending = false;
+            renderProgress();
+            if (hadRows !== (queue.length > 0)) renderFooter();
             startPolling();
         };
 
         /**
          * Turn monitoring on or off on one instance (A2: a named instance and an explicit boolean).
+         * The result is reconciled with the view as it is when the write settles (S8): a view
+         * rebuilt meanwhile (a reload, the add form) may show a context read before the write.
+         * An unknown outcome (contract item 1) never rolls the switch back; the context is read
+         * again so the switch shows what the arr has.
          * @param {any} target
          * @param {boolean} wanted
          * @param {HTMLInputElement} input
@@ -533,20 +594,46 @@
          */
         const toggleMonitor = async (target, wanted, input) => {
             if (!handle.isActive() || typeof wanted !== 'boolean') return;
+            const name = String(target.instanceName);
+            const mine = seq;
+            monitorPending.add(name);
             input.disabled = true;
+            /** @type {'done'|'failed'|'unknown'} */
+            let outcome = 'failed';
             try {
-                const result = await P.setMonitored(itemId, wanted, target.instanceName);
-                if (result.errors.length && !result.dispatched.length) throw new Error(errorLine(result.errors[0]) || JE.t('unknown_error'));
-                target.monitored = wanted;
-                P.report(handle, wanted ? JE.t('arr_search_monitor_on') : JE.t('arr_search_monitor_off'), 'success');
+                const result = await P.setMonitored(itemId, wanted, name);
+                const unknown = result.errors.some((e) => !!e && typeof e === 'object' && e.outcomeUnknown === true);
+                if (!result.dispatched.length && unknown) outcome = 'unknown';
+                else if (result.errors.length && !result.dispatched.length) throw new Error(errorLine(result.errors[0]) || JE.t('unknown_error'));
+                else outcome = 'done';
             } catch (err) {
-                // An unknown outcome (A8) also shows the last confirmed state; the message says to check.
-                const d = P.describeWriteError(err);
-                if (handle.isActive() && input.isConnected) input.checked = !wanted;
-                P.report(handle, d.text, d.tone);
+                outcome = P.isOutcomeUnknown(err) ? 'unknown' : 'failed';
+                if (outcome === 'failed') {
+                    const d = P.describeWriteError(err);
+                    P.report(handle, d.text, d.tone);
+                }
             } finally {
-                if (handle.isActive() && input.isConnected) input.disabled = false;
+                monitorPending.delete(name);
             }
+            if (outcome === 'done') P.report(handle, wanted ? JE.t('arr_search_monitor_on') : JE.t('arr_search_monitor_off'), 'success');
+            else if (outcome === 'unknown') P.report(handle, JE.t('arr_search_monitor_outcome_unknown', { instance: name }), 'warning');
+            // Closed: the report above became a toast for the same user (U11); nothing to draw.
+            if (!handle.isActive()) return;
+            const rebuilt = mine !== seq;
+            if (outcome === 'unknown' || (outcome === 'done' && rebuilt)) {
+                // Read what the arr has now. The add form reloads the context when it is left anyway.
+                if (view === 'main') void load(name);
+                return;
+            }
+            if (!rebuilt) {
+                if (outcome === 'done') target.monitored = wanted;
+                else if (input.isConnected) input.checked = !wanted;
+                if (input.isConnected) input.disabled = ctx?.canManage === false;
+                return;
+            }
+            // Refused after a rebuild: the arr did not change, so the context on screen is right; free its switch.
+            const current = switches.get(name);
+            if (current && current.isConnected) current.disabled = ctx?.canManage === false;
         };
 
         /**
@@ -639,8 +726,9 @@
             const submit = P.button({ text: JE.t('arr_search_add'), icon: 'add', primary: true, onClick: () => { void doAdd(); } });
 
             /**
-             * Send the add. A success reloads the view; a timeout (unknown outcome) reloads too, so the
-             * view shows what the arr has; a refusal leaves the form to fix.
+             * Send the add. A success reloads the view; an unknown outcome (our timeout, or the
+             * server's outcomeUnknown answer) reloads too, so the view shows what the arr has; a
+             * refusal leaves the form to fix.
              * @returns {Promise<void>}
              */
             const doAdd = async () => {
@@ -671,9 +759,14 @@
                 } catch (err) {
                     const d = P.describeWriteError(err);
                     P.report(handle, d.text, d.tone);
-                    if (!handle.isActive() || mine !== seq) return;
-                    if (d.unknown) void load();
-                    else submit.disabled = false;
+                    if (!handle.isActive()) return;
+                    // Unknown outcome (contract item 1): show what the arr has now, also when the form
+                    // was left while the add was out (its own reload may predate the add).
+                    if (d.unknown) {
+                        if (mine === seq || view === 'main') void load();
+                        return;
+                    }
+                    if (mine === seq) submit.disabled = false;
                 }
             };
 
@@ -694,6 +787,7 @@
             stopPolling();
             abortReads();
             progressHost = null;
+            switches.clear();
             const ctl = new AbortController();
             formCtl = ctl;
             handle.body.replaceChildren(P.spinner());
@@ -733,6 +827,8 @@
 .je-as-manage .je-as-inline{padding:6px 0;justify-content:flex-start;text-align:left}
 .je-as-manage .je-as-notice .je-as-errors{margin:0 0 8px 28px}
 .je-as-manage .je-as-q-title{font-weight:500}
+.je-as-manage .je-as-q-stale{opacity:.7}
+.je-as-manage .je-as-q-loading{margin:0}
 .je-as-manage .je-as-waiting{font-style:italic}
 .je-as-manage .je-as-form .je-as-check{align-self:flex-start}
 `;

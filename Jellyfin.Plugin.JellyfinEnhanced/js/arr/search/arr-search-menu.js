@@ -45,11 +45,36 @@
      * @property {HTMLElement|null} opener
      * @property {number} ts
      * @property {number} epoch
+     * @property {number} gen The ⋮ press it came from (captureGen then).
+     * @property {string} route The page the ⋮ was pressed on (P.routeKey).
      */
 
     /** @type {MenuContext|null} */
     let context = null;
     let scheduled = false;
+    // Bumped by every ⋮ press: a row action of an older press never runs.
+    let captureGen = 0;
+    /**
+     * The ⋮ press and page each row is for (a press of the same item again keeps its rows and rebinds them).
+     * @type {WeakMap<HTMLElement, {gen: number, route: string}>}
+     */
+    const bindings = new WeakMap();
+
+    /** @returns {string} The page shown now, as P.routeKey sees it. */
+    function routeNow() {
+        return typeof P.routeKey === 'function' ? P.routeKey(window.location.href) : window.location.href;
+    }
+
+    /**
+     * Whether a row action still belongs to what the user did: no newer ⋮ press
+     * and no navigation to another page or item since its press.
+     * @param {number} gen
+     * @param {string} route
+     * @returns {boolean}
+     */
+    function stillBound(gen, route) {
+        return gen === captureGen && routeNow() === route;
+    }
 
     /**
      * @param {string} id
@@ -93,19 +118,21 @@
         const epoch = P.epoch ? P.epoch() : 0;
         const more = /** @type {HTMLElement|null} */ (el.closest('.btnMoreCommands'));
         if (more && more.closest('#itemDetailPage')) {
+            const gen = ++captureGen;
             const itemId = detailItemId();
             if (!itemId) { context = null; return; }
             // Only an administrator's menu ever looks the item up.
             const item = P.searchEnabled?.() && P.isAdmin?.() ? loadItem(itemId) : null;
-            context = { itemId, type: null, item, opener: more, ts: Date.now(), epoch };
+            context = { itemId, type: null, item, opener: more, ts: Date.now(), epoch, gen, route: routeNow() };
             return;
         }
         const trigger = /** @type {HTMLElement|null} */ (e.type === 'click' ? el.closest('button[data-action="menu"]') : el);
         if (!trigger) return;
         const card = /** @type {HTMLElement|null} */ (trigger.closest('.card[data-id], .listItem[data-id], [data-id][data-type]'));
         const itemId = card ? normalizeId(card.dataset.id || '') : null;
-        if (!itemId) { if (e.type === 'click') context = null; return; }
-        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'click' ? trigger : card, ts: Date.now(), epoch };
+        if (!itemId) { if (e.type === 'click') { captureGen++; context = null; } return; }
+        const gen = ++captureGen;
+        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'click' ? trigger : card, ts: Date.now(), epoch, gen, route: routeNow() };
     }
 
     /** @returns {HTMLElement|null} The action sheet on screen (the newest visible one). */
@@ -163,15 +190,18 @@
 
     /**
      * Whether a deferred row action may still run: the row is still this item's,
-     * the same user is signed in, and they are still an administrator with the switch on.
+     * its ⋮ press is the latest and the page has not changed (stillBound), the
+     * same user is signed in, and they are still an administrator with the switch on.
      * @param {HTMLElement} row
      * @param {string} itemId
      * @param {number} epoch
      * @param {boolean} manage The action needs the Manage switch.
+     * @param {number} gen
+     * @param {string} route
      * @returns {boolean}
      */
-    function stillValid(row, itemId, epoch, manage) {
-        return row.dataset.jeItemId === itemId && P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled());
+    function stillValid(row, itemId, epoch, manage, gen, route) {
+        return row.dataset.jeItemId === itemId && stillBound(gen, route) && P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled());
     }
 
     /**
@@ -185,9 +215,10 @@
      */
     async function openDialog(which, itemId, opener, valid) {
         const epoch = P.epoch();
+        const route = routeNow();
         const manage = which === 'manage';
-        /** @returns {boolean} Same user, still an administrator with the switch on, and the caller's own check. */
-        const allowed = () => P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled()) && (!valid || valid());
+        /** @returns {boolean} Same user and page, still an administrator with the switch on, and the caller's own check. */
+        const allowed = () => P.isCurrent(epoch) && routeNow() === route && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled()) && (!valid || valid());
         if (!allowed()) return false;
         try {
             if (JE.loader?.ensure) await JE.loader.ensure(['arr-search-dialogs']);
@@ -225,7 +256,10 @@
 
     /**
      * Wire one row: let jellyfin-web close the sheet, then act a tick later, if
-     * the row still belongs to this item and user (A3).
+     * the row still belongs to this item, user, page and ⋮ press (A3). The
+     * dialogs may still have to load: a newer ⋮ press or a navigation meanwhile
+     * cancels the action too (the press and page are taken from the row's
+     * binding at the click, before anything is deferred).
      * @param {HTMLElement} row
      * @param {'search'|'interactive'|'manage'} kind
      * @param {string} itemId
@@ -234,12 +268,14 @@
      */
     function wire(row, kind, itemId, opener, epoch) {
         row.addEventListener('click', () => {
-            // A row a reused sheet dropped (another item's) is never acted on.
-            if (!row.isConnected) return;
+            const binding = bindings.get(row);
+            // A row a reused sheet dropped (another item's), or one of an older press, is never acted on.
+            if (!row.isConnected || !binding || !stillBound(binding.gen, binding.route)) return;
+            const { gen, route } = binding;
             setTimeout(() => {
-                if (!stillValid(row, itemId, epoch, kind === 'manage')) return;
+                if (!stillValid(row, itemId, epoch, kind === 'manage', gen, route)) return;
                 if (kind === 'search') { P.runAutoSearch(itemId); return; }
-                openDialog(kind, itemId, opener, () => row.dataset.jeItemId === itemId)
+                openDialog(kind, itemId, opener, () => row.dataset.jeItemId === itemId && stillBound(gen, route))
                     .catch((err) => console.warn(LOG, 'could not open the dialog:', err));
             }, 0);
         });
@@ -265,7 +301,12 @@
         for (const row of existing()) if (row.dataset.jeItemId !== ctx.itemId) row.remove();
         // Not (yet) an item menu: keep the context for when the sheet's rows arrive.
         if (!scroller.querySelector(ITEM_ROW_SELECTOR)) return;
-        if (existing().length) { context = null; return; }
+        if (existing().length) {
+            // The same item's ⋮ again: its rows stay and now belong to this press.
+            for (const row of existing()) bindings.set(row, { gen: ctx.gen, route: ctx.route });
+            context = null;
+            return;
+        }
         if (!P.searchEnabled() || !P.isAdmin()) { context = null; return; }
         let type = ctx.type;
         if (!type && ctx.item) {
@@ -278,7 +319,7 @@
         context = null;
         if (!service || !P.serviceConfigured(service) || existing().length) return;
 
-        const { itemId, opener, epoch } = ctx;
+        const { itemId, opener, epoch, gen, route } = ctx;
         /** @type {[string, 'search'|'interactive'|'manage', string, string][]} */
         const plan = [[ROWS.search, 'search', 'search', JE.t('arr_search_action_search', { service: P.serviceLabel(service) })]];
         if (P.supportsInteractive(type)) plan.push([ROWS.interactive, 'interactive', 'travel_explore', JE.t('arr_search_action_interactive')]);
@@ -289,6 +330,7 @@
         for (const [dataId, kind, icon, text] of plan) {
             const row = buildRow(scroller, dataId, icon, text);
             row.dataset.jeItemId = itemId;
+            bindings.set(row, { gen, route });
             wire(row, kind, itemId, opener, epoch);
             if (anchor) anchor.before(row); else scroller.appendChild(row);
             last = row;

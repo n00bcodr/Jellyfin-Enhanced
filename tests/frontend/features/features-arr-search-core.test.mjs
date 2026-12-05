@@ -85,9 +85,9 @@ test('queueStatus labels, colours and ranks every lifecycle state, any case, unk
   assert.equal(P.queueStatus('downloading').color, '#00a4dc', 'active transfers use the accent');
 });
 
-test('groupQueue folds three or more same-state rows of a season into one, sorted by state; titles never use release names', t => {
+test('groupQueue folds three or more same-state rows of one download into one, sorted by state; titles never use release names', t => {
   const { P } = setup(t);
-  const ep = (e, status = 'downloading', progress = 40) => ({ instanceName: 'tv', service: 'sonarr', status, progress, seasonNumber: 1, episodeNumber: e });
+  const ep = (e, status = 'downloading', progress = 40) => ({ instanceName: 'tv', service: 'sonarr', status, progress, seasonNumber: 1, episodeNumber: e, groupKey: status === 'failed' ? `f${e}` : 'pack1' });
   const rows = [ep(3), ep(1), { instanceName: 'movies', service: 'radarr', status: 'queued', progress: null }, ep(2), ep(4, 'failed', 0), ep(5, 'failed', 0)];
   const groups = P.groupQueue(rows);
   assert.deepEqual(plain(groups.map(g => [g.type, g.count, g.item.status])), [['seasonPack', 3, 'downloading'], ['single', 1, 'queued'], ['single', 1, 'failed'], ['single', 1, 'failed']]);
@@ -97,6 +97,53 @@ test('groupQueue folds three or more same-state rows of a season into one, sorte
   assert.equal(P.queueTitle(groups[2], 'Show'), 'S01E04');
   assert.equal(P.queueTitle({ type: 'single', item: { service: 'radarr' }, count: 1 }, ''), '—');
   assert.deepEqual(plain(P.groupQueue(null)), []);
+});
+
+test('groupQueue merges only rows of one download: equal non-null groupKey on one instance (contract 3, R1 S10)', t => {
+  const { P } = setup(t);
+  const ep = (e, groupKey, instanceName = 'tv') => ({ instanceName, service: 'sonarr', status: 'queued', progress: 0, seasonNumber: 1, episodeNumber: e, groupKey });
+  const shape = rows => plain(P.groupQueue(rows).map(g => [g.type, g.count]));
+  // Three episodes queued one by one, same state and 0 %: three transfers, three rows.
+  assert.deepEqual(shape([ep(1, 'a'), ep(2, 'b'), ep(3, 'c')]), [['single', 1], ['single', 1], ['single', 1]]);
+  // No download identity from the arr: never merged.
+  assert.deepEqual(shape([ep(1, null), ep(2, null), ep(3, null)]), [['single', 1], ['single', 1], ['single', 1]]);
+  assert.deepEqual(shape([ep(1, ''), ep(2, undefined), ep(3, null)]), [['single', 1], ['single', 1], ['single', 1]]);
+  // The same key on two instances is two downloads.
+  assert.deepEqual(shape([ep(1, 'k'), ep(2, 'k'), ep(3, 'k', 'tv4k')]), [['single', 1], ['single', 1], ['single', 1]]);
+  // One download: one row, its episodes in order (packs after single rows of the same state, as before).
+  const groups = P.groupQueue([ep(3, 'k'), ep(1, 'k'), ep(2, 'k'), ep(4, null)]);
+  assert.deepEqual(plain(groups.map(g => [g.type, g.count])), [['single', 1], ['seasonPack', 3]]);
+  groups.reverse();
+  assert.deepEqual(plain(groups[0].episodes.map(r => r.episodeNumber)), [1, 2, 3]);
+  assert.equal(P.queueTitle(groups[0], 'Show'), 'arr_search_season_pack:1|3');
+});
+
+test('mergeStatus keeps the last known rows of instances an incomplete answer could not read (contract 2)', t => {
+  const { P } = setup(t);
+  const row = (instanceName, progress) => ({ instanceName, service: 'sonarr', status: 'downloading', progress, seasonNumber: 1, episodeNumber: 1, groupKey: null });
+  const prev = [row('a', 10), row('b', 20), row('c', 30)];
+  // Complete: the answer replaces everything.
+  assert.deepEqual(plain(P.mergeStatus(prev, { items: [row('a', 15)], errors: [], isComplete: true })), { items: [row('a', 15)], errors: [], isComplete: true, kept: [] });
+  // Incomplete: b could not be read, so its row stays; c was read and is gone.
+  const merged = P.mergeStatus(prev, { items: [row('a', 15)], errors: [{ instanceName: 'b', reason: 'HTTP 503' }], isComplete: false });
+  assert.deepEqual(plain(merged.items), [row('a', 15), row('b', 20)]);
+  assert.deepEqual(plain(merged.kept), ['b']);
+  assert.equal(merged.isComplete, false);
+  // An instance that errored but still sent rows: the new rows win.
+  assert.deepEqual(plain(P.mergeStatus(prev, { items: [row('b', 25)], errors: [{ instanceName: 'b', reason: 'partial' }], isComplete: false }).items), [row('b', 25)]);
+  // Nothing known before, or junk: nothing invented.
+  assert.deepEqual(plain(P.mergeStatus(null, { items: null, errors: [{ instanceName: 'b' }, null], isComplete: false })), { items: [], errors: [{ instanceName: 'b' }], isComplete: false, kept: [] });
+});
+
+test('routeKey tells pages and items apart, not a dialog\'s own history step', t => {
+  const { P } = setup(t);
+  const base = 'http://jf/web/index.html';
+  const a = P.routeKey(`${base}#!/details?id=${MOVIE}&serverId=s`);
+  assert.equal(P.routeKey(`${base}#!/details?id=${MOVIE}&serverId=s&dlg=12`), a);
+  assert.equal(P.routeKey(`${base}#!/details?serverId=s&id=AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA#jeCategory=x`), a);
+  assert.notEqual(P.routeKey(`${base}#!/details?id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`), a);
+  assert.notEqual(P.routeKey(`${base}#!/movies?topParentId=1`), P.routeKey(`${base}#!/tv?topParentId=1`));
+  assert.equal(P.routeKey(`${base}#/home?tab=1`), P.routeKey(`${base}#/home`));
 });
 
 test('the subtitle, scope labels and file labels say what the dialog acts on', t => {
@@ -152,10 +199,11 @@ test('a read cut off by the client timeout is a timeout (K1), the caller\'s own 
 
 test('writes go once (no retry on a 502); a write timeout is an unknown outcome (A8); 410 is an expired list', async t => {
   let grabStatus = 502;
+  const routesRef = { grab: null };
   const h = setup(t, {
     routes: {
       '/arr/search/auto': () => jsonResponse({ error: 'boom' }, 502),
-      '/arr/search/grab': req => grabStatus ? jsonResponse({ error: grabStatus === 410 ? 'This release list has expired. Search again.' : 'Grab failed: HTTP 500' }, grabStatus) : hang(req),
+      '/arr/search/grab': req => routesRef.grab ? routesRef.grab(req) : grabStatus ? jsonResponse({ error: grabStatus === 410 ? 'This release list has expired. Search again.' : 'Grab failed: HTTP 500' }, grabStatus) : hang(req),
       '/arr/search/add': ({ body }) => ({ ok: true, arrId: 7, echo: body }),
       '/arr/search/monitor': { dispatched: [{ instanceName: 'tv', commandName: 'monitor' }], errors: [] },
     },
@@ -173,6 +221,18 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
   await assert.rejects(P.grab(MOVIE, 'k1'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
   assert.equal(h.requests.filter(r => r.path === '/arr/search/grab').length, 3);
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, key: 'k1' });
+
+  // Contract 1: the server's 504 with outcomeUnknown is an unknown outcome too, sent once; a 504 without it is a failure.
+  grabStatus = 504;
+  h.P.TIMEOUTS.grab = 45000;
+  let unknownBody = true;
+  const grabRoute = h.requests.length;
+  routesRef.grab = () => jsonResponse({ error: 'No answer', outcomeUnknown: unknownBody }, 504);
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.equal(err.status, 504); assert.deepEqual(plain(P.describeWriteError(err)), { text: 'arr_search_outcome_unknown', tone: 'warning', unknown: true, expired: false }); return true; });
+  assert.equal(h.requests.length - grabRoute, 1, 'a 504 is not retried');
+  unknownBody = false;
+  await assert.rejects(P.grab(MOVIE, 'k2'), err => { assert.deepEqual(plain(P.describeWriteError(err)), { text: 'No answer', tone: 'error', unknown: false, expired: false }); return true; });
+  routesRef.grab = null;
 
   // A9: "auto" (or nothing) is null, an explicit type is sent; numbers and flags are normalised.
   await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: '4', rootFolderPath: '/tv', seriesType: 'auto', monitored: false });
@@ -218,6 +278,32 @@ test('runAutoSearch toasts the outcome, escaped; nothing for a user who signed o
   h.switchUser();
   assert.equal(await late, null);
   assert.equal(h.toasts().length, count, 'dropped for the next user');
+});
+
+test('Search reports instances that got the request but did not answer in time as "may have started", never as failures (contract 1)', async t => {
+  let answer = { dispatched: [], errors: [{ instanceName: 'tv', reason: 'Sonarr did not answer in time.', outcomeUnknown: true }] };
+  const h = setup(t, { routes: { '/arr/search/auto': () => answer } });
+  const handle = h.P.openDialog({ title: 'Manage' });
+  const status = () => [h.document.querySelector('.je-as-status').className, h.document.querySelector('.je-as-status-text')?.textContent];
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown_on:tv']);
+  answer = { dispatched: [{ instanceName: 'a' }], errors: [{ instanceName: 'tv', reason: 'x', outcomeUnknown: true }, { instanceName: 'tv4k', reason: 'y', outcomeUnknown: true }] };
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_started:1 arr_search_outcome_unknown_on:tv, tv4k']);
+  answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }, { instanceName: 'tv', reason: 'x', outcomeUnknown: true }] };
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown_on:tv arr_search_none_started: other: HTTP 500']);
+  // outcomeUnknown false is an ordinary failure.
+  answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }] };
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-error', 'arr_search_none_started: other: HTTP 500']);
+  // The whole request answered 504 with outcomeUnknown.
+  answer = jsonResponse({ error: 'No answer', outcomeUnknown: true }, 504);
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown']);
+  assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 5);
+  handle.close();
+  await h.wait(30);
 });
 
 test('with toasts off, a report the user would otherwise miss falls back to a Jellyfin notification (K17)', async t => {
@@ -320,6 +406,7 @@ test('the status line reports in the dialog (U1), a late result becomes a toast 
 
 test('phone Back closes the dialog: its history entry is pushed only after the item menu has gone (U6, K10)', async t => {
   const h = setup(t, { html: '<div class="dialog actionSheet" id="sheet"></div>' });
+  h.window.history.replaceState(null, '', '#!/details?id=1');
   const startHref = h.window.location.href;
   const handle = h.P.openDialog({ title: 'T' });
   await h.wait(80);
@@ -353,6 +440,27 @@ test('phone Back closes the dialog: its history entry is pushed only after the i
   h.window.location.hash = '#!/movies';
   await h.wait(10);
   assert.equal(third.isActive(), false);
+});
+
+test('a navigation closes the dialog before its history entry is armed, and a router pushState closes it after (R1 S3)', async t => {
+  const h = setup(t, { html: '<div class="dialog actionSheet" id="sheet"></div>' });
+  h.window.history.replaceState(null, '', `#!/details?id=${MOVIE}`);
+  const first = h.P.openDialog({ title: 'T' });
+  await h.wait(30);
+  assert.equal(h.window.history.state?.jeArrSearch, undefined, 'not armed while the sheet is there');
+  h.window.history.pushState({}, '', '#!/details?id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  await h.wait(10);
+  assert.equal(first.isActive(), false, 'another item before arming closes it');
+  assert.equal(h.document.querySelector('.je-as-backdrop'), null);
+  assert.equal(h.window.history.state?.jeArrSearch, undefined, 'and it never arms');
+
+  h.document.getElementById('sheet').remove();
+  const second = h.P.openDialog({ title: 'U' });
+  await h.wait(30);
+  assert.ok(h.window.history.state?.jeArrSearch, 'armed');
+  h.window.history.pushState({}, '', '#!/movies');
+  await h.wait(10);
+  assert.equal(second.isActive(), false, 'the router\'s pushState (no hashchange) closes it once armed');
 });
 
 test('buildSelect makes a labelled emby-select; on the TV layout it opens an in-dialog picker that Back closes alone (U8)', async t => {

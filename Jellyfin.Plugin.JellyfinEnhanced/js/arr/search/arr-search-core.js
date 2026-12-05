@@ -61,6 +61,21 @@
      * @property {number|null} sizeRemaining
      * @property {number|null} seasonNumber
      * @property {number|null} episodeNumber
+     * @property {string|null} [groupKey] Opaque id of the arr download the row belongs to (null: none given).
+     */
+
+    /**
+     * @typedef {Object} DispatchError
+     * @property {string} instanceName
+     * @property {string} reason
+     * @property {boolean} [outcomeUnknown] The instance got the write but did not answer in time.
+     */
+
+    /**
+     * @typedef {Object} StatusAnswer
+     * @property {QueueRow[]} items
+     * @property {{instanceName: string, reason: string}[]} errors
+     * @property {boolean} isComplete
      */
 
     /**
@@ -145,6 +160,26 @@
      */
     P.isCurrent = (epoch) => (JE.session?.isCurrent ? JE.session.isCurrent(epoch) : true);
 
+    /**
+     * The page an address shows, as far as an arr action cares: the address up
+     * to its route (without the query a dialog's own history step may add or
+     * correct, and without a page's state fragment) plus the item id. A
+     * different key is a navigation to another page or item.
+     * @param {string} href
+     * @returns {string}
+     */
+    P.routeKey = (href) => {
+        const text = String(href || '');
+        const at = text.indexOf('#');
+        const head = at < 0 ? text.split('?')[0] : text.slice(0, at);
+        const tail = at < 0 ? text.slice(head.length) : text.slice(at + 1).split('#')[0];
+        const route = tail.split('?')[0];
+        const query = tail.includes('?') ? tail.slice(tail.indexOf('?') + 1) : '';
+        let id = '';
+        try { id = (new URLSearchParams(query).get('id') || '').replace(/-/g, '').toLowerCase(); } catch { /* no id */ }
+        return `${head}#${route}?id=${id}`;
+    };
+
     // ── Server calls ──────────────────────────────────────────────────────────
 
     /**
@@ -199,7 +234,7 @@
      * Automatic search on every tracking instance (null) or one named instance. A write: sent once.
      * @param {string} itemId
      * @param {string|null} [instanceName]
-     * @returns {Promise<{dispatched: {instanceName: string, commandName: string}[], errors: {instanceName: string, reason: string}[]}>}
+     * @returns {Promise<{dispatched: {instanceName: string, commandName: string}[], errors: DispatchError[]}>}
      */
     P.autoSearch = async (itemId, instanceName = null) => {
         const res = await call('/arr/search/auto', { method: 'POST', body: { itemId, instanceName: instanceName || null }, skipRetry: true, timeoutMs: P.TIMEOUTS.auto });
@@ -233,7 +268,7 @@
      * @param {string} itemId
      * @param {boolean} monitored
      * @param {string} instanceName
-     * @returns {Promise<{dispatched: any[], errors: {instanceName: string, reason: string}[]}>}
+     * @returns {Promise<{dispatched: any[], errors: DispatchError[]}>}
      */
     P.setMonitored = async (itemId, monitored, instanceName) => {
         if (typeof monitored !== 'boolean' || !String(instanceName || '').trim()) throw new Error(JE.t('unknown_error'));
@@ -330,14 +365,27 @@
     };
 
     /**
-     * How to report a failed write (grab, monitor, add, search): a client
-     * timeout is an unknown outcome, not a failure (A8); 410 is an expired
-     * release list (K11).
+     * Whether a failed write may still have gone through: our own client
+     * timeout (A8), or the server's answer that the arr got the write and did
+     * not answer in time (HTTP 504 with outcomeUnknown in its body).
+     * @param {any} err
+     * @returns {boolean}
+     */
+    P.isOutcomeUnknown = (err) => {
+        if (P.isTimeout(err)) return true;
+        const json = err?.responseJSON;
+        return !!json && typeof json === 'object' && json.outcomeUnknown === true;
+    };
+
+    /**
+     * How to report a failed write (grab, monitor, add, search): an unknown
+     * outcome (P.isOutcomeUnknown) is a warning, not a failure (A8); 410 is an
+     * expired release list (K11).
      * @param {any} err
      * @returns {{text: string, tone: 'warning'|'error', unknown: boolean, expired: boolean}}
      */
     P.describeWriteError = (err) => {
-        if (P.isTimeout(err)) return { text: JE.t('arr_search_outcome_unknown'), tone: 'warning', unknown: true, expired: false };
+        if (P.isOutcomeUnknown(err)) return { text: JE.t('arr_search_outcome_unknown'), tone: 'warning', unknown: true, expired: false };
         if (err?.status === 410) return { text: JE.t('arr_search_grab_expired'), tone: 'error', unknown: false, expired: true };
         return { text: P.errorMessage(err), tone: 'error', unknown: false, expired: false };
     };
@@ -384,17 +432,30 @@
     };
 
     /**
-     * Say what an automatic search did.
-     * @param {{dispatched: any[], errors: {instanceName: string, reason: string}[]}} result
+     * Say what an automatic search did. Instances whose answer did not come in
+     * time (outcomeUnknown) are "may still have started" (a warning), never
+     * failures: searching again could start a second search.
+     * @param {{dispatched: any[], errors: DispatchError[]}} result
      * @param {DialogHandle|null} [handle]
      * @param {number} [epoch]
      */
     P.reportDispatch = (result, handle = null, epoch = undefined) => {
         const count = result.dispatched.length;
-        if (count > 0) {
+        const errors = result.errors.filter((e) => !!e && typeof e === 'object');
+        const unknown = errors.filter((e) => e.outcomeUnknown === true);
+        const failed = errors.filter((e) => e.outcomeUnknown !== true);
+        if (unknown.length > 0) {
+            const names = unknown.map((e) => String(e.instanceName || '').trim()).filter(Boolean).join(', ');
+            /** @type {string[]} */
+            const parts = [];
+            if (count > 0) parts.push(JE.t('arr_search_started', { count }));
+            parts.push(names ? JE.t('arr_search_outcome_unknown_on', { instance: names }) : JE.t('arr_search_outcome_unknown'));
+            if (count === 0 && failed.length > 0) parts.push(`${JE.t('arr_search_none_started')}: ${failed[0].instanceName || ''}: ${failed[0].reason || ''}`);
+            P.report(handle, parts.join(' '), 'warning', { epoch });
+        } else if (count > 0) {
             P.report(handle, P.downloadsAvailable() ? JE.t('arr_search_started_downloads', { count }) : JE.t('arr_search_started', { count }), 'success', { epoch });
-        } else if (result.errors.length > 0) {
-            const first = result.errors[0] || {};
+        } else if (failed.length > 0) {
+            const first = failed[0];
             P.report(handle, `${JE.t('arr_search_none_started')}: ${first.instanceName || ''}: ${first.reason || ''}`, 'error', { epoch });
         } else {
             P.report(handle, JE.t('arr_search_not_tracked'), 'info', { epoch });
@@ -600,8 +661,10 @@
 
     /**
      * Group the item's queue rows for display: Sonarr queues a season pack as one
-     * row per episode, so three or more rows of one instance with the same season,
-     * state and progress show as one (K19, the Requests page's rule). Sorted by state.
+     * row per episode, so three or more rows of one download (the same non-null
+     * groupKey on one instance) with the same season, state and progress show as
+     * one (K19, the Requests page's rule). Rows without a groupKey are never
+     * merged: episodes queued one by one are separate transfers. Sorted by state.
      * @param {QueueRow[]} rows
      * @returns {{type: 'single'|'seasonPack', item: QueueRow, episodes: QueueRow[], count: number}[]}
      */
@@ -612,8 +675,9 @@
         const out = [];
         for (const row of Array.isArray(rows) ? rows : []) {
             if (!row || typeof row !== 'object') continue;
-            if (row.service === 'sonarr' && Number.isFinite(row.seasonNumber)) {
-                const key = `${row.instanceName}|${row.seasonNumber}|${String(row.status || '').toLowerCase()}|${row.progress}`;
+            const groupKey = typeof row.groupKey === 'string' && row.groupKey !== '' ? row.groupKey : null;
+            if (row.service === 'sonarr' && Number.isFinite(row.seasonNumber) && groupKey !== null) {
+                const key = JSON.stringify([row.instanceName, groupKey, row.seasonNumber, String(row.status || '').toLowerCase(), row.progress]);
                 if (!packs.has(key)) packs.set(key, []);
                 /** @type {QueueRow[]} */ (packs.get(key)).push(row);
             } else {
@@ -630,6 +694,27 @@
         }
         // Array.prototype.sort is stable: equal states keep the server's order.
         return out.sort((a, b) => P.queueStatus(a.item.status).rank - P.queueStatus(b.item.status).rank);
+    };
+
+    /**
+     * Take a status answer as what Manage shows (contract item 2): a complete
+     * answer replaces the rows; an incomplete one also keeps the previous rows of
+     * every instance its errors name (by instanceName) and that it has no rows of
+     * its own for, so known progress never turns into "nothing in the queue".
+     * @param {QueueRow[]|null|undefined} prevItems The rows shown so far.
+     * @param {StatusAnswer} response From P.fetchStatus.
+     * @returns {StatusAnswer & {kept: string[]}} kept: the instances whose rows are last-known ones.
+     */
+    P.mergeStatus = (prevItems, response) => {
+        const items = (Array.isArray(response?.items) ? response.items : []).filter((row) => !!row && typeof row === 'object');
+        const errors = Array.isArray(response?.errors) ? response.errors.filter((e) => !!e && typeof e === 'object') : [];
+        const isComplete = response?.isComplete === true;
+        if (isComplete) return { items, errors, isComplete, kept: [] };
+        const answered = new Set(items.map((row) => row.instanceName));
+        const failing = new Set(errors.map((e) => e.instanceName).filter((name) => typeof name === 'string' && name !== '' && !answered.has(name)));
+        const previous = (Array.isArray(prevItems) ? prevItems : []).filter((row) => !!row && typeof row === 'object' && failing.has(row.instanceName));
+        const kept = Array.from(new Set(previous.map((row) => row.instanceName)));
+        return { items: items.concat(previous), errors, isComplete, kept };
     };
 
     /**
@@ -863,6 +948,8 @@
         const epoch = P.epoch();
         const opener = opts.opener || null;
         const restoreTvFocus = JE.core?.ui?.rememberFocus?.() || null;
+        // The page the dialog belongs to, from the start (not from when history arms).
+        const openKey = P.routeKey(window.location.href);
         const token = P.nextId('je-as-dlg');
         const titleId = P.nextId('je-as-title');
 
@@ -1007,6 +1094,15 @@
         };
 
         /**
+         * Any navigation to another page or item closes, armed or not: the router's
+         * pushState (je:navigate), Back (popstate) or a hash change.
+         */
+        const onRoute = () => {
+            if (closed) return;
+            if (P.routeKey(window.location.href) !== openKey) finish(false);
+        };
+
+        /**
          * Push our history entry once the item menu's own history step has settled
          * (the sheet is gone and no Back of ours is pending), at most 1.5 s later.
          */
@@ -1046,6 +1142,7 @@
             document.removeEventListener('focusin', onFocusIn, true);
             window.removeEventListener('popstate', onPop);
             window.removeEventListener('hashchange', onHash);
+            ['popstate', 'hashchange', 'je:navigate'].forEach((type) => window.removeEventListener(type, onRoute));
             ['mousedown', 'click', 'keydown'].forEach((type) => dialog.removeEventListener(type, interceptSelect, true));
             const onTop = armed && history.state && history.state.jeArrSearch === token;
             backdrop.remove();
@@ -1088,6 +1185,7 @@
         document.addEventListener('focusin', onFocusIn, true);
         window.addEventListener('popstate', onPop);
         window.addEventListener('hashchange', onHash);
+        ['popstate', 'hashchange', 'je:navigate'].forEach((type) => window.addEventListener(type, onRoute));
         ['mousedown', 'click', 'keydown'].forEach((type) => dialog.addEventListener(type, interceptSelect, true));
 
         document.body.appendChild(backdrop);

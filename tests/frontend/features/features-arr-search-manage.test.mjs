@@ -83,10 +83,10 @@ function setup(t, { config = {}, routes = {}, timing = { pollMs: 60000, maxPolls
   const calls = path => requests.filter(r => r.path === path);
   const toasts = () => Array.from(h.document.querySelectorAll('.jellyfin-enhanced-toast')).map(el => el.innerHTML);
   const footTexts = () => Array.from(foot().querySelectorAll('button')).map(b => b.textContent);
-  /** Open Manage and wait until the first load has drawn something other than the spinner. */
+  /** Open Manage and wait until the first load has drawn the context and its status read has settled. */
   const open = async (opener = null) => {
     const handle = P.openManage(ITEM, opener);
-    await until(() => !handle.body.querySelector('.je-as-spinner'), 'Manage to load');
+    await until(() => !handle.body.querySelector('.je-as-spinner, .je-as-q-loading'), 'Manage to load');
     return handle;
   };
   const setVisibility = value => {
@@ -174,7 +174,7 @@ test('progress null shows no bar and no 0 %; a movie row is titled by the contex
 });
 
 test('a season pack folds into one row (K19); season scope, episode counts (U13)', async t => {
-  const ep = e => ({ instanceName: 'TV', service: 'sonarr', status: 'downloading', progress: 30, seasonNumber: 1, episodeNumber: e, timeRemaining: '01:02:03' });
+  const ep = e => ({ instanceName: 'TV', service: 'sonarr', status: 'downloading', progress: 30, seasonNumber: 1, episodeNumber: e, timeRemaining: '01:02:03', groupKey: 'a1b2c3d4e5f60718' });
   const ctx = { ...EPISODE_CTX, kind: 'season', episodeNumber: null, targets: [{ instanceName: 'TV', service: 'sonarr', monitored: true, hasFile: true, episodeFileCount: 4, episodeCount: 10 }] };
   const s = setup(t, { routes: { '/arr/search/context': ctx, '/arr/search/status': { items: [ep(3), ep(1), ep(2), ep(4)], errors: [], isComplete: true } } });
   await s.open();
@@ -293,15 +293,19 @@ test('guards: not an arr item, no identity, not configured', async t => {
   await s.done();
 });
 
-test('the Monitored switch: named instance and explicit boolean (A2), success in the status line, failure and unknown outcome revert, a late result is a toast (U11)', async t => {
+test('the Monitored switch: named instance and explicit boolean (A2), success in the status line, failure reverts, unknown outcome keeps the switch and reloads, a late result is a toast (U11)', async t => {
   let monitor = null;
-  const s = setup(t, { routes: { '/arr/search/context': EPISODE_CTX, '/arr/search/status': EMPTY, '/arr/search/monitor': req => monitor(req) } });
+  // What the arr has: the context reads it, so a reload shows the arr's real value.
+  const arr = { TV: true, 'Backup TV': false };
+  const context = () => ({ ...EPISODE_CTX, targets: EPISODE_CTX.targets.map(x => ({ ...x, monitored: arr[x.instanceName] })) });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/monitor': req => monitor(req) } });
   await s.open();
   const switches = () => Array.from(s.body().querySelectorAll('input[role="switch"]'));
   const gate = deferred();
   monitor = () => gate.promise;
   switches()[0].click();
   assert.equal(switches()[0].disabled, true, 'disabled while the write is out');
+  arr.TV = false;
   gate.resolve({ dispatched: [{ instanceName: 'TV', commandName: 'unmonitor' }], errors: [] });
   await s.until(() => !switches()[0].disabled);
   assert.deepEqual(s.calls('/arr/search/monitor').map(r => r.body), [{ itemId: ITEM, monitored: false, instanceName: 'TV' }]);
@@ -309,9 +313,10 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
   assert.ok(s.status().classList.contains('je-as-status-success'));
   assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_monitor_off');
   assert.deepEqual(s.toasts(), [], 'no toast while the dialog is open (U1)');
+  assert.equal(s.calls('/arr/search/context').length, 1, 'a confirmed write on the same view needs no reload');
 
   // Every instance failed: revert and say why (escaped).
-  monitor = () => ({ dispatched: [], errors: [{ instanceName: 'Backup TV', reason: '<b>HTTP 500</b>' }] });
+  monitor = () => ({ dispatched: [], errors: [{ instanceName: 'Backup TV', reason: '<b>HTTP 500</b>', outcomeUnknown: false }] });
   switches()[1].click();
   await s.until(() => s.status().classList.contains('je-as-status-error'));
   assert.equal(switches()[1].checked, false, 'reverted');
@@ -320,25 +325,181 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
   assert.equal(s.status().querySelector('b'), null);
   assert.deepEqual(s.calls('/arr/search/monitor').at(-1).body, { itemId: ITEM, monitored: true, instanceName: 'Backup TV' });
 
-  // A client timeout is an unknown outcome (A8): a warning, and the switch shows the last confirmed state.
-  monitor = hang;
+  // Unknown outcomes (contract item 1): a client timeout (A8), the instance's outcomeUnknown error, and the
+  // server's 504 outcomeUnknown answer. The switch is never rolled back to a guess: the context is read again
+  // and the switch shows what the arr has (the write went through on the first and third, not the second).
+  const unknownCases = [
+    { label: 'client timeout', applied: true, answer: hang },
+    { label: 'instance outcomeUnknown', applied: false, answer: () => ({ dispatched: [], errors: [{ instanceName: 'Backup TV', reason: 'No answer in time.', outcomeUnknown: true }] }) },
+    { label: '504 outcomeUnknown', applied: true, answer: () => jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) },
+  ];
   s.P.TIMEOUTS.monitor = 5;
-  switches()[1].click();
-  await s.until(() => s.status().classList.contains('je-as-status-warning'));
-  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_outcome_unknown');
-  assert.equal(switches()[1].checked, false);
+  for (const c of unknownCases) {
+    arr['Backup TV'] = false;
+    const contexts = s.calls('/arr/search/context').length;
+    const writes = s.calls('/arr/search/monitor').length;
+    monitor = req => { if (c.applied) arr['Backup TV'] = true; return c.answer(req); };
+    switches()[1].click();
+    await s.until(() => s.calls('/arr/search/context').length === contexts + 1 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), `${c.label}: the context reload`);
+    assert.equal(s.calls('/arr/search/monitor').length, writes + 1, `${c.label}: sent once`);
+    assert.ok(s.status().classList.contains('je-as-status-warning'), c.label);
+    assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_monitor_outcome_unknown:Backup TV');
+    assert.equal(switches()[1].checked, c.applied, `${c.label}: the switch shows the arr's value`);
+    assert.equal(switches()[1].disabled, false);
+    assert.equal(s.document.activeElement, switches()[1], `${c.label}: focus back on that switch`);
+  }
   s.P.TIMEOUTS.monitor = 60000;
 
   // Closed before the answer: the result arrives as a toast.
   const late = deferred();
   monitor = () => late.promise;
   switches()[0].click();
-  await s.until(() => s.calls('/arr/search/monitor').length === 4);
+  await s.until(() => s.calls('/arr/search/monitor').length === 6);
   s.dialog().querySelector('.je-as-x').dispatchEvent(new s.window.MouseEvent('click', { bubbles: true }));
   assert.equal(s.dialog(), null);
   late.resolve({ dispatched: [{ instanceName: 'TV', commandName: 'monitor' }], errors: [] });
   await s.until(() => s.toasts().length === 1, 'the late toast');
   assert.deepEqual(s.toasts(), ['arr_search_monitor_on']);
+  await s.done();
+});
+
+test('a monitor write that settles after the view was rebuilt is reconciled with the switch on screen, never a detached one (S8)', async t => {
+  let monitor = null;
+  const arr = { movies: true };
+  const context = () => ({ ...MOVIE_CTX, targets: [{ ...MOVIE_CTX.targets[0], monitored: arr.movies }] });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/monitor': req => monitor(req) } });
+  await s.open();
+  const sw = () => s.body().querySelector('input[role="switch"]');
+  const addButton = () => s.body().querySelector('.je-as-section:last-child .je-as-btn');
+  const cancel = () => s.click(s.foot().querySelectorAll('button')[0]);
+
+  // Success: turn monitoring off, open another instance's add form and cancel it (a reload that reads the
+  // context before the write lands), then the write succeeds.
+  const gate = deferred();
+  monitor = () => gate.promise;
+  sw().click();
+  s.click(addButton());
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  cancel();
+  await s.until(() => s.calls('/arr/search/context').length === 2 && sw(), 'the reload after Cancel');
+  assert.equal(sw().checked, true, 'the reload read the arr before the write landed');
+  assert.equal(sw().disabled, true, "the instance's write is still out");
+  arr.movies = false;
+  gate.resolve({ dispatched: [{ instanceName: 'movies', commandName: 'unmonitor' }], errors: [] });
+  await s.until(() => s.calls('/arr/search/context').length === 3 && sw() && !s.body().querySelector('.je-as-q-loading'), 'the reconciling reload');
+  assert.equal(sw().checked, false, 'the switch on screen shows the confirmed value');
+  assert.equal(sw().disabled, false);
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_monitor_off');
+
+  // Refused after a rebuild: the context on screen is right; its switch is freed, unchanged, with no reload.
+  const refused = deferred();
+  monitor = () => refused.promise;
+  sw().click();
+  s.click(addButton());
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  cancel();
+  await s.until(() => s.calls('/arr/search/context').length === 4 && sw() && sw().disabled, 'the reload after Cancel');
+  refused.resolve(jsonResponse({ error: 'HTTP 500' }, 500));
+  await s.until(() => !sw().disabled, 'the switch is freed');
+  assert.equal(sw().checked, false);
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'HTTP 500');
+  await s.wait(20);
+  assert.equal(s.calls('/arr/search/context').length, 4, 'no reload for a refusal');
+
+  // A success that lands while the add form is open changes nothing there; leaving the form reads the arr.
+  const inForm = deferred();
+  monitor = () => inForm.promise;
+  sw().click();
+  s.click(addButton());
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  arr.movies = true;
+  inForm.resolve({ dispatched: [{ instanceName: 'movies', commandName: 'monitor' }], errors: [] });
+  await s.until(() => s.status().querySelector('.je-as-status-text')?.textContent === 'arr_search_monitor_on');
+  await s.wait(20);
+  assert.ok(s.body().querySelector('.je-as-form'), 'the form stays');
+  assert.equal(s.calls('/arr/search/context').length, 4);
+  cancel();
+  await s.until(() => s.calls('/arr/search/context').length === 5 && sw() && !s.body().querySelector('.je-as-q-loading'));
+  assert.equal(sw().checked, true);
+  assert.equal(sw().disabled, false);
+  await s.done();
+});
+
+test('the context shows as soon as it is read; the queue section loads, fails and fills in on its own (S7)', async t => {
+  let status = deferred();
+  const s = setup(t, { config: { DownloadsPageEnabled: true }, routes: { '/arr/search/context': EPISODE_CTX, '/arr/search/status': () => status.promise } });
+  const handle = s.P.openManage(ITEM);
+  await s.until(() => s.body().querySelector('.je-as-target'), 'the context');
+  assert.equal(s.body().querySelector('.je-as-spinner'), null, 'no dialog-wide spinner');
+  assert.equal(s.body().querySelectorAll('.je-as-target').length, 2);
+  assert.equal(s.body().querySelector('input[role="switch"]').disabled, false, 'the switches work meanwhile');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now'], 'Search now is there at once');
+  const loading = s.body().querySelector('.je-as-progress .je-as-q-loading');
+  assert.equal(loading.textContent, 'arr_search_queue_loading');
+  assert.equal(loading.getAttribute('role'), 'status');
+  assert.doesNotMatch(s.body().querySelector('.je-as-progress').textContent, /arr_search_queue_empty|arr_search_status_degraded|arr_search_status_refresh_failed/, 'nothing claimed about the queue yet');
+  assert.equal(s.document.activeElement, s.body().querySelector('input[role="switch"]'), 'focus moves in with the context');
+
+  status.resolve(PARTIAL);
+  await s.until(() => s.body().querySelector('.je-as-q'), 'the queue rows');
+  assert.equal(s.body().querySelector('.je-as-q-loading'), null);
+  assert.equal(s.body().querySelector('.je-as-chip').textContent, 'downloads_status_importing');
+  assert.match(s.body().querySelector('.je-as-notice').textContent, /arr_search_status_degraded/);
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now', 'downloadarr_search_view_downloads'], 'rows bring View in Downloads');
+  assert.equal(s.document.activeElement, s.body().querySelector('input[role="switch"]'), 'focus stays where it was');
+  await handle.close();
+
+  // A status failure after the context: the context stays, the queue section says the read failed.
+  status = deferred();
+  const second = s.P.openManage(ITEM);
+  await s.until(() => s.body().querySelector('.je-as-q-loading'), 'the loading queue section');
+  status.resolve(jsonResponse({ error: 'nope' }, 400));
+  await s.until(() => !s.body().querySelector('.je-as-q-loading'));
+  assert.equal(s.body().querySelectorAll('.je-as-target').length, 2);
+  assert.match(s.body().querySelector('.je-as-progress').textContent, /arr_search_status_refresh_failed/);
+  assert.doesNotMatch(s.body().querySelector('.je-as-progress').textContent, /arr_search_queue_empty/);
+  await second.close();
+  await s.done();
+});
+
+test('an incomplete status keeps the last rows of the instances it could not read; never "nothing in the queue" (contract item 2)', async t => {
+  const row = { instanceName: 'TV', service: 'sonarr', status: 'downloading', progress: 40, seasonNumber: 1, episodeNumber: 2, groupKey: null };
+  let answer = { items: [row], errors: [], isComplete: true };
+  const s = setup(t, { config: { DownloadsPageEnabled: true }, routes: { '/arr/search/context': EPISODE_CTX, '/arr/search/status': () => answer } });
+  await s.open();
+  assert.equal(s.body().querySelector('.je-as-chip').textContent, 'downloads_status_downloading');
+  const poll = async (expected) => {
+    s.setVisibility('hidden');
+    s.setVisibility('visible');
+    await s.until(() => s.calls('/arr/search/status').length === expected, `poll ${expected}`);
+    await s.wait(5);
+  };
+  const progress = () => s.body().querySelector('.je-as-progress');
+
+  // TV could not be read this time: its last row stays (marked last known), with the degraded notice.
+  answer = { items: [], errors: [{ instanceName: 'TV', reason: 'lookup timed out' }], isComplete: false };
+  await poll(2);
+  const rows = progress().querySelectorAll('.je-as-q');
+  assert.equal(rows.length, 1, 'the known row stays');
+  assert.ok(rows[0].classList.contains('je-as-q-stale'));
+  assert.equal(rows[0].querySelector('.je-as-chip').textContent, 'downloads_status_downloading');
+  assert.deepEqual(Array.from(rows[0].querySelectorAll('.je-as-q-meta span')).map(e => e.textContent), ['arr_search_status_last_known', '40%', 'Sonarr · TV']);
+  assert.match(progress().querySelector('.je-as-notice').textContent, /arr_search_status_degraded/);
+  assert.deepEqual(Array.from(progress().querySelectorAll('.je-as-notice .je-as-errors div')).map(e => e.textContent), ['TV: lookup timed out']);
+  assert.doesNotMatch(progress().textContent, /arr_search_queue_empty/);
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now', 'downloadarr_search_view_downloads']);
+
+  // Still failing: the same last row, still not "empty".
+  await poll(3);
+  assert.equal(progress().querySelectorAll('.je-as-q').length, 1);
+  assert.doesNotMatch(progress().textContent, /arr_search_queue_empty/);
+
+  // TV answers again, complete: the answer replaces the last-known row.
+  answer = { items: [], errors: [], isComplete: true };
+  await poll(4);
+  assert.equal(progress().querySelector('.je-as-q'), null);
+  assert.equal(progress().querySelector('.je-as-notice'), null);
+  assert.match(progress().textContent, /arr_search_queue_empty/);
   await s.done();
 });
 
@@ -503,6 +664,48 @@ test('Add (Sonarr): series type "Automatic" by default is sent as null, a refusa
   s.click(submit);
   await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-section'));
   assert.equal(s.calls('/arr/search/add')[1].body.seriesType, 'anime');
+  await s.done();
+});
+
+test('Add with an unknown outcome warns and reloads the context, also when the form was left while the add was out (contract item 1)', async t => {
+  let tracked = false;
+  let add = null;
+  const context = () => (tracked
+    ? { ...MOVIE_CTX, addableInstances: [], targets: [...MOVIE_CTX.targets, { instanceName: '4k', service: 'radarr', monitored: true, hasFile: false }] }
+    : MOVIE_CTX);
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': req => add(req) } });
+  await s.open();
+  const addButton = () => s.body().querySelector('.je-as-section:last-child .je-as-btn');
+  const targets = () => Array.from(s.body().querySelectorAll('.je-as-target-name > span:first-child')).map(e => e.textContent);
+
+  // On the form: 504 outcomeUnknown → warning, no retryable form, the view shows what the arr has.
+  add = () => { tracked = true; return jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504); };
+  s.click(addButton());
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-target'), 'the reload');
+  assert.equal(s.calls('/arr/search/add').length, 1, 'sent once');
+  assert.ok(s.status().classList.contains('je-as-status-warning'));
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_outcome_unknown');
+  assert.ok(targets().includes('4k'), 'the reload shows the add went through');
+
+  // Left the form (Cancel) while the add was out: Cancel's reload predates the add, so the answer reloads again.
+  tracked = false;
+  const gate = deferred();
+  add = () => gate.promise;
+  await s.open();
+  s.click(addButton());
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/add').length === 2);
+  const contexts = s.calls('/arr/search/context').length;
+  s.click(s.foot().querySelectorAll('button')[0]);
+  await s.until(() => s.calls('/arr/search/context').length === contexts + 1 && s.body().querySelector('.je-as-target'), 'the Cancel reload');
+  assert.ok(!targets().includes('4k'));
+  tracked = true;
+  gate.resolve(jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504));
+  await s.until(() => s.calls('/arr/search/context').length === contexts + 2 && targets().includes('4k'), 'the reload after the unknown answer');
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_outcome_unknown');
   await s.done();
 });
 
