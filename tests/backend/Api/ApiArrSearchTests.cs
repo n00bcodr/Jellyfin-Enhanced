@@ -935,6 +935,82 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(2, historyCalls);
     }
 
+    /// <summary>A config replacement during the ownership lookup cannot cache the old instance's rows.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfigReplacementDuringDownloadsOwnershipLookupDoesNotCacheOldRows(bool history)
+    {
+        JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange();
+        Config.SonarrInstances = "[]";
+        Config.JellyseerrEnabled = true;
+        Config.JellyseerrAutoImportUsers = false;
+        Config.JellyseerrUrls = "http://private-seerr.invalid";
+        Config.JellyseerrApiKey = "seerr-key";
+        Config.DownloadsFilterByUserRequests = true;
+        Config.DownloadsShowHistory = true;
+        Config.DownloadsHistoryAdminOnly = false;
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacementCalls = 0;
+        var arrPath = history ? "/api/v3/history" : "/api/v3/queue";
+        _reply = async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/v1/user")
+                return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = _caller.ToString("N") } } }));
+            if (path == "/api/v1/request")
+            {
+                Assert.Equal("27", request.Headers.GetValues("X-Api-User").Single());
+                entered.SetResult();
+                await resume.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                return IntegrationTransport.Response("""
+                    {"results":[{"id":1,"type":"movie","status":2,"media":{"tmdbId":27205,"mediaType":"movie","status":3},"requestedBy":{"id":27}}]}
+                    """);
+            }
+            Assert.Equal(arrPath, path);
+            var replaced = request.RequestUri.Host == "127.0.0.2";
+            if (replaced)
+                Interlocked.Increment(ref replacementCalls);
+            var title = replaced ? "New instance" : "Old instance";
+            return IntegrationTransport.Response(JsonSerializer.Serialize(new
+            {
+                records = new[]
+                {
+                    new { eventType = "downloadFolderImported", date = "2026-01-01T00:00:00Z", status = "queued", movie = new { title, tmdbId = 27205 } }
+                }
+            }));
+        };
+
+        var viewer = MainController();
+        viewer.HttpContext.User = Principal(false, _caller);
+        var admin = MainController();
+        var pending = history ? viewer.GetDownloadHistory() : viewer.GetDownloadQueue();
+        var oldConfig = Config;
+        var replacement = new PluginConfiguration
+        {
+            SonarrInstances = "[]",
+            RadarrInstances = JsonSerializer.Serialize(new[] { new ArrInstance { Name = "movies", Url = "http://127.0.0.2", ApiKey = "replacement" } })
+        };
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Jellyfin replaces the configuration object, then JE's save handler clears the caches.
+            _fixture.Plugin.UpdateConfiguration(replacement);
+            Assert.NotSame(oldConfig, Config);
+            Assert.Same(replacement, Config);
+        }
+        finally { resume.TrySetResult(); }
+
+        var viewerRows = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await pending).Value).GetProperty("items");
+        Assert.Equal("Old instance", Assert.Single(viewerRows.EnumerateArray()).GetProperty("title").GetString());
+        var next = history ? await admin.GetDownloadHistory() : await admin.GetDownloadQueue();
+        var adminRows = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(next).Value).GetProperty("items");
+        Assert.Equal("New instance", Assert.Single(adminRows.EnumerateArray()).GetProperty("title").GetString());
+        Assert.Equal(1, replacementCalls);
+    }
+
     [Theory]
     [InlineData("context")]
     [InlineData("releases")]

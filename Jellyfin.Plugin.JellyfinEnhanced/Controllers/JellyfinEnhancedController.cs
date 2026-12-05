@@ -12901,6 +12901,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [Authorize]
         public async Task<IActionResult> GetDownloadQueue()
         {
+            // Configuration saves replace the configuration before invalidating this cache.
+            long generation;
+            lock (_arrQueueCacheLock)
+                generation = _arrQueueGeneration;
+
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
                 return StatusCode(500, "Plugin configuration not available");
@@ -12916,10 +12921,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var ttl = GetArrPollCacheTtl(config);
             List<object>? rawItems = null;
             List<object>? errors = null;
-            long generation;
             lock (_arrQueueCacheLock)
             {
-                generation = _arrQueueGeneration;
                 if (_arrQueueCache.HasValue && DateTime.UtcNow - _arrQueueCache.Value.CachedAt < ttl)
                 {
                     rawItems = _arrQueueCache.Value.Items;
@@ -13205,6 +13208,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             take = Math.Clamp(take, 1, 50);
             skip = Math.Max(0, skip);
 
+            // Configuration saves replace the configuration before invalidating this cache.
+            long generation;
+            lock (_arrHistoryCacheLock)
+                generation = _arrHistoryGeneration;
+
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
                 return StatusCode(500, "Plugin configuration not available");
@@ -13224,10 +13232,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var ttl = GetArrPollCacheTtl(config);
             List<dynamic>? rawItems = null;
-            long generation;
             lock (_arrHistoryCacheLock)
             {
-                generation = _arrHistoryGeneration;
                 if (_arrHistoryCache.HasValue && DateTime.UtcNow - _arrHistoryCache.Value.CachedAt < ttl)
                     rawItems = _arrHistoryCache.Value.Items;
             }
