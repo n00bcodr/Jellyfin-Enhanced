@@ -37,6 +37,7 @@
         { key: 'aspectRatio', items: [], settingKey: 'showAspectRatioTag', pluginKey: 'ShowAspectRatioTag', orderUserKey: 'aspectRatioTagOrder', orderPluginKey: 'AspectRatioTagOrder', defaultOrder: 9, fallback: false },
         { key: 'frameRate', items: [], settingKey: 'showFrameRateTag', pluginKey: 'ShowFrameRateTag', orderUserKey: 'frameRateTagOrder', orderPluginKey: 'FrameRateTagOrder', defaultOrder: 10, fallback: false },
         { key: 'versions', items: [], settingKey: 'showVersionsTag', pluginKey: 'ShowVersionsTag', orderUserKey: 'versionsTagOrder', orderPluginKey: 'VersionsTagOrder', defaultOrder: 11, fallback: false },
+        { key: 'bitrate', items: [], settingKey: 'showBitrateTag', pluginKey: 'ShowBitrateTag', orderUserKey: 'bitrateTagOrder', orderPluginKey: 'BitrateTagOrder', defaultOrder: 12, fallback: false },
     ];
 
     const TAG_TO_CATEGORY = new Map();
@@ -291,7 +292,7 @@
      * @returns {boolean}
      */
     function matchesAudioPreference(entry) {
-        return entry.namingVersion === 26 && entry.legacyAudio === legacyFullAudio() && entry.displayModeKey === displayModeKey() && (entry.audioLang || '') === audioPreferenceKey();
+        return entry.namingVersion === 27 && entry.legacyAudio === legacyFullAudio() && entry.displayModeKey === displayModeKey() && (entry.audioLang || '') === audioPreferenceKey();
     }
 
     // The version (media source) the user last picked for an item, remembered
@@ -407,7 +408,7 @@
         const normalizedLabel = normalizeQualityLabel(label);
         const badge = document.createElement('div');
         const category = categorize(label);
-        const technical = ['runtime', 'aspectRatio', 'frameRate', 'versions'].includes(category);
+        const technical = ['runtime', 'aspectRatio', 'frameRate', 'versions', 'bitrate'].includes(category);
         const edition = label.startsWith(EDITION_PREFIX);
         const displayLabel = edition || technical ? label.slice(label.indexOf(':') + 1) : label;
         badge.textContent = edition ? editionLabel(displayLabel) : category === 'versions' ? versionsText(displayLabel) : category === 'runtime' ? runtimeText(displayLabel, false) : displayLabel;
@@ -616,6 +617,16 @@
         if (category === 'aspectRatio') return label.replace(/^IMAX /, '').replace(/:1$/, '');
         return label;
     }
+
+    /** Total bitrate in Mbps with one decimal, or in kbps below 1 Mbps (TechnicalQualityRules.Bitrate). */
+    function bitrateText(bitsPerSecond) {
+        const value = Number(bitsPerSecond);
+        if (!Number.isFinite(value) || value < 1000) return null;
+        return value >= 1000000 ? `${(value / 1000000).toFixed(1)} Mbps` : `${Math.round(value / 1000)} kbps`;
+    }
+
+    /** Facts about one file (version count, bitrate): series and seasons never show them. */
+    const isSingleItemFact = (label) => label.startsWith('versions:') || label.startsWith('bitrate:');
 
     /** Technical labels from the representative item's runtime and first video stream. */
     function technicalLabels(ticks, video) {
@@ -1234,6 +1245,9 @@
         }
         if (itemData?.Edition) qualities.add(EDITION_PREFIX + itemData.Edition);
         if (!singleTrack && versions > 1) qualities.add(`versions:${versions}`);
+        // The shown version's own total bitrate.
+        const bitrate = singleTrack ? null : bitrateText((mediaSources?.find(s => s?.Id === versionId) || mediaSources?.find(s => s?.Id))?.Bitrate);
+        if (bitrate) qualities.add(`bitrate:${bitrate}`);
         if (!singleTrack && displayModeKey() !== '000') {
             const distinct = itemData?.DistinctQualities || distinctQualities(videoStreams, audioStreams);
             for (const category of ['audio', 'videoCodec', 'dynamicRange']) {
@@ -1336,7 +1350,7 @@
         // stored before schema 31 may still carry one).
         const qualities = (policy === 'latest' ? [...(summary.LatestExtras || [])]
             : representative.filter(label => !Object.values(categoryKeys).includes(categorize(label))))
-            .filter(label => !label.startsWith('versions:'));
+            .filter(label => !isSingleItemFact(label));
         const preferred = resolvePreferredAudioLanguage();
         const match = JE.core.mediaLanguage?.matchesLanguage;
         const audioVariants = Object.entries((legacyFullAudio() ? summary.LegacyAudioByLanguage : summary.AudioByLanguage) || {});
@@ -1621,7 +1635,7 @@
                     if (extras.firstEpisode) {
                         // A version count would describe the first episode, not the series or season.
                         qualities = getEnhancedQuality(extras.firstEpisode.MediaStreams, extras.firstEpisode.MediaSources, extras.firstEpisode)
-                            .filter(label => !label.startsWith('versions:'));
+                            .filter(label => !isSingleItemFact(label));
                     }
                 } else {
                     qualities = getEnhancedQuality(item.MediaStreams, item.MediaSources, item, false, srcId);
@@ -1632,7 +1646,7 @@
                 {
                     const audioLang = audioPreferenceKey();
                     const record = { qualities, representativeQualities, type: item.Type, qualitySummary: item.QualitySummary,
-                        namingVersion: 26, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), timestamp: Date.now(), audioLang, srcId, aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() };
+                        namingVersion: 27, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), timestamp: Date.now(), audioLang, srcId, aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() };
                     ctx.setPersistent(itemId, record);
                     ctx.hot?.set(itemId, record);
                     if (qualities.length) insertOverlay(ctx, el, qualities);
@@ -1668,9 +1682,9 @@
                 const sd = entry.StreamData;
                 const representative = getEnhancedQuality(sd?.Streams, sd?.Sources, { Name: sd?.ItemName, Path: sd?.ItemPath, RunTimeTicks: sd?.RunTimeTicks, Source: entry.Source, Edition: entry.Edition, DistinctQualities: sd?.DistinctQualities }, false, srcId)
                     // A version count would describe the representative episode, not the series or season.
-                    .filter(label => !(entry.Type === 'Series' || entry.Type === 'Season') || !label.startsWith('versions:'));
+                    .filter(label => !(entry.Type === 'Series' || entry.Type === 'Season') || !isSingleItemFact(label));
                 const qualities = aggregateQualities(entry, representative);
-                serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: 26, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
+                serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: 27, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
                 if (qualities.length > 0) insertOverlay(ctx, el, qualities);
             },
             onServerCacheRefresh(ctx, updatedIds) {

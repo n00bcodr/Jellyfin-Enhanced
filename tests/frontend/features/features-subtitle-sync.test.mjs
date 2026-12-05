@@ -62,6 +62,7 @@ function setup(t, {
   let checkIns = 10;
   const report = () => { checkIns++; served = snapshot(session); };
   const ajaxCalls = [];
+  let pageDocument = null;
   const JE = {
     currentSettings: { subtitleSyncButtonEnabled: enabled },
     t: key => key,
@@ -69,7 +70,22 @@ function setup(t, {
     isVideoPage: () => true,
     keyCombo,
     state: { activeShortcuts: { SubtitleSync: 'Shift+S', SubtitleMenu: 'S' } },
-    core: { api: { jf: jf || (async (path, opts) => { requests.push({ path, opts }); return structuredClone(data); }) } }
+    core: {
+      api: { jf: jf || (async (path, opts) => { requests.push({ path, opts }); return structuredClone(data); }) },
+      // Resolves with the first element matching, polling instead of observing.
+      dom: {
+        waitForElement: (selector, { predicate, timeout = 3000 } = {}) => new Promise(resolve => {
+          const start = Date.now();
+          const look = () => {
+            const el = [...pageDocument.querySelectorAll(selector)].find(e => !predicate || predicate(e));
+            if (el) resolve(el);
+            else if (Date.now() - start > timeout) resolve(null);
+            else setTimeout(look, 5);
+          };
+          look();
+        })
+      }
+    }
   };
   const h = createHarness({
     html: `
@@ -99,6 +115,7 @@ function setup(t, {
   });
   t.after(() => h.close());
   const { window, document } = h;
+  pageDocument = document;
   window.HTMLElement.prototype.scrollIntoView = function () {};
   const video = document.querySelector('video');
   Object.defineProperty(video, 'paused', { get: () => paused });
@@ -397,9 +414,55 @@ test('image subtitles, no subtitles and an unknown session explain themselves wi
 
   const other = setup(t, { src: 'http://jellyfin.test/Videos/aaaaaaaabbbbccccddddeeeeeeeeeeee/stream.mp4?Static=true' });
   other.JE.toggleSubtitleSync();
-  await flush();
+  // The page is asked next: its subtitle menu never opens here, which takes 3 s to give up on.
+  await new Promise(done => setTimeout(done, 3400));
   assert.match(other.text('.je-subsync-status'), /Couldn't tell which subtitles are playing/);
   assert.deepEqual(other.requests, []);
+});
+
+test('with no session of its own, the track is read from the subtitle menu', async t => {
+  // A wrapper that reports under another device id: the server's session can't be matched to this page.
+  const id = 'aaaaaaaabbbbccccddddeeeeeeeeeeee';
+  const h = setup(t, {
+    src: `http://jellyfin.test/Videos/${id}/stream.mp4?MediaSourceId=src9`,
+    getItem: async (userId, itemId) => ({ Id: itemId, MediaSources: [{ Id: 'src9', MediaStreams: [{ Type: 'Subtitle', Index: 4, DisplayTitle: 'English - SUBRIP', IsTextSubtitleStream: true }] }] })
+  });
+  h.session.DeviceId = 'native-app';
+  h.report();
+  const { document } = h;
+  let menuOpened = 0;
+  document.querySelector('.btnSubtitles').addEventListener('click', () => {
+    menuOpened++;
+    const sheet = document.createElement('div');
+    sheet.className = 'dialogContainer';
+    sheet.innerHTML = '<div class="actionSheet"><div class="actionSheetContent">'
+      + '<button class="actionSheetMenuItem" data-id="-1"><span class="listItemIcon check" style="visibility:hidden"></span></button>'
+      + '<button class="actionSheetMenuItem" data-id="3"><span class="listItemIcon check" style="visibility:hidden"></span></button>'
+      + '<button class="actionSheetMenuItem" data-id="4"><span class="listItemIcon check"></span></button>'
+      + '</div></div>';
+    document.body.append(sheet);
+  });
+  h.JE.toggleSubtitleSync();
+  await flush(120);
+  assert.equal(menuOpened, 1);
+  assert.equal(h.text('.je-subsync-track'), 'English - SUBRIP');
+  assert.deepEqual(h.requests.map(r => r.path), [`/Videos/${id}/src9/Subtitles/4/0/Stream.js`]);
+  assert.equal(h.rows().length, 7);
+});
+
+test('an HLS source with no session takes the item from the OSD favorite button', async t => {
+  const h = setup(t, { src: 'blob:http://jellyfin.test/1234' });
+  h.session.DeviceId = 'native-app';
+  h.report();
+  const { document } = h;
+  document.querySelector('.videoOsdBottom').insertAdjacentHTML('beforeend', '<button class="btnUserRating" data-id="item7"></button>');
+  document.querySelector('.btnSubtitles').addEventListener('click', () => {
+    document.body.insertAdjacentHTML('beforeend', '<div class="dialogContainer"><div class="actionSheet"><div class="actionSheetContent">'
+      + '<button class="actionSheetMenuItem" data-id="2"><span class="listItemIcon check"></span></button></div></div></div>');
+  });
+  h.JE.toggleSubtitleSync();
+  await flush(120);
+  assert.deepEqual(h.requests.map(r => r.path), ['/Videos/item7/item7/Subtitles/2/0/Stream.js']);
 });
 
 test('a failed lines request offers a retry that loads them', async t => {

@@ -583,6 +583,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonStartupRefresh.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/MaintainerrActions.cs",
       "category": "Services"
     },
@@ -3768,6 +3772,24 @@
     },
     {
       "verb": "POST",
+      "path": "/JellyfinEnhanced/jellyseerr/issue/{id}/comment",
+      "method": "ReplyToJellyseerrIssue",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/jellyseerr/issue/{id}/status",
+      "method": "SetJellyseerrIssueStatus",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
       "path": "/JellyfinEnhanced/UploadBrandingImage",
       "method": "UploadBrandingImage",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
@@ -4581,6 +4603,22 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "PipButtonEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "JumpBackButtonEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "RandomButtonEnabled",
       "type": "bool",
       "initializer": null,
@@ -4646,6 +4684,14 @@
     {
       "class": "PluginConfiguration",
       "name": "ShowFileSizes",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ShowItemBitrate",
       "type": "bool",
       "initializer": null,
       "constructor_assignment": "false",
@@ -4869,6 +4915,22 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "MdblistRatingsSourceScales",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": "\"\"",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "MdblistRatingsScaleOnPosters",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "MdblistRatingsShowPercentSymbol",
       "type": "bool",
       "initializer": null,
@@ -4989,6 +5051,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "ShowBitrateTag",
+      "type": "bool",
+      "initializer": "false",
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "ShowAspectRatioTag",
       "type": "bool",
       "initializer": "false",
@@ -5025,6 +5095,14 @@
       "type": "int",
       "initializer": "11",
       "constructor_assignment": "11",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "BitrateTagOrder",
+      "type": "int",
+      "initializer": "12",
+      "constructor_assignment": "12",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -7861,6 +7939,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "SpoilerKeepEpisodeThumbnails",
+      "type": "bool",
+      "initializer": "false",
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "SpoilerBlurTrickplay",
       "type": "bool",
       "initializer": "true",
@@ -8661,6 +8747,22 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "PipButtonEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "JumpBackButtonEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "PauseScreenEnabled",
       "type": "bool",
       "initializer": null,
@@ -8877,6 +8979,22 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "ShowItemBitrate",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "ItemBitrateMode",
+      "type": "string",
+      "initializer": "\"video\"",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "ShowAudioLanguages",
       "type": "bool",
       "initializer": null,
@@ -8941,6 +9059,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "ShowBitrateTag",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "ShowAspectRatioTag",
       "type": "bool?",
       "initializer": null,
@@ -8974,6 +9100,14 @@
     {
       "class": "JellyfinEnhancedUserSettings",
       "name": "VersionsTagOrder",
+      "type": "int?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
+      "name": "BitrateTagOrder",
       "type": "int?",
       "initializer": null,
       "constructor_assignment": null,
@@ -11100,9 +11234,9 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 516,
-    "routes": 225,
-    "configuration_properties": 794,
+    "files": 517,
+    "routes": 227,
+    "configuration_properties": 808,
     "storage_references": 92,
     "scheduled_tasks": 17,
     "locales": 33

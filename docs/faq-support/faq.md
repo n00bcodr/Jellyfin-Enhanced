@@ -122,7 +122,7 @@ Check that the item has Intro or Outro segments, then enable the matching auto-s
 
 !!! note "Required"
 
-    JE reads Jellyfin's stored Intro and Outro media segments; it does not detect them. A segment provider such as Intro Skipper must supply usable start and end boundaries.
+    JE reads Jellyfin's stored Intro and Outro media segments; it does not detect them. A segment provider such as Intro Skipper or TheIntroDB must supply usable start and end boundaries. With TheIntroDB, run Jellyfin's **Media Segment Scan** task first.
 
 1. Check that the item has segments before changing JE settings. The details below explain how to check them with a request.
 2. In the Enhanced panel's **Auto-Skip Settings**, enable the relevant control.

@@ -54,6 +54,11 @@
         // jellyfin-web's own fresh.svg/rotten.svg.
         const TOMATOES_STATUS_LOGOS = { 1: 'rottentomatoes_fresh.png', 0: 'rottentomatoes_rotten.png' };
 
+        // Scale each source's own site uses, for the "source" rating scale. Applied to
+        // Score, not Value: MDBList's Value is not always on the site's scale
+        // (Letterboxd arrives out of 10, the site shows out of 5).
+        const NATIVE_SCALES = { imdb: 10, metacriticuser: 10, myanimelist: 10, letterboxd: 5 };
+
         // Default display order when the admin hasn't configured one: the
         // handful of sources most people care about first, anything else
         // in whatever order the API returned it.
@@ -109,6 +114,20 @@
         function getConfiguredSources() {
             const raw = JE.pluginConfig?.MdblistRatingsSources || '';
             return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+        }
+
+        /**
+         * Admin per-source scale overrides (MdblistRatingsSourceScales),
+         * "source:scale" pairs. Unknown scales are ignored.
+         * @returns {Object<string, number>}
+         */
+        function getSourceScales() {
+            const out = {};
+            String(JE.pluginConfig?.MdblistRatingsSourceScales || '').split(',').forEach(pair => {
+                const [key, value] = pair.split(':').map(s => s.trim().toLowerCase());
+                if (['100', '10', '5'].includes(value)) out[key] = Number(value);
+            });
+            return out;
         }
 
         function injectCss() {
@@ -180,19 +199,27 @@
                 });
 
             const showPercent = !!JE.pluginConfig?.MdblistRatingsShowPercentSymbol;
-            // "10" / "5" rescale MDBList's 0-100 Score; anything else keeps 0-100.
-            const scaleMax = { '10': 10, '5': 5 }[JE.pluginConfig?.MdblistRatingsScale] || 100;
+            const sourceScales = getSourceScales();
+            // A source's own override wins. Otherwise "10" / "5" rescale MDBList's 0-100 Score for every source, "source" uses
+            // NATIVE_SCALES (unlisted sources stay 0-100); anything else keeps 0-100.
+            const scale = JE.pluginConfig?.MdblistRatingsScale;
+            const fixedMax = { '10': 10, '5': 5 }[scale] || 100;
 
             rows.forEach(r => {
                 // r.Score is MDBList's own 0-100 figure, present only when that
                 // source is scored (rogerebert never gets one). Falling back to
                 // r.Value is fine, but "%" only makes sense on a true 0-100 Score.
-                const hasNormalizedScore = r.Score !== null && r.Score !== undefined;
-                const score = hasNormalizedScore ? r.Score : r.Value;
                 const sourceKey = (r.Source || '').toLowerCase();
+                const override = sourceScales[sourceKey];
+                // rogerebert has no Score; its Value is out of 4, converted only
+                // when the admin picked a scale for it.
+                const normalized = r.Score ?? (override && sourceKey === 'rogerebert' ? r.Value * 25 : null);
+                const hasNormalizedScore = normalized !== null && normalized !== undefined;
+                const score = hasNormalizedScore ? normalized : r.Value;
                 const label = LABELS[sourceKey] || r.Source;
+                const scaleMax = override || (scale === 'source' ? NATIVE_SCALES[sourceKey] || 100 : fixedMax);
                 // MDBList's fresh flag can contradict the score; RT rule: >= 60 is Fresh.
-                const freshState = hasNormalizedScore ? (r.Score >= 60 ? 1 : 0) : r.Fresh;
+                const freshState = hasNormalizedScore ? (score >= 60 ? 1 : 0) : r.Fresh;
                 const freshLogo = sourceKey === 'tomatoes' ? TOMATOES_STATUS_LOGOS[freshState] : null;
                 const logo = freshLogo || LOGOS[sourceKey];
                 const link = generateLink(sourceKey, entry.Ids || {}, r.Url, mediaType, title);

@@ -11,8 +11,8 @@ const LOCKED = 'cccccccccccccccccccccccccccccccc';
 
 // Panel controls outside the Media Tags hub that the settings wiring binds by id.
 const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSkipIntroToggle', 'autoSkipOutroToggle', 'autoSkipRecapToggle', 'autoSkipPreviewToggle', 'autoSkipCommercialToggle',
-  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showAudioLanguagesToggle',
-  'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
+  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle',
+  'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
 
 /**
  * The real panel host (ui-panel.js) around the real Media Tags hub with
@@ -33,7 +33,7 @@ function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, p
   }
   const media = { matches: phone, addEventListener() {}, removeEventListener() {} };
   const h = createHarness({
-    html: otherToggles.filter(id => !realUi || !['showWatchProgressToggle', 'showFileSizesToggle', 'showAudioLanguagesToggle', 'removeContinueWatchingToggle'].includes(id)).map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><button id="opener">open</button>',
+    html: otherToggles.filter(id => !realUi || !['showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle', 'removeContinueWatchingToggle'].includes(id)).map(id => `<input type="checkbox" id="${id}">`).join('') + '<input id="pauseScreenDelayInput"><button id="releaseNotesBtn"></button><button id="opener">open</button>',
     JE: {
       pluginConfig: { HelpPanelAutocloseDelay: 60000, ...plugin },
       userConfig: { settings: { tagLayoutSettingsVersion: 1, qualityTagsEnabled: true, ratingTagsEnabled: true, statusTagsEnabled: true, ...stored, isAdmin: admin }, shortcuts: { Shortcuts: [] } },
@@ -830,7 +830,7 @@ test('audio detail languages stay in UI Settings after file sizes, outside Media
   assert.ok(toggle.closest('[data-pane="ui"]'), 'the detail-page preference belongs to UI Settings');
   assert.equal(h.$('#jeMediaTagsHub #showAudioLanguagesToggle'), null);
   const checkboxes = [...h.$('[data-pane="ui"]').querySelectorAll('input[type="checkbox"]')].map(el => el.id);
-  assert.equal(checkboxes.indexOf('showAudioLanguagesToggle'), checkboxes.indexOf('showFileSizesToggle') + 1);
+  assert.equal(checkboxes.indexOf('showAudioLanguagesToggle'), checkboxes.indexOf('showFileSizesToggle') + 2);
   assert.ok(h.$('#jeMediaTagsHub #peopleTagsToggle'), 'People Tags remains in the hub');
   const results = await h.search('Show Audio Languages');
   assert.equal(results.length, 1);

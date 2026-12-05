@@ -9,8 +9,8 @@ import { createHarness } from '../helpers/harness.mjs';
 // endpoints the way Helpers/MediaTagsPortable.cs does.
 
 const otherToggles = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSkipIntroToggle', 'autoSkipOutroToggle', 'autoSkipRecapToggle', 'autoSkipPreviewToggle', 'autoSkipCommercialToggle',
-  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showAudioLanguagesToggle',
-  'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
+  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle', 'showAudioLanguagesToggle',
+  'removeContinueWatchingToggle', 'pauseScreenToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled', 'randomIncludeMovies', 'randomIncludeShows'];
 
 /** plugin.js's key converters (object keys, arrays as they are). */
 const convert = (first) => function walk(obj) {
@@ -371,8 +371,8 @@ const EXPLICIT = {
   UseNativePosterTags: false,
   ShowEditionTag: false, EditionTagOrder: 1, ShowLowQualitySourceTag: true,
   ResolutionTagOrder: 7, SourceTagOrder: 6, DynamicRangeTagOrder: 5, SpecialFormatTagOrder: 4, VideoCodecTagOrder: 3, AudioInfoTagOrder: 2,
-  ShowRuntimeTag: true, ShowAspectRatioTag: true, ShowFrameRateTag: true, ShowVersionsTag: true,
-  RuntimeTagOrder: 10, AspectRatioTagOrder: 9, FrameRateTagOrder: 8, VersionsTagOrder: 11,
+  ShowRuntimeTag: true, ShowAspectRatioTag: true, ShowFrameRateTag: true, ShowVersionsTag: true, ShowBitrateTag: true,
+  RuntimeTagOrder: 10, AspectRatioTagOrder: 9, FrameRateTagOrder: 8, VersionsTagOrder: 11, BitrateTagOrder: 1,
   QualityAudioDisplayMode: 'all', QualityVideoCodecDisplayMode: 'all', QualityHdrDisplayMode: 'all', QualityMinimumResolution: '4k', QualityHideSdr: true,
   SeriesQualityAggregation: 'mixed',
   RatingTagsSources: ['community'],
@@ -387,7 +387,7 @@ const EXPLICIT = {
 const ADMIN = {
   ShowEditionTag: true, EditionTagOrder: 3, ShowLowQualitySourceTag: false,
   ResolutionTagOrder: 2, SourceTagOrder: 1, DynamicRangeTagOrder: 4, SpecialFormatTagOrder: 5, VideoCodecTagOrder: 7, AudioInfoTagOrder: 6,
-  ShowRuntimeTag: false, ShowAspectRatioTag: false, ShowFrameRateTag: false, ShowVersionsTag: false, RuntimeTagOrder: 8, AspectRatioTagOrder: 10, FrameRateTagOrder: 9, VersionsTagOrder: 11,
+  ShowRuntimeTag: false, ShowAspectRatioTag: false, ShowFrameRateTag: false, ShowVersionsTag: false, ShowBitrateTag: false, RuntimeTagOrder: 8, AspectRatioTagOrder: 10, FrameRateTagOrder: 9, VersionsTagOrder: 11, BitrateTagOrder: 12,
   QualityAudioDisplayMode: 'highest', QualityVideoCodecDisplayMode: 'highest', QualityHdrDisplayMode: 'highest', QualityMinimumResolution: '1080p', QualityHideSdr: false,
   SeriesQualityAggregation: 'best', LanguageTagsPriority: 'fr', LanguageTagsPriorityStrict: true, TagScale: 'smaller', TagGap: 'tight',
 };

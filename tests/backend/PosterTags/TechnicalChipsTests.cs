@@ -38,13 +38,39 @@ public class TechnicalChipsTests
     public void TechnicalDefaultsAreOffAndPageOrderValuesAreValidated()
     {
         var config = new PluginConfiguration();
-        Assert.False(config.ShowRuntimeTag || config.ShowAspectRatioTag || config.ShowFrameRateTag || config.StatusTagsScenes);
-        foreach (var field in new[] { "RuntimeTagOrder", "AspectRatioTagOrder", "FrameRateTagOrder" })
+        Assert.False(config.ShowRuntimeTag || config.ShowAspectRatioTag || config.ShowFrameRateTag || config.ShowBitrateTag || config.StatusTagsScenes);
+        foreach (var field in new[] { "RuntimeTagOrder", "AspectRatioTagOrder", "FrameRateTagOrder", "BitrateTagOrder" })
         {
             Assert.True(MediaTagsPageFields.TryNormalize(field, 10, out _, out _));
             Assert.False(MediaTagsPageFields.TryNormalize(field, 0, out _, out _));
             Assert.False(MediaTagsPageFields.TryNormalize(field, 100, out _, out _));
         }
+    }
+
+    [Theory]
+    [InlineData(12345678, "12.3 Mbps")]
+    [InlineData(1000000, "1.0 Mbps")]
+    [InlineData(640000, "640 kbps")]
+    [InlineData(999, null)]
+    [InlineData(0, null)]
+    [InlineData(null, null)]
+    public void BitrateChipShowsTheShownVersionsTotalBitrateAndNeverOnSeries(int? bitrate, string? expected)
+    {
+        var streamData = new TagStreamData
+        {
+            Streams = [new() { Type = "Video", SourceId = "first", Height = 1080, Codec = "h264" }],
+            Sources = [new() { Id = "first", Bitrate = bitrate }, new() { Id = "second", Bitrate = 78000000 }],
+        };
+        string[] Chips(string type, bool shown)
+        {
+            var settings = PosterTagSettings.FromSettingsJson(JsonSerializer.Serialize(new { QualityTagsEnabled = true, ShowBitrateTag = shown }), new PluginConfiguration());
+            var layout = PosterTagResolver.Resolve(new TagCacheEntry { Type = type, StreamData = streamData }, settings, new(type, false, null, null, null), false);
+            return layout?.Groups.SelectMany(g => g.Tags).OfType<QualityTag>().Where(t => t.Category == "bitrate").Select(t => t.Label).ToArray() ?? [];
+        }
+
+        Assert.Equal(expected == null ? [] : new[] { expected }, Chips("Movie", true));
+        Assert.Empty(Chips("Movie", false));
+        Assert.Empty(Chips("Series", true));
     }
 
     [Theory]

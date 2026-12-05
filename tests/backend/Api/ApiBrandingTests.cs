@@ -78,9 +78,11 @@ public class ApiBrandingTests
         Assert.Equal(string.Empty, Version());
         Form(c, "elsewhere-icon.png");
         Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
+        // Backdate the first upload before reading its version: two uploads within one filesystem clock
+        // step get the same write time, and with the same bytes the same version.
+        File.SetLastWriteTimeUtc(Path.Combine(Plugin.BrandingDirectory, "elsewhere-icon.png"), DateTime.UtcNow.AddMinutes(-5));
         var first = Version();
         Assert.NotEqual(string.Empty, first);
-        File.SetLastWriteTimeUtc(Path.Combine(Plugin.BrandingDirectory, "elsewhere-icon.png"), DateTime.UtcNow.AddMinutes(-5));
         Form(c, "elsewhere-icon.png");
         Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
         Assert.NotEqual(first, Version());

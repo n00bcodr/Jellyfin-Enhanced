@@ -213,6 +213,15 @@
                 font-weight: 500;
                 display: inline-flex;
                 align-items: center;
+                gap: 8px;
+            }
+            .jellyseerr-radio-option > svg {
+                width: 20px;
+                height: 20px;
+                flex: 0 0 auto;
+            }
+            .jellyseerr-radio-option > .material-icons {
+                font-size: 20px !important; /* beats the icon helper's inline 1em */
             }
             .jellyseerr-radio-input:checked + .jellyseerr-radio-option {
                 border-color: var(--primary-accent-color, #1e88e5);

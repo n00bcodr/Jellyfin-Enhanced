@@ -790,6 +790,26 @@
     };
 
     /**
+     * Adds a comment to a Seerr issue and drops the cached issue reads so the next one shows it.
+     * @param {number} issueId
+     * @param {string} message
+     */
+    api.replyToIssue = async function(issueId, message) {
+        await post(`/issue/${issueId}/comment`, { message });
+        JE.requestManager?.clearCacheMatching('jellyseerr:/issue');
+    };
+
+    /**
+     * Resolves or reopens a Seerr issue.
+     * @param {number} issueId
+     * @param {'open'|'resolved'} status
+     */
+    api.setIssueStatus = async function(issueId, status) {
+        await post(`/issue/${issueId}/status`, { status });
+        JE.requestManager?.clearCacheMatching('jellyseerr:/issue');
+    };
+
+    /**
      * Fetches the necessary data for advanced request options (servers, profiles, folders).
      * @param {string} mediaType - 'movie' for Radarr, 'tv' for Sonarr.
      * @returns {Promise<{servers: Array, tags: Array}>}
@@ -820,6 +840,9 @@
                             const details = await get(`/${serverType}/${server.id}`);
                             return {
                                 ...server,
+                                // The list route lacks the default tags (Sonarr's is empty, with no anime tags); only the details route has them.
+                                activeTags: details.server?.activeTags ?? server.activeTags,
+                                activeAnimeTags: details.server?.activeAnimeTags,
                                 qualityProfiles: details.profiles || [],
                                 rootFolders: details.rootFolders || [],
                                 tags: details.tags || []

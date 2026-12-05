@@ -10,6 +10,7 @@
 #JellyfinEnhancedForm .je-quality-cat-admin-row { display: flex; align-items: center; gap: 6px; }
 #JellyfinEnhancedForm .je-quality-cat-admin-row .checkboxContainer { flex: 1; margin: 0; }
 #JellyfinEnhancedForm .je-quality-cat-admin-row .jea-btn { padding: 2px 8px; min-width: 0; }
+#JellyfinEnhancedForm .je-quality-cat-admin-row .je-mdblist-source-scale { width: auto; flex: none; margin: 0; padding: 2px 6px; }
 #JellyfinEnhancedForm .je-details-section { margin: 6px 0; }
 #JellyfinEnhancedForm #overview .je-quick-actions-grid { gap: 8px; }
 

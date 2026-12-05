@@ -1398,7 +1398,7 @@
     order: -1;
 }
 /* Every tab is shown inline-block in search mode (so the grid gap does not apply): space the cards by margin. */
-#JellyfinEnhancedPage #JellyfinEnhancedForm.je-search-mode > .jellyfin-tab-content > fieldset {
+#JellyfinEnhancedPage #JellyfinEnhancedForm.je-search-mode > .jellyfin-tab-content > * {
     margin: 0 0 20px !important;
 }
 .je-search-match {

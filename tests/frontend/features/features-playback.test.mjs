@@ -9,13 +9,46 @@ test('playback speed steps, clamps at supported limits and resets',t=>{
 });
 test('playback controls without a video or an OSD say they are not available with this player',async t=>{
  // No <video> (a native-shell player such as Jellyfin Desktop's mpv) and no OSD to drive instead.
- const h=setup(t,'');h.load('enhanced/player/osd-playback.js');h.JE.adjustPlaybackSpeed('increase');h.JE.resetPlaybackSpeed();h.JE.jumpToPercentage(50);
+ const h=setup(t,'');h.load('enhanced/player/osd-playback.js');h.JE.adjustPlaybackSpeed('increase');h.JE.resetPlaybackSpeed();h.JE.jumpToLastPosition();
  for(let i=0;i<20&&h.toasts.length<3;i++)await new Promise(done=>setTimeout(done,5));
  assert.deepEqual(h.toasts,Array(3).fill('{{icon:info}} Not available with this player'));
 });
-test('percentage seek uses actual duration and last-position tracker is consumed once',t=>{
- const h=setup(t);Object.defineProperty(h.video,'duration',{value:200});h.JE.jumpToPercentage(25);assert.equal(h.video.currentTime,50);h.JE.attachSeekTracker(h.video);h.JE.attachSeekTracker(h.video);h.video.dispatchEvent(new h.window.Event('timeupdate'));h.video.currentTime=100;h.video.dispatchEvent(new h.window.Event('seeking'));h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,50);h.video.currentTime=80;h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,80);
+test('the percentage shortcut only shows its message and the last-position tracker is consumed once',t=>{
+ const h=setup(t);Object.defineProperty(h.video,'duration',{value:200});h.JE.jumpToPercentage(25);assert.equal(h.video.currentTime,0,'jellyfin-web does the seek');assert.equal(h.toasts.at(-1),'toast_jumped_to:{"percent":25}');h.video.currentTime=50;h.JE.attachSeekTracker(h.video);h.JE.attachSeekTracker(h.video);h.video.dispatchEvent(new h.window.Event('timeupdate'));h.video.currentTime=100;h.video.dispatchEvent(new h.window.Event('seeking'));h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,50);h.video.currentTime=80;h.JE.jumpToLastPosition();assert.equal(h.video.currentTime,80);
 });
 test('player item identity comes from the video route id',t=>{
  const h=setup(t);h.window.location.hash='#!/video?id=route-item';assert.equal(h.JE.internals.player.getCurrentVideoItemId(),'route-item');
+});
+test('optional player buttons follow their settings, are added once and run their action',t=>{
+ const h=setup(t,'<video></video><div class="videoOsdBottom"><div><button class="btnPip hide"></button><button class="btnVideoOsdSettings"></button></div></div>');
+ let touch=false;h.window.matchMedia=query=>({matches:touch&&query==='(pointer: coarse)'});
+ let pip=0,jumps=0;const ids=()=>[...h.document.querySelectorAll('[id^="je-"][type="button"]')].map(b=>b.id);
+ Object.defineProperty(h.document,'pictureInPictureEnabled',{value:true,configurable:true});
+ h.video.requestPictureInPicture=()=>{pip++;return Promise.resolve();};h.JE.jumpToLastPosition=()=>jumps++;
+ h.JE.addPlayerButtons();assert.deepEqual(ids(),[]);
+ h.JE.currentSettings={pipButtonEnabled:true,jumpBackButtonEnabled:true};h.JE.addPlayerButtons();assert.deepEqual(ids(),[],'not with a mouse');
+ touch=true;h.JE.addPlayerButtons();h.JE.addPlayerButtons();
+ assert.deepEqual(ids(),['je-pip-button','je-jump-back-button']);
+ for(const id of ids())h.document.getElementById(id).click();assert.deepEqual([pip,jumps],[1,1]);
+ h.document.querySelector('.btnPip').classList.remove('hide');h.JE.addPlayerButtons();assert.deepEqual(ids(),['je-jump-back-button'],'the native PiP button wins');
+ h.JE.currentSettings={};h.JE.addPlayerButtons();assert.deepEqual(ids(),[]);
+});
+test('the Audio Menu shortcut does nothing until assigned, then opens the audio menu once',t=>{
+ const state={activeShortcuts:{AudioMenu:''}};let opened=0;
+ const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/events.js');
+ h.document.querySelector('.btnAudio').addEventListener('click',()=>opened++);
+ const press=()=>h.JE.keyListener(new h.window.KeyboardEvent('keydown',{key:'u'}));
+ press();assert.equal(opened,0);state.activeShortcuts.AudioMenu='U';press();assert.equal(opened,1);
+ h.document.body.insertAdjacentHTML('beforeend','<div class="actionSheet"></div>');press();assert.equal(opened,1);
+});
+test('disabling Jump to % keeps number keys from jellyfin-web; enabled, they pass through',t=>{
+ const state={activeShortcuts:{JumpToPercentage:'0-9'}};const jumps=[],host=[];
+ const h=createHarness({JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key,jumpToPercentage:p=>jumps.push(p)}});t.after(()=>h.close());h.load('enhanced/events.js');
+ h.document.addEventListener('keydown',h.JE.keyListener,true);h.document.addEventListener('keydown',e=>host.push(e.key));
+ const press=(key,code,extra)=>h.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown',{key,code,bubbles:true,...extra}));
+ press('5','Digit5');assert.deepEqual([jumps,host],[[50],['5']]);
+ state.activeShortcuts.JumpToPercentage='';host.length=0;
+ press('5','Digit5');press('7','Numpad7');press('%','Digit5',{shiftKey:true});assert.deepEqual(host,[]);
+ press('ArrowLeft','Numpad4');press('5','Digit5',{ctrlKey:true});assert.deepEqual(host,['ArrowLeft','5'],'navigation and browser shortcuts still pass');
+ assert.deepEqual(jumps,[50]);
 });

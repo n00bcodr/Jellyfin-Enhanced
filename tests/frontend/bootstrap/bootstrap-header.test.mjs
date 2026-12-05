@@ -325,3 +325,16 @@ test('crowded MUI header includes native spacing when allocating inline actions'
   assert.equal(h.document.querySelector('[title="Appearance"]').classList.contains('je-header-overflowed'), false);
   assert.equal(h.document.querySelector('[href="#search"]').classList.contains('je-header-overflowed'), true);
 });
+
+test('a full-width item wrapped under the toolbar row takes no room from header actions', async t => {
+  const h = crowdedMuiHeader(t, 1000);
+  const crumbs = h.document.createElement('div'); crumbs.id = 'kefinTweaks-breadcrumbs-wrapper'; h.toolbar.appendChild(crumbs);
+  const rect = h.window.HTMLElement.prototype.getBoundingClientRect;
+  h.window.HTMLElement.prototype.getBoundingClientRect = function() {
+    return this === crumbs ? { left: 0, right: 1000, top: 40, bottom: 70, width: 1000, height: 30 } : rect.call(this);
+  };
+  h.resize(1000);
+  await h.flush(); await h.flush();
+  assert.equal(h.tray.querySelectorAll('.je-header-overflowed').length, 0);
+  assert.equal(h.document.querySelectorAll('.je-launcher-action').length, 0);
+});

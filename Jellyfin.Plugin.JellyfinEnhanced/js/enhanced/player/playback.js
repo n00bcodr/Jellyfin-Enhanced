@@ -62,25 +62,11 @@
     };
 
     /**
-     * Jumps to a specific percentage of the video's duration.
-     * @param {number} percentage The percentage to jump to (0-100).
+     * Shows the message for a number-key jump. jellyfin-web's player does the seek itself
+     * (since 10.6), so seeking here would seek twice. Disabling is handled in events.js.
+     * @param {number} percentage The percentage jellyfin-web jumps to (0-100).
      */
     JE.jumpToPercentage = (percentage) => {
-        const video = getVideo();
-        if (!video) {
-            // A player without a <video> (mpv in Jellyfin Desktop): jellyfin-web's position slider.
-            if (JE.internals.osdPlayback.seekToPercent(percentage)) {
-                JE.toast(JE.t('toast_jumped_to', { percent: percentage }));
-            } else {
-                JE.toast(playerUnsupportedText());
-            }
-            return;
-        }
-        if (!video.duration) {
-            JE.toast(JE.t('toast_no_video_found'));
-            return;
-        }
-        video.currentTime = video.duration * (percentage / 100);
         JE.toast(JE.t('toast_jumped_to', { percent: percentage }));
     };
 
@@ -716,6 +702,65 @@
         const mins = Math.floor(targetTime / 60);
         const secs = Math.floor(targetTime % 60).toString().padStart(2, '0');
         JE.toast(tWithFallback('toast_jumped_back', '{{icon:rewind}} Jumped back to {time}', { time: `${mins}:${secs}` }));
+    };
+
+    // ── Optional player buttons (touch devices have no shortcut keys) ───────
+
+    const PLAYER_BUTTONS = [
+        {
+            id: 'je-pip-button', setting: 'pipButtonEnabled', icon: 'picture_in_picture_alt',
+            label: () => tWithFallback('player_pip_button', 'Picture-in-Picture'),
+            available: () => {
+                const video = getVideo();
+                // jellyfin-web has its own button on some devices; never show two.
+                return !!video && document.pictureInPictureEnabled && !video.disablePictureInPicture
+                    && !document.querySelector('.videoOsdBottom .btnPip:not(.hide)');
+            },
+            press: () => {
+                const request = document.pictureInPictureElement
+                    ? document.exitPictureInPicture()
+                    : getVideo()?.requestPictureInPicture();
+                request?.catch(err => console.error('🪼 Jellyfin Enhanced: PiP Error:', err));
+            }
+        },
+        {
+            id: 'je-jump-back-button', setting: 'jumpBackButtonEnabled', icon: 'undo',
+            label: () => tWithFallback('shortcut_JumpToLastPosition', 'Jump to Last Position'),
+            available: () => true,
+            press: () => JE.jumpToLastPosition()
+        }
+    ];
+
+    /**
+     * On touch devices, adds the enabled buttons before the player's Settings button and removes the others.
+     * Called on every video-page DOM update.
+     */
+    JE.addPlayerButtons = () => {
+        const settingsButton = document.querySelector('.videoOsdBottom .btnVideoOsdSettings');
+        // Touch devices only: a mouse and keyboard already have the shortcut and the browser's PiP.
+        const touch = window.matchMedia?.('(pointer: coarse)').matches === true;
+        for (const spec of PLAYER_BUTTONS) {
+            const existing = document.getElementById(spec.id);
+            if (!touch || JE.currentSettings?.[spec.setting] !== true || !spec.available()) {
+                existing?.remove();
+                continue;
+            }
+            if (!settingsButton || existing?.parentElement === settingsButton.parentElement) continue;
+            existing?.remove();
+            const label = spec.label();
+            const button = document.createElement('button', 'paper-icon-button-light');
+            button.id = spec.id;
+            button.type = 'button';
+            button.classList.add('autoSize', 'paper-icon-button-light');
+            button.title = label;
+            button.setAttribute('aria-label', label);
+            button.innerHTML = `<span class="xlargePaperIconButton material-icons ${spec.icon}" aria-hidden="true"></span>`;
+            button.addEventListener('click', (e) => {
+                e.stopPropagation();
+                spec.press();
+            });
+            settingsButton.insertAdjacentElement('beforebegin', button);
+        }
     };
 
     // ── Segment-data skip (primary), skip-button click (fallback) ───────────
@@ -1369,6 +1414,42 @@
                 console.warn('🪼 Jellyfin Enhanced: track cycling failed:', err);
             })
             .finally(() => { pendingMenuOpen = null; });
+    }
+
+    /**
+     * The stream index of the subtitle track playing, read from the checked row of jellyfin-web's own
+     * subtitle menu (opened without showing it and closed again). For when the server's session can't
+     * be matched to this page (some wrappers report under another device id).
+     * @returns {Promise<number|null>} The index (-1 when subtitles are off), null when the menu can't be read.
+     */
+    async function readActiveSubtitleIndex() {
+        if (!isOnVideoPage() || pendingMenuOpen) return null;
+        const selector = 'button.btnSubtitles';
+        const title = osdButtonTitle(selector);
+        const style = document.createElement('style');
+        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
+        document.head.appendChild(style);
+        try {
+            closeActionSheet();
+            pendingMenuOpen = openOsdMenu(selector, title);
+            const container = await pendingMenuOpen;
+            if (!container) return null;
+            const checked = Array.from(container.querySelectorAll('.actionSheetMenuItem'))
+                .filter(item => /^-?\d+$/.test(item.getAttribute('data-id') || ''))
+                .find(item => {
+                    const check = item.querySelector('.listItemIcon.check');
+                    return check && getComputedStyle(check).visibility !== 'hidden';
+                });
+            closeActionSheet(container);
+            return checked ? Number(checked.getAttribute('data-id')) : null;
+        } catch (err) {
+            console.warn('🪼 Jellyfin Enhanced: reading the subtitle menu failed', err);
+            return null;
+        } finally {
+            pendingMenuOpen = null;
+            // After the sheet's exit animation, or it would flash visible while closing.
+            setTimeout(() => style.remove(), 400);
+        }
     }
 
     // ── DOM-free track cycling (primary path) ────────────────────────────────
@@ -2192,7 +2273,9 @@
     JE.internals.player = Object.assign(JE.internals.player || {}, {
         getVideo,
         getCurrentVideoItemId,
-        probeOwnSession
+        probeOwnSession,
+        readActiveSubtitleIndex,
+        getActiveMediaSourceId
     });
 
 })(window.JellyfinEnhanced);

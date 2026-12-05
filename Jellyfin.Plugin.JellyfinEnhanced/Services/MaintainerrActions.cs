@@ -17,7 +17,7 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
     /// <summary>One of Maintainerr's collections as its <c>GET /api/collections</c> lists it.</summary>
-    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId);
+    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId, bool Deletes = true);
 
     /// <summary>One of Maintainerr's Radarr or Sonarr servers (<c>GET /api/settings/radarr|sonarr</c>), with its key for the probe only.</summary>
     public sealed record MaintainerrArrServer(int Id, string Name, string Url, string ApiKey);
@@ -114,7 +114,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// Pick the manual collection for an item among <paramref name="collections"/>: active manual
-        /// collections of the item's type on the item's library (<paramref name="libraryId"/>, N format);
+        /// collections whose action deletes, of the item's type on the item's library (<paramref name="libraryId"/>, N format);
         /// several of them are told apart by the *arr server that holds the item (<paramref name="servers"/>
         /// lists Maintainerr's servers of a kind, read only then; <paramref name="holds"/> answers true, false,
         /// or null when a server could not be asked). No fit, or more than one, fails with a reason naming the
@@ -124,7 +124,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         {
             var type = MediaType(item);
             if (type == null) return MaintainerrMatch.Fail("Only movies, series and seasons can be marked.");
-            var manual = collections.Where(c => c.IsActive && c.Manual).ToList();
+            var manual = collections.Where(c => c.IsActive && c.Manual && c.Deletes).ToList();
             if (manual.Count == 0) return MaintainerrMatch.Fail(NoManualCollection(collections));
             var typed = manual.Where(c => c.Type == type).ToList();
             if (typed.Count == 0) return MaintainerrMatch.Fail($"Maintainerr has no manual collection for {type}s (it has: {Names(manual)}).");
@@ -175,11 +175,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>The "no manual collection" reason, with what Maintainerr did return so the administrator can see which condition failed.</summary>
         private static string NoManualCollection(IReadOnlyList<MaintainerrCollection> collections)
         {
-            const string Hint = "A manual collection comes from a Maintainerr rule with 'Use manual collection' on; the rule must also be active.";
+            const string Hint = "A manual collection comes from a Maintainerr rule with 'Use manual collection' on; the rule must also be active and its action must delete files.";
             if (collections.Count == 0) return "Maintainerr returned no collections. " + Hint;
-            var found = string.Join(", ", collections.Take(5).Select(c => $"{c.Title} ({(c.Manual ? "manual" : "not manual")}, {(c.IsActive ? "active" : "inactive")})"));
+            var found = string.Join(", ", collections.Take(5).Select(c => $"{c.Title} ({(c.Manual ? "manual" : "not manual")}, {(c.IsActive ? "active" : "inactive")}{(c.Deletes ? "" : ", does not delete")})"));
             if (collections.Count > 5) found += ", ...";
-            return $"Maintainerr has no active manual collection. It returned {collections.Count}: {found}. {Hint}";
+            return $"Maintainerr has no active manual collection that deletes. It returned {collections.Count}: {found}. {Hint}";
         }
 
         private static string Names(IEnumerable<MaintainerrCollection> collections) => string.Join(", ", collections.Select(c => c.Title));
@@ -265,7 +265,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     c.TryGetProperty("manualCollection", out var manual) && manual.ValueKind == JsonValueKind.True,
                     c.TryGetProperty("deleteAfterDays", out var days) && days.ValueKind == JsonValueKind.Number && days.TryGetInt32(out var dd) ? dd : null,
                     Int(c, "radarrSettingsId"),
-                    Int(c, "sonarrSettingsId")));
+                    Int(c, "sonarrSettingsId"),
+                    LeavingSoonService.Deletes(c)));
             }
 
             return result;

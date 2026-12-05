@@ -10,7 +10,7 @@
     const internal = JE.internals.features = JE.internals.features || {};
 
     const {
-        displayWatchProgress, displayItemSize, displayAudioLanguages, displayReleaseDate,
+        displayWatchProgress, displayItemSize, displayItemBitrate, displayAudioLanguages, displayReleaseDate,
         prefetchItemStats, discardItemStatsPrefetch, prefetchReleaseDate, discardReleasePrefetch
     } = internal;
 
@@ -34,6 +34,8 @@
     const FEATURES_SUPPORTED_TYPES = ['Episode', 'Season', 'Series', 'Movie', 'BoxSet', 'Playlist'];
     // Types that support audio languages (excludes BoxSet and Playlist)
     const AUDIO_LANGUAGES_SUPPORTED_TYPES = ['Episode', 'Season', 'Series', 'Movie'];
+    // Types with a file of their own to read a bitrate from
+    const BITRATE_SUPPORTED_TYPES = ['Episode', 'Movie'];
 
     // Types that support hiding
     const HIDE_SUPPORTED_TYPES = ['Movie', 'Series', 'Episode', 'Season'];
@@ -340,6 +342,9 @@
             }
             if (JE?.currentSettings?.showFileSizes) {
                 displayItemSize(itemId, container, selectedSourceId);
+            }
+            if (JE?.currentSettings?.showItemBitrate && BITRATE_SUPPORTED_TYPES.includes(lastDetailsItemType)) {
+                displayItemBitrate(itemId, container, selectedSourceId);
             }
             if (JE?.currentSettings?.showAudioLanguages && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(lastDetailsItemType)) {
                 displayAudioLanguages(itemId, container, selectedSourceId);

@@ -199,13 +199,21 @@
   }
 
   /**
+   * A release or air date as a Date. TMDB gives calendar days with no time or timezone ("2026-04-26"), which
+   * `new Date` would read as UTC midnight: the day before, west of UTC.
+   * @param {string} value
+   * @returns {Date}
+   */
+  const calendarDate = (value) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+
+  /**
    * Format future release date as relative time
    * Examples: "today", "tomorrow", "in 7 days", "on 14th February"
    */
   function formatFutureReleaseDate(dateStr) {
     if (!dateStr) return null;
 
-    const date = new Date(dateStr);
+    const date = calendarDate(dateStr);
     if (isNaN(date.getTime())) return null;
 
     const now = new Date();
@@ -261,7 +269,7 @@
       : (item.digitalReleaseDate || item.theatricalReleaseDate);
     if (!releaseDate) return false;
 
-    const date = new Date(releaseDate);
+    const date = calendarDate(releaseDate);
     if (isNaN(date.getTime())) return false;
 
     const now = new Date();

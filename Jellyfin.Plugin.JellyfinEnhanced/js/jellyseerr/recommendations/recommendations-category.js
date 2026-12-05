@@ -31,19 +31,16 @@
   const BACK_KEY = 'jeCategoryBack';
 
   /**
-   * One page of a category feed, under the page's filters as the feed's kind takes them.
-   * @param {{path: string, kind: ('movie'|'tv'|null)}} feed
+   * One page of a category feed, in the page's order and under its filters as the feed's kind takes them.
+   * @param {{path: string, kind: ('movie'|'tv'|null), sort: string}} feed
    * @param {number} page
    * @returns {Promise<any>}
    */
-  const fetchFeedPage = (feed, page) => P.feedPage(feed.path, feed.kind, page);
+  const fetchFeedPage = (feed, page) => P.feedPage(feed.path, feed.kind, page, undefined, feed.sort);
 
-  // Seerr only reads sortBy server-side for its plain /discover/movies and
-  // /discover/tv routes - genre, studio, network, upcoming and trending all
-  // ignore it. So sorting is done client-side on each fetched page instead,
-  // which works everywhere (including the mixed movie/TV Trending feed,
-  // since it just checks whichever date field an item actually has) at the
-  // cost of only sorting within each already-loaded page, not globally.
+  // Most feeds are asked for the page's order (P.sortQuery). Trending and a
+  // plain upcoming feed take none, so their pages are sorted here, each on its
+  // own. The same comparison picks between the heads of two sorted feeds.
   function sortResults(results, sortBy) {
     if (!sortBy) return results;
     const sorted = [...results];
@@ -132,9 +129,11 @@
    * @param {{feeds: Array<{path: string, mediaType?: string, kind?: string}>}} category
    */
   function newCategoryState(category) {
+    const sort = JE.discoveryFilter.getSortMode(SORT_MODULE);
     return {
       activeScrollObserver: null,
       isLoading: false,
+      sort,
       // Whether the All | Movies | Series control governs this page.
       filtered: false,
       // Per-feed cursor: page is the last page committed (0 = page 1 still
@@ -143,7 +142,8 @@
       // time while the other feed keeps paging, e.g. Seerr down beside TMDB).
       // kind is the kind the filters are asked for (null: Trending takes none,
       // its titles are kept here by what each says of itself).
-      feeds: category.feeds.map(f => ({ path: f.path, mediaType: f.mediaType || null, kind: f.kind || null, page: 0, totalPages: 0, hasMore: true, seen: 0, failing: false }))
+      // buffer: a sorted feed's rows still waiting for their place beside the other feed's.
+      feeds: category.feeds.map(f => ({ path: f.path, mediaType: f.mediaType || null, kind: f.kind || null, sort, serverSorted: !!P.sortQuery(f.path, f.kind, sort), buffer: [], page: 0, totalPages: 0, hasMore: true, seen: 0, failing: false }))
     };
   }
 
@@ -185,12 +185,42 @@
       || (mode === MODES.MOVIES ? f.mediaType === 'movie' : f.mediaType === 'tv'));
   }
 
+  /** Whether the page puts two feeds into one order (a studio or network page with a sort set). */
+  const isMerged = (st) => !!st.sort && st.feeds.length > 1;
+
   /**
-   * Merges the feeds' page results into one list (interleaved 1:1 when two
-   * feeds answered, as the "More from" sections do).
-   * @param {Array<Array<any>>} perFeed - Results per feed, in feed order
+   * Takes the next titles of two sorted feeds in order, for as long as that
+   * order is known: a feed with nothing waiting but more pages to read may
+   * still come first, so the others wait for it. A failing feed holds nobody
+   * back (its titles then follow, out of order, once it answers again).
+   * @param {ReturnType<typeof newCategoryState>['feeds']} feeds
+   * @param {string} sort
+   * @returns {Array}
    */
-  function mergeFeedResults(perFeed) {
+  function takeInOrder(feeds, sort) {
+    const taken = [];
+    while (!feeds.some(f => f.buffer.length === 0 && f.hasMore && !f.failing)) {
+      const waiting = feeds.filter(f => f.buffer.length > 0);
+      if (waiting.length === 0) break;
+      const first = sortResults(waiting.map(f => f.buffer[0]), sort)[0];
+      taken.push(waiting.find(f => f.buffer[0] === first).buffer.shift());
+    }
+    return taken;
+  }
+
+  /**
+   * Merges the feeds' page results into one list: by the page's order when one
+   * is set, otherwise interleaved 1:1 when two feeds answered, as the "More
+   * from" sections do.
+   * @param {ReturnType<typeof newCategoryState>} st
+   * @param {ReturnType<typeof newCategoryState>['feeds']} feeds - The feeds read
+   * @param {Array<Array<any>>} perFeed - Their results, in the same order
+   */
+  function mergeFeedResults(st, feeds, perFeed) {
+    if (isMerged(st)) {
+      feeds.forEach((feed, i) => feed.buffer.push(...perFeed[i]));
+      return takeInOrder(activeFeeds(st), st.sort);
+    }
     if (perFeed.length < 2) return perFeed[0] || [];
     return JE.discoveryFilter.interleaveArrays(perFeed[0], perFeed[1]);
   }
@@ -227,7 +257,8 @@
     // the scroll engine's empty-page valve decide when to stop.
     feed.hasMore = pageNumber < feed.totalPages;
     feed.seen += results.length;
-    return sortResults(results, JE.discoveryFilter.getSortMode(SORT_MODULE));
+    // (A sorted feed keeps its own order: the dates shown differ here and there from the ones sorted by.)
+    return feed.serverSorted ? results : sortResults(results, feed.sort);
   }
 
   /**
@@ -240,6 +271,8 @@
     return JE.discoveryFilter.createFilterControl(FILTER_MODULE, (newMode) => {
       writeAddress();
       JE.discoveryFilter.applyFilterVisibility(container, newMode);
+      // Two feeds in one order: the types shown decide that order, so the list is built again.
+      if (isMerged(state.categoryState)) { reload(container); return; }
       noteIfNothing(state.categoryState, container);
       armScroll(container);
     });
@@ -280,6 +313,11 @@
     st.isLoading = true;
     const pageBudget = Number.isFinite(hint?.pageBudget) ? Math.max(0, hint.pageBudget) : Infinity;
     let feeds = activeFeeds(st).filter(f => f.hasMore);
+    // Two feeds in one order: only the one the others are waiting for is read.
+    if (isMerged(st)) {
+      const wanted = feeds.filter(f => f.buffer.length === 0 || f.failing);
+      if (wanted.length > 0) feeds = wanted;
+    }
     // With less empty-page budget left than feeds, read fewer feeds so the
     // valve is reached exactly instead of this load planning zero pages
     // (which the engine takes as "no progress" and stops without the button).
@@ -327,7 +365,7 @@
       });
       if (firstError && committed === 0) throw firstError;
 
-      let results = mergeFeedResults(perFeed);
+      let results = mergeFeedResults(st, feeds, perFeed);
       if (categoryDeduplicator) results = categoryDeduplicator.filter(results);
       // Filters out already-in-library/hidden items - a raw non-empty API
       // page can still render zero actual cards.
@@ -394,7 +432,7 @@
       console.error(`${logPrefix} Failed to load category page 1; it will be retried`, s.reason);
       return [];
     });
-    let results = mergeFeedResults(perFeed);
+    let results = mergeFeedResults(st, st.feeds, perFeed);
     if (categoryDeduplicator) results = categoryDeduplicator.filter(results);
     const fragment = JE.discoveryFilter.createCardsFragment(keepOnPage(st, results), { cardClass: 'portraitCard' });
     yieldStats.fetched += results.length;

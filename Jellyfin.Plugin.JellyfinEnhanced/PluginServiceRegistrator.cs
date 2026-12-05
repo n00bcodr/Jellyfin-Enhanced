@@ -86,6 +86,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             serviceCollection.AddSingleton<ReclaimerrActions>();
             serviceCollection.AddSingleton<LeavingSoonHomeSection>();
             serviceCollection.AddHostedService(sp => sp.GetRequiredService<LeavingSoonHomeSection>());
+            // Reads the Leaving soon facts once after start, so a dropped snapshot is not empty until the hourly task.
+            serviceCollection.AddHostedService<LeavingSoonStartupRefresh>();
             serviceCollection.AddSingleton<AnilistReviewsService>();
             serviceCollection.AddSingleton<ReviewTranslationService>();
             serviceCollection.AddSingleton<MdblistService>();

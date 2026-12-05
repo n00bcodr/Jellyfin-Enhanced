@@ -94,6 +94,7 @@
             || 'Unknown Show';
 
         const showAdvanced = JE.jellyseerrAPI.shouldShowAdvanced();
+        const isAnime = JE.jellyseerrModal.isAnimeMedia?.(tvDetails) === true;
 
         // No TVDB id on TMDB (common for anime): Seerr can't hand the show to
         // Sonarr, and its own web UI asks the user to pick a match (#653).
@@ -111,7 +112,7 @@
         // Show season selection UI with Select All checkbox header
         const bodyHtml = `${JE.jellyseerrModal.autoApproveNoticeHTML('tv', is4k)}${needsTvdbMatch ? buildTvdbMatchHTML() : ''}<div class="jellyseerr-season-list">
             ${partialRequestsEnabled && !singleSeasonOnly ? '<div class="jellyseerr-season-header-row"><input type="checkbox" class="jellyseerr-season-checkbox" id="jellyseerr-select-all-seasons"><label class="jellyseerr-season-header-label" for="jellyseerr-select-all-seasons">' + JE.t('jellyseerr_select_all_seasons') + '</label><div></div><div></div></div>' : ''}
-        </div>${showAdvanced ? createAdvancedOptionsHTML('tv', { showUser: JE.helpers?.isAdmin?.() }) : ''}`;
+        </div>${showAdvanced ? createAdvancedOptionsHTML('tv', { showUser: JE.helpers?.isAdmin?.(), isAnime }) : ''}`;
         const modalInstance = create({
             title: is4k ? `${JE.t('jellyseerr_modal_title')} - 4K` : JE.t('jellyseerr_modal_title'),
             subtitle: resolvedShowTitle,
@@ -360,7 +361,7 @@
         if (showAdvanced) {
             try {
                 const data = await fetchAdvancedRequestData('tv');
-                populateAdvancedOptions(modalInstance.modalElement, data, 'tv', is4k);
+                populateAdvancedOptions(modalInstance.modalElement, data, 'tv', is4k, null, { isAnime });
             } catch (error) {
                 console.error(`${logPrefix} Failed to load TV advanced options:`, error);
                 JE.toast(JE.t('jellyseerr_err_load_server_options'), 3000);

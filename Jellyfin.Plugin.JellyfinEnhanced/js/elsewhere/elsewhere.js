@@ -494,7 +494,11 @@
                     Services: userServices,
                     SeasonProviders: userSeasonProviders
                 };
+                const regionChanged = (JE.userConfig.elsewhere?.Region || '') !== elsewhereSettings.Region;
+                // Release dates and More Info read the saved country from here.
+                JE.userConfig.elsewhere = elsewhereSettings;
                 JE.saveUserSettings('elsewhere.json', elsewhereSettings);
+                if (regionChanged) window.dispatchEvent(new CustomEvent('je:elsewhere-region-changed'));
             };
 
             // Close on backdrop click

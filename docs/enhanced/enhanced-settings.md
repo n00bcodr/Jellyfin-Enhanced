@@ -94,6 +94,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Cycle Aspect Ratio** | ++a++ | Player. Cycles **Auto → Cover → Fill**. |
 | **Show Playback Info** | ++i++ | Player. Toggles JE's statistics overlay. |
 | **Subtitle Menu** | ++s++ | Player. Opens the subtitle menu. |
+| **Audio Menu** | Unassigned | Player. Opens the audio track menu. Assign a key to use it. |
 | **Cycle Subtitle Tracks** | ++c++ | Player. Cycles tracks, including **Off**. |
 | **Cycle Audio Tracks** | ++v++ | Player. Cycles audio tracks, without an Off option. |
 | **Increase Playback Speed** | ++plus++ | Player. Steps up through 0.25×, 0.5×, 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×. |
@@ -108,7 +109,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Increase Subtitle Offset** | ++right-bracket++ | Player. Shifts subtitles 0.1 s earlier (raises the offset) and briefly shows Jellyfin's subtitle offset panel. |
 | **Sync Subtitles** | ++shift+s++ | Player. Opens or closes [Subtitle Sync](enhanced-features.md#subtitle-sync): choose the line you just heard to sync the subtitles, or search and jump to a line. |
 | **Jump to Last Position** | ++z++ | Player. Returns once to the position saved before your last seek. |
-| **Jump to % of video** | ++0++–++9++ | Player. Seeks to 0%, 10%, … 90%. Can be disabled but not rebound. |
+| **Jump to % of video** | ++0++–++9++ | Player. Jellyfin seeks to 0%, 10%, … 90% and Enhanced shows a message. Disabling it also stops Jellyfin from seeking on the number keys. Can be disabled but not rebound. |
 
 Ordinary shortcuts do not fire while an input or textarea is focused. See [Enhanced features](enhanced-features.md) for the player tools.
 
@@ -167,7 +168,7 @@ Open **Auto-Skip Settings** and turn on the segment types you want to skip.
 
 !!! note "Segment data required"
 
-    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper. The panel says **Depends on Intro-Skipper Plugin being available**.
+    Auto-skip needs usable media segment data of the chosen type, commonly supplied by Intro Skipper or TheIntroDB. The panel says **Depends on the Intro Skipper or TheIntroDB plugin being available**. TheIntroDB fills in segments only when Jellyfin's **Media Segment Scan** task runs.
 
 ??? info "How it works"
 
@@ -250,6 +251,7 @@ Open **UI Settings** and turn on the options you want.
 | **Percentage** / **Time Watched** / **Time Remaining** | **Percentage** | Chooses how **Show Watch Progress** shows progress. |
 | **h:m** / **y:mo:d:h:m** | **h:m** | Selects the time format for time-based progress displays. |
 | **Show File Sizes** | Off | Shows total file size on item details. |
+| **Show Bitrate** | Off | Shows the video bitrate on movie and episode details; click it for the total bitrate. |
 | **Show Audio Languages** | On | Audio language links on item details. |
 | **Add Remove from Continue Watching & Next Up Buttons** | Off | Adds removal buttons to home rows and keeps your playback position. |
 
@@ -444,6 +446,7 @@ Open [**Display** → **UI Preferences**](../open-in-jellyfin.md?tab=display&car
 | **Watch Progress Default** | **Percentage** | Starts the personal display at **Percentage**, **Time Watched**, or **Time Remaining**. |
 | **Watch Progress Time Format** | **h:m** | Starts the personal time format at **h:m** or **y:mo:d:h:m**. |
 | **Show file sizes** | Off | Starts **Show File Sizes** enabled. |
+| **Show bitrate** | Off | Starts **Show Bitrate** enabled. |
 | **Show available audio languages on item detail page** | On | Starts **Show Audio Languages** enabled; users override it in **UI Settings**. |
 | **Enable "Remove from Continue Watching"** | Off | Starts **Add Remove from Continue Watching & Next Up Buttons** enabled. |
 
@@ -687,7 +690,7 @@ Stored watched/favorite/review entries respect viewer library access. Active Str
 
 [Pages](../open-in-jellyfin.md?tab=pages){ .je-open }
 
-The Leaving Soon page lists everything the removal tool that is on ([Maintainerr or Reclaimerr](tags-status.md#leaving-soon-maintainerr-or-reclaimerr)) will remove, with the days left. Everyone sees the items they can access, soonest first, and can filter **Movies** and **Shows**. It needs a removal tool set up first.
+The Leaving Soon page lists everything the removal tool that is on ([Maintainerr or Reclaimerr](tags-status.md#leaving-soon-maintainerr-or-reclaimerr)) will remove, with the days left. Everyone sees the items they can access, soonest first, and can filter **Movies** and **Shows**. Beside the item count, the heading shows how much storage everything listed will free (each card shows its own size). It needs a removal tool set up first.
 
 1. Set up and turn on a removal tool in the **\*arr** tab (the Maintainerr or Reclaimerr card).
 2. Enable the page under [**Pages** → **Leaving Soon**](../open-in-jellyfin.md?tab=pages&card=leaving-soon) and configure an entry point.

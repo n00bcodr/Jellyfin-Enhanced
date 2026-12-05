@@ -83,7 +83,13 @@
         for (let element = header; element && element !== row; element = element.parentElement) path.unshift(element);
         let parent = row;
         for (const element of path) {
-            const siblings = [...parent.children].filter(child => child !== element && getComputedStyle(child).position !== 'absolute' && child.getClientRects().length);
+            // A sibling wrapped onto its own line (e.g. KefinTweaks breadcrumbs, #1132) takes no width here.
+            const line = element.getBoundingClientRect();
+            const siblings = [...parent.children].filter(child => {
+                if (child === element || getComputedStyle(child).position === 'absolute' || !child.getClientRects().length) return false;
+                const box = child.getBoundingClientRect();
+                return !(line.height > 0 && (box.top >= line.bottom || box.bottom <= line.top));
+            });
             available -= siblings.reduce((width, sibling) => width + occupiedWidth(sibling), 0);
             available -= number(getComputedStyle(parent).columnGap) * siblings.length;
             const css = getComputedStyle(element);

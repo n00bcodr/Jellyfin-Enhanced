@@ -14,7 +14,7 @@
         ['ShowSpecialFormatTag', 'SpecialFormatTagOrder'], ['ShowVideoCodecTag', 'VideoCodecTagOrder'], ['ShowAudioInfoTag', 'AudioInfoTagOrder'],
         ['ShowEditionTag', 'EditionTagOrder'],
         ['ShowRuntimeTag', 'RuntimeTagOrder'], ['ShowAspectRatioTag', 'AspectRatioTagOrder'], ['ShowFrameRateTag', 'FrameRateTagOrder'],
-        ['ShowVersionsTag', 'VersionsTagOrder'],
+        ['ShowVersionsTag', 'VersionsTagOrder'], ['ShowBitrateTag', 'BitrateTagOrder'],
     ];
 
     A.registerSection({
@@ -47,6 +47,7 @@
             { id: 'showAspectRatioTag', key: 'ShowAspectRatioTag', type: 'ordered', orderKey: 'AspectRatioTagOrder', defaultOrder: 9, label: 'Aspect ratio' },
             { id: 'showFrameRateTag', key: 'ShowFrameRateTag', type: 'ordered', orderKey: 'FrameRateTagOrder', defaultOrder: 10, label: 'Frame rate' },
             { id: 'showVersionsTag', key: 'ShowVersionsTag', type: 'ordered', orderKey: 'VersionsTagOrder', defaultOrder: 11, label: 'Versions (2 versions, 3 versions …)' },
+            { id: 'showBitrateTag', key: 'ShowBitrateTag', type: 'ordered', orderKey: 'BitrateTagOrder', defaultOrder: 12, label: 'Bitrate (12.3 Mbps)' },
             { id: 'showLowQualitySourceTag', key: 'ShowLowQualitySourceTag', type: 'switch', label: 'Include low-quality sources (CAM, TS, TC, SCR)', desc: 'Shows CAM, TS, TC and SCR sources as well.', more: 'Display behaviour' },
             { id: 'qualityAudioDisplayMode', key: 'QualityAudioDisplayMode', type: 'select', label: 'Sound display mode', fallback: 'highest', options: [['highest', 'Highest only'], ['all', 'All distinct values']], more: 'Display behaviour' },
             { id: 'qualityVideoCodecDisplayMode', key: 'QualityVideoCodecDisplayMode', type: 'select', label: 'Video codec display mode', fallback: 'highest', options: [['highest', 'Highest only'], ['all', 'All distinct values']], more: 'Display behaviour' },

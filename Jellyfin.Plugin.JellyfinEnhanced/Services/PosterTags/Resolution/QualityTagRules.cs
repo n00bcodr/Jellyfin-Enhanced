@@ -45,6 +45,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution
 
         /// <summary>How many versions (media sources) an item has, from two up.</summary>
         public const string Versions = "versions";
+        /// <summary>Total file bitrate of the shown version.</summary>
+        public const string Bitrate = "bitrate";
         internal const string EditionPrefix = "edition:";
 
         /// <summary>Dolby Vision / HDR.</summary>
@@ -191,6 +193,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution
             new(AspectRatio, Array.Empty<string>(), 9),
             new(FrameRate, Array.Empty<string>(), 10),
             new(Versions, Array.Empty<string>(), 11),
+            new(Bitrate, Array.Empty<string>(), 12),
         };
 
         /// <summary>
@@ -313,6 +316,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution
             {
                 AddNamingTags(qualities, releaseSource, edition);
                 if (versions > 1) Add(qualities, Versions + ":" + versions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                AddBitrate(qualities, version);
                 return qualities;
             }
 
@@ -403,8 +407,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution
             else if (stub is not null) Add(qualities, stub);
             if (edition is not null) Add(qualities, EditionPrefix + edition);
             if (versions > 1) Add(qualities, Versions + ":" + versions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            AddBitrate(qualities, version);
             return qualities;
         }
+
+        private static void AddBitrate(List<string> qualities, TagMediaSource? version)
+        {
+            if (TechnicalQualityRules.Bitrate(version?.Bitrate) is { } bitrate) Add(qualities, Bitrate + ":" + bitrate);
+        }
+
+        /// <summary>Facts about one file (version count, bitrate): series and seasons never show them.</summary>
+        internal static bool IsSingleItemFact(string label)
+            => label.StartsWith(Versions + ":", StringComparison.Ordinal) || label.StartsWith(Bitrate + ":", StringComparison.Ordinal);
 
         /// <summary>
         /// How many versions an item has: its listed sources with an id, else the distinct source ids of

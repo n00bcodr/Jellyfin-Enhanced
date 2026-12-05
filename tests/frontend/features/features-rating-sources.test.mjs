@@ -103,3 +103,23 @@ test('tag cache reference docs name the schema number in exactly one place', () 
   const api = readFileSync(`${jsRoot}/../../docs/advanced/api.md`, 'utf8');
   assert.ok(api.includes(`Schema ${schema} invalidates older disk and IndexedDB copies`));
 });
+
+test('MDBList scales reach poster chips only when switched on for posters', t => {
+  const sources = ['imdb', 'letterboxd', 'rtCritic', 'rogerEbert', 'tmdb'];
+  const values = { imdb: 8.1, letterboxd: 4.25, rtCritic: 92, rogerEbert: 3.5, tmdb: 81 };
+  const texts = h => h.chips().map(el => el.querySelector('.rating-text').textContent);
+  const admin = { MdblistRatingsScale: '10', MdblistRatingsSourceScales: 'rtCritic:5,tomatoes:5,tmdb:100', MdblistRatingsShowPercentSymbol: false };
+
+  const off = setup(t, { ratingTagsSources: sources }, admin);
+  off.render({ Type: 'Movie', Ratings: values });
+  assert.deepEqual(texts(off), ['8.1', '4.3', '92%', '3.5', '81%']);
+
+  const on = setup(t, { ratingTagsSources: sources }, { ...admin, MdblistRatingsScaleOnPosters: true });
+  on.render({ Type: 'Movie', Ratings: values });
+  assert.deepEqual(texts(on), ['8.1', '8.5', '4.6', '3.5', '81']);
+
+  const own = setup(t, { ratingTagsSources: sources },
+    { MdblistRatingsScaleOnPosters: true, MdblistRatingsScale: 'source', MdblistRatingsSourceScales: 'rogerebert:10', MdblistRatingsShowPercentSymbol: true });
+  own.render({ Type: 'Movie', Ratings: values });
+  assert.deepEqual(texts(own), ['8.1', '4.3', '92%', '8.8', '81%']);
+});

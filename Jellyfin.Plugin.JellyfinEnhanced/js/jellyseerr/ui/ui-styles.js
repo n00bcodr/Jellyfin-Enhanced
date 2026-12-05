@@ -329,6 +329,7 @@
             .jellyseerr-form-row { display: flex; gap: 1em; margin-bottom: 1em; }
             .jellyseerr-advanced-options .jellyseerr-form-row { gap: 14px; margin-bottom: 14px; }
             .jellyseerr-advanced-options .jellyseerr-form-group label { margin-bottom: 0.45rem; font-size: 0.9rem; letter-spacing: 0.02em; color: #94a3b8; }
+            .jellyseerr-anime-notice { margin: 10px 0 0; font-size: 0.85rem; font-style: italic; color: #94a3b8; }
             .jellyseerr-advanced-options select[is="emby-select"] { min-height: 44px; box-sizing: border-box; border-radius: 10px !important; padding: 0 40px 0 14px !important; background-color: rgba(15, 23, 42, 0.6) !important; border: 1px solid rgba(71, 85, 105, 0.55) !important; color-scheme: dark; }
             .jellyseerr-advanced-options select[is="emby-select"]:hover { border-color: rgba(129, 140, 248, 0.55) !important; }
             .jellyseerr-advanced-options select[is="emby-select"]:focus { outline: none !important; border-color: #818cf8 !important; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25) !important; }

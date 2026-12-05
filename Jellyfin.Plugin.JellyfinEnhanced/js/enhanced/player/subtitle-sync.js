@@ -1015,11 +1015,44 @@
         const nowPlaying = session && session.NowPlayingItem;
         const itemId = nowPlaying && nowPlaying.Id;
         const hint = itemHint(state.video);
-        if (!itemId || (hint && hint !== normalizeId(itemId))) return { error: 'session' };
+        // No session of this page's own (a wrapper may report under another device id), or one for
+        // another item: ask the page instead.
+        if (!itemId || (hint && hint !== normalizeId(itemId))) return resolveFromPage(state, hint);
         const playState = session.PlayState || {};
         const index = typeof playState.SubtitleStreamIndex === 'number' ? playState.SubtitleStreamIndex : -1;
         if (index < 0) return { error: 'none' };
-        const mediaSourceId = playState.MediaSourceId || itemId;
+        return describeTrack(state, itemId, playState.MediaSourceId || itemId, index, nowPlaying);
+    }
+
+    /**
+     * Resolves the playing subtitle track without the server's session: the item comes from the page's
+     * URLs or the OSD's favorite button (an HLS source names no item), the track from the checked row of jellyfin-web's subtitle menu.
+     * @param {DialogState} state
+     * @param {string|null} hint The item the page's URLs name, if they do.
+     * @returns {Promise<null|{error: 'session'|'none'|'image', stream?: object}|{itemId: string, mediaSourceId: string, index: number, stream: object|null}>}
+     */
+    async function resolveFromPage(state, hint) {
+        const itemId = hint || normalizeId(document.querySelector('.videoOsdBottom .btnUserRating[data-id]')?.getAttribute('data-id'));
+        const read = JE.internals?.player?.readActiveSubtitleIndex;
+        if (!itemId || typeof read !== 'function') return { error: 'session' };
+        const index = await read();
+        if (!isCurrent(state)) return null;
+        if (index === null) return { error: 'session' };
+        if (index < 0) return { error: 'none' };
+        const mediaSourceId = JE.internals.player.getActiveMediaSourceId?.(state.video) || itemId;
+        return describeTrack(state, itemId, mediaSourceId, index, null);
+    }
+
+    /**
+     * Describes a known track (its stream, for the label and the image check).
+     * @param {DialogState} state
+     * @param {string} itemId
+     * @param {string} mediaSourceId
+     * @param {number} index
+     * @param {object|null} nowPlaying The session's playing item, when there is one.
+     * @returns {Promise<null|{error: 'image', stream: object}|{itemId: string, mediaSourceId: string, index: number, stream: object|null}>}
+     */
+    async function describeTrack(state, itemId, mediaSourceId, index, nowPlaying) {
         let stream = null;
         try {
             const userId = currentUserId();
@@ -1037,7 +1070,7 @@
             console.warn('🪼 Jellyfin Enhanced: subtitle sync item lookup failed', err);
         }
         if (!isCurrent(state)) return null;
-        if (!stream) {
+        if (!stream && nowPlaying) {
             stream = (Array.isArray(nowPlaying.MediaStreams) ? nowPlaying.MediaStreams : [])
                 .find(s => s && s.Type === 'Subtitle' && s.Index === index) || null;
         }

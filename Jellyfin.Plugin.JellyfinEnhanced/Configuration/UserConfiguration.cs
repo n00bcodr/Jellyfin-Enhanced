@@ -11,6 +11,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool AutoPipEnabled { get; set; }
         public bool LongPress2xEnabled { get; set; }
         public bool SubtitleSyncButtonEnabled { get; set; }
+        public bool PipButtonEnabled { get; set; }
+        public bool JumpBackButtonEnabled { get; set; }
         public bool PauseScreenEnabled { get; set; }
         public int PauseScreenDelaySeconds { get; set; } = 5;
         public bool AutoSkipIntro { get; set; }
@@ -38,6 +40,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string WatchProgressMode { get; set; } = "percentage";
         public string WatchProgressTimeFormat { get; set; } = "hours";
         public bool ShowFileSizes { get; set; }
+        public bool ShowItemBitrate { get; set; }
+        /// <summary>Which bitrate the details-page chip shows: "video" or "total".</summary>
+        public string ItemBitrateMode { get; set; } = "video";
         public bool ShowAudioLanguages { get; set; }
         /// <summary>Native poster tags preference; null (never chosen) and true are on, false is off.</summary>
         public bool? UseNativePosterTags { get; set; }
@@ -50,12 +55,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool? ShowEditionTag { get; set; }
         public bool? ShowRuntimeTag { get; set; }
         public bool? ShowVersionsTag { get; set; }
+        public bool? ShowBitrateTag { get; set; }
         public bool? ShowAspectRatioTag { get; set; }
         public bool? ShowFrameRateTag { get; set; }
         /// <summary>Edition stack position after the six existing quality categories.</summary>
         public int? EditionTagOrder { get; set; }
         public int? RuntimeTagOrder { get; set; }
         public int? VersionsTagOrder { get; set; }
+        public int? BitrateTagOrder { get; set; }
         public int? AspectRatioTagOrder { get; set; }
         public int? FrameRateTagOrder { get; set; }
         /// <summary>Allow CAM, TS, TC and SCR source tags; absent values inherit the admin default.</summary>

@@ -357,10 +357,10 @@ test('without a <video>, a timeline click from an item\'s last 30 s is undone at
   h.player.moveOnSeek = true;
   h.JE.jumpToLastPosition();
   assert.ok(Math.abs(h.seeks.at(-1) - (1181 / 1200) * 100) < 0.01, 'back to 19:41');
-  // The same for JE's own jump to a percentage from the credits.
+  // The same for jellyfin-web's number-key jump from the credits.
   h.advance(700); h.show(1185); await flush();
   h.advance(700); h.show(1186); await flush();
-  h.JE.jumpToPercentage(10);
+  h.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: '1', code: 'Digit1', bubbles: true }));
   h.advance(700); h.show(121); await flush();
   h.JE.jumpToLastPosition();
   assert.ok(Math.abs(h.seeks.at(-1) - (1186 / 1200) * 100) < 0.01, 'back to 19:46');
@@ -526,11 +526,11 @@ test('with no time on the OSD, the jump says it is not available', t => {
 
 // ── The other shortcuts ──────────────────────────────────────────────────────────────────────────
 
-test('without a <video>, jump to a percentage uses the OSD slider; frame step is not available', t => {
+test('without a <video>, the percentage shortcut leaves the seek to jellyfin-web; frame step is not available', t => {
   const h = setup(t);
   h.show(10);
   h.JE.jumpToPercentage(30);
-  assert.equal(h.seeks.at(-1), 30);
+  assert.equal(h.seeks.length, 0);
   assert.equal(h.toasts.at(-1), 'toast_jumped_to:{"percent":30}');
   h.JE.frameStep('forward');
   assert.match(h.toasts.at(-1), /Not available with this player/);

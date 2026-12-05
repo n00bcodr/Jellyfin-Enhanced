@@ -213,6 +213,7 @@
             if (id === 'randomButtonToggle') JE.addRandomButton();
             if (id === 'showWatchProgressToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-watchProgress').forEach(el => el.remove());
             if (id === 'showFileSizesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-fileSize').forEach(el => el.remove());
+            if (id === 'showItemBitrateToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-bitrate').forEach(el => el.remove());
             if (id === 'showAudioLanguagesToggle' && !e.target.checked) document.querySelectorAll('.mediaInfoItem-audioLanguage').forEach(el => el.remove());
             resetAutoCloseTimer();
         });
@@ -273,6 +274,7 @@
                     });
                 }
         addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
+        addSettingToggleListener('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display');
         addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
         // The Media Tags section's controls (the hub, ui-panel-media-tags.js). While
@@ -304,6 +306,10 @@
         addSettingToggleListener('subtitleSyncButtonEnabled', 'subtitleSyncButtonEnabled', 'feature_subtitle_sync_button');
         // Shows or removes the player button at once when the panel is opened from the player.
         document.getElementById('subtitleSyncButtonEnabled')?.addEventListener('change', () => JE.addSubtitleSyncButton?.());
+        addSettingToggleListener('pipButtonEnabled', 'pipButtonEnabled', 'feature_pip_button');
+        document.getElementById('pipButtonEnabled')?.addEventListener('change', () => JE.addPlayerButtons?.());
+        addSettingToggleListener('jumpBackButtonEnabled', 'jumpBackButtonEnabled', 'feature_jump_back_button');
+        document.getElementById('jumpBackButtonEnabled')?.addEventListener('change', () => JE.addPlayerButtons?.());
 
         // --- Dynamic subtitle-styling warnings ---
         // Both warnings only matter when JE's custom subtitle styling is actually

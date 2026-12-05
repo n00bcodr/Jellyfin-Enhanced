@@ -253,6 +253,26 @@ public sealed class LeavingSoonTests : IDisposable
         Assert.Throws<JsonException>(() => LeavingSoonService.ParseCollections(JsonDocument.Parse("\"text\"").RootElement));
     }
 
+    [Theory]
+    [InlineData(0, true)]  // delete
+    [InlineData(1, true)]  // unmonitor and delete all
+    [InlineData(2, true)]  // unmonitor and delete existing
+    [InlineData(3, false)] // unmonitor
+    [InlineData(4, false)] // do nothing
+    [InlineData(5, true)]  // delete, and the show if empty
+    [InlineData(6, false)] // unmonitor, and the show if empty
+    [InlineData(7, false)] // change quality profile
+    [InlineData(null, true)] // an answer without the action
+    public void Only_collections_whose_action_deletes_are_leaving(int? action, bool leaving)
+    {
+        var id = Guid.NewGuid();
+        var field = action == null ? string.Empty : "\"arrAction\":" + action + ",";
+        var json = "[{\"id\":1,\"isActive\":true,\"manualCollection\":true,\"deleteAfterDays\":30," + field + "\"media\":[{\"mediaServerId\":\"" + id + "\"}]}]";
+        var root = JsonDocument.Parse(json).RootElement;
+        Assert.Equal(leaving, LeavingSoonService.ParseCollections(root).Any(m => m.ItemId == id));
+        Assert.Equal(leaving, Assert.Single(MaintainerrActions.ParseCollections(root)).Deletes);
+    }
+
     [Fact]
     public void A_plex_backed_answer_matches_movies_and_shows_by_tmdb_id_and_the_earliest_date_wins()
     {

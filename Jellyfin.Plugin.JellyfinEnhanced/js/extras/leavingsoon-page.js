@@ -228,6 +228,7 @@
     const formatSize = (bytes) => {
         if (!Number.isFinite(bytes) || bytes <= 0) return '';
         const gb = bytes / 1073741824;
+        if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
         return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1048576)} MB`;
     };
 
@@ -410,8 +411,11 @@
         root.className = 'je-ls';
         const items = data.items || [];
         const shown = items.filter((i) => filter === 'all' || (filter === 'movies' ? i.type === 'Movie' : i.type !== 'Movie'));
+        // Everything listed, whatever the filter shows, like the count beside it.
+        const total = formatSize(items.reduce((sum, i) => sum + (i.within ? 0 : i.size || 0), 0));
+        const summary = [`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`, total ? t('leavingsoon_to_free', { size: total }) : ''].filter(Boolean).join(' · ');
         root.innerHTML = `<div class="je-ls-top"><h2 class="je-ls-title"><span class="material-icons" aria-hidden="true">auto_delete</span><span class="je-ls-heading">${esc(t('leavingsoon_title'))}`
-            + `<span class="je-ls-count">${esc(`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`)}</span></span></h2><span class="je-ls-spacer"></span>`
+            + `<span class="je-ls-count">${esc(summary)}</span></span></h2><span class="je-ls-spacer"></span>`
             + `<div class="je-ls-pills"></div><button type="button" class="je-ls-refresh${Date.now() < spinUntil ? ' spin' : ''}" data-refresh title="${esc(t('leavingsoon_refresh'))}" aria-label="${esc(t('leavingsoon_refresh'))}"><i class="material-icons" aria-hidden="true">refresh</i></button></div>`;
         const pills = root.querySelector('.je-ls-pills');
         if (items.length) {

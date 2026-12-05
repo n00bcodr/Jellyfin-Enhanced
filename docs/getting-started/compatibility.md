@@ -109,13 +109,13 @@ Companion plugins add optional navigation and playback tools. You don't need Fil
 | File Transformation | Prerequisites of other web modifications, including page/tab companions shown by JE's dependency dashboard | Normal JE script loading and branding still work. |
 | Plugin Pages | The **Use Plugin Pages** variants under [**Pages**](../open-in-jellyfin.md?tab=pages) | Its registered navigation entries aren't available. JE's standalone implementations for Bookmarks, Hidden Content, Requests, Calendar, and Recommendations can provide navigation when their other placement settings permit it; Activity and Catch Up need a tab or Plugin Pages. |
 | Custom Tabs | The **Use Custom Tabs** variants under [**Pages**](../open-in-jellyfin.md?tab=pages) | It can't create the Home containers those options expect. Custom Tabs mode can suppress JE's standalone sidebar links, so turn it off and select a native Home tab or another available placement. |
-| Intro Skipper | Timestamp source and admin dependency check for **Auto-Skip** | Auto-skip controls are unavailable in the admin UI when the plugin is known to be absent. |
+| Intro Skipper or TheIntroDB | Timestamp source and admin dependency check for **Auto-Skip** | Auto-skip controls are unavailable in the admin UI when both plugins are known to be absent. |
 | In-Player Episode Preview | **Open Episode Preview** player shortcut | JE can't open the companion's preview interface. |
 | KefinTweaks | Watchlist interface for Seerr/Jellyfin watchlist features | Server-side watchlist data and monitoring don't provide a built-in JE watchlist browser. KefinTweaks is detected as a web modification, rather than a normal server plugin. |
 
 ??? info "How script loading and auto-skip work"
 
-    Intro Skipper is also detected as SkipIntro. The playback engine reads Jellyfin Media Segments and needs valid intro/outro boundaries.
+    Either plugin is enough. Intro Skipper is also detected as SkipIntro. The playback engine reads Jellyfin Media Segments and needs valid intro/outro boundaries.
 
     JE doesn't automatically switch to an on-disk rewrite when File Transformation is absent. The hidden configuration flag `DisableScriptInjectionMiddleware` defaults to `false`. Setting it to `true` explicitly selects legacy startup injection into `WebPath/index.html`, which needs write access there. This is separate from File Transformation detection. Normal injection and branding need writable JE configuration/data storage, not a writable web directory. Startup may still clean an old JE script tag from `index.html`.
 

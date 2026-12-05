@@ -268,12 +268,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
         public bool ShowFrameRateTag { get; private init; } = false;
         /// <summary>Whether the version count chip ("2 versions") is shown.</summary>
         public bool ShowVersionsTag { get; private init; } = false;
+        
+        /// <summary>Effective <c>showBitrateTag</c>.</summary>
+        public bool ShowBitrateTag { get; private init; } = false;
         /// <summary>Stack order of edition chips.</summary>
         public int EditionTagOrder { get; private init; } = 7;
         public int RuntimeTagOrder { get; private init; } = 8;
         public int AspectRatioTagOrder { get; private init; } = 9;
         public int FrameRateTagOrder { get; private init; } = 10;
         public int VersionsTagOrder { get; private init; } = 11;
+        
+        /// <summary>Effective <c>bitrateTagOrder</c>.</summary>
+        public int BitrateTagOrder { get; private init; } = 12;
         /// <summary>Whether CAM, TS, TC and SCR sources are eligible.</summary>
         public bool ShowLowQualitySourceTag { get; private init; }
 
@@ -402,6 +408,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
         public double RatingTagsMinScore { get; private init; }
         public bool RatingTagsColorByScore { get; private init; }
         public bool RatingTagsCompact { get; private init; }
+
+        /// <summary>The administrator's MDBList scales for source chips, or null when posters keep their own.</summary>
+        public MdblistPosterScales? RatingScales { get; private init; }
 
 
         /// <summary>Effective personal ISO priorities, or the administrator's legacy terms.</summary>
@@ -621,11 +630,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 ShowAspectRatioTag = user.ShowAspectRatioTag ?? config.ShowAspectRatioTag,
                 ShowFrameRateTag = user.ShowFrameRateTag ?? config.ShowFrameRateTag,
                 ShowVersionsTag = user.ShowVersionsTag ?? config.ShowVersionsTag,
+                ShowBitrateTag = user.ShowBitrateTag ?? config.ShowBitrateTag,
                 EditionTagOrder = user.EditionTagOrder ?? config.EditionTagOrder,
                 RuntimeTagOrder = user.RuntimeTagOrder ?? config.RuntimeTagOrder,
                 AspectRatioTagOrder = user.AspectRatioTagOrder ?? config.AspectRatioTagOrder,
                 FrameRateTagOrder = user.FrameRateTagOrder ?? config.FrameRateTagOrder,
                 VersionsTagOrder = user.VersionsTagOrder ?? config.VersionsTagOrder,
+                BitrateTagOrder = user.BitrateTagOrder ?? config.BitrateTagOrder,
                 ShowLowQualitySourceTag = user.ShowLowQualitySourceTag ?? config.ShowLowQualitySourceTag,
                 ShowDynamicRangeTag = user.ShowDynamicRangeTag,
                 ShowSpecialFormatTag = user.ShowSpecialFormatTag,
@@ -663,6 +674,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 RatingTagsColorByScore = user.RatingTagsColorByScore,
                 // Named-source dots follow the same effective density as the other labels.
                 RatingTagsCompact = compactLabels,
+                RatingScales = MdblistPosterScales.For(config),
                 LanguagePriorityTerms = LanguageTagPriority.TryNormalize(user.LanguageTagsPriority, out var personalPriority) && personalPriority is not null
                     ? personalPriority : LanguageFlagRules.ParsePriorityTerms(config.LanguageTagsPriority),
                 LanguagePriorityIsPersonal = personalPriority is not null,
@@ -940,6 +952,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
             QualityTagRules.Edition => ShowEditionTag,
             QualityTagRules.FrameRate => ShowFrameRateTag,
             QualityTagRules.Versions => ShowVersionsTag,
+            QualityTagRules.Bitrate => ShowBitrateTag,
             QualityTagRules.AspectRatio => ShowAspectRatioTag,
             QualityTagRules.Runtime => ShowRuntimeTag,
             QualityTagRules.DynamicRange => ShowDynamicRangeTag,
@@ -957,6 +970,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
             QualityTagRules.Edition => EditionTagOrder,
             QualityTagRules.FrameRate => FrameRateTagOrder,
             QualityTagRules.Versions => VersionsTagOrder,
+            QualityTagRules.Bitrate => BitrateTagOrder,
             QualityTagRules.AspectRatio => AspectRatioTagOrder,
             QualityTagRules.Runtime => RuntimeTagOrder,
             QualityTagRules.DynamicRange => DynamicRangeTagOrder,
@@ -1138,11 +1152,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 ShowAspectRatioTag = config.ShowAspectRatioTag,
                 ShowFrameRateTag = config.ShowFrameRateTag,
                 ShowVersionsTag = config.ShowVersionsTag,
+                ShowBitrateTag = config.ShowBitrateTag,
                 EditionTagOrder = config.EditionTagOrder,
                 RuntimeTagOrder = config.RuntimeTagOrder,
                 AspectRatioTagOrder = config.AspectRatioTagOrder,
                 FrameRateTagOrder = config.FrameRateTagOrder,
                 VersionsTagOrder = config.VersionsTagOrder,
+                BitrateTagOrder = config.BitrateTagOrder,
                 ShowLowQualitySourceTag = config.ShowLowQualitySourceTag,
                 ShowDynamicRangeTag = config.ShowDynamicRangeTag,
                 ShowSpecialFormatTag = config.ShowSpecialFormatTag,
@@ -1252,6 +1268,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 values["quality.order.frameRate"] = Int(FrameRateTagOrder);
                 // Only when on, so every existing variant keeps its token.
                 if (ShowVersionsTag) values["quality.versions"] = Int(VersionsTagOrder);
+                if (ShowBitrateTag) values["quality.bitrate"] = Int(BitrateTagOrder);
                 values["quality.show.aspectRatio"] = Bool(ShowAspectRatioTag);
                 values["quality.order.aspectRatio"] = Int(AspectRatioTagOrder);
                 values["quality.show.runtime"] = Bool(ShowRuntimeTag);
@@ -1311,6 +1328,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
                 if (numbers != "default") values["rating.numbers"] = numbers;
                 values["rating.minimum"] = RatingTagsMinScore.ToString(CultureInfo.InvariantCulture);
                 values["rating.color"] = Bool(RatingTagsColorByScore);
+                // Only when switched on, so other documents keep their tokens.
+                if (RatingScales != null) values["rating.scales"] = RatingScales.Key;
                 values["rating.compact"] = Bool(RatingTagsCompact && RatingTagsSources?.Any(id => id is not ("community" or "critic")) == true);
                 values["rating.onMovies"] = Bool(RatingTagsOnMovies);
                 values["rating.onSeries"] = Bool(RatingTagsOnSeries);

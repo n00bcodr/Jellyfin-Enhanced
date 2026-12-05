@@ -216,6 +216,23 @@
   }
 
   /**
+   * Radarr's release dates are calendar days stamped at midnight UTC. Read as instants they fall on the day before,
+   * west of UTC, so each keeps its day as local midnight, and days outside the range asked for are left out.
+   * @param {Array<Object>} events
+   * @param {Date} start - Local midnight of the first day shown
+   * @param {Date} end - The last moment of the last day shown
+   * @returns {Array<Object>}
+   */
+  function onOwnDays(events, start, end) {
+    return events.flatMap((event) => {
+      if (event.source !== 'Radarr') return [event];
+      const releaseDate = `${event.releaseDate.slice(0, 10)}T00:00:00`;
+      const day = new Date(releaseDate);
+      return day >= start && day <= end ? [{ ...event, releaseDate }] : [];
+    });
+  }
+
+  /**
    * Fetch calendar events from backend
    */
   async function fetchCalendarEvents(startDate, endDate) {
@@ -230,7 +247,7 @@
       });
       const data = await JE.core.api.plugin(`/arr/calendar?${query.toString()}`);
       if (JE.session && !JE.session.isCurrent(epoch)) return null;
-      state.events = (data.events || []).filter((evt) => evt && evt.releaseDate);
+      state.events = onOwnDays((data.events || []).filter((evt) => evt && evt.releaseDate), startDate, endDate);
       // Surface per-instance errors from the backend envelope so a misconfigured or
       // unreachable arr instance doesn't silently leave the calendar looking fine.
       surfaceCalendarErrors(data.errors);

@@ -395,7 +395,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // v52 gives a BoxSet its newest member's added date (LatestEpisodeAdded / LatestEpisodeId) for "Just Added".
         // (It skips 11-51: development builds of the redesign wrote snapshots with those numbers.)
         // A schema mismatch discards the stale cache so it can be rebuilt.
-        internal const int CurrentCacheSchemaVersion = 52;
+        internal const int CurrentCacheSchemaVersion = 53;
 
         // The snapshot's SchemaVersion now that it stores each distinct StatusEpisodeIds
         // list once (TagCacheDiskFormat.StatusLists) instead of inside every entry: the
@@ -4662,6 +4662,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         Path = string.IsNullOrEmpty(source.Path) ? null : MediaNamingTags.FileName(source.Path),
                         Name = sourceName,
                         Is3D = source.Video3DFormat != null ? true : null,
+                        Bitrate = source.Bitrate,
                         Revision = MediaRevision(source),
                     });
 

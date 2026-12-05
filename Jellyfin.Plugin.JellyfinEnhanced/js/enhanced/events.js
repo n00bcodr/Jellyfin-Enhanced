@@ -149,6 +149,12 @@
                     document.querySelector('button.btnSubtitles')?.click();
                 }
                 break;
+            case activeShortcuts.AudioMenu:
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                // An open menu (Escape closes it) is not stacked on.
+                if (!document.querySelector('.actionSheet')) document.querySelector('button.btnAudio')?.click();
+                break;
             case activeShortcuts.CycleSubtitleTracks:
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -241,8 +247,16 @@
                 break;
         }
 
-        if (activeShortcuts.JumpToPercentage !== '' && !e.altKey && !e.ctrlKey && !e.metaKey && key.match(/^[0-9]$/)) {
-            JE.jumpToPercentage(parseInt(key) * 10);
+        // jellyfin-web seeks on the number keys itself; Jellyfin 12 goes by the physical key (e.code),
+        // so a shifted or non-Latin digit row seeks too. Disabling the shortcut keeps the key from it.
+        const isDigit = /^[0-9]$/.test(key);
+        if ((isDigit || /^Digit[0-9]$/.test(e.code)) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            if (activeShortcuts.JumpToPercentage === '') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            } else if (isDigit) {
+                JE.jumpToPercentage(parseInt(key) * 10);
+            }
         }
     };
 
@@ -258,6 +272,7 @@
             if (JE.isVideoPage()) {
                 JE.addOsdSettingsButton();
                 JE.addSubtitleSyncButton?.();
+                JE.addPlayerButtons?.();
                 JE.initializeAutoSkipObserver?.();
                 JE.applySavedStylesWhenReady();
                 // Attach seek tracker to the video element as soon as it exists; a player

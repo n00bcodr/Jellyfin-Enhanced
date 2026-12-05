@@ -20,8 +20,36 @@
         return {
             sources: sources ?? ['critic', 'community'].filter(id => enabled(id === 'community' ? 'ratingTagsShowCommunity' : 'ratingTagsShowCritic')),
             minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0,
-            color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true
+            color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true,
+            ...(admin.MdblistRatingsScaleOnPosters === true ? { scales: posterScales(admin) } : {})
         };
+    }
+    // Poster source id -> MDBList source key, as the item-details ratings row spells it.
+    const MDBLIST_KEYS = { imdb: 'imdb', tmdb: 'tmdb', rtCritic: 'tomatoes', rtAudience: 'popcorn', metacritic: 'metacritic', letterboxd: 'letterboxd', trakt: 'trakt', myAnimeList: 'myanimelist', metacriticUser: 'metacriticuser', rogerEbert: 'rogerebert', mdblist: 'master' };
+    /**
+     * The administrator's MDBList scales, resolved per poster source id. A missing id keeps its poster format
+     * (community, critic, and Roger Ebert without its own scale). Same rules as others/mdblist-ratings.js.
+     */
+    function posterScales(admin) {
+        const own = {};
+        String(admin.MdblistRatingsSourceScales || '').split(',').forEach(pair => {
+            const [key, value] = pair.split(':').map(s => s.trim().toLowerCase());
+            if (['100', '10', '5'].includes(value)) own[key] = Number(value);
+        });
+        const scale = admin.MdblistRatingsScale;
+        const max = {};
+        for (const [id, key] of Object.entries(MDBLIST_KEYS)) {
+            if (own[key]) max[id] = own[key];
+            else if (id !== 'rogerEbert') max[id] = scale === 'source' ? maximum(id) : { 10: 10, 5: 5 }[scale] || 100;
+        }
+        return { max, percent: admin.MdblistRatingsShowPercentSymbol === true };
+    }
+    /** A native-unit score written on the chosen scale: whole numbers out of 100, else one decimal. */
+    function scaledText(id, value, scales) {
+        const max = scales.max[id];
+        // Rounded so 4.25 stays 4.25 after the trip through the source's native unit.
+        const normalized = Math.round(value * 100 / maximum(id) * 1e6) / 1e6;
+        return max === 100 ? Math.round(normalized) + (scales.percent ? '%' : '') : (normalized * max / 100).toFixed(1);
     }
     /** Read a native-unit score, accepting cache and batch DTO casing. */
     function valueOf(ratings, id) {
@@ -55,7 +83,8 @@
             if (score < conf.minimum) return [];
             const text = id === 'community' && value === 0 ? '—'
                 // In the user's locale (decimal separator and digits), as native posters write it.
-                : localNumber(maximum(id) <= 10 ? value.toFixed(1)
+                : localNumber(conf.scales?.max[id] ? scaledText(id, value, conf.scales)
+                    : maximum(id) <= 10 ? value.toFixed(1)
                     : Math.round(value) + (id === 'metacritic' ? '' : '%'));
             return [{ id, value, text, color: conf.color ? scoreColor(score) : null }];
         });

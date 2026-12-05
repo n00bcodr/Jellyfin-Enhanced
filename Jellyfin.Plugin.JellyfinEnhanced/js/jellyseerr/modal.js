@@ -5,7 +5,24 @@
     const logPrefix = '🪼 Jellyfin Enhanced: Jellyseerr Modal:';
     const modal = {};
 
+    // TMDB keyword ID for "anime" — matches Seerr's ANIME_KEYWORD_ID constant
+    // (server/api/themoviedb/constants.ts) used in TvRequestModal.
+    const ANIME_KEYWORD_ID = 210024;
+
     const escapeHtml = JE.escapeHtml;
+
+    /**
+     * Returns true when Seerr media details carry the TMDB anime keyword (210024),
+     * matching Seerr's own TvRequestModal anime detection. Reads `jeRuleKeywords`
+     * when Spoiler Guard moved `keywords` aside for a protected title.
+     * @param {object|null|undefined} details - Media details returned by Seerr.
+     * @returns {boolean}
+     */
+    modal.isAnimeMedia = function(details) {
+        const keywords = Array.isArray(details?.jeRuleKeywords) ? details.jeRuleKeywords : details?.keywords;
+        return Array.isArray(keywords)
+            && keywords.some(keyword => Number(keyword?.id) === ANIME_KEYWORD_ID);
+    };
 
     /**
      * Formats a byte count into a human-readable string
@@ -284,9 +301,10 @@
     /**
      * Generates the HTML string for the advanced request options form.
      * @param {string} idPrefix - A prefix ('movie' or 'tv') to ensure unique element IDs.
+     * @param {{showUser?: boolean, isAnime?: boolean}} [options] - Optional form flags.
      * @returns {string} - The HTML content for the form.
      */
-    modal.createAdvancedOptionsHTML = function(idPrefix, { showUser = false } = {}) {
+    modal.createAdvancedOptionsHTML = function(idPrefix, { showUser = false, isAnime = false } = {}) {
         return `
             <div class="jellyseerr-advanced-options">
                 <h3>${JE.t('jellyseerr_advanced_options')}</h3>
@@ -318,6 +336,7 @@
                         <select is="emby-select" id="${idPrefix}-user" class="emby-select"></select>
                     </div>
                 </div>` : ''}
+                ${isAnime ? `<p class="jellyseerr-anime-notice">${escapeHtml(JE.t('jellyseerr_anime_series_notice'))}</p>` : ''}
             </div>
         `;
     };
@@ -511,8 +530,13 @@
      * @param {{serverId?: number, profileId?: number, rootFolder?: string, tags?: number[], userId?: number}} [preset]
      *   Values to start from instead of the server defaults (editing an existing request).
      *   `data.users` fills the "Request as" list when the form has one.
+     * @param {{isAnime?: boolean}} [options]
+     *   Optional flags. When `isAnime` is true, Sonarr's anime defaults
+     *   (`activeAnimeProfileId`, `activeAnimeDirectory`, `activeAnimeTags`) are used:
+     *   profile and root folder fall back to the standard defaults when unset or stale,
+     *   while anime tags default to `[]` rather than inheriting non-anime tags (matching Seerr).
      */
-    modal.populateAdvancedOptions = function(modalElement, data, idPrefix, is4k, preset) {
+    modal.populateAdvancedOptions = function(modalElement, data, idPrefix, is4k, preset, options) {
         // Use a timer to ensure emby-select elements are ready
         let attempts = 0;
         const maxAttempts = 50; // 5 seconds
@@ -568,27 +592,50 @@
                     buildTagPicker(tagsList, tags, selectedIds);
                 }
 
+                const isAnime = Boolean(options?.isAnime);
+
                 function updateServerDependentOptions() {
                     const selectedServer = data.servers.find(s => s.id == serverSelect.value);
                     qualitySelect.innerHTML = '<option value="">Select Quality...</option>';
                     folderSelect.innerHTML = '<option value="">Select Folder...</option>';
                     if (!selectedServer) return;
 
+                    // Mirror Seerr's AdvancedRequester: prefer Sonarr's configured anime defaults
+                    // when the series carries TMDB keyword 210024 ("anime"). Profile and root
+                    // folder fall back to the standard defaults when unset or stale; anime tags
+                    // default to [] rather than inheriting non-anime tags.
+                    const defaultProfileId = (
+                        isAnime
+                        && selectedServer.activeAnimeProfileId > 0
+                        && selectedServer.qualityProfiles.some(p => p.id === selectedServer.activeAnimeProfileId)
+                    ) ? selectedServer.activeAnimeProfileId : selectedServer.activeProfileId;
+
+                    const defaultDirectory = (
+                        isAnime
+                        && typeof selectedServer.activeAnimeDirectory === 'string'
+                        && selectedServer.activeAnimeDirectory.trim().length > 0
+                        && selectedServer.rootFolders.some(f => f.path === selectedServer.activeAnimeDirectory)
+                    ) ? selectedServer.activeAnimeDirectory : selectedServer.activeDirectory;
+
+                    const defaultTags = isAnime
+                        ? (Array.isArray(selectedServer.activeAnimeTags) ? selectedServer.activeAnimeTags : [])
+                        : (selectedServer.activeTags || []);
+
                     selectedServer.qualityProfiles.forEach(profile => {
                         const option = document.createElement('option');
                         option.value = profile.id;
                         option.textContent = profile.name || `Profile ${profile.id}`;
-                        if (usePreset && preset.profileId != null ? profile.id === preset.profileId : profile.id === selectedServer.activeProfileId) option.selected = true;
+                        if (usePreset && preset.profileId != null ? profile.id === preset.profileId : profile.id === defaultProfileId) option.selected = true;
                         qualitySelect.appendChild(option);
                     });
                     selectedServer.rootFolders.forEach(folder => {
                         const option = document.createElement('option');
                         option.value = folder.path;
                         option.textContent = formatFolderLabel(folder);
-                        if (usePreset && preset.rootFolder ? folder.path === preset.rootFolder : folder.path === selectedServer.activeDirectory) option.selected = true;
+                        if (usePreset && preset.rootFolder ? folder.path === preset.rootFolder : folder.path === defaultDirectory) option.selected = true;
                         folderSelect.appendChild(option);
                     });
-                    renderTags(selectedServer, usePreset && preset.tags ? preset.tags : (selectedServer.activeTags || []));
+                    renderTags(selectedServer, usePreset && Array.isArray(preset.tags) ? preset.tags : defaultTags);
                     usePreset = false;
                 }
 

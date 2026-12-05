@@ -430,13 +430,23 @@
       // The dialogs are part of the Seerr group, which this page does not load: this loads it on first use.
       await JE.jellyseerrModal?.ensureLoaded?.();
       const { create, createAdvancedOptionsHTML, populateAdvancedOptions, readAdvancedOptions } = JE.jellyseerrModal;
-      const current = await JE.core.api.plugin(`/arr/requests/${requestId}/options`);
+      const requestItem = (state.requests || []).find(item => String(item.id) === String(requestId));
+      const tvDetailsPromise = requestItem?.type === 'tv'
+        && requestItem.tmdbId
+        && typeof JE.jellyseerrAPI.fetchTvShowDetails === 'function'
+        ? JE.jellyseerrAPI.fetchTvShowDetails(requestItem.tmdbId).catch(() => null)
+        : Promise.resolve(null);
+      const [current, tvDetails] = await Promise.all([
+        JE.core.api.plugin(`/arr/requests/${requestId}/options`),
+        tvDetailsPromise,
+      ]);
       const mediaType = current.type === 'tv' ? 'tv' : 'movie';
+      const isAnime = mediaType === 'tv' && JE.jellyseerrModal.isAnimeMedia?.(tvDetails) === true;
       const showUser = JE.helpers.isAdmin();
       const modalInstance = create({
         title: JE.t?.('requests_approve_with_options') || 'Approve with options',
         subtitle: btn.getAttribute('data-request-title') || '',
-        bodyHtml: createAdvancedOptionsHTML('req', { showUser }),
+        bodyHtml: createAdvancedOptionsHTML('req', { showUser, isAnime }),
         buttonText: JE.t?.('requests_approve') || 'Approve',
         onSave: async (modalEl, saveBtn, closeFn) => {
           const settings = readAdvancedOptions(modalEl, 'req');
@@ -464,13 +474,17 @@
       });
       modalInstance.show();
       const advanced = await JE.jellyseerrAPI.fetchAdvancedRequestData(mediaType);
+      // /options normalizes missing Seerr tags to [], so treat an empty tag list as an explicit
+      // override only when the pending request already carries advanced options.
+      const hasExplicitTags = Array.isArray(current.tags)
+        && (current.tags.length > 0 || current.serverId != null || current.profileId != null || Boolean(current.rootFolder));
       populateAdvancedOptions(modalInstance.modalElement, advanced, 'req', !!current.is4k, {
         serverId: current.serverId ?? undefined,
         profileId: current.profileId ?? undefined,
         rootFolder: current.rootFolder || undefined,
-        tags: current.tags,
+        tags: hasExplicitTags ? current.tags : undefined,
         userId: current.userId ?? undefined,
-      });
+      }, { isAnime });
     } catch (err) {
       console.error(`${logPrefix} Could not open approve options for request ${requestId}:`, err);
       JE.toast?.(JE.escapeHtml(JE.t?.('jellyseerr_err_load_server_options') || 'Could not load the request options'), 4000);
