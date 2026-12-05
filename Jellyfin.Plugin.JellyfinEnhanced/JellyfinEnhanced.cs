@@ -338,6 +338,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 if (!fullSave)
                 {
                     base.UpdateConfiguration(configuration);
+                    Services.ArrSearch.ArrInstanceConfiguration.Invalidate();
                     if (Configuration is PluginConfiguration written) saved?.Invoke(written);
                     return true;
                 }
@@ -398,6 +399,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
 
                 base.UpdateConfiguration(configuration);
+                Services.ArrSearch.ArrInstanceConfiguration.Invalidate();
                 if (Configuration is PluginConfiguration normalised) saved?.Invoke(normalised);
             }
             CheckPluginPages(_applicationPaths, _serverConfigurationManager, 1);

@@ -84,6 +84,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // "Leaving soon" Home Screen Sections row (registered by reflection once HSS has loaded).
             serviceCollection.AddSingleton<MaintainerrActions>();
             serviceCollection.AddSingleton<ReclaimerrActions>();
+            Services.ArrSearch.ArrHttp.AddHttpClient(serviceCollection);
+            serviceCollection.AddSingleton<Services.ArrSearch.ArrActionService>();
             serviceCollection.AddSingleton<LeavingSoonHomeSection>();
             serviceCollection.AddHostedService(sp => sp.GetRequiredService<LeavingSoonHomeSection>());
             // Reads the Leaving soon facts once after start, so a dropped snapshot is not empty until the hourly task.

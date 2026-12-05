@@ -1569,7 +1569,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | `JellyseerrShowQuotaInfo`, `ShowElsewhereOnJellyseerr`, `JellyseerrUseMoreInfoModal`, `JellyseerrAvailablePosterLinksToJellyfin`, `AddRequestedMediaToWatchlist`, `SyncJellyseerrWatchlist`, `JellyseerrAutoImportUsers`, `JellyseerrShowSimilar` | Boolean |
     | `JellyseerrShowRecommended`, `JellyseerrShowRequestMoreOnSeries`, `JellyseerrShowNetworkDiscovery`, `JellyseerrFilterYear`, `JellyseerrFilterScore`, `JellyseerrFilterVotes`, `JellyseerrFilterRuntime`, `JellyseerrFilterGenres`, `JellyseerrFilterLanguage`, `JellyseerrFilterContentRating`, `JellyseerrFilterStreaming`, `JellyseerrFilterKeywords`, `JellyseerrFilterRole`, `JellyseerrShowGenreDiscovery`, `JellyseerrShowTagDiscovery`, `JellyseerrShowPersonDiscovery`, `JellyseerrShowCollectionDiscovery`, `JellyseerrShowDetailPageLink` | Boolean |
     | `JellyseerrShowDetailPageLinkAsText`, `JellyseerrExcludeLibraryItems`, `JellyseerrExcludeBlocklistedItems`, `JellyseerrDisableCache`, `BookmarksEnabled`, `BookmarksUsePluginPages`, `BookmarksUseCustomTabs`, `BookmarksUseNativeTab` | Boolean |
-    | `ArrLinksEnabled`, `ShowArrLinksAsText`, `ArrLinksShowStatusSingle`, `ArrTagsSyncEnabled`, `ArrTagsShowAsLinks`, `AudioLanguageTagSyncEnabled`, `AudioLanguageTagShowAsLinks`, `LetterboxdEnabled` | Boolean |
+    | `ArrLinksEnabled`, `ShowArrLinksAsText`, `ArrLinksShowStatusSingle`, `ArrSearchEnabled`, `ArrSearchManageEnabled`, `ArrTagsSyncEnabled`, `ArrTagsShowAsLinks`, `AudioLanguageTagSyncEnabled`, `AudioLanguageTagShowAsLinks`, `LetterboxdEnabled` | Boolean |
     | `ShowLetterboxdLinkAsText`, `MetadataIconsEnabled`, `UseIcons`, `ColoredRatingsEnabled`, `ThemeSelectorEnabled`, `ColoredActivityIconsEnabled`, `PluginIconsEnabled`, `EnableLoginImage` | Boolean |
     | `ActiveStreamsEnabled`, `ActiveStreamsAllUsers`, `AnalyticsEnabled`, `AnalyticsShareUsageCounts`, `DownloadsPageEnabled`, `DownloadsPageShowIssues`, `ShowDownloadsInRequests`, `DownloadsUsePluginPages` | Boolean |
     | `DownloadsUseCustomTabs`, `DownloadsUseNativeTab`, `DownloadsPagePollingEnabled`, `DownloadsFilterByUserRequests`, `DownloadsShowHistory`, `DownloadsHistoryAdminOnly`, `CalendarPageEnabled`, `CalendarUseCustomTabs` | Boolean |
@@ -1720,6 +1720,31 @@ Full records' title details go to Seerr at most 16 at a time per Seerr URL, acro
 Orphan detection considers old Approved/Processing requests and missing content in configured *arr instances. Each title's check is shared while it runs, gives up after 15 seconds (an unsettled check counts as not orphaned), and is kept for 5 minutes for the same enabled instances (URLs and API keys), so a changed instance is asked afresh. Counts/pagination on the split are bounded to that source window. Parental filtering applies.
 
 Approve/decline requires a linked caller with Jellyfin administrator authority, Seerr `ADMIN`, or `MANAGE_REQUESTS`. Missing setup returns `503`; missing caller identity `400`; unlinked `404`; insufficient permission `403`. It uses the first configured URL and passes upstream failure statuses through. An administrator API key lacking a linked caller cannot bypass linkage.
+
+### Search and Manage
+
+These routes require a Jellyfin administrator session or an administrator API key and send `Cache-Control: no-store`. Enable `ArrSearchEnabled` for all eight routes. Enable `ArrSearchManageEnabled` as well for monitoring and adding. Both switches default off. Disabled routes return `404`; missing configuration returns `503`. A missing or unknown item returns `400` with `{error}`. Malformed GUIDs can return an ASP.NET validation problem response with `title` and `errors`.
+
+| Method | Path | Input and response |
+|---|---|---|
+| GET | `arr/search/context` | Query `itemId` → item kind, service, name, season and episode numbers, identity and feature flags, tracking targets, addable instance names and per-instance errors. Episode names respect the caller's Spoiler Guard. |
+| POST | `arr/search/auto` | JSON `{itemId,instanceName?}` → `{dispatched,errors}`. Omit the name or pass whitespace to search every eligible tracking instance. |
+| GET | `arr/search/releases` | Query `itemId,instanceName` → `{instanceName,service,releases,truncated,error}`. Accepts movies, seasons and episodes. Each release includes an opaque `key`. |
+| POST | `arr/search/grab` | JSON `{itemId,key}` → `{ok:true}`. Returns `410` for a stale key, `400` for an item mismatch and `502` for an upstream failure. |
+| POST | `arr/search/monitor` | JSON `{itemId,instanceName,monitored}` → `{dispatched,errors}`. The name and boolean are required. |
+| GET | `arr/search/add-options` | Query `itemId,instanceName` → `{service,instanceName,qualityProfiles,rootFolders,minimumAvailabilityOptions,error}`. Accepts movies and series. |
+| POST | `arr/search/add` | JSON `{itemId,instanceName,qualityProfileId,rootFolderPath,monitored?,searchOnAdd?,minimumAvailability?,seriesType?}` → `{ok:true,arrId}`. Validation failures return `400`. Upstream failures return `502`. |
+| GET | `arr/search/status` | Query `itemId` → `{items,errors,isComplete}`. Queue reads use the item IDs in each tracking instance and cache results for five seconds. Results cap at 500 rows. |
+
+Each dispatch names its `instanceName` and `commandName`. Per-instance errors contain `instanceName` and `reason`. Releases and add options report a single instance failure in `error`. Transport reasons include `URL rejected by SSRF guard`, `redirected (redirects are not followed)`, `authentication failed (NNN)`, `HTTP NNN`, `response too large`, `timeout`, `network error`, `invalid response` and `internal error`. Add recognizes a few upstream validation failures and returns fixed messages for them. Other validation text from Sonarr and Radarr stays on the upstream server.
+
+Named calls use the exact configured name. Blank and duplicate instance names cannot receive actions. Instance resolution checks at most 32 enabled destinations, and selects a supplied name before applying that cap. Movies match by TMDB ID. TV matches by TVDB ID when available, then by series TMDB or IMDb ID for libraries without TVDB metadata. Sonarr Add requires a TVDB ID, available through Jellyfin's TVDB metadata plugin. Add verifies the upstream profile and root folder and requires one exact lookup match. `monitored` and `searchOnAdd` default to `true`. Radarr accepts `announced`, `inCinemas` and `released` (default). Sonarr enables season folders and accepts `standard`, `daily` and `anime`, or keeps the lookup's series type when the field is omitted.
+
+Listings hold up to 2,000 releases, signal larger responses with `truncated`, and keep at most 16 lists across the server. Keys expire after 30 minutes, when a list is evicted, or after a configuration save or instance change. A key can grab only a release listed for its Jellyfin item. Responses carry no connection URLs, API keys or upstream release identifiers. Indexer-supplied release names and data are visible to administrators making an interactive search.
+
+Queue rows expose instance and service, lifecycle `status`, nullable percentage `progress`, `timeRemaining`, `totalSize` and `sizeRemaining` in bytes, and season and episode numbers for Sonarr. Statuses are `downloading`, `queued`, `paused`, `delay`, `importpending`, `importing`, `importblocked`, `failed`, `downloadclientunavailable` and `unknown`. Completed transfers awaiting import report `importpending`. Failed reads of a tracking instance's queue make `isComplete` false. The status route reads one queue page per tracking instance. A successful search, grab or add invalidates the Manage and Downloads queue caches.
+
+Automatic search allows up to 45 seconds overall including resolution. Under that deadline, a remaining instance can report `not attempted (time budget)`. Interactive release lookup allows 110 seconds overall and Add allows 60 seconds overall. Multi-episode Jellyfin files search and monitor the full resolved range, and interactive search lists releases for its first resolved episode.
 
 ### Calendar
 

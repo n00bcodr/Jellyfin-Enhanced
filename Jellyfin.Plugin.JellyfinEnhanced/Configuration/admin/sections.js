@@ -1121,6 +1121,15 @@ JEAdmin.define({
               desc: 'When off (default), a single matching Sonarr/Radarr instance renders as a plain icon/text.<br/>When on, it also shows the episode count (e.g. 22/41) and a colored left border indicating download status. Multi-instance dropdowns always show this detail.' }
         ]
     },
+    'arr-search': {
+        title: 'Search & Manage', icon: 'search',
+        items: [
+            { id: 'arrSearchEnabled', prop: 'ArrSearchEnabled', type: 'toggle', main: true, label: 'Enable Search in the item menu',
+              desc: 'Adds <strong>Search in Sonarr/Radarr</strong> and <strong>Interactive Search</strong> to the item menu for administrators. Automatic search works for movies, series, seasons and episodes. Interactive Search lets you pick a release for a movie, season or episode. Reload the web client after saving.' },
+            { id: 'arrSearchManageEnabled', prop: 'ArrSearchManageEnabled', type: 'toggle', label: 'Enable Manage (monitor and add)',
+              desc: 'Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads.' }
+        ]
+    },
     'arr-tags': {
         title: 'Tags Sync', icon: 'label',
         items: [
