@@ -486,12 +486,21 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [InlineData("http://0.1.2.3")]
     [InlineData("http://224.0.0.10")]
     [InlineData("http://240.0.0.1")]
-    [InlineData("http://arr-search-does-not-resolve.invalid")]
-    public async Task GuardRejectsDisallowedOrUnresolvableHosts(string url)
+    public async Task GuardRejectsDisallowedHosts(string url)
     {
         var http = new ArrHttp(_transport, _fixture.Logger);
         var result = await http.SendAsync(Instance("bad", "secret", url), HttpMethod.Get, "/api/v3/movie", null, ArrHttp.LookupTimeout, default);
         Assert.Equal("URL rejected by SSRF guard", result.Error);
+        Assert.Equal(0, _transport.Calls);
+    }
+
+    [Fact]
+    public async Task UnresolvableHostIsReportedAsNotFoundAndNeverContacted()
+    {
+        // A stopped container or a mistyped name is an unreachable instance, not a blocked one.
+        var http = new ArrHttp(_transport, _fixture.Logger);
+        var result = await http.SendAsync(Instance("gone", "secret", "http://arr-search-does-not-resolve.invalid"), HttpMethod.Get, "/api/v3/movie", null, ArrHttp.LookupTimeout, default);
+        Assert.Equal("host name not found (DNS lookup failed)", result.Error);
         Assert.Equal(0, _transport.Calls);
     }
 

@@ -16,6 +16,7 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
     internal static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan MutateTimeout = TimeSpan.FromSeconds(30);
     private const string Rejected = "URL rejected by SSRF guard";
+    private const string Unresolved = "host name not found (DNS lookup failed)";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static IHttpClientBuilder AddHttpClient(IServiceCollection services) =>
@@ -85,7 +86,11 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
             CheckGeneration(generation);
             var url = instance.Url.Trim().TrimEnd('/');
             if (!await ArrUrlGuard.IsAllowedSearchUrlAsync(url, token).ConfigureAwait(false))
-                return Reject(instance);
+            {
+                return await ArrUrlGuard.IsSearchHostUnresolvedAsync(url, token).ConfigureAwait(false)
+                    ? new(null, Unresolved)
+                    : Reject(instance);
+            }
 
             var target = new Uri(url + pathAndQuery);
             using var client = factory.CreateClient(ClientName);
