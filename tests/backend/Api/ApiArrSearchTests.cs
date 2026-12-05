@@ -697,6 +697,8 @@ public sealed class ApiArrSearchTests : IDisposable
                     return IntegrationTransport.Response(written
                         ? """[{"id":7,"tmdbId":123,"imdbId":"tt456","monitored":false}]"""
                         : """[{"id":7,"tmdbId":123,"monitored":true}]""");
+                case ("GET", "/api/v3/series/7"):
+                    return IntegrationTransport.Response(written ? """{"id":7,"monitored":false}""" : """{"id":7,"monitored":true}""");
                 case ("GET", "/api/v3/series?tvdbId=81189"):
                     return IntegrationTransport.Response("""[{"id":7,"tvdbId":81189,"monitored":true}]""");
                 case ("GET", "/api/v3/series/lookup?term=tvdb:81189"):

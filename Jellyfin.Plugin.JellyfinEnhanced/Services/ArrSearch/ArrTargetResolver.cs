@@ -129,6 +129,34 @@ internal sealed class ArrTargetResolver(ArrHttp http)
                 : FindFiltered(node, "tvdbId", item.SeriesTvdbId);
         }
 
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var (identity, listError) = await GetSeriesIdentityAsync(instance, generation, ct).ConfigureAwait(false);
+            if (identity == null)
+                return (null, listError);
+            var id = identity.Find(item);
+            if (id == 0)
+                return (null, null);
+
+            var (node, error) = await GetAsync(instance, $"/api/v3/series/{id}", generation, ct).ConfigureAwait(false);
+            if (error == "HTTP 404")
+            {
+                InvalidateSeriesList(instance);
+                continue;
+            }
+            if (error != null)
+                return (null, error);
+            return node is JsonObject series && Int(series["id"]) == id
+                ? (series, null)
+                : (null, "invalid response");
+        }
+        return (null, null);
+    }
+
+    /// <summary>Gets the cached provider-to-Sonarr ID map, or builds it from the series list.</summary>
+    private async Task<(SeriesIdentity? Identity, string? Error)> GetSeriesIdentityAsync(
+        ArrInstance instance, long generation, CancellationToken ct)
+    {
         SeriesList entry;
         lock (_seriesCacheLock)
         {
@@ -144,23 +172,32 @@ internal sealed class ArrTargetResolver(ArrHttp http)
             entry = cached;
         }
 
-        var series = Volatile.Read(ref entry.Rows);
-        if (series == null)
+        var identity = Volatile.Read(ref entry.Identity);
+        if (identity != null)
+            return (identity, null);
+
+        var (node, error) = await GetAsync(instance, "/api/v3/series", generation, ct).ConfigureAwait(false);
+        if (error != null || node is not JsonArray array)
+            return (null, error ?? "invalid response");
+
+        var byTmdb = new Dictionary<int, int>();
+        var byImdb = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in Objects(array))
         {
-            var (node, error) = await GetAsync(instance, "/api/v3/series", generation, ct).ConfigureAwait(false);
-            if (error != null)
-                return (null, error);
-            if (node is not JsonArray array)
-                return (null, "invalid response");
-            series = array;
-            // Invalidation removes the entry itself. In-flight reads can only fill the
-            // detached entry, even when they finish after a new list has been cached.
-            Volatile.Write(ref entry.Rows, array);
+            var id = Int(row["id"]);
+            if (id <= 0)
+                continue;
+            if (Int(row["tmdbId"]) is > 0 and var tmdbId)
+                byTmdb.TryAdd(tmdbId, id);
+            if (Str(row["imdbId"]) is { } imdbId)
+                byImdb.TryAdd(imdbId, id);
         }
 
-        var rows = Objects(series).Where(row => Int(row["id"]) > 0);
-        return (rows.FirstOrDefault(row => item.SeriesTmdbId > 0 && IntN(row["tmdbId"]) == item.SeriesTmdbId)
-            ?? rows.FirstOrDefault(row => item.SeriesImdbId != null && string.Equals(Str(row["imdbId"]), item.SeriesImdbId, StringComparison.OrdinalIgnoreCase)), null);
+        identity = new SeriesIdentity(byTmdb, byImdb);
+        // Invalidation removes the entry itself. In-flight reads can only fill the
+        // detached entry, even when they finish after a new map has been cached.
+        Volatile.Write(ref entry.Identity, identity);
+        return (identity, null);
     }
 
     public void InvalidateSeriesList(ArrInstance instance)
@@ -206,7 +243,20 @@ internal sealed class ArrTargetResolver(ArrHttp http)
     private sealed class SeriesList(long generation)
     {
         public long Generation { get; } = generation;
-        public JsonArray? Rows;
+        /// <summary>The map published after a successful list read.</summary>
+        public SeriesIdentity? Identity;
+    }
+
+    /// <summary>Fallback provider mappings for one Sonarr instance, without mutable series state.</summary>
+    private sealed record SeriesIdentity(Dictionary<int, int> ByTmdb, Dictionary<string, int> ByImdb)
+    {
+        /// <summary>Prefers a TMDB match, then tries IMDb. Zero means no match.</summary>
+        public int Find(ArrResolvedItem item)
+        {
+            if (item.SeriesTmdbId is > 0 and var tmdbId && ByTmdb.TryGetValue(tmdbId, out var id))
+                return id;
+            return item.SeriesImdbId != null ? ByImdb.GetValueOrDefault(item.SeriesImdbId) : 0;
+        }
     }
 }
 

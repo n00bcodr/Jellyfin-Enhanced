@@ -596,6 +596,55 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(10, _requests.Last().Body!["seriesId"]!.GetValue<int>());
     }
 
+    /// <summary>Fallback identity stays cached while each context reads current Sonarr monitoring and counts.</summary>
+    [Theory]
+    [InlineData(ArrMediaKind.Series)]
+    [InlineData(ArrMediaKind.Season)]
+    public async Task FallbackSeriesStateIsReadLiveWhileIdentityIsCached(ArrMediaKind kind)
+    {
+        const string original = """{"id":11,"tmdbId":123,"monitored":true,"statistics":{"episodeFileCount":1,"episodeCount":3},"seasons":[{"seasonNumber":1,"monitored":true,"statistics":{"episodeFileCount":1,"episodeCount":3}}]}""";
+        var live = original;
+        Respond(request => IntegrationTransport.Response(request.Path == "/api/v3/series" ? $"[{original}]" : live));
+        var item = Series with { Kind = kind, SeasonNumber = 1, SeriesTvdbId = null, SeriesTmdbId = 123 };
+        Assert.True(Assert.Single((await _service.BuildContextAsync(item, Snapshot, default)).Targets).Monitored);
+        live = original.Replace("true", "false").Replace("episodeFileCount\":1", "episodeFileCount\":3");
+        var target = Assert.Single((await _service.BuildContextAsync(item, Snapshot, default)).Targets);
+        Assert.False(target.Monitored);
+        Assert.Equal(3, target.EpisodeFileCount);
+        Assert.Single(_requests, request => request.Path == "/api/v3/series");
+        Assert.Equal(2, _requests.Count(request => request.Path == "/api/v3/series/11"));
+    }
+
+    /// <summary>A stale fallback match is re-resolved once after the live detail lookup returns 404.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StaleFallbackSeriesIdIsReResolvedOn404(bool readded)
+    {
+        var changed = false;
+        Respond(request => request.Path switch
+        {
+            "/api/v3/series" => IntegrationTransport.Response(!changed ? """[{"id":11,"imdbId":"tt456","monitored":true}]"""
+                : readded ? """[{"id":12,"imdbId":"tt456"}]""" : "[]"),
+            "/api/v3/series/11" => changed ? IntegrationTransport.Response(status: 404)
+                : IntegrationTransport.Response("""{"id":11,"monitored":true}"""),
+            "/api/v3/series/12" => IntegrationTransport.Response("""{"id":12,"monitored":false}"""),
+            _ => Standard(request)
+        });
+        var item = Series with { SeriesTvdbId = null, SeriesImdbId = "TT456" };
+        Assert.True(Assert.Single((await _service.BuildContextAsync(item, Snapshot, default)).Targets).Monitored);
+
+        changed = true;
+        var context = await _service.BuildContextAsync(item, Snapshot, default);
+        Assert.True(context.ResolutionComplete);
+        Assert.Empty(context.Errors);
+        if (readded)
+            Assert.False(Assert.Single(context.Targets).Monitored);
+        else
+            Assert.Empty(context.Targets);
+        Assert.Equal(2, _requests.Count(request => request.Path == "/api/v3/series"));
+    }
+
     [Fact]
     public async Task CapDoesNotBlockNamedSelectionAndMissingNameSendsNothing()
     {
@@ -965,6 +1014,8 @@ public sealed class IntegrationArrSearchTests : IDisposable
     {
         "/api/v3/movie?tmdbId=27205" => MovieData,
         "/api/v3/series?tvdbId=81189" => SeriesData,
+        "/api/v3/series/10" => """{"id":10}""",
+        "/api/v3/series/11" => """{"id":11}""",
         "/api/v3/episode?seriesId=7&seasonNumber=1" => """[{"id":701,"seasonNumber":1,"episodeNumber":2},{"id":702,"seasonNumber":1,"episodeNumber":3}]""",
         "/api/v3/release?movieId=42" => Releases,
         "/api/v3/qualityprofile" => """[{"id":4,"name":"HD"}]""",
