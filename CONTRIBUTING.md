@@ -20,7 +20,7 @@ Help make Jellyfin Enhanced accessible to more users by contributing translation
 
 - https://hosted.weblate.org/projects/jellyfinenhanced/
 
-See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced/faq-support/contributing-translations/) section for details.
+See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/faq-support/contributing-translations/) section for details.
 
 
 ## 🚀 Getting Started
@@ -28,7 +28,7 @@ See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced
 
 ### Project Structure
 
-Before contributing, familiarize yourself with the project structure. See the [Project Structure](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/project-structure/) documentation page for a detailed breakdown of the codebase and what each file does.
+Before contributing, familiarize yourself with the project structure. See the [Project Structure](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/) documentation page for a detailed breakdown of the codebase and what each file does.
 
 Key directories:
 - `Jellyfin.Plugin.JellyfinEnhanced/js/core/` - Shared layer (API client, navigation, lifecycle, DOM observers, UI primitives, tag renderer base)
@@ -45,7 +45,7 @@ Adding a client module:
 
 1. Create the file in the directory for its feature, **following the naming already used in that directory**. The recently split page-style directories use concern suffixes (`-styles`, `-data`, `-render`, `-actions`, `-init`, `-custom-tab`); others use bare names or a different prefix.
 2. Register it in the `js/component-scripts.json` manifest, **after** every module whose exports it reads at load time — scripts execute in manifest order. Entries starting with `//` are ordering notes and are skipped.
-3. Choose its group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and `plugin.js` decides which to load (individual files in dev mode and as a fallback). See [Component groups](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/project-structure/#component-groups).
+3. Choose its group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and `plugin.js` decides which to load (individual files in dev mode and as a fallback). See [Component groups](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/#component-groups).
    - **An existing group** is the usual answer: add the path to the `modules` of the feature's group, in manifest order.
    - **`core`** (list it nowhere) only if every page needs it, or if code in `core` or in several groups calls it synchronously, as the settings resolution and the subtitle presets do. A module left out of every group by mistake loads on every page and makes every page slower.
    - **A new group** for a new page or a feature that only some pages or settings use. Give it an `id` (up to 40 lower-case letters, digits and hyphens, starting with a letter), a `note` saying what it holds and when it loads, and its `modules`. Add `after` with the earlier groups whose exports it reads while loading, or which must have run before it can work; loading it then loads those first. Place it after them in the file.

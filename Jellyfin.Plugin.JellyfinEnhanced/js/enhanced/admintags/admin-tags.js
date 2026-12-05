@@ -118,7 +118,7 @@
     ];
 
     /** The user guide section behind each tab (docs/enhanced/tags.md headings). */
-    const DOCS_URL = 'https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/';
+    const DOCS_URL = 'https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/';
     const DOCS_ANCHORS = { overview: 'set-up-your-tags', layout: 'layouts', groups: 'tag-groups-order-position-limits', rules: 'rules-and-locked-items', colours: 'tag-styles-and-css', badges: 'badges-and-priority', server: 'server-side-tag-cache' };
 
     /**
