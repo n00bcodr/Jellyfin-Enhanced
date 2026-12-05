@@ -1200,6 +1200,7 @@
     "arr_search_monitor_on": "Now monitoring.",
     "arr_search_monitor_off": "Monitoring turned off.",
     "arr_search_monitor_outcome_unknown": "No answer from {instance} in time. The change may still have gone through, so this shows what {instance} reports now.",
+    "arr_search_monitor_config_changed": "The settings of {instance} changed, so monitoring wasn't changed. Check its switch below and try again.",
     "arr_search_add_series_hint_season": "Add the series from its own menu to manage this season.",
     "arr_search_add_series_hint_episode": "Add the series from its own menu to manage this episode.",
     "arr_search_add_to": "Add to",

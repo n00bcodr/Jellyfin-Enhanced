@@ -135,6 +135,36 @@ test('mergeStatus keeps the last known rows of instances an incomplete answer co
   assert.deepEqual(plain(P.mergeStatus(null, { items: null, errors: [{ instanceName: 'b' }, null], isComplete: false })), { items: [], errors: [{ instanceName: 'b' }], isComplete: false, kept: [] });
 });
 
+test('mergeStatus keeps a last known row only for the same destination: equal revisions, or a revision missing on either side (r4 S6, C4)', t => {
+  const { P } = setup(t);
+  const row = (revision) => ({ instanceName: '4K', service: 'radarr', status: 'downloading', progress: 45, seasonNumber: null, episodeNumber: null, groupKey: null, ...(revision ? { revision } : {}) });
+  const failing = (revision) => ({ items: [], errors: [{ instanceName: '4K', reason: 'connection refused', ...(revision ? { revision } : {}) }], isComplete: false });
+  // The name now stands for another server: the old server's download is not its last known state.
+  const moved = P.mergeStatus([row('aaa')], failing('bbb'));
+  assert.deepEqual(plain(moved.items), []);
+  assert.deepEqual(plain(moved.kept), []);
+  // Same destination, or no revision on either side (an older server, a pool error): today's name-only rule.
+  for (const [prev, err] of [['aaa', 'aaa'], [null, 'bbb'], ['aaa', null], [null, null]]) {
+    const merged = P.mergeStatus([row(prev)], failing(err));
+    assert.deepEqual(plain(merged.items), [row(prev)], `${prev} / ${err}`);
+    assert.deepEqual(plain(merged.kept), ['4K'], `${prev} / ${err}`);
+  }
+});
+
+test('setMonitored sends the switch\'s revision only when it has one (r4 S1, C4)', async t => {
+  const h = setup(t, { routes: { '/arr/search/monitor': { dispatched: [{ instanceName: 'TV' }], errors: [] } } });
+  await h.P.setMonitored(MOVIE, false, 'TV', 'abc123');
+  await h.P.setMonitored(MOVIE, true, 'TV');
+  await h.P.setMonitored(MOVIE, true, 'TV', '');
+  assert.deepEqual(h.requests.map(r => r.body), [
+    { itemId: MOVIE, monitored: false, instanceName: 'TV', revision: 'abc123' },
+    { itemId: MOVIE, monitored: true, instanceName: 'TV' },
+    { itemId: MOVIE, monitored: true, instanceName: 'TV' },
+  ]);
+  assert.equal(h.P.isConfigurationChangedError({ instanceName: 'TV', reason: 'x', outcomeUnknown: false, code: 'configurationChanged' }), true);
+  assert.equal(h.P.isConfigurationChangedError({ instanceName: 'TV', reason: 'x', outcomeUnknown: false }), false);
+});
+
 test('routeKey tells pages and items apart, not a dialog\'s own history step', t => {
   const { P } = setup(t);
   const base = 'http://jf/web/index.html';

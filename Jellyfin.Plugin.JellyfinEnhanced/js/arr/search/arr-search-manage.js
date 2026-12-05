@@ -219,6 +219,29 @@
             || instanceNames(next.errors) !== instanceNames(ctx.errors));
 
         /**
+         * Contract C4: whether a status answer names an instance the context on
+         * screen tracks with a different destination revision (its settings were
+         * saved to point the name elsewhere since the context was read), in a row
+         * or an error. A revision missing on either side tells nothing.
+         * @param {{items: any[], errors: any[]}} status
+         * @returns {boolean}
+         */
+        const destinationMoved = (status) => {
+            /** @type {Map<string, string>} */
+            const known = new Map();
+            for (const target of ctx?.targets || []) {
+                const revision = P.revisionOf(target);
+                if (revision !== null) known.set(String(target.instanceName), revision);
+            }
+            if (!known.size) return false;
+            return [...(status.items || []), ...(status.errors || [])].some((x) => {
+                const revision = P.revisionOf(x);
+                const before = known.get(String(x?.instanceName));
+                return revision !== null && before !== undefined && before !== revision;
+            });
+        };
+
+        /**
          * The instance whose Monitored switch has focus, if any.
          * @returns {string|null}
          */
@@ -496,7 +519,10 @@
          * instance did not answer the context read (partial(), S5) the context is
          * read again on the same poll (same controller, budget and visibility); a
          * full load redraws the view only when that answer changed (contextChanged),
-         * keeping focus on the focused switch and the poll budget left.
+         * keeping focus on the focused switch and the poll budget left. A status
+         * answer showing that a tracked instance's name now stands for another
+         * destination (destinationMoved, contract C4) reloads the same way, so its
+         * switch and counts are the new destination's.
          * @returns {Promise<void>}
          */
         const pollStatus = async () => {
@@ -511,6 +537,7 @@
             statusCtl = null;
             const hadRows = queue.length > 0;
             const mine = seq;
+            let moved = false;
             /** @type {Promise<any>} The context read again (S5), or null when not needed or it failed. */
             const contextRead = !partial() ? Promise.resolve(null) : P.fetchContext(itemId, ctl.signal).catch((err) => {
                 if (!P.isAbort(err, ctl.signal)) console.warn(LOG, 'context re-read failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
@@ -519,6 +546,7 @@
             try {
                 const status = await P.fetchStatus(itemId, ctl.signal);
                 if (!pollingEnabled || !handle.isActive() || ctl.signal.aborted) return;
+                moved = destinationMoved(status);
                 applyStatus(status);
                 statusPending = false;
                 transportError = false;
@@ -539,7 +567,7 @@
                 // Only the latest poll schedules the next (an aborted one was replaced or stopped).
                 if (pollCtl === ctl) {
                     pollCtl = null;
-                    if (next && mine === seq && view === 'main' && handle.isActive() && contextChanged(next)) {
+                    if (mine === seq && view === 'main' && handle.isActive() && (moved || (next && contextChanged(next)))) {
                         // load() resets the budget before its first await; a flapping instance must not extend it.
                         const left = pollsRemaining;
                         void load(focusedSwitchName());
@@ -705,7 +733,10 @@
          * The result is reconciled with the view as it is when the write settles (S8): a view
          * rebuilt meanwhile (a reload, the add form) may show a context read before the write.
          * An unknown outcome (contract item 1) never rolls the switch back; the context is read
-         * again so the switch shows what the arr has.
+         * again so the switch shows what the arr has. The switch sends its target's revision
+         * (contract C4): when the server says the instance's settings changed since, nothing
+         * was sent; the admin is told so (not a failure) and the context is read again, focus
+         * kept on that instance's switch, so it shows the instance the name stands for now.
          * @param {any} target
          * @param {boolean} wanted
          * @param {HTMLInputElement} input
@@ -717,16 +748,17 @@
             const mine = seq;
             monitorPending.add(name);
             input.disabled = true;
-            /** @type {'done'|'failed'|'unknown'} */
+            /** @type {'done'|'failed'|'unknown'|'changed'} */
             let outcome = 'failed';
             try {
-                const result = await P.setMonitored(itemId, wanted, name);
+                const result = await P.setMonitored(itemId, wanted, name, P.revisionOf(target));
                 const unknown = result.errors.some((e) => !!e && typeof e === 'object' && e.outcomeUnknown === true);
                 if (!result.dispatched.length && unknown) outcome = 'unknown';
+                else if (!result.dispatched.length && result.errors.some(P.isConfigurationChangedError)) outcome = 'changed';
                 else if (result.errors.length && !result.dispatched.length) throw new Error(errorLine(result.errors[0]) || JE.t('unknown_error'));
                 else outcome = 'done';
             } catch (err) {
-                outcome = P.isOutcomeUnknown(err) ? 'unknown' : 'failed';
+                outcome = P.isOutcomeUnknown(err) ? 'unknown' : P.isConfigurationChanged(err) ? 'changed' : 'failed';
                 if (outcome === 'failed') {
                     const d = P.describeWriteError(err);
                     P.report(handle, d.text, d.tone);
@@ -736,10 +768,11 @@
             }
             if (outcome === 'done') P.report(handle, wanted ? JE.t('arr_search_monitor_on') : JE.t('arr_search_monitor_off'), 'success');
             else if (outcome === 'unknown') P.report(handle, JE.t('arr_search_monitor_outcome_unknown', { instance: name }), 'warning');
+            else if (outcome === 'changed') P.report(handle, JE.t('arr_search_monitor_config_changed', { instance: name }), 'warning');
             // Closed: the report above became a toast for the same user (U11); nothing to draw.
             if (!handle.isActive()) return;
             const rebuilt = mine !== seq;
-            if (outcome === 'unknown' || (outcome === 'done' && rebuilt)) {
+            if (outcome === 'unknown' || outcome === 'changed' || (outcome === 'done' && rebuilt)) {
                 // Read what the arr has now. The add form reloads the context when it is left anyway.
                 if (view === 'main') void load(name);
                 return;

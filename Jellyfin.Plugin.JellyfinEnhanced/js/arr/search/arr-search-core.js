@@ -32,6 +32,7 @@
      * @property {boolean} hasFile
      * @property {number|null} [episodeFileCount] Series/season only (U13).
      * @property {number|null} [episodeCount] Series/season only (U13).
+     * @property {string} [revision] Contract C4: which configured destination the instance name stood for when read (absent from older servers).
      */
 
     /**
@@ -47,7 +48,7 @@
      * @property {boolean} canManage
      * @property {ArrTarget[]} targets
      * @property {string[]} addableInstances
-     * @property {{instanceName: string, reason: string}[]} errors
+     * @property {{instanceName: string, reason: string, revision?: string}[]} errors
      * @property {boolean} [resolutionComplete] Contract C3: false when an instance did not answer or was misconfigured while the targets were found, so an empty targets list does not mean "not tracked". Absent from older servers.
      */
 
@@ -65,6 +66,7 @@
      * @property {string|null} [groupKey] Opaque id of the arr download the row belongs to (null: none given).
      * @property {string|null} [quality] The release's quality name (e.g. Bluray-1080p).
      * @property {string|null} [releaseTitle] The download's release title; shown only to tell alike rows apart.
+     * @property {string} [revision] Contract C4: the destination of the instance the row was read from (absent from older servers).
      */
 
     /**
@@ -72,12 +74,13 @@
      * @property {string} instanceName
      * @property {string} reason
      * @property {boolean} [outcomeUnknown] The instance got the write but did not answer in time.
+     * @property {string} [code] 'configurationChanged' (contract C4): the instance's settings changed since the dialog read it, nothing was sent.
      */
 
     /**
      * @typedef {Object} StatusAnswer
      * @property {QueueRow[]} items
-     * @property {{instanceName: string, reason: string}[]} errors
+     * @property {{instanceName: string, reason: string, revision?: string}[]} errors Per-instance ones carry the instance's revision (contract C4).
      * @property {boolean} isComplete
      */
 
@@ -311,14 +314,21 @@
      * Turn monitoring on or off on one named instance (A2: never a fan-out). A write: sent once.
      * A 2xx answer without JE's dispatched and errors arrays (an empty body, or a
      * proxy's own) rejects with outcomeUnknown (S7): the change may have been made.
+     * revision is the switch's target's own (contract C4), sent only when the
+     * context gave one: when the instance under that name is no longer the one
+     * the switch was read from, the server sends nothing and answers with a
+     * dispatch error whose code is configurationChanged
+     * (P.isConfigurationChangedError).
      * @param {string} itemId
      * @param {boolean} monitored
      * @param {string} instanceName
+     * @param {string|null} [revision]
      * @returns {Promise<{dispatched: any[], errors: DispatchError[]}>}
      */
-    P.setMonitored = async (itemId, monitored, instanceName) => {
+    P.setMonitored = async (itemId, monitored, instanceName, revision = null) => {
         if (typeof monitored !== 'boolean' || !String(instanceName || '').trim()) throw new Error(JE.t('unknown_error'));
-        const res = await call('/arr/search/monitor', { method: 'POST', body: { itemId, monitored, instanceName }, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
+        const body = { itemId, monitored, instanceName, ...(typeof revision === 'string' && revision !== '' ? { revision } : {}) };
+        const res = await call('/arr/search/monitor', { method: 'POST', body, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
         if (!isDispatchResult(res)) throw unacknowledged();
         return { dispatched: res.dispatched, errors: res.errors };
     };
@@ -478,6 +488,15 @@
         const json = err?.responseJSON;
         return err?.status === 400 && !!json && typeof json === 'object' && json.code === 'configurationChanged';
     };
+
+    /**
+     * Whether a dispatch error is the server's refusal because the instance's
+     * configuration changed since the dialog read it (contract C4: a monitor
+     * write with a revision that no longer matches). Nothing was sent to the arr.
+     * @param {any} e One entry of a dispatch answer's errors.
+     * @returns {boolean}
+     */
+    P.isConfigurationChangedError = (e) => !!e && typeof e === 'object' && e.code === 'configurationChanged' && e.outcomeUnknown !== true;
 
     /**
      * How to report a failed write (grab, monitor, add, search): an unknown
@@ -834,10 +853,22 @@
     };
 
     /**
+     * A context target's, status row's or error's destination revision (contract C4).
+     * @param {any} x
+     * @returns {string|null} null when it carries none (an older server, or an error not about one instance).
+     */
+    P.revisionOf = (x) => (!!x && typeof x === 'object' && typeof x.revision === 'string' && x.revision !== '' ? x.revision : null);
+    const revisionOf = P.revisionOf;
+
+    /**
      * Take a status answer as what Manage shows (contract item 2): a complete
      * answer replaces the rows; an incomplete one also keeps the previous rows of
      * every instance its errors name (by instanceName) and that it has no rows of
      * its own for, so known progress never turns into "nothing in the queue".
+     * A previous row is kept only for the same destination (contract C4): when
+     * both the row and the failing instance's error carry a revision, they must
+     * be equal (a name now standing for another server does not inherit the old
+     * one's downloads); a row or error without one keeps the name-only rule.
      *
      * An instance that sent any rows is current, even when its answer is partial
      * (the arr listed more queue rows than were read): only its new rows are
@@ -857,8 +888,25 @@
         const isComplete = response?.isComplete === true;
         if (isComplete) return { items, errors, isComplete, kept: [] };
         const answered = new Set(items.map((row) => row.instanceName));
-        const failing = new Set(errors.map((e) => e.instanceName).filter((name) => typeof name === 'string' && name !== '' && !answered.has(name)));
-        const previous = (Array.isArray(prevItems) ? prevItems : []).filter((row) => !!row && typeof row === 'object' && failing.has(row.instanceName));
+        /** @type {Map<string, (string|null)[]>} Each failing instance's error revisions (null: none given). */
+        const failing = new Map();
+        for (const e of errors) {
+            const name = e.instanceName;
+            if (typeof name !== 'string' || name === '' || answered.has(name)) continue;
+            if (!failing.has(name)) failing.set(name, []);
+            /** @type {(string|null)[]} */ (failing.get(name)).push(revisionOf(e));
+        }
+        /**
+         * @param {any} row
+         * @returns {boolean} Its instance is failing, and for the same destination.
+         */
+        const keep = (row) => {
+            const revisions = failing.get(row.instanceName);
+            if (!revisions) return false;
+            const own = revisionOf(row);
+            return own === null || revisions.some((r) => r === null || r === own);
+        };
+        const previous = (Array.isArray(prevItems) ? prevItems : []).filter((row) => !!row && typeof row === 'object' && keep(row));
         const kept = Array.from(new Set(previous.map((row) => row.instanceName)));
         return { items: items.concat(previous), errors, isComplete, kept };
     };
