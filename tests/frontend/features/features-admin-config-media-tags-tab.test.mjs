@@ -27,8 +27,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *   patch(body, server): the field patch's answer (default: the plugin's). put(body, server): the PUT's.
  *   lazy: the tab's scripts load only when the page asks for them, as in production (default: already loaded).
  *   session: sessionStorage entries the browser kept (the tab shown last).
+ *   loader: the component-group loader (JE.loader) the page finds; none by default.
  */
-function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false, session = {} } = {}) {
+function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false, session = {}, loader } = {}) {
   const server = clone({ ...DEFAULTS, ...BASE, ...extra });
   const calls = [];
   const markup = html.slice(html.indexOf('<div class="page'), html.lastIndexOf('</body>'));
@@ -110,6 +111,7 @@ function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false,
   }
   h.JE.internals = h.JE.internals || {};
   h.JE.internals.enhancedUi = h.JE.internals.enhancedUi || {};
+  if (loader) h.JE.loader = loader;
   // The configuration page: its engine, its section definitions, then its own script.
   window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
   for (const name of readdirSync(join(config, 'admin')).filter((f) => f.endsWith('.js')).sort()) window.eval(readFileSync(join(config, 'admin', name), 'utf8'));
@@ -356,6 +358,24 @@ test('an address naming a Media Tags section, with Media Tags the tab restored f
   await h.settle();
   assert.ok(h.tab.classList.contains('active'));
   assert.equal(h.root.dataset.tab, 'groups');
+  assert.deepEqual(h.errors.map(String), [], 'no page error');
+});
+
+test('the tab waits for the settings panel\'s Media Tags code (its own component group) before it draws', async (t) => {
+  // Its preview and editors are the panel's (component group settings-media-tags), which the page loads at boot
+  // with the panel's shell; the tab draws once that group has run, however late it is.
+  let release;
+  const arrived = new Promise((resolve) => { release = resolve; });
+  const asked = [];
+  const h = boot(t, { url: `${PAGE_URL}&jeSection=media-tags`, lazy: true, session: { jellyfinEnhancedActiveTab: 'media-tags' },
+    loader: { ensure: (ids) => { asked.push([...ids]); return arrived; } } });
+  for (let i = 0; i < 40 && !asked.length; i++) await sleep(5);
+  assert.deepEqual(asked, [['settings-media-tags']]);
+  await h.settle();
+  assert.equal(h.JE.adminTags, undefined, 'the tab\'s own scripts are not fetched yet');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null, 'not drawn yet');
+  release();
+  await h.until();
   assert.deepEqual(h.errors.map(String), [], 'no page error');
 });
 

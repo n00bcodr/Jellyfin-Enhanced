@@ -113,6 +113,57 @@ test('batches run strictly in the order they were asked for, even when a later r
   assert.deepEqual(boot.log.slice(before), ['fake/reviews-1.js', 'init:initializeReviewsScript', 'fake/awards-1.js', 'init:initializeAwardsScript']);
 });
 
+test('a prefetch runs beside the queue: a later batch waits for it only when it needs its group, and settled() waits for it', async t => {
+  const slow = deferred();
+  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/reviews-1.js', 'fake/awards-1.js', 'fake/mdblist-1.js'],
+    groups: [{ id: 'reviews', modules: ['fake/reviews-1.js'] }, { id: 'awards', after: ['reviews'], modules: ['fake/awards-1.js'] },
+      { id: 'mdblist', modules: ['fake/mdblist-1.js'] }],
+    bundle: ids => (ids && ids.includes('reviews') ? { hold: slow.promise } : undefined) });
+  await boot.booted();
+  const before = boot.log.length;
+  const prefetch = boot.plugin.loader.ensure(['reviews'], { pace: 'boot', prefetch: true });
+  await until(() => boot.asked.includes('reviews'));
+  assert.equal(boot.requests.at(-1).priority, 'low');
+  await boot.plugin.loader.ensure(['mdblist']);
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js'], 'a batch asked for after the prefetch does not wait for it');
+  let settled = false;
+  const settling = boot.plugin.loader.settled().then(() => { settled = true; });
+  const dependent = boot.plugin.loader.ensure(['awards']);
+  await until(() => boot.arrivals.includes('awards'));
+  await flush(boot.window);
+  assert.deepEqual(boot.asked.slice(-3), ['reviews', 'mdblist', 'awards'], 'the prefetch\'s group is not asked for again');
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js'], 'a batch that needs the prefetch\'s group waits for it');
+  assert.equal(settled, false, 'settled() waits for the prefetch');
+  slow.resolve();
+  await dependent;
+  await prefetch;
+  await settling;
+  assert.deepEqual(boot.log.slice(before), ['fake/mdblist-1.js', 'fake/reviews-1.js', 'fake/awards-1.js']);
+  assert.deepEqual(plain(boot.plugin.loader.state()), { core: 'ready', reviews: 'ready', awards: 'ready', mdblist: 'ready' });
+});
+
+test('an ensure of a group a prefetch is loading resolves once the prefetch has run, not after a later batch it does not need', async t => {
+  const slow = deferred();
+  const later = deferred();
+  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/reviews-1.js', 'fake/mdblist-1.js'],
+    groups: [{ id: 'reviews', modules: ['fake/reviews-1.js'] }, { id: 'mdblist', modules: ['fake/mdblist-1.js'] }],
+    bundle: ids => (ids && ids.includes('reviews') ? { hold: slow.promise } : ids && ids.includes('mdblist') ? { hold: later.promise } : undefined) });
+  await boot.booted();
+  const prefetch = boot.plugin.loader.ensure(['reviews'], { pace: 'boot', prefetch: true });
+  await until(() => boot.asked.includes('reviews'));
+  const unrelated = boot.plugin.loader.ensure(['mdblist'], { pace: 'boot' });
+  await until(() => boot.asked.includes('mdblist'));
+  let ready = false;
+  const wanted = boot.plugin.loader.ensure(['reviews']).then(() => { ready = true; });
+  slow.resolve();
+  await until(() => ready, 'the call waited for the later batch it does not need');
+  assert.ok(boot.log.includes('fake/reviews-1.js'));
+  assert.ok(!boot.log.includes('fake/mdblist-1.js'), 'the later batch is still arriving');
+  later.resolve();
+  await Promise.all([prefetch, unrelated, wanted]);
+  assert.ok(boot.log.includes('fake/mdblist-1.js'));
+});
+
 // Stand-in exports: settings (showEnhancedPanel) and seerr (jellyseerrMoreInfo.open).
 const STAND_IN_GROUPS = [
   { id: 'tags', modules: ['fake/tags-1.js'] },
@@ -531,14 +582,334 @@ test('a page loads when the Home tab holding its placeholder becomes the active 
   assert.equal(boot.plugin.loader.state()['calendar-page'], 'ready');
 });
 
-test('a page delivered standalone (no Home tab flag) loads at boot', async t => {
-  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/calendar-page-1.js', 'fake/catchup-1.js'],
-    groups: [{ id: 'catchup', modules: ['fake/catchup-1.js'] }, { id: 'calendar-page', modules: ['fake/calendar-page-1.js'] }],
-    modules: { 'fake/calendar-page-1.js': defines('initializeCalendarPage') }, publicConfig: { CalendarPageEnabled: true, CatchUpEnabled: true } });
+/** JE's after-paint turns (the real body observer and tab watcher run in them). */
+const paints = async (boot, count = 4) => { for (let i = 0; i < count; i++) await new Promise(resolve => boot.plugin.core.dom.afterNextPaint(resolve)); };
+
+test('while Home tab pages are not loaded, a DOM change queries their placeholders once, not once per page and rule', async t => {
+  const boot = tabbed(t);
+  await boot.booted();
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent"><div class="jellyfinenhanced calendar"></div></div>';
+  boot.document.body.appendChild(page);
+  await paints(boot);
+  const counts = new Map();
+  const querySelectorAll = boot.document.querySelectorAll;
+  boot.document.querySelectorAll = function (selector) { counts.set(selector, (counts.get(selector) || 0) + 1); return querySelectorAll.call(this, selector); };
+  boot.document.body.appendChild(boot.document.createElement('span'));
+  await paints(boot);
+  const markers = [...boot.plugin.loader.catalog().pages].map(entry => '.' + entry.marker.split(' ').join('.'));
+  assert.equal(counts.get(markers.join(', ')), 1, 'the watcher\'s own query');
+  assert.deepEqual(markers.filter(marker => counts.has(marker)), [], 'no page rule queried its placeholder again');
+  assert.deepEqual(boot.asked, ['core,tags']);
+});
+
+test('a page without a Home tab flag still loads when its placeholder is in the active tab as the watcher runs for another page', async t => {
+  // The watcher's query covers only the tabbed pages' placeholders; every other page's rule queries its own.
+  const boot = tabbed(t, { publicConfig: { CalendarPageEnabled: true, CalendarUseNativeTab: true, ActivityFeedEnabled: true } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,tags']);
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent is-active"><div class="jellyfinenhanced activity"></div></div>';
+  boot.document.body.appendChild(page);
+  await until(() => boot.asked.length === 2);
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,tags', 'activity-page']);
+});
+
+test('a Home tab page whose load failed while its tab was left is retried after the pause once that tab is shown again', async t => {
+  let offline = true;
+  const hold = deferred();
+  // A second tabbed page that is never shown keeps the watcher running (it stops once every tabbed page was asked for).
+  const boot = tabbed(t, { publicConfig: { CalendarPageEnabled: true, CalendarUseNativeTab: true, DownloadsPageEnabled: true, DownloadsUseNativeTab: true },
+    expectedConsoleErrors: [/Failed to load script 'fake\/calendar-page-1\.js'/],
+    bundle: ids => (offline && ids && ids.includes('calendar-page') ? { fail: true, hold: hold.promise } : undefined),
+    file: name => (offline && name === 'fake/calendar-page-1.js' ? 'error' : 'ok') });
+  await boot.booted();
+  // Capture the loader's retry timers instead of waiting for them; every other timer runs as usual.
+  const timers = [];
+  const setTimeoutReal = boot.window.setTimeout;
+  boot.window.setTimeout = (callback, delay, ...rest) => (delay >= 4000 ? timers.push({ callback, delay }) : setTimeoutReal(callback, delay, ...rest));
+  const now = boot.window.Date.now;
+  let clock = 0;
+  boot.window.Date.now = () => now() + clock;
+  t.after(() => { boot.window.setTimeout = setTimeoutReal; boot.window.Date.now = now; });
+
+  const page = boot.document.createElement('div');
+  page.className = 'page';
+  page.innerHTML = '<div class="tabContent is-active"><div class="jellyfinenhanced calendar"></div></div>';
+  boot.document.body.appendChild(page);
+  await until(() => boot.asked.length === 2);
+  // The user leaves the tab while its page is still being fetched; the fetch then fails.
+  page.firstElementChild.classList.remove('is-active');
+  await paints(boot);
+  hold.resolve();
+  await boot.plugin.loader.settled();
+  await flush(boot.window);
+  assert.equal(boot.plugin.loader.state()['calendar-page'], undefined);
+  assert.equal(timers.length, 0, 'not needed any more: no retry');
+  // Shown again inside the pause: not asked for at once, but retried when the pause is over.
+  page.firstElementChild.classList.add('is-active');
+  await paints(boot);
+  assert.deepEqual(boot.asked, ['core,tags', 'calendar-page']);
+  assert.equal(timers.length, 1);
+  offline = false;
+  const timer = timers.shift();
+  clock += timer.delay;
+  timer.callback();
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,tags', 'calendar-page', 'calendar-page']);
+  assert.equal(boot.plugin.loader.state()['calendar-page'], 'ready');
+});
+
+// A page with its own address and its entry group (the page's CSS and its stand-in while it is not loaded).
+const ENTRY_GROUPS = [
+  { id: 'catchup', modules: ['fake/catchup-1.js'] },
+  { id: 'calendar-page-entry', modules: ['fake/calendar-page-entry-1.js'] },
+  { id: 'calendar-page', after: ['calendar-page-entry'], modules: ['fake/calendar-page-1.js'] }
+];
+const ENTRY_MANIFEST = [...BOOT_MODULES, 'fake/calendar-page-entry-1.js', 'fake/calendar-page-1.js', 'fake/catchup-1.js'];
+/** The calendar page's modules: the entry defines its stage-6 stand-in, the page its initializer and showPage. */
+const ENTRY_MODULES = {
+  'fake/calendar-page-entry-1.js': defines('internals.calendarPage.initializeEntry'),
+  'fake/calendar-page-1.js': (JE, boot) => {
+    defines('initializeCalendarPage')(JE, boot);
+    JE.calendarPage = { showPage: () => { boot.log.push('show:calendar'); } };
+  }
+};
+/** Boots the loader on the calendar world; `hasPluginPages` is the bootstrap's flag that the Plugin Pages plugin is installed. */
+const entryBoot = (t, { hasPluginPages = false, ...options } = {}) => {
+  const manifest = options.manifest || ENTRY_MANIFEST;
+  const groups = options.groups || ENTRY_GROUPS;
+  const publicConfig = { CalendarPageEnabled: true, CatchUpEnabled: true, ...options.publicConfig };
+  return bootLoader(t, { modules: ENTRY_MODULES, ...options, manifest, groups,
+    data: id => ({ UserId: id, Version: '1.2.3', PublicConfig: { ...publicConfig }, PrivateConfig: null, HasCustomTabs: false, HasPluginPages: hasPluginPages,
+      UserSettings: { Settings: {} }, ComponentScripts: manifest, ComponentGroups: groups }) });
+};
+const calendarShow = boot => () => (boot.plugin.calendarPage ? boot.plugin.calendarPage.showPage : null);
+
+test('a page delivered standalone loads only its entry group at boot; the page loads when it is opened, and shows once', async t => {
+  const boot = entryBoot(t);
   await boot.booted();
   // Catch Up has no standalone mode: without a tab flag nothing loads it.
-  assert.deepEqual(boot.asked, ['core,calendar-page']);
-  assert.deepEqual(only(boot.log, 'init:'), ['init:initializeCalendarPage']);
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry']);
+  assert.deepEqual(only(boot.log, 'init:'), ['init:internals.calendarPage.initializeEntry']);
+  assert.deepEqual(plain(boot.plugin.loader.needed()), ['core', 'calendar-page-entry']);
+  // Nothing else loads it: not a navigation elsewhere, not the boot's second plan.
+  assert.deepEqual(await boot.navigate('#/details?id=1'), []);
+
+  assert.equal(await boot.plugin.loader.openPage('calendar-page', calendarShow(boot)), true);
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry', 'calendar-page']);
+  // The page's own start-up runs (its entry's stand-in does not run again), then the page shows.
+  assert.deepEqual(boot.log.filter(entry => entry.startsWith('init:') || entry.startsWith('show:')),
+    ['init:internals.calendarPage.initializeEntry', 'init:initializeCalendarPage', 'show:calendar']);
+  // Loaded: the next open shows it at once, without asking for anything.
+  const before = boot.log.length;
+  const again = boot.plugin.loader.openPage('calendar-page', calendarShow(boot));
+  assert.deepEqual(boot.log.slice(before), ['show:calendar'], 'a loaded page shows synchronously, as its own link did');
+  assert.equal(await again, true);
+  assert.equal(boot.requests.length, 2);
+});
+
+test('a page delivered standalone loads at boot when the address is its own, entry first, and its own start-up runs before the entry\'s', async t => {
+  const boot = entryBoot(t, { url: 'http://jellyfin.test/web/index.html#/calendar' });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry,calendar-page']);
+  assert.deepEqual(only(boot.log, 'init:'), ['init:initializeCalendarPage', 'init:internals.calendarPage.initializeEntry']);
+});
+
+test('a page delivered standalone loads when the address becomes its own', async t => {
+  const boot = entryBoot(t);
+  await boot.booted();
+  assert.deepEqual(await boot.navigate('#/calendar'), [boot.requests[1]]);
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry', 'calendar-page']);
+});
+
+test('a page delivered by Plugin Pages still loads at boot, with its entry group before it', async t => {
+  const boot = entryBoot(t, { hasPluginPages: true, publicConfig: { CalendarUsePluginPages: true } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry,calendar-page']);
+  assert.deepEqual(only(boot.log, 'init:'), ['init:initializeCalendarPage', 'init:internals.calendarPage.initializeEntry']);
+});
+
+test('a Plugin Pages address that names none of JE\'s pages loads the pages Plugin Pages may show, not one delivered standalone', async t => {
+  const boot = entryBoot(t, { hasPluginPages: true });
+  await boot.booted();
+  // Catch Up may be one of Plugin Pages' pages; Calendar, delivered standalone, is not.
+  await boot.navigate('#/userpluginsettings?pageUrl=%2FOtherPlugin%2FsettingsPage');
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry', 'catchup']);
+  // An address that names the page still loads it.
+  await boot.navigate('#/userpluginsettings?pageUrl=%2FJellyfinEnhanced%2FcalendarPage');
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry', 'catchup', 'calendar-page']);
+});
+
+test('a page set to Plugin Pages without the Plugin Pages plugin is standalone (the loader clears the setting), so it loads when opened', async t => {
+  const boot = entryBoot(t, { hasPluginPages: false, publicConfig: { CalendarUsePluginPages: true } });
+  await boot.booted();
+  assert.equal(boot.plugin.pluginConfig.CalendarUsePluginPages, false);
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry']);
+});
+
+test('a page delivered as a Home tab loads with its entry group when its tab is shown, never at boot', async t => {
+  const boot = entryBoot(t, { publicConfig: { CalendarUseNativeTab: true } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core']);
+  await boot.navigate('#/home?jeTab=calendar');
+  assert.deepEqual(boot.asked, ['core', 'calendar-page-entry,calendar-page']);
+  assert.deepEqual(only(boot.log, 'init:'), ['init:initializeCalendarPage', 'init:internals.calendarPage.initializeEntry']);
+});
+
+test('opening a page that is still loading: only the last page asked for shows, and none once the address moved on', async t => {
+  const held = deferred();
+  const groups = [...ENTRY_GROUPS,
+    { id: 'requests-page-entry', modules: ['fake/requests-page-entry-1.js'] },
+    { id: 'requests-page', after: ['requests-page-entry'], modules: ['fake/requests-page-1.js'] }];
+  const boot = entryBoot(t, { groups, manifest: [...ENTRY_MANIFEST, 'fake/requests-page-entry-1.js', 'fake/requests-page-1.js'],
+    modules: { ...ENTRY_MODULES, 'fake/requests-page-1.js': (JE, b) => { JE.downloadsPage = { showPage: () => { b.log.push('show:requests'); } }; } },
+    publicConfig: { DownloadsPageEnabled: true },
+    bundle: ids => (ids && ids.includes('calendar-page') ? { hold: held.promise } : undefined) });
+  await boot.booted();
+  const requestsShow = () => (boot.plugin.downloadsPage ? boot.plugin.downloadsPage.showPage : null);
+  // Calendar asked for first (its bundle is slow), then Requests: Requests shows, Calendar does not.
+  const first = boot.plugin.loader.openPage('calendar-page', calendarShow(boot));
+  const second = boot.plugin.loader.openPage('requests-page', requestsShow);
+  held.resolve();
+  assert.equal(await first, false);
+  assert.equal(await second, true);
+  assert.deepEqual(only(boot.log, 'show:'), ['show:requests']);
+
+  // A page asked for while the address then changes (the user went elsewhere) loads but does not show.
+  const slow = deferred();
+  const other = entryBoot(t, { bundle: ids => (ids && ids.includes('calendar-page') ? { hold: slow.promise } : undefined) });
+  await other.booted();
+  const opening = other.plugin.loader.openPage('calendar-page', calendarShow(other));
+  // (Not boot.navigate, which waits for the held batch.)
+  const moved = new Promise(done => other.window.addEventListener('hashchange', done, { once: true }));
+  other.window.location.hash = '#/details?id=7';
+  await moved;
+  slow.resolve();
+  assert.equal(await opening, false);
+  assert.equal(other.plugin.loader.state()['calendar-page'], 'ready');
+  assert.deepEqual(only(other.log, 'show:'), []);
+});
+
+test('opening a page whose group cannot be loaded shows nothing and says so; the next attempt asks again', async t => {
+  let offline = true;
+  const boot = entryBoot(t, { expectedConsoleErrors: [/Failed to load script 'fake\/calendar-page-1\.js'/],
+    bundle: ids => (offline && ids && ids.includes('calendar-page') ? { fail: true } : undefined),
+    file: name => (offline && name === 'fake/calendar-page-1.js' ? 'error' : 'ok') });
+  await boot.booted();
+  const warnings = [];
+  const warn = boot.window.console.warn;
+  boot.window.console.warn = (...args) => { warnings.push(args.join(' ')); };
+  t.after(() => { boot.window.console.warn = warn; });
+  assert.equal(await boot.plugin.loader.openPage('calendar-page', calendarShow(boot)), false);
+  assert.ok(warnings.some(text => text.includes("component group 'calendar-page' could not be loaded")), warnings.join('\n'));
+  offline = false;
+  assert.equal(await boot.plugin.loader.openPage('calendar-page', calendarShow(boot)), true);
+  assert.deepEqual(only(boot.log, 'show:'), ['show:calendar']);
+});
+
+test('a page opened while a prefetch of it is still loading stops waiting for idle time', async t => {
+  const held = deferred();
+  const boot = entryBoot(t, { bundle: ids => (ids && ids.includes('calendar-page') ? { hold: held.promise } : undefined) });
+  await boot.booted();
+  let idleWaits = 0;
+  const idle = boot.window.requestIdleCallback;
+  boot.window.requestIdleCallback = (...args) => { idleWaits++; return idle(...args); };
+  // The pointer reaches the link (a prefetch, in idle time), then the user clicks before the group has arrived.
+  boot.plugin.loader.prefetch('calendar-page');
+  const opening = boot.plugin.loader.openPage('calendar-page', calendarShow(boot));
+  held.resolve();
+  assert.equal(await opening, true);
+  assert.deepEqual(boot.asked, ['core,calendar-page-entry', 'calendar-page']);
+  assert.equal(idleWaits, 0, 'the batch the click waits for did not wait for idle time');
+
+  // A prefetch alone stays in idle time.
+  const other = entryBoot(t);
+  await other.booted();
+  let otherWaits = 0;
+  const otherIdle = other.window.requestIdleCallback;
+  other.window.requestIdleCallback = (...args) => { otherWaits++; return otherIdle(...args); };
+  other.plugin.loader.prefetch('calendar-page');
+  await other.plugin.loader.settled();
+  assert.equal(other.plugin.loader.state()['calendar-page'], 'ready');
+  assert.ok(otherWaits > 0);
+  assert.deepEqual(only(other.log, 'show:'), []);
+});
+
+test('a prefetch does not ask again for a page whose load just failed; opening the page does', async t => {
+  let offline = true;
+  const boot = entryBoot(t, { expectedConsoleErrors: [/Failed to load script 'fake\/calendar-page-1\.js'/],
+    bundle: ids => (offline && ids && ids.includes('calendar-page') ? { fail: true } : undefined),
+    file: name => (offline && name === 'fake/calendar-page-1.js' ? 'error' : 'ok') });
+  await boot.booted();
+  boot.plugin.loader.prefetch('calendar-page');
+  await boot.plugin.loader.settled();
+  assert.equal(boot.plugin.loader.state()['calendar-page'], undefined);
+  const asked = boot.requests.length;
+  boot.plugin.loader.prefetch('calendar-page');
+  await boot.plugin.loader.settled();
+  assert.equal(boot.requests.length, asked, 'asked again within the retry pause');
+  offline = false;
+  assert.equal(await boot.plugin.loader.openPage('calendar-page', calendarShow(boot)), true);
+  assert.equal(boot.requests.length, asked + 1);
+  assert.deepEqual(only(boot.log, 'show:'), ['show:calendar']);
+});
+
+// Bookmarks: bookmarks.js used to load at boot with the standalone library, and its start-up backfills legacy TV bookmarks.
+const BOOKMARK_GROUPS = [
+  { id: 'bookmarks', modules: ['fake/bookmarks-1.js'] },
+  { id: 'bookmarks-library-entry', modules: ['fake/bookmarks-library-entry-1.js'] },
+  { id: 'bookmarks-library', after: ['bookmarks', 'bookmarks-library-entry'], modules: ['fake/bookmarks-library-1.js'] }
+];
+const BOOKMARK_MANIFEST = [...BOOT_MODULES, ...BOOKMARK_GROUPS.flatMap(group => group.modules)];
+/** Boots with Bookmarks on; `bookmarks` is the saved bookmark document's Bookmarks map (PascalCase, as the server sends it), or one per user. */
+const bookmarkBoot = (t, bookmarks, { hasPluginPages = false, publicConfig = {}, ...options } = {}) => bootLoader(t, { ...options, manifest: BOOKMARK_MANIFEST,
+  groups: BOOKMARK_GROUPS, modules: { 'fake/bookmarks-1.js': defines('initializeBookmarks') },
+  data: id => ({ UserId: id, Version: '1.2.3', PublicConfig: { BookmarksEnabled: true, ...publicConfig }, PrivateConfig: null, HasCustomTabs: false, HasPluginPages: hasPluginPages,
+    UserSettings: { Settings: {}, Bookmark: { Bookmarks: typeof bookmarks === 'function' ? bookmarks(id) : bookmarks } },
+    ComponentScripts: BOOKMARK_MANIFEST, ComponentGroups: BOOKMARK_GROUPS }) });
+
+for (const [label, bookmarks, expected] of [
+  ['no bookmarks', {}, 'core,bookmarks-library-entry'],
+  ['only bookmarks that already have their episode', { a: { ItemId: 'e1', MediaType: 'tv', SeasonNumber: 1, EpisodeNumber: 2 }, m: { ItemId: 'm1', MediaType: 'movie' } }, 'core,bookmarks-library-entry'],
+  ['a TV bookmark saved without its episode', { a: { ItemId: 'e1', MediaType: 'tv' } }, 'core,bookmarks,bookmarks-library-entry'],
+  ['a TV bookmark whose episode is null', { a: { ItemId: 'e1', MediaType: 'tv', EpisodeNumber: null } }, 'core,bookmarks,bookmarks-library-entry'],
+  ['a TV bookmark without an item', { a: { MediaType: 'tv' } }, 'core,bookmarks-library-entry']
+]) test(`standalone Bookmarks with ${label}: the player's bookmark module loads at boot only when its start-up has TV bookmarks to complete`, async t => {
+  const boot = bookmarkBoot(t, bookmarks);
+  await boot.booted();
+  assert.deepEqual(boot.asked, [expected]);
+  assert.deepEqual(only(boot.log, 'init:'), expected.includes('bookmarks,') ? ['init:initializeBookmarks'] : []);
+});
+
+test('Bookmarks delivered by Plugin Pages loads the library and the bookmark module at boot, as before', async t => {
+  const boot = bookmarkBoot(t, {}, { hasPluginPages: true, publicConfig: { BookmarksUsePluginPages: true } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,bookmarks,bookmarks-library-entry,bookmarks-library']);
+});
+
+test('the bookmark fix-up is decided for the user the page booted with: a switched-in user does not load the bookmark module', async t => {
+  const boot = bookmarkBoot(t, id => (id === 'user-b' ? { a: { ItemId: 'e1', MediaType: 'tv' } } : {}));
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry']);
+  const loaded = new Promise(resolve => boot.document.addEventListener('je:user-data-loaded', resolve, { once: true }));
+  boot.switchUser('user-b');
+  await loaded;
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry']);
+});
+
+test('a user switch during boot: the bookmark fix-up is decided for the user signed in once the boot has recovered', async t => {
+  // The user changes while the first batch is on its way, so the boot reloads user B's documents before stage 6,
+  // which is where bookmarks.js used to start (and complete B's TV bookmarks) when it always booted with the library.
+  const boot = bookmarkBoot(t, id => (id === 'user-b' ? { a: { ItemId: 'e1', MediaType: 'tv' } } : {}),
+    { bundle: (ids, index) => { if (index === 0) boot.setUser('user-b'); } });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry', 'bookmarks']);
+  assert.deepEqual(only(boot.log, 'init:'), ['init:initializeBookmarks']);
 });
 
 test('a <video> that starts loading loads the player group, wherever the address is', async t => {
@@ -575,8 +946,8 @@ test('with the real manifest and groups file, boot loads exactly the needed grou
   assert.ok(boot.log.indexOf('tab:hidden-content') > boot.log.indexOf(resolved.get('core').at(-1)) && boot.log.indexOf('tab:hidden-content') < boot.log.indexOf(resolved.get('tags')[0]));
   const before = boot.log.length;
   await boot.navigate('#/details?id=1');
-  assert.deepEqual(boot.asked.slice(1), ['details,seerr']);
-  assert.deepEqual(modulesRun(boot.log.slice(before)), ['details', 'seerr'].flatMap(id => resolved.get(id)));
+  assert.deepEqual(boot.asked.slice(1), ['details,seerr-styles,seerr']);
+  assert.deepEqual(modulesRun(boot.log.slice(before)), ['details', 'seerr-styles', 'seerr'].flatMap(id => resolved.get(id)));
   assert.equal(new Set(modulesRun(boot.log)).size, modulesRun(boot.log).length, 'no module ran twice');
 });
 

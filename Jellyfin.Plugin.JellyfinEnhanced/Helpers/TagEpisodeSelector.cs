@@ -1,9 +1,11 @@
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Querying;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
 {
@@ -19,6 +21,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
         /// list (see <c>TagCacheService.BuildContainerEpisodeIndex</c>).
         /// </summary>
         public const int ScanPageSize = 50;
+
+        /// <summary>
+        /// What <see cref="ScanEpisodes"/> loads per episode: the stored columns
+        /// (numbers, dates, names, path, genres, and the version data
+        /// <c>GetMediaSources</c> starts from) plus provider ids. No caller reads
+        /// an episode's images, user data or locked fields, and the default
+        /// options join every image row and every user's user-data row into each
+        /// page as well. The provider join stays: with a collection joined,
+        /// Entity Framework orders a page by the item id after the requested
+        /// keys, which is the tie order <c>TagCacheService.BuildContainerEpisodeIndex</c>
+        /// reproduces. A fresh instance per query: Jellyfin may adjust a query's
+        /// options.
+        /// </summary>
+        private static DtoOptions ScanDtoOptions => new(false)
+        {
+            Fields = new[] { ItemFields.ProviderIds },
+            EnableImages = false,
+            EnableUserData = false
+        };
 
         /// <summary>
         /// Finds a non-virtual episode with audio/video streams, preferring regular
@@ -64,6 +85,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
             var query = CreateEpisodeQuery(user);
             query.ParentId = container.Id;
             query.Limit = pageSize;
+            query.DtoOptions = ScanDtoOptions;
 
             BaseItem? firstRegular = null;
             BaseItem? firstSpecial = null;

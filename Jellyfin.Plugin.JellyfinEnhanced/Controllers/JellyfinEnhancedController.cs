@@ -53,6 +53,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly IUserManager _userManager;
+        // Users read during this request (ASP.NET creates a controller per
+        // request): the admin, access and parental checks and the log names of
+        // one request read each user once instead of once per check or per title.
+        private readonly Services.UserLookupMemo _requestUsers;
         private readonly Services.SeerrParentalFilter _parentalFilter;
         private readonly Services.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly IUserDataManager _userDataManager;
@@ -98,9 +102,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private static readonly Dictionary<string, (JellyseerrUser? User, DateTime CachedAt)> _userCache = new();
         private static readonly object _userCacheLock = new();
 
-        // Cache for Seerr proxy responses (discovery/search endpoints)
-        private static readonly Dictionary<string, (string Content, DateTime CachedAt)> _responseCache = new();
-        private static readonly object _responseCacheLock = new();
+        // Seerr user-list downloads, keyed by generation, API-key hash and URL (GetSeerrUserList):
+        // the one on its way and the one queued behind it. A lookup that misses the user cache
+        // joins the queued download, which is sent only after every lookup in it started, so no
+        // lookup reads a list Seerr answered before it asked (a permission or link changed in
+        // Seerr shows exactly as soon as before). The entry goes once its downloads end, so no
+        // answer is kept.
+        private static readonly Dictionary<string, SeerrUserListFlights> _userListFlights = new(StringComparer.Ordinal);
+        private static readonly object _userListFlightsLock = new();
+
+        // Bumped by ClearUserCaches (a config save or a user import). A lookup after a clear never
+        // shares a download with one from before it, and a lookup that started before a clear does
+        // not write its answer into the user caches, which may come from the old Seerr server.
+        private static long _userCacheGeneration;
+
+        // How long a queued user-list download waits for the one ahead of it to end before it is
+        // sent anyway, so a Seerr that does not answer delays a queued lookup by this much at most.
+        private static readonly TimeSpan QueuedUserListMaxWait = TimeSpan.FromSeconds(1);
+
+        // How long a user-list download waits, when none is on its way, before it is sent, so
+        // lookups that miss the user cache together (one page load) share it.
+        internal static TimeSpan UserListBatchWindow { get; set; } = TimeSpan.FromMilliseconds(25);
+
+        // Cache for Seerr proxy responses (discovery/search/detail endpoints): expires
+        // in write order and holds at most SeerrResponseCache.DefaultMaxBytes.
+        // Settable so tests can give it their own clock and budget.
+        internal static Helpers.Jellyseerr.SeerrResponseCache SeerrResponses { get; set; } = new();
 
         // Throttle for manual user import
         private static DateTime _lastManualImport = DateTime.MinValue;
@@ -151,6 +178,57 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private static readonly Dictionary<string, (TmdbEnrichmentResult Data, DateTime CachedAt)> _tmdbEnrichmentCache = new();
         private static readonly object _tmdbEnrichmentCacheLock = new();
         private static readonly ConcurrentDictionary<string, Task<TmdbEnrichmentResult>> _tmdbEnrichmentInFlight = new();
+
+        // Request-page detail sends in flight per Seerr URL, shared by every arr/requests load. A cold
+        // detail makes Seerr call TMDB, and a Processing or Coming Soon load enriches a 500-request window.
+        private const int SeerrDetailSendsPerUrl = 16;
+        private static readonly ConcurrentDictionary<string, SeerrDetailGate> _seerrDetailGates = new(StringComparer.OrdinalIgnoreCase);
+
+        // The detail sends to one Seerr URL: at most SeerrDetailSendsPerUrl at once, and whether that Seerr
+        // is still answering them. Each send keeps its own client timeout from when it gets a slot; a send
+        // that has to queue gives up only once that Seerr has stopped answering, so a slow Seerr still fills
+        // every row and a stalled one still answers after one timeout.
+        internal sealed class SeerrDetailGate
+        {
+            public readonly SemaphoreSlim Slots = new(SeerrDetailSendsPerUrl);
+            private long _lastAnswerAt = long.MinValue;
+            private long _lastStallAt = long.MinValue;
+
+            // A detail send got an answer back (any status).
+            public void Answered() => Interlocked.Exchange(ref _lastAnswerAt, Environment.TickCount64);
+
+            // A detail send ran out its timeout. That is a stall only when nothing answered since it went
+            // out; one slow title among answering ones is not.
+            public void TimedOut(long sentAt)
+            {
+                if (Interlocked.Read(ref _lastAnswerAt) < sentAt)
+                    Interlocked.Exchange(ref _lastStallAt, Environment.TickCount64);
+            }
+
+            // Takes a slot (true). A send that has to queue gives up (false) when, while it waits, a send
+            // stalls or no send answers for one timeout.
+            public async Task<bool> EnterAsync(TimeSpan timeout)
+            {
+                if (Slots.Wait(0)) return true;
+                if (timeout <= TimeSpan.Zero)
+                {
+                    await Slots.WaitAsync().ConfigureAwait(false);
+                    return true;
+                }
+
+                var queuedAt = Environment.TickCount64;
+                var window = (long)timeout.TotalMilliseconds;
+                while (true)
+                {
+                    var left = Math.Max(queuedAt, Interlocked.Read(ref _lastAnswerAt)) + window - Environment.TickCount64;
+                    if (left <= 0) return false;
+                    if (!await Slots.WaitAsync(TimeSpan.FromMilliseconds(left)).ConfigureAwait(false)) continue;
+                    if (Interlocked.Read(ref _lastStallAt) <= Math.Max(queuedAt, Interlocked.Read(ref _lastAnswerAt))) return true;
+                    Slots.Release();
+                    return false;
+                }
+            }
+        }
 
         private static TimeSpan GetResponseCacheTtl()
         {
@@ -243,6 +321,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             _httpClientFactory = httpClientFactory;
             _logger = logger;
             _userManager = userManager;
+            _requestUsers = new Services.UserLookupMemo(userManager);
             _userDataManager = userDataManager;
             _libraryManager = libraryManager;
             _dtoService = dtoService;
@@ -343,8 +422,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return externalMatch;
         }
 
-        private async Task<JellyseerrUser?> GetJellyseerrUser(string jellyfinUserId, bool bypassCache = false, bool allowAutoImport = true)
+        /// <summary>
+        /// The Seerr user linked to a Jellyfin user, from the user cache or Seerr's user list
+        /// (each configured URL in turn), importing the user when allowed.
+        /// </summary>
+        /// <param name="jellyfinUserId">The Jellyfin user id, with or without dashes.</param>
+        /// <param name="bypassCache">Skip the user cache (and sharing a download with other lookups).</param>
+        /// <param name="allowAutoImport">Whether a missing user may be imported into Seerr.</param>
+        /// <param name="userLists">
+        /// One Permission Audit run's user lists: a list read for an earlier user is matched
+        /// again instead of downloading it once more. Null outside the audit.
+        /// </param>
+        private async Task<JellyseerrUser?> GetJellyseerrUser(string jellyfinUserId, bool bypassCache = false, bool allowAutoImport = true, Dictionary<string, SeerrUserList>? userLists = null)
         {
+            // Read before the configuration: a save replaces it first, then clears the caches.
+            var generation = Interlocked.Read(ref _userCacheGeneration);
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
@@ -387,10 +479,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var requestUri = $"{trimmedUrl.TrimEnd('/')}/api/v1/user?take=1000"; // Fetch all users to find a match
                 try
                 {
-                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+                    // Every caller logs and matches on its own, whether it downloaded the
+                    // list itself or shares another lookup's download.
+                    var userList = await GetSeerrUserList(httpClient, requestUri, config.JellyseerrApiKey, generation, cacheEnabled, userLists);
+                    var error = userList.Error;
 
                     if (error != null)
                     {
@@ -400,24 +492,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         continue;
                     }
 
-                    var usersResponse = System.Text.Json.JsonSerializer.Deserialize<JsonElement>(json!);
-                    if (usersResponse.TryGetProperty("results", out var usersArray))
+                    if (userList.Users != null)
                     {
-                        var users = System.Text.Json.JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
+                        var users = userList.Users;
                         var normalizedJellyfinUserId = jellyfinUserId.Replace("-", "");
-                        var user = users?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
+                        var user = users.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedJellyfinUserId, StringComparison.OrdinalIgnoreCase));
                         if (user != null)
                         {
                             if (cacheEnabled)
                             {
-                                lock (_userCacheLock)
-                                {
-                                    _userCache[jellyfinUserId] = (user, DateTime.UtcNow);
-                                }
+                                CacheJellyseerrUser(jellyfinUserId, user, generation);
                             }
                             return user;
                         }
-                        _logger.Info($"No matching Jellyfin User ID found in the {users?.Count ?? 0} users from {trimmedUrl}");
+                        _logger.Info($"No matching Jellyfin User ID found in the {users.Count} users from {trimmedUrl}");
                     }
                 }
                 catch (Exception ex)
@@ -443,10 +531,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     if (cacheEnabled)
                     {
-                        lock (_userCacheLock)
-                        {
-                            _userCache[jellyfinUserId] = (importedUser, DateTime.UtcNow);
-                        }
+                        CacheJellyseerrUser(jellyfinUserId, importedUser, generation);
                     }
 
                     return importedUser;
@@ -458,14 +543,254 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // next request can retry immediately.
             if (cacheEnabled && importDefinite)
             {
-                lock (_userCacheLock)
-                {
-                    _userCache[jellyfinUserId] = (null, DateTime.UtcNow);
-                }
+                CacheJellyseerrUser(jellyfinUserId, null, generation);
             }
 
             _logger.Warning($"Could not find or import a matching Seerr user for Jellyfin User ID {ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
             return null;
+        }
+
+        /// <summary>
+        /// Puts a lookup's answer in the user cache, unless the user caches were cleared since the
+        /// lookup started (<paramref name="generation"/>): the answer may come from the Seerr
+        /// server or API key a config save just replaced.
+        /// </summary>
+        /// <param name="jellyfinUserId">The Jellyfin user id, as the lookup was given it.</param>
+        /// <param name="user">The Seerr user, or null for a negative entry.</param>
+        /// <param name="generation">The user-cache generation the lookup started in.</param>
+        private static void CacheJellyseerrUser(string jellyfinUserId, JellyseerrUser? user, long generation)
+        {
+            lock (_userCacheLock)
+            {
+                // ClearUserCaches bumps the generation before it empties this cache, so an
+                // answer checked here either lands before that clear or is dropped.
+                if (Interlocked.Read(ref _userCacheGeneration) == generation)
+                {
+                    _userCache[jellyfinUserId] = (user, DateTime.UtcNow);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The body of Seerr's <c>GET /api/v1/user</c>, parsed in one pass. Only the user rows
+        /// are read; a body without <c>results</c> leaves <see cref="Results"/> null.
+        /// </summary>
+        private sealed class SeerrUserListPage
+        {
+            private List<JellyseerrUser>? _results;
+
+            /// <summary>The user rows; when <c>results</c> is given more than once, the last one.</summary>
+            [JsonPropertyName("results")]
+            public List<JellyseerrUser>? Results
+            {
+                get => _results;
+                set
+                {
+                    _results = value;
+                    ResultsRead++;
+                }
+            }
+
+            /// <summary>How many times the body gave <c>results</c> (Seerr gives it once).</summary>
+            [JsonIgnore]
+            public int ResultsRead { get; private set; }
+        }
+
+        /// <summary>
+        /// One download of a Seerr URL's user list: the users (null when the body had no
+        /// <c>results</c>), or the error Seerr answered with.
+        /// </summary>
+        /// <param name="Users">The users, or null when the body had no <c>results</c>.</param>
+        /// <param name="Error">The error Seerr answered with, or null.</param>
+        /// <param name="Reusable">
+        /// True only for Seerr's usual answer (a <c>results</c> array without empty rows), which
+        /// a Permission Audit run may match again for later users.
+        /// </param>
+        private sealed record SeerrUserList(List<JellyseerrUser>? Users, SeerrError? Error, bool Reusable);
+
+        /// <summary>
+        /// The user-list downloads of one key (see <see cref="_userListFlights"/>), guarded by
+        /// <see cref="_userListFlightsLock"/>.
+        /// </summary>
+        private sealed class SeerrUserListFlights
+        {
+            /// <summary>The download on its way. Nobody joins it any more: Seerr may already have read it.</summary>
+            public Task<SeerrUserList>? Sent { get; set; }
+
+            /// <summary>The download not sent yet, which lookups that start now share.</summary>
+            public TaskCompletionSource<SeerrUserList>? Queued { get; set; }
+        }
+
+        /// <summary>
+        /// Seerr's user list at <paramref name="requestUri"/>.
+        /// With <paramref name="shareInFlight"/> (the user cache is on), lookups for the same URL
+        /// and API key share a download that is not sent yet: with none on its way, it is sent
+        /// after <see cref="UserListBatchWindow"/>; while one is on its way, the next is sent when
+        /// that one ends (or after <see cref="QueuedUserListMaxWait"/> at most). A lookup never
+        /// gets a list requested before it started, and nothing is kept once the download ends.
+        /// With <paramref name="userLists"/> (one Permission Audit run), a usable list already
+        /// read in that run is reused; a failed download or an unusual body is not kept, so the
+        /// next user tries that URL again. Otherwise it downloads.
+        /// </summary>
+        /// <param name="httpClient">The lookup's Seerr client (15 s timeout).</param>
+        /// <param name="requestUri">The user-list URL of one configured Seerr URL.</param>
+        /// <param name="apiKey">The Seerr API key the request is sent with.</param>
+        /// <param name="generation">The user-cache generation the lookup started in.</param>
+        /// <param name="shareInFlight">Whether a download may be shared with other lookups.</param>
+        /// <param name="userLists">The audit run's lists, or null.</param>
+        /// <returns>The list, or the error Seerr answered with. Transport and parse failures throw.</returns>
+        private static async Task<SeerrUserList> GetSeerrUserList(HttpClient httpClient, string requestUri, string apiKey, long generation, bool shareInFlight, Dictionary<string, SeerrUserList>? userLists)
+        {
+            if (userLists == null && !shareInFlight)
+            {
+                return await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+            }
+
+            // Generation, then a short hash of the API key (never the key itself), then the URL.
+            var key = $"{generation}|{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(apiKey)))[..16]}|{requestUri}";
+            if (userLists != null)
+            {
+                if (userLists.TryGetValue(key, out var read))
+                {
+                    return read;
+                }
+
+                var downloaded = await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+                if (downloaded.Reusable)
+                {
+                    userLists[key] = downloaded;
+                }
+
+                return downloaded;
+            }
+
+            SeerrUserListFlights flights;
+            Task<SeerrUserList> answer;
+            TaskCompletionSource<SeerrUserList>? mine = null;
+            Task<SeerrUserList>? ahead = null;
+            lock (_userListFlightsLock)
+            {
+                if (!_userListFlights.TryGetValue(key, out flights!))
+                {
+                    flights = new SeerrUserListFlights();
+                    _userListFlights[key] = flights;
+                }
+
+                if (flights.Queued != null)
+                {
+                    // Not sent yet, so Seerr reads it after this lookup started.
+                    answer = flights.Queued.Task;
+                }
+                else
+                {
+                    // A new download, which lookups that start before it is sent share. The one
+                    // on its way, if any, may hold a list Seerr read before this lookup started.
+                    mine = new TaskCompletionSource<SeerrUserList>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    answer = mine.Task;
+                    ahead = flights.Sent;
+                    flights.Queued = mine;
+                }
+            }
+
+            if (mine != null)
+            {
+                // Lookups join until it is sent: when the download ahead ends (or after
+                // QueuedUserListMaxWait), or with none ahead after the short batching window.
+                await (ahead != null
+                    ? Task.WhenAny(ahead, Task.Delay(QueuedUserListMaxWait))
+                    : Task.Delay(UserListBatchWindow));
+                lock (_userListFlightsLock)
+                {
+                    // From now on a lookup queues behind this download instead of joining it.
+                    flights.Queued = null;
+                    flights.Sent = answer;
+                }
+
+                SeerrUserList? list = null;
+                Exception? failure = null;
+                try
+                {
+                    list = await DownloadSeerrUserList(httpClient, requestUri, apiKey);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+
+                // Step aside before answering, so a lookup that starts now downloads afresh.
+                lock (_userListFlightsLock)
+                {
+                    if (flights.Sent == answer)
+                    {
+                        flights.Sent = null;
+                        if (flights.Queued == null)
+                        {
+                            _userListFlights.Remove(key);
+                        }
+                    }
+                }
+
+                if (failure != null)
+                {
+                    mine.SetException(failure);
+                }
+                else
+                {
+                    mine.SetResult(list!);
+                }
+            }
+
+            // Every lookup in a download gets the same list, error or exception it ended with.
+            return await answer;
+        }
+
+        /// <summary>
+        /// One <c>GET /api/v1/user?take=1000</c> and one parse of its body. A body that is not
+        /// Seerr's usual list is read again the way the lookup always read it, so it keeps the
+        /// same users, or the same exception.
+        /// </summary>
+        /// <param name="httpClient">The lookup's Seerr client.</param>
+        /// <param name="requestUri">The user-list URL.</param>
+        /// <param name="apiKey">The Seerr API key.</param>
+        /// <returns>The list, or the error Seerr answered with. Transport and parse failures throw.</returns>
+        private static async Task<SeerrUserList> DownloadSeerrUserList(HttpClient httpClient, string requestUri, string apiKey)
+        {
+            using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
+                HttpMethod.Get, requestUri, apiKey);
+            using var response = await httpClient.SendAsync(request);
+            var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
+            if (error != null)
+            {
+                return new SeerrUserList(null, error, false);
+            }
+
+            SeerrUserListPage? page = null;
+            try
+            {
+                page = JsonSerializer.Deserialize<SeerrUserListPage>(json!);
+            }
+            catch (JsonException)
+            {
+                // Not Seerr's usual list: read below.
+            }
+
+            if (page?.Results is { } results)
+            {
+                // The last results counts, as in the old read; a repeated one is never reused.
+                return new SeerrUserList(results, null, page.ResultsRead == 1 && results.TrueForAll(u => u != null));
+            }
+
+            // Any other body (no results, a null or non-object body, or results that are null, a
+            // string or given twice) gets the old two-step read, so it keeps its old users,
+            // exception and log line.
+            var usersResponse = JsonSerializer.Deserialize<JsonElement>(json!);
+            if (!usersResponse.TryGetProperty("results", out var usersArray))
+            {
+                return new SeerrUserList(null, null, false);
+            }
+
+            var users = JsonSerializer.Deserialize<List<JellyseerrUser>>(usersArray.ToString());
+            return new SeerrUserList(users ?? new List<JellyseerrUser>(), null, false);
         }
 
         private async Task<(JellyseerrUser? User, bool Definite)> TryAutoImportJellyseerrUser(string jellyfinUserId, string[] urls, HttpClient httpClient)
@@ -579,6 +904,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         internal static void ClearUserCaches()
         {
+            // First, so a lookup from before the clear can no longer write into the caches
+            // emptied below, and a lookup from now on downloads afresh instead of joining an
+            // earlier download.
+            Interlocked.Increment(ref _userCacheGeneration);
+
             lock (_userCacheLock)
             {
                 _userCache.Clear();
@@ -588,15 +918,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 _userIdCache.Clear();
             }
+
+            // Requests from here on start their own Downloads request-list fetch.
+            Interlocked.Increment(ref _downloadsRequestsGeneration);
         }
 
         public static void ClearAllSeerrCachesOnConfigChange()
         {
             ClearUserCaches();
-            lock (_responseCacheLock)
-            {
-                _responseCache.Clear();
-            }
+            SeerrResponses.Clear();
             lock (_tmdbEnrichmentCacheLock)
             {
                 _tmdbEnrichmentCache.Clear();
@@ -638,6 +968,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private async Task<string?> GetJellyseerrUserId(string jellyfinUserId)
         {
+            // Read before the configuration, as in GetJellyseerrUser.
+            var generation = Interlocked.Read(ref _userCacheGeneration);
             var config = JellyfinEnhanced.Instance?.Configuration;
             bool cacheEnabled = config == null || !config.JellyseerrDisableCache;
 
@@ -655,7 +987,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 lock (_userIdCacheLock)
                 {
-                    _userIdCache[jellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
+                    // Not after a clear since this lookup started: the id may be the old Seerr's.
+                    if (Interlocked.Read(ref _userCacheGeneration) == generation)
+                    {
+                        _userIdCache[jellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
+                    }
                 }
             }
 
@@ -744,15 +1080,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // for `/similar`, `/recommendations`, `/season/1`, etc).
                 var bareSuffix = $":/api/v1/{mediaType}/{mediaId}";
                 var subPathInfix = $":/api/v1/{mediaType}/{mediaId}/";
-                lock (_responseCacheLock)
-                {
-                    var keys = _responseCache.Keys
-                        .Where(k =>
-                            k.EndsWith(bareSuffix, StringComparison.Ordinal)
-                            || k.Contains(subPathInfix, StringComparison.Ordinal))
-                        .ToList();
-                    foreach (var k in keys) _responseCache.Remove(k);
-                }
+                SeerrResponses.RemoveWhere(k =>
+                    k.EndsWith(bareSuffix, StringComparison.Ordinal)
+                    || k.Contains(subPathInfix, StringComparison.Ordinal));
             }
             catch { /* best-effort eviction */ }
         }
@@ -776,7 +1106,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         {
             try
             {
-                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted);
+                var result = await _parentalFilter.ApplyAsync(json, apiPath, jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
                 if (result.Block) return ParentalBlockedResult();
                 if (result.RetryLater)
                 {
@@ -788,7 +1118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
                 // After the parental filter, which reads what this removes, and on the way
                 // out of the shared response cache, so one user's guards never reach another.
-                return Content(_spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext), "application/json");
+                return Content(_spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext, _requestUsers), "application/json");
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -799,7 +1129,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private async Task<bool> IsRequestBodyParentalBlockedAsync(string body, string jellyfinUserId)
         {
             // Unrestricted users: nothing to check, whatever the body looks like.
-            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _)) return false;
+            if (!_parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _, _requestUsers.Get)) return false;
 
             // Restricted users: a body we cannot identify as an allowed movie/tv
             // title is refused (fail closed), including string ids like "550".
@@ -819,7 +1149,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
                 var mediaType = rootEl.TryGetProperty("mediaType", out var mtEl) && mtEl.ValueKind == JsonValueKind.String ? mtEl.GetString() : null;
                 if (mediaType != "movie" && mediaType != "tv") return true;
-                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId);
+                return mediaId <= 0 || await _parentalFilter.IsBlockedAsync(mediaType, mediaId, jellyfinUserId, default, _requestUsers.Get);
             }
             catch (JsonException)
             {
@@ -1028,21 +1358,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 return ParentalBlockedResult();
             }
 
-            if (isCacheable)
+            if (isCacheable && SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var cachedContent))
             {
-                string? cachedContent = null;
-                lock (_responseCacheLock)
-                {
-                    if (_responseCache.TryGetValue(cacheKey, out var cached) &&
-                        DateTime.UtcNow - cached.CachedAt < GetResponseCacheTtl())
-                    {
-                        cachedContent = cached.Content;
-                    }
-                }
-                if (cachedContent != null)
-                {
-                    return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
-                }
+                return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
             }
 
             var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -1112,20 +1430,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         // pages from being cached as JSON for 10 min.
                         if (isCacheable)
                         {
-                            lock (_responseCacheLock)
-                            {
-                                _responseCache[cacheKey] = (json, DateTime.UtcNow);
-
-                                if (_responseCache.Count > 200 || _responseCache.Count % 50 == 0)
-                                {
-                                    var staleKeys = _responseCache
-                                        .Where(kv => DateTime.UtcNow - kv.Value.CachedAt > GetResponseCacheTtl())
-                                        .Select(kv => kv.Key)
-                                        .ToList();
-                                    foreach (var key in staleKeys)
-                                        _responseCache.Remove(key);
-                                }
-                            }
+                            SeerrResponses.Set(cacheKey, json, GetResponseCacheTtl);
                         }
                         // a successful POST /api/v1/request changes
                         // mediaInfo.requests on the corresponding /movie/{id}
@@ -1588,13 +1893,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 .Select(g => g.First())
                 .ToList();
             var results = new List<object>();
+            // Each Seerr URL's user list is downloaded once for the whole audit, when the
+            // first user not found at an earlier URL needs it; a failed download or an unusual
+            // answer is tried again by the next user, as when every user downloaded the list.
+            var userLists = new Dictionary<string, SeerrUserList>(StringComparer.Ordinal);
 
             foreach (var jfUser in jellyfinUsers)
             {
                 var userId = jfUser.Id.ToString("N");
                 // allowAutoImport: false — audit must be read-only and must not
                 // create Seerr users as a side effect.
-                var seerrUser = await GetJellyseerrUser(userId, bypassCache: true, allowAutoImport: false);
+                var seerrUser = await GetJellyseerrUser(userId, bypassCache: true, allowAutoImport: false, userLists: userLists);
 
                 if (seerrUser == null)
                 {
@@ -1998,7 +2307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var summary = AddSpoilerBlurPendingInternal(userId, jUser, mediaType, canonicalTmdb, displayName: null);
                 if (summary.WroteSomething)
                 {
-                    _logger.Info($"Spoiler Guard auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {ResolveUserDisplay(userId.ToString("N"))}");
+                    _logger.Info($"Spoiler Guard auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {FormatUserDisplay(jUser, userId.ToString("N"))}");
                 }
             }
             catch (Exception ex)
@@ -2371,7 +2680,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     }
 
                     // The passthrough's gate for "movie/{id}" (TmdbAccess.GateTitle).
-                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted).ConfigureAwait(false))
+                    if (await _parentalFilter.IsBlockedAsync("movie", tmdbId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -2537,7 +2846,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // rows (usually few) take Seerr's own mediaInfo, the same detail
                 // call the More Info modal makes, so a partly available series
                 // keeps "Request missing" instead of reading as fully available.
-                var jUser = _userManager.GetUserById(userId.Value);
+                // Read through the request's lookups: those detail calls and the
+                // parental filter below check the same caller.
+                var jUser = _requestUsers.Get(userId.Value);
                 var mediaInfo = new Dictionary<int, string>();
                 if (jUser != null)
                 {
@@ -3655,7 +3966,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             continue;
                         }
 
-                        var json = JsonDocument.Parse(content!);
+                        using var json = JsonDocument.Parse(content!);
 
                         if (!json.RootElement.TryGetProperty("results", out var results))
                         {
@@ -4532,6 +4843,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // matching AuthorizeUserConfigAccess.
             var authorizedUserId = userId.Value.ToString("N");
 
+            // This page load's tag pipeline is about to ask for a tag-cache delta: if the caller reads the
+            // tag cache and their access set has expired, start computing it now (in the background; the
+            // response neither waits for it nor carries anything from it).
+            if (config.TagCacheServerMode)
+            {
+                var tokenUserId = userId.Value;
+                var users = _userManager;
+                _tagCacheService?.WarmUserAccess(tokenUserId, () => users.GetUserById(tokenUserId));
+            }
+
             IReadOnlyList<string>? componentScripts = null;
             try
             {
@@ -4804,7 +5125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var tmdbCallerId = UserHelper.GetCurrentUserId(User)?.ToString();
             var queryString = HttpContext.Request.QueryString;
-            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _))
+            if (_parentalFilter.TryGetRestrictedPolicy(tmdbCallerId, out _, _requestUsers.Get))
             {
                 // Kestrel decodes %3F in the path, so a query (even a double-encoded
                 // append_to_response) can arrive inside apiPath. Restricted users get
@@ -4831,7 +5152,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     case Services.SeerrParentalFilter.TmdbAccess.Deny:
                         return ParentalBlockedResult();
                     case Services.SeerrParentalFilter.TmdbAccess.GateTitle:
-                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId))
+                        if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, tmdbCallerId, default, _requestUsers.Get))
                         {
                             return ParentalBlockedResult();
                         }
@@ -4854,7 +5175,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     // Before the 304 below: the ETag describes the unredacted body, so a
                     // browser's copy from before the title was guarded must not be reused.
-                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody))
+                    if (_spoilerSeerrRedactor.TryRedactTmdb(response.Content, apiPath, tmdbCallerId, HttpContext, out var redactedBody, _requestUsers))
                     {
                         Response.Headers["Cache-Control"] = "no-store";
                         return Content(redactedBody, "application/json");
@@ -4929,7 +5250,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var apiKey = config.TMDB_API_KEY;
             var callerId = UserHelper.GetCurrentUserId(User)?.ToString();
-            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _);
+            var restricted = _parentalFilter.TryGetRestrictedPolicy(callerId, out _, _requestUsers.Get);
             var aborted = HttpContext.RequestAborted;
             var results = new ConcurrentDictionary<string, List<Services.WatchProvidersBatch.Provider>?>(StringComparer.Ordinal);
             using var slots = new SemaphoreSlim(6);
@@ -4950,7 +5271,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             case Services.SeerrParentalFilter.TmdbAccess.Deny:
                                 return;
                             case Services.SeerrParentalFilter.TmdbAccess.GateTitle:
-                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted).ConfigureAwait(false))
+                                if (await _parentalFilter.IsBlockedAsync(gatedType, gatedId, callerId, aborted, _requestUsers.Get).ConfigureAwait(false))
                                 {
                                     return;
                                 }
@@ -5394,7 +5715,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             // Unconfirmed so neither the browser nor the client cache keeps this answer,
             // which only holds while the title is guarded.
-            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext))
+            if (_spoilerSeerrRedactor.HidesRatings(mediaType, tmdbId, UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers))
             {
                 return Ok(new { Found = false, Confirmed = false });
             }
@@ -5785,7 +6106,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 return Forbid();
             }
 
-            var resolvedUser = _userManager.GetUserById(effectiveUserId.Value);
+            var resolvedUser = _requestUsers.Get(effectiveUserId.Value);
             if (resolvedUser is null)
             {
                 return NotFound();
@@ -5809,7 +6130,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 var jfUserId = UserHelper.GetCurrentUserId(User);
                 if (!jfUserId.HasValue) return false;
-                var u = _userManager.GetUserById(jfUserId.Value);
+                var u = _requestUsers.Get(jfUserId.Value);
                 return u != null && u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator);
             }
             catch { return false; }
@@ -8093,6 +8414,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         {
             var pendingKey = $"{mediaType}:{canonicalTmdb}";
             var userKey = userId.ToString("N");
+            // Log attribution from the user this was handed, so the auto-on-request
+            // task (which runs after the request) names the user it just read.
+            var userDisplay = FormatUserDisplay(jUser, userKey);
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             var existingItem = FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
 
@@ -8115,7 +8439,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // The pending row (if any) was just consumed — keep the
                 // promoter's gate consistent so it stops sweeping this user.
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing series '{existingSeries.Name}' ({seriesKey}) for {ResolveUserDisplay(userKey)}");
+                _logger.Info($"Spoiler Guard pending resolved to existing series '{existingSeries.Name}' ({seriesKey}) for {userDisplay}");
                 return new SpoilerBlurPendingResult("series", seriesKey, existingSeries.Name, changed > 0);
             }
             if (existingItem is MediaBrowser.Controller.Entities.Movies.Movie existingMovie)
@@ -8135,7 +8459,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         return 1;
                     });
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId);
-                _logger.Info($"Spoiler Guard pending resolved to existing movie '{existingMovie.Name}' ({movieKey}) for {ResolveUserDisplay(userKey)}");
+                _logger.Info($"Spoiler Guard pending resolved to existing movie '{existingMovie.Name}' ({movieKey}) for {userDisplay}");
                 return new SpoilerBlurPendingResult("movie", movieKey, existingMovie.Name, changed > 0);
             }
 
@@ -8169,13 +8493,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 });
             if (capExceeded[0])
             {
-                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {ResolveUserDisplay(userKey)} — rejecting new {pendingKey}");
+                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {userDisplay} — rejecting new {pendingKey}");
                 return new SpoilerBlurPendingResult("cap-exceeded", null, null, false);
             }
             // Prime the promoter's fast-path gate so the next ItemAdded
             // matching this TMDB id sweeps THIS user instead of bailing.
             Services.SpoilerSeerrPendingPromoter.RegisterPending(pendingKey, userId);
-            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {ResolveUserDisplay(userKey)} (not yet in library)");
+            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {userDisplay} (not yet in library)");
 
             // TOCTOU recovery: the scanner may have added the item between the
             // top-of-method lookup and this write — ItemAdded fired before our
@@ -8186,11 +8510,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var raceItem = FindLibraryItemByTmdb(jUser, mediaType, canonicalTmdb);
                 if (raceItem is MediaBrowser.Controller.Entities.TV.Series rs)
                 {
-                    return PromotePendingToSeries(userKey, fileName, rs, pendingKey);
+                    return PromotePendingToSeries(userKey, userDisplay, fileName, rs, pendingKey);
                 }
                 if (raceItem is MediaBrowser.Controller.Entities.Movies.Movie rm)
                 {
-                    return PromotePendingToMovie(userKey, fileName, rm, pendingKey);
+                    return PromotePendingToMovie(userKey, userDisplay, fileName, rm, pendingKey);
                 }
             }
             catch (Exception ex)
@@ -8203,7 +8527,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         // TOCTOU recovery helper: a pending row was just written but a
         // matching library item is already present. Promote into Series.
         private SpoilerBlurPendingResult PromotePendingToSeries(
-            string userKey, string fileName,
+            string userKey, string userDisplay, string fileName,
             MediaBrowser.Controller.Entities.TV.Series series, string pendingKey)
         {
             var seriesKey = series.Id.ToString("N");
@@ -8226,12 +8550,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedSeriesUserId);
             }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to series '{series.Name}' ({seriesKey}) for {ResolveUserDisplay(userKey)}");
+            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to series '{series.Name}' ({seriesKey}) for {userDisplay}");
             return new SpoilerBlurPendingResult("series", seriesKey, series.Name, true);
         }
 
         private SpoilerBlurPendingResult PromotePendingToMovie(
-            string userKey, string fileName,
+            string userKey, string userDisplay, string fileName,
             MediaBrowser.Controller.Entities.Movies.Movie movie, string pendingKey)
         {
             var movieKey = movie.Id.ToString("N");
@@ -8252,7 +8576,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 Services.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, promotedMovieUserId);
             }
-            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to movie '{movie.Name}' ({movieKey}) for {ResolveUserDisplay(userKey)}");
+            _logger.Info($"Spoiler Guard pending TOCTOU-promoted to movie '{movie.Name}' ({movieKey}) for {userDisplay}");
             return new SpoilerBlurPendingResult("movie", movieKey, movie.Name, true);
         }
 
@@ -9705,6 +10029,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return Ok(new
             {
                 enabled,
+                // On, but not loaded: nothing reads it (see TagCacheService.IsIdle).
+                idle = enabled && _tagCacheService.IsIdle,
                 entries = enabled ? _tagCacheService.Count : 0,
                 lastModified = enabled ? _tagCacheService.LastModified : 0,
                 rebuilding = enabled && _tagCacheService.IsRebuilding,
@@ -9823,7 +10149,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("tag-cache/{userId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null)
+        public async Task<IActionResult> GetTagCache(Guid userId, [FromQuery] long? since = null, [FromQuery] string? known = null, [FromQuery] string? after = null, [FromQuery] int? limit = null, [FromQuery] bool lean = false, [FromQuery] int? facets = null, [FromQuery] bool projected = false, [FromQuery] string? knownStrip = null)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.TagCacheServerMode != true)
             {
@@ -9835,6 +10161,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 return authorizationResult;
             }
+
+            // The caller's own page loads read the tag cache: their /bootstrap may prepare their access set.
+            if (UserHelper.GetCurrentUserId(User) == user.Id)
+            {
+                _tagCacheService.NoteTagCacheReader(user.Id);
+            }
+
+            // An idle cache (nothing showed poster tags) comes back for this
+            // reader: wait for its load and catch-up so this answer is complete.
+            // Returns at once when the cache is live.
+            await _tagCacheService.EnsureLiveForReadAsync(HttpContext?.RequestAborted ?? CancellationToken.None).ConfigureAwait(false);
 
             // Version/timestamp come from the same generation capture as the
             // cache contents (see GetCacheForUser): a cursor newer than the
@@ -9857,6 +10194,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var spPolicy = Services.SpoilerTagDataStripper.IsConfigured(spCfg)
                 ? Services.SpoilerTagDataStripper.CreatePolicy(spCfg, LoadSpoilerStateForTagStrip(user.Id))
                 : null;
+            // Every walk below (riders and strips) checks every movie's collection
+            // scope: one batch per request resolves the opted collections once.
+            var movieScope = spPolicy != null ? new Services.MovieScopeBatch(spPolicy.State) : null;
 
             // A delta (?since=) only carries entries the library changed, but a
             // guarded entry is also rewritten by this user's PLAYED state: an
@@ -9864,10 +10204,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // just added to their guard list now is. Clients keep the cache
             // across page loads (tag-cache-store.js), so every guarded entry
             // rides along with each delta: a guard list's worth of entries,
-            // stripped below exactly like a full load, instead of the whole cache.
+            // stripped below exactly like a full load, instead of the whole cache
+            // (and left out of the body when the client already holds them
+            // unchanged, see `stripState` below).
             Func<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheEntry, bool>? guardedRider =
                 since.HasValue && spPolicy != null
-                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null
+                    ? (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null
                     : null;
             // Fingerprint of how this user's entries are filtered and stripped:
             // which cache entries their access excludes (from the same access
@@ -9879,6 +10221,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // item leaving the guard set, or the strip policy changing, so the
             // client replaces its copy instead (tags/tag-pipeline.js).
             var stripFingerprint = "none";
+            // Every id the user can see, from the access set an access reconcile chose its entries under (below);
+            // sent only with a reconcile.
+            string[]? reconcileVisible = null;
 
             // Server clock at capture (taken before reading the cache, so it never
             // post-dates the data): clients order stored snapshots by it. Unlike
@@ -9889,7 +10234,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // The body is serialized here, once, into the bytes that are sent AND
             // hashed for the ETag (see Respond below) — with the options MVC's
             // formatter would have applied to Ok(payload), so it is the same body.
-            var jsonOptions = TagCacheJsonOptions();
+            // `lean=true` (the web client) writes the entries without the stream
+            // facts no web reader uses (Services/TagCacheLeanWire.cs); the body is
+            // otherwise the same, and its ETag differs from the default form's.
+            var jsonOptions = lean ? TagCacheLeanJsonOptions() : TagCacheJsonOptions();
 
             // A full load for a user without a Spoiler Guard strip is exactly the
             // generation's entries their access set admits, so its serialized
@@ -9904,15 +10252,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // the delta and strip paths.
             // A paged full load (`limit`, then `after` = the previous page's `next`): one bounded page of the
             // same generation. Its strip fingerprint covers every guarded entry, as a delta's does, so every
-            // page and the catch-up delta carry the same filterRevision.
+            // page and the catch-up delta carry the same filterRevision. The fingerprint depends only on which
+            // entries are guarded (keys, Type and SeriesId, which no projection changes), so it is computed from
+            // the guarded keys; only the page's own entries are stripped, and a movie those keys count as guarded
+            // stays guarded there (its collection lookup is not repeated, so it cannot fail in between).
             if (!since.HasValue && limit is > 0)
             {
                 var pageItems = _tagCacheService.GetCachePageForUser(user, string.IsNullOrEmpty(after) ? null : after, Math.Clamp(limit.Value, 100, 5000), out var pageVersion, out var pageTimestamp, out var pageAccess, out var next);
                 if (spPolicy != null)
                 {
-                    var guarded = _tagCacheService.GetCacheForUser(user, out _, out _, out _, long.MaxValue, guardedRider ?? ((key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e) != null));
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, guarded);
-                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems);
+                    var pageGuardedKeys = _tagCacheService.GetAccessibleKeysWhere(user, (key, e) => _spoilerTagDataStripper.GetGuardedKind(spPolicy.State, key, e, movieScope) != null);
+                    stripFingerprint = Services.SpoilerTagDataStripper.TagCacheFingerprint(spPolicy, pageGuardedKeys);
+                    _spoilerTagDataStripper.StripTagCache(spPolicy, user, pageItems, pageGuardedKeys, movieScope: movieScope);
                 }
 
                 return Respond(pageVersion, pageTimestamp, pageAccess, JsonSerializer.SerializeToUtf8Bytes(pageItems, jsonOptions), pageItems.Count, null, next);
@@ -9920,7 +10271,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             if (!since.HasValue && spPolicy == null)
             {
-                if (_tagCacheService.TryGetSerializedItems(user, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
+                // The shared copy is kept per form (default or lean).
+                if (_tagCacheService.TryGetSerializedItems(user, lean, out var sharedVersion, out var sharedTimestamp, out var sharedAccessRevision, out var sharedItemsJson, out var sharedCount, out var shareable))
                 {
                     return Respond(sharedVersion, sharedTimestamp, sharedAccessRevision, sharedItemsJson, sharedCount);
                 }
@@ -9930,9 +10282,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     _tagCacheSerializationGate.Wait();
                     try
                     {
-                        if (!_tagCacheService.TryGetSerializedItems(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
+                        if (!_tagCacheService.TryGetSerializedItems(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out sharedItemsJson, out sharedCount, out _))
                         {
-                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
+                            var sharedItems = _tagCacheService.GetShareableCacheForUser(user, lean, out sharedVersion, out sharedTimestamp, out sharedAccessRevision, out var shareKey);
                             sharedItemsJson = JsonSerializer.SerializeToUtf8Bytes(sharedItems, jsonOptions);
                             sharedCount = sharedItems.Count;
                             if (shareKey != null)
@@ -9950,39 +10302,83 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
             }
 
-            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider);
+            // A delta caller that can apply facet patches (`facets=1`, with the filter its copy was made
+            // under): the walk also names the entries whose only change since the cursor is their facets.
+            var facetCandidates = since.HasValue && known != null && facets == 1 ? new Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetCandidates() : null;
+            var items = _tagCacheService.GetCacheForUser(user, out var cacheVersion, out var cacheTimestamp, out var accessRevision, out var removed, since, guardedRider, facetCandidates);
 
+            // A delta under a strip: the guarded keys of `items` (every guarded entry rides along), for the
+            // digest of what was sent for them (`stripState`, below).
+            var guardedKeys = guardedRider != null ? new List<string>() : null;
             if (spPolicy != null)
             {
-                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
             }
 
+            byte[]? facetsJson = null;
+            long facetFloor = 0;
             // A caller whose filter differs only in access reconciles its copy from this delta (`visible` drops
-            // what it can no longer see). The entries it still sees whose projection depends on access (a
-            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact) kept their
-            // LastUpdated, so they ride along freshly projected; the walk runs again only on that mismatch.
-            if (since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal))
+            // what it can no longer see). The entries it still sees whose projection may differ from its copy (a
+            // series' facts from an episode it lost, a collection's Custom Tag or Leaving fact, anything drawn
+            // from an entry this delta carries) kept their LastUpdated, so they ride along freshly projected
+            // (see GetReconcileForUser). With `projected` (a client whose copy still lacked a visible id after the
+            // first reconcile) every visible entry whose facts depend on access rides along. The walk runs again
+            // only on that mismatch.
+            var reconcile = since.HasValue && known != null && !string.Equals(known, FilterRevisionOf(accessRevision), StringComparison.Ordinal);
+            if (reconcile)
             {
-                Func<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheEntry, bool> reconcileRider = guardedRider == null
-                    ? (_, e) => Services.TagCacheService.ProjectsAccess(e)
-                    : (key, e) => Services.TagCacheService.ProjectsAccess(e) || guardedRider(key, e);
-                items = _tagCacheService.GetCacheForUser(user, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, since, reconcileRider);
+                items = _tagCacheService.GetReconcileForUser(user, since.GetValueOrDefault(), guardedRider, projected, out cacheVersion, out cacheTimestamp, out accessRevision, out removed, out reconcileVisible);
                 if (spPolicy != null)
                 {
-                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items);
+                    guardedKeys?.Clear();
+                    stripFingerprint = _spoilerTagDataStripper.StripTagCache(spPolicy, user, items, guardedKeys, movieScope: movieScope);
+                }
+            }
+            else if (facetCandidates is { ContentStamps.Count: > 0 })
+            {
+                // The caller's copy is current under this filter: an entry whose only change since its cursor is
+                // its facets goes as a patch of the five facets and its latest-episode and Status facts (as this
+                // user receives them, never guarded), applied to the copy's entry. Everything else goes whole, as
+                // before.
+                var patches = new Dictionary<string, Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetPatch>(facetCandidates.ContentStamps.Count, StringComparer.Ordinal);
+                foreach (var (key, contentStamp) in facetCandidates.ContentStamps)
+                {
+                    if (items.Remove(key, out var entry)) patches[key] = Jellyfin.Plugin.JellyfinEnhanced.Model.TagCacheFacetPatch.From(entry, contentStamp);
+                }
+
+                if (patches.Count > 0)
+                {
+                    facetsJson = JsonSerializer.SerializeToUtf8Bytes(patches, jsonOptions);
+                    facetFloor = facetCandidates.Floor;
                 }
             }
 
             // `items` is final (post Spoiler Guard strip above); serialized once.
+            if (guardedKeys != null)
+            {
+                // The riders' stripped bytes change with the user's played state, not with LastUpdated, so the
+                // delta states their digest (`stripState`). A client that applied a delta with that digest holds
+                // exactly those bytes; when it names the current one (`knownStrip`) on the plain path (its `known`
+                // is the current filter: no reconcile, whose riders always go), the guarded entries not changed
+                // since its cursor are left out. filterRevision still covers every guarded entry.
+                // A guarded key the delta also names as removed (stored again under a stamp older than its removal)
+                // is never left out: the client drops a removed id the items do not carry.
+                var plain = known != null && !reconcile
+                    && !Array.Exists(removed, key => guardedKeys.BinarySearch(key, StringComparer.Ordinal) >= 0);
+                var deltaJson = Services.TagCacheResponseBody.SerializeDeltaItems(jsonOptions, items, guardedKeys, knownStrip, plain ? since : null, out var stripState, out var deltaCount);
+                // Facet patches (never guarded) travel beside the items as on the unguarded path.
+                return Respond(cacheVersion, cacheTimestamp, accessRevision, deltaJson, deltaCount, removed, facetsJson: facetsJson, facetFloor: facetFloor, stripState: stripState);
+            }
+
             var itemsJson = JsonSerializer.SerializeToUtf8Bytes(items, jsonOptions);
-            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed);
+            return Respond(cacheVersion, cacheTimestamp, accessRevision, itemsJson, items.Count, removed, facetsJson: facetsJson, facetFloor: facetFloor);
 
             string FilterRevisionOf(string access) => Convert.ToHexString(
                 SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(access + "#" + stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
 
             // The rest of the response — review ratings, filterRevision, body,
             // ETag/304 — for either source of `items`.
-            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null)
+            IActionResult Respond(long version, long timestamp, string access, byte[] itemsBytes, int itemCount, string[]? removedIds = null, string? next = null, byte[]? facetsJson = null, long facetFloor = 0, string? stripState = null)
             {
                 // The poster review chips resolve from this map instead of asking
                 // /reviews/ratings for every page of cards: it holds the average for
@@ -10009,8 +10405,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // dropping what is no longer `visible`; any other change still needs a full download.
                 var filterBase = Convert.ToHexString(
                     SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stripFingerprint + "#ratings:" + Services.TagCacheService.SourceRatingsConfigured)), 0, 12);
+                // From the reconcile's own access set: one resolved again here, after an access change during the
+                // request, could name an id the entries were chosen without, and the client would keep a copy no
+                // later reconcile repairs.
                 var visible = since.HasValue && known != null && !string.Equals(known, filterRevision, StringComparison.Ordinal)
-                    ? _tagCacheService.VisibleKeys(user, version)
+                    ? reconcileVisible
                     : null;
 
                 // Body { version, timestamp, servedAt, filterRevision, [removed,] count, items,
@@ -10033,7 +10432,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     removedIds,
                     filterBase,
                     visible,
-                    next);
+                    next,
+                    // Each form has its own validator, also where their bytes agree (an empty delta).
+                    lean ? "lean" : null,
+                    facetsJson,
+                    facetFloor,
+                    stripState);
 
                 // no-cache (not no-store): the client may keep a copy to revalidate against,
                 // but must always revalidate. Freshness is unchanged, this only avoids
@@ -10112,6 +10516,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return options;
         }
 
+        // TagCacheJsonOptions plus the lean projection (Services/TagCacheLeanWire.cs), built once.
+        private static JsonSerializerOptions? _tagCacheLeanJsonOptions;
+
+        private JsonSerializerOptions TagCacheLeanJsonOptions() =>
+            _tagCacheLeanJsonOptions ??= Services.TagCacheLeanWire.Options(TagCacheJsonOptions());
+
         // ─── Activity Feed (recently watched / favorited / reviewed) ─────────────
 
         [HttpGet("activity")]
@@ -10180,7 +10590,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             Guid userId,
             [FromBody] string[] ids,
             [FromQuery] string? mediaSourceId = null,
-            [FromQuery] bool latestEpisode = false)
+            [FromQuery] bool latestEpisode = false,
+            [FromQuery] bool qualitySummary = true)
         {
             var authorizationResult = AuthorizeUserAccess(userId, out var user);
             if (authorizationResult != null)
@@ -10300,6 +10711,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 spoilerPolicy = Services.SpoilerTagDataStripper.CreatePolicy(spoilerCfg, LoadSpoilerStateForTagStrip(user.Id));
             }
             var stripTagsEnabled = spoilerPolicy != null;
+            // One collection-scope batch for every movie in this request.
+            var spoilerMovieScope = spoilerPolicy != null ? new Services.MovieScopeBatch(spoilerPolicy.State) : null;
             var spStripGenres = spoilerPolicy?.StripGenres == true;
             var spStripRatings = spoilerPolicy?.StripRatings == true;
             var spReplaceTitle = spoilerPolicy?.ReplaceTitle == true;
@@ -10386,7 +10799,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var kind = item.GetBaseItemKind();
                 var isContainer = kind == BaseItemKind.Series || kind == BaseItemKind.Season;
                 var spoilerStub = stripTagsEnabled
-                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item)
+                    ? _spoilerTagDataStripper.GetTagDataStub(spoilerPolicy!, user, item, spoilerMovieScope)
                     : Services.SpoilerTagDataStub.None;
 
                 // Spoiler Guard tag-strip: for an unwatched Episode of a guarded
@@ -10816,7 +11229,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     SdhSubtitleLanguages = sdhSubtitleLanguages,
                     Scenes = _tagCacheService.GetScenes(item),
                     FirstEpisode = firstEpisodeData,
-                    QualitySummary = isContainer ? _tagCacheService.GetQualitySummaryForUser(item, user) : null,
+                    // Without a cache entry for the container (cache off, idle or excluded) this reads every
+                    // episode's media; callers that never show it (the details page's audio languages) opt out.
+                    QualitySummary = isContainer && qualitySummary ? _tagCacheService.GetQualitySummaryForUser(item, user) : null,
                     DateCreated = Services.TagCacheService.ToUnixMilliseconds(item.DateCreated),
                     PremiereDate = TagDataPremiereDate(item),
                     LatestEpisodeAdded = episodeFacts.LatestAdded,
@@ -12226,14 +12641,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 if (Guid.TryParse(userId, out var guid) ||
                     Guid.TryParseExact(userId, "N", out guid))
                 {
-                    var user = _userManager.GetUserById(guid);
+                    var user = _requestUsers.Get(guid);
                     if (user != null)
-                        return $"{user.Username} ({userId})";
+                        return FormatUserDisplay(user, userId);
                 }
             }
             catch { /* non-fatal */ }
             return userId;
         }
+
+        // The log name for a user already read, in the same form as ResolveUserDisplay.
+        // Code that runs after the request (the auto-on-request task) formats the user
+        // it just read with this, not through the request's lookups.
+        private static string FormatUserDisplay(Jellyfin.Database.Implementations.Entities.User user, string userId)
+            => $"{user.Username} ({userId})";
 
         // Dedup tracker for high-frequency polling log lines.
         // Key = (userId, apiPath), Value = (last logged message, count since last log, last log time)
@@ -12348,11 +12769,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (string.IsNullOrEmpty(jellyseerrUserId))
                 return (true, null);
 
-            var userRequests = await GetJellyseerrRequestsForUser(jellyseerrUserId);
+            var userRequests = await GetJellyseerrRequestsForDownloadsAsync(jellyfinUserId, jellyseerrUserId, config);
             if (userRequests == null || userRequests.Count == 0)
                 return (true, null);
 
             return (false, new HashSet<(int, string)>(userRequests.Select(r => (r.TmdbId, r.MediaType))));
+        }
+
+        // Downloads request-list fetches still running, keyed by generation, Jellyfin user and Seerr
+        // user. A poll sends queue and history together, so the second joins the first's fetch. An
+        // entry lives only while its fetch runs; ClearUserCaches bumps the generation.
+        private static readonly ConcurrentDictionary<string, Lazy<Task<List<WatchlistItem>?>>> _downloadsRequestsInFlight = new(StringComparer.Ordinal);
+        private static long _downloadsRequestsGeneration;
+
+        /// <summary>
+        /// The Seerr requests that scope a non-admin's Downloads rows. A caller that arrives while a
+        /// fetch for the same Jellyfin user, Seerr user and generation is still running shares it, so
+        /// the queue and history requests of one poll cost one Seerr list query. A finished fetch is
+        /// never reused, and with the Seerr cache disabled every caller fetches its own.
+        /// </summary>
+        /// <param name="jellyfinUserId">The calling Jellyfin user.</param>
+        /// <param name="jellyseerrUserId">Their linked Seerr user id.</param>
+        /// <param name="config">The plugin configuration for this request.</param>
+        /// <returns>The user's own requests, or null when no Seerr URL gave a usable answer.</returns>
+        private Task<List<WatchlistItem>?> GetJellyseerrRequestsForDownloadsAsync(string jellyfinUserId, string jellyseerrUserId, PluginConfiguration config)
+        {
+            if (config.JellyseerrDisableCache)
+                return GetJellyseerrRequestsForUser(jellyseerrUserId);
+
+            var generation = Interlocked.Read(ref _downloadsRequestsGeneration).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var key = string.Concat(generation, ":", jellyfinUserId, ":", jellyseerrUserId);
+            var mine = new Lazy<Task<List<WatchlistItem>?>>(() => GetJellyseerrRequestsForUser(jellyseerrUserId), LazyThreadSafetyMode.ExecutionAndPublication);
+            var leader = _downloadsRequestsInFlight.GetOrAdd(key, mine);
+            var task = leader.Value;
+            if (ReferenceEquals(leader, mine))
+            {
+                _ = task.ContinueWith(
+                    _ => _downloadsRequestsInFlight.TryRemove(new KeyValuePair<string, Lazy<Task<List<WatchlistItem>?>>>(key, mine)),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            else if (task.IsCompleted)
+            {
+                // Finished just before its entry was removed: this caller arrived after the fetch.
+                return GetJellyseerrRequestsForUser(jellyseerrUserId);
+            }
+
+            return task;
         }
 
         // Merged, unfiltered (all-instances) results are cached process-wide for a short TTL
@@ -12476,7 +12940,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private List<object> RedactDownloadRows(IEnumerable<object> rows)
         {
             var result = new List<object>();
-            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
             foreach (var row in rows)
             {
                 result.Add(guards == null ? row : RedactDownloadRow(row, guards));
@@ -12524,7 +12988,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// <param name="events">The events built for this response.</param>
         private void RedactCalendarEvents(List<ArrItem> events)
         {
-            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+            var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
             if (guards == null) return;
             foreach (var calendarEvent in events)
             {
@@ -12890,7 +13354,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("arr/requests")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]
-        public async Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false)
+        public async Task<IActionResult> GetRequests([FromQuery] int take = 20, [FromQuery] int skip = 0, [FromQuery] string? filter = null, [FromQuery] bool userOnly = false, [FromQuery] string? fields = null)
         {
             take = Math.Clamp(take, 1, 200);
             skip = Math.Max(0, skip);
@@ -12959,6 +13423,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var splitsProcessing = isComingSoonFilter || string.Equals(filter, "processing", StringComparison.OrdinalIgnoreCase);
                 var seerrTake = splitsProcessing ? 500 : take;
                 var seerrSkip = splitsProcessing ? 0 : skip;
+                // fields=keys (the calendar's Requests filter) answers each row as {type, tmdbId} and skips
+                // the Seerr detail and *arr lookups that only feed the other fields. Processing and Coming
+                // Soon ignore it: their split needs the dates and orphan state those lookups give.
+                var keysOnly = !splitsProcessing && string.Equals(fields, "keys", StringComparison.OrdinalIgnoreCase);
                 var filterParam = filter?.ToLower() switch
                 {
                     "pending" => "&filter=pending",
@@ -13016,7 +13484,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     // Parental ratings (#581): drop rows above the caller's limit before
                     // enrichment attaches titles and posters to them.
-                    var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted);
+                    var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
                     if (parental.Block)
                     {
                         // The filter could not run to completion: never hand a
@@ -13057,12 +13525,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     var requestAborted = HttpContext.RequestAborted;
                     // Enrich all requests in parallel for better performance
-                    // Resolved here because the rows below are built in parallel.
-                    var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
-                    var releaseRegion = await ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser.Id);
-                    var sonarrNextAiring = results.Any(r => r["type"]?.Value<string>() == "tv")
+                    // Resolved here because the rows below are built in parallel. Keys rows load it too, so
+                    // they read the same row fields as full rows for a guarded caller.
+                    var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
+                    // Keys rows carry no dates, so they need neither the region nor the next air times.
+                    var releaseRegion = keysOnly ? string.Empty : await ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser.Id);
+                    var sonarrNextAiring = !keysOnly && results.Any(r => r["type"]?.Value<string>() == "tv")
                         ? await GetSonarrNextAiringAsync(config, requestAborted)
                         : new Dictionary<int, DateTime>();
+                    // Read when the first row needs an orphan check, once per load, so every row asks the
+                    // same instances.
+                    var sonarrScope = new Lazy<ArrScope?>(() => ArrScope.Of(config.GetEnabledSonarrInstances()));
+                    var radarrScope = new Lazy<ArrScope?>(() => ArrScope.Of(config.GetEnabledRadarrInstances()));
                     var enrichmentTasks = results.Select(async req =>
                     {
                         var media = req["media"] as JObject;
@@ -13086,7 +13560,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         string? initialAirDate = null;
                         string? nextAirDate = null;
 
-                        if (tmdbId.HasValue && !string.IsNullOrEmpty(type))
+                        // A full row reads the media object's own title, year and poster below only for what
+                        // this lookup leaves out. Keys rows skip the lookup, so they read those fallbacks only
+                        // where a full row always does (no lookup), never where a found title skips them.
+                        var readsFallbacks = !keysOnly || !tmdbId.HasValue || string.IsNullOrEmpty(type);
+                        if (!keysOnly && tmdbId.HasValue && !string.IsNullOrEmpty(type))
                         {
                             var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, releaseRegion, jellyseerrUrl!, config.JellyseerrApiKey);
                             title = enrichedData.Title;
@@ -13106,7 +13584,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback to media object if enrichment didn't work
-                        if (string.IsNullOrEmpty(title))
+                        if (readsFallbacks && string.IsNullOrEmpty(title))
                         {
                             title = media?["title"]?.Value<string>();
                             if (string.IsNullOrEmpty(title))
@@ -13120,7 +13598,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback year from media object
-                        if (!year.HasValue)
+                        if (readsFallbacks && !year.HasValue)
                         {
                             string? releaseDate = media?["releaseDate"]?.Value<string>();
                             string? firstAirDate = media?["firstAirDate"]?.Value<string>();
@@ -13131,7 +13609,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         // Fallback poster from media object
-                        if (string.IsNullOrEmpty(posterUrl))
+                        if (readsFallbacks && string.IsNullOrEmpty(posterUrl))
                         {
                             string? posterPath = media?["posterPath"]?.Value<string>();
                             if (!string.IsNullOrEmpty(posterPath))
@@ -13166,8 +13644,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             nextAirDate = airsAt.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
                         }
 
-                        var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr)
-                            && await IsMissingFromArrAsync(type, tmdbId, tvdbId, requestAborted);
+                        var isOrphaned = !keysOnly
+                            && IsOrphanedRequest(mediaStatus, createdAtStr)
+                            && await IsMissingFromArrAsync(type, tmdbId, tvdbId, (type == "tv" ? sonarrScope : radarrScope).Value, requestAborted);
 
                         // Worked out before the dates go, as the Coming Soon filter reads it.
                         var isComingSoon = IsComingSoonRequest(mediaStatus, type, nextAirDate, digitalReleaseDate, theatricalReleaseDate);
@@ -13268,7 +13747,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         enrichedRequests = enrichedRequests.Skip(skip).Take(take).ToArray();
                     }
 
-                    requests.AddRange(enrichedRequests);
+                    if (keysOnly)
+                    {
+                        // Built by the same row code above, so a row it cannot read still answers 502.
+                        requests.AddRange(enrichedRequests.Select(r => new { type = r.type, tmdbId = r.tmdbId }));
+                    }
+                    else
+                    {
+                        requests.AddRange(enrichedRequests);
+                    }
                 }
 
                 var pageInfo = data["pageInfo"] as JObject;
@@ -13339,27 +13826,109 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private static readonly ConcurrentDictionary<string, (bool Missing, DateTime Expires)> OrphanCheckCache = new();
 
-        // True only when every enabled Radarr/Sonarr instance answered and none has the title.
-        private async Task<bool> IsMissingFromArrAsync(string? type, int? tmdbId, int? tvdbId, CancellationToken ct)
+        // The lookup running for each orphan-check key. Rows and requests that ask about the same title
+        // while it runs (a show's season requests, two Requests tabs, two users) wait for it instead of
+        // asking every *arr instance again.
+        private static readonly ConcurrentDictionary<string, OrphanLookup> OrphanCheckInFlight = new();
+
+        // How long one shared orphan lookup may run: each instance call's 10 s HTTP timeout plus room for
+        // the SSRF guard's DNS lookup, which runs before that timeout starts.
+        private static readonly TimeSpan OrphanLookupDeadline = TimeSpan.FromSeconds(15);
+
+        // One shared orphan lookup and the callers still waiting for it.
+        private sealed class OrphanLookup
+        {
+            public int Waiters;
+            public Lazy<Task<bool>> Run = null!;
+        }
+
+        // The enabled Sonarr or Radarr instances a load's orphan checks ask, with their fingerprint.
+        private sealed record ArrScope(List<ArrInstance> Instances, string Fingerprint)
+        {
+            // Null when none is enabled.
+            public static ArrScope? Of(List<ArrInstance> instances)
+                => instances.Count == 0 ? null : new ArrScope(instances, ArrInstancesFingerprint(instances));
+        }
+
+        // True only when every enabled Radarr/Sonarr instance (scope: the type's, read once per load)
+        // answered and none has the title.
+        private async Task<bool> IsMissingFromArrAsync(string? type, int? tmdbId, int? tvdbId, ArrScope? scope, CancellationToken ct)
         {
             var isTv = type == "tv";
             var id = isTv ? tvdbId : tmdbId;
             if (!id.HasValue || id <= 0) return false;
+            if (scope == null) return false;
 
-            var key = $"{(isTv ? "tv" : "movie")}:{id}";
+            // Answers belong to the instances that gave them, so a lookup or answer from before a changed
+            // instance list, URL or API key is never handed to a caller on the new one.
+            var key = $"{(isTv ? "tv" : "movie")}:{id}@{scope.Fingerprint}";
             if (OrphanCheckCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Missing;
 
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null) return false;
-            var instances = isTv ? config.GetEnabledSonarrInstances() : config.GetEnabledRadarrInstances();
-            if (instances.Count == 0) return false;
+            // The shared lookup doesn't take this caller's token, so a caller that goes away can't fail it
+            // for the others; each caller still stops waiting when its own request is aborted, and one that
+            // has already gone starts nothing.
+            ct.ThrowIfCancellationRequested();
+            var candidate = new OrphanLookup();
+            candidate.Run = new Lazy<Task<bool>>(() => LookUpOrphanAsync(key, isTv, id.Value, scope.Instances, candidate));
+            var lookup = OrphanCheckInFlight.GetOrAdd(key, candidate);
+            Interlocked.Increment(ref lookup.Waiters);
+            try
+            {
+                return await lookup.Run.Value.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref lookup.Waiters);
+            }
+        }
 
-            var outcomes = await Task.WhenAll(instances.Select(i => isTv
-                ? FetchSeriesInfoFromInstance(i, id.Value, ct)
-                : FetchMovieInfoFromInstance(i, id.Value, ct)));
-            var missing = outcomes.All(o => o.Error == null && o.Match == null);
-            OrphanCheckCache[key] = (missing, DateTime.UtcNow.AddMinutes(5));
-            return missing;
+        // Asks every instance once, within OrphanLookupDeadline, caches the answer for 5 minutes, then
+        // leaves the in-flight map.
+        private async Task<bool> LookUpOrphanAsync(string key, bool isTv, int id, List<ArrInstance> instances, OrphanLookup self)
+        {
+            try
+            {
+                // A lookup that finished between the caller's cache check and this one starting.
+                if (OrphanCheckCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Missing;
+
+                using var deadline = new CancellationTokenSource(OrphanLookupDeadline);
+                async Task<ArrFetchOutcome> AskAsync(ArrInstance instance)
+                {
+                    try
+                    {
+                        // WaitAsync too: the SSRF guard's DNS lookup can't always be cancelled once it runs.
+                        return await (isTv
+                            ? FetchSeriesInfoFromInstance(instance, id, deadline.Token)
+                            : FetchMovieInfoFromInstance(instance, id, deadline.Token)).WaitAsync(deadline.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                    {
+                        _logger.Error($"Timeout fetching {(isTv ? $"Sonarr series (TVDB {id})" : $"Radarr movie (TMDB {id})")} from {instance.Name}: no answer within {OrphanLookupDeadline.TotalSeconds:0} s");
+                        return new ArrFetchOutcome { Error = "timeout" };
+                    }
+                }
+
+                var outcomes = await Task.WhenAll(instances.Select(AskAsync)).ConfigureAwait(false);
+                var missing = outcomes.All(o => o.Error == null && o.Match == null);
+                // An instance that didn't answer leaves it unsettled. As when every caller ran its own
+                // lookup, that is cached while a caller still waits for it, and dropped when they all left
+                // (an aborted lookup used to cache nothing).
+                if (missing || outcomes.Any(o => o.Match != null) || Volatile.Read(ref self.Waiters) > 0)
+                    OrphanCheckCache[key] = (missing, DateTime.UtcNow.AddMinutes(5));
+                return missing;
+            }
+            finally
+            {
+                OrphanCheckInFlight.TryRemove(new KeyValuePair<string, OrphanLookup>(key, self));
+            }
+        }
+
+        // Identifies the instances an orphan answer came from: their URLs and API keys, hashed so the
+        // keys are not kept in cache keys.
+        private static string ArrInstancesFingerprint(List<ArrInstance> instances)
+        {
+            var joined = string.Join("\n", instances.Select(i => (i.Url ?? string.Empty).Trim().TrimEnd('/') + "\t" + i.ApiKey));
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(joined)), 0, 8);
         }
 
         // Approved, not yet available, and older than the grace period (10 min) for Radarr to pick it up.
@@ -14378,8 +14947,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     var enrichUri = $"{jellyseerrUrl}/api/v1/{endpoint}/{tmdbId}";
                     using var enrichRequest = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(
                         HttpMethod.Get, enrichUri, apiKey);
-                    using var response = await client.SendAsync(enrichRequest);
-                    var (content, enrichError) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, enrichUri);
+                    // At most SeerrDetailSendsPerUrl at once per Seerr URL, across loads. A send that queued
+                    // past the point that Seerr stopped answering falls back like a failed lookup.
+                    var gate = _seerrDetailGates.GetOrAdd(jellyseerrUrl, _ => new SeerrDetailGate());
+                    if (!await gate.EnterAsync(client.Timeout).ConfigureAwait(false))
+                    {
+                        return new TmdbEnrichmentResult();
+                    }
+
+                    string? content;
+                    Helpers.Jellyseerr.SeerrError? enrichError;
+                    var sentAt = Environment.TickCount64;
+                    try
+                    {
+                        using var response = await client.SendAsync(enrichRequest);
+                        gate.Answered();
+                        (content, enrichError) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, enrichUri);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // No token is passed, so this is the client timeout.
+                        gate.TimedOut(sentAt);
+                        throw;
+                    }
+                    finally
+                    {
+                        gate.Slots.Release();
+                    }
 
                     if (enrichError != null || content == null)
                     {

@@ -627,6 +627,9 @@ test('Top Rated keeps a protected title where its hidden score puts it', async t
     card.dataset.id = String(item.id);
     return card;
   } };
+  // What the seerr group gives the sections (the slicing helpers, the address parsers) loads first.
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
   h.load('jellyseerr/discovery/discovery-filter-utils.js');
   h.JE.discoveryFilter.waitForPageReady = async () => h.document.querySelector('#detail');
   h.JE.discoveryFilter.setupInfiniteScroll = () => {};

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Controllers;
@@ -20,6 +21,71 @@ public class ApiAssetTests
         var controller = (JellyfinEnhancedController)constructor.Invoke(arguments);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         return controller;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="served"/> starts with <paramref name="source"/>, where a code unit above
+    /// U+00FF may be spelled as its \uXXXX escape (how the bundle writes it) and nothing else differs.
+    /// </summary>
+    internal static bool StartsWithSource(string served, string source)
+    {
+        var j = 0;
+        foreach (var unit in source)
+        {
+            if (unit > '\u00FF' && j + 6 <= served.Length && served[j] == '\\' && served[j + 1] == 'u'
+                && int.TryParse(served.AsSpan(j + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var escaped) && escaped == unit)
+            {
+                j += 6;
+            }
+            else if (j < served.Length && served[j] == unit)
+            {
+                j++;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [Fact]
+    public void ModuleTextWithinLatin1IsServedAsTheSameString()
+    {
+        var source = "(function () {\n    // caf\u00E9 \u00B7 \u00D7\u00A0\u00FF\n    return 'plain';\n})();\n";
+        Assert.Same(source, ClientScriptBundle.EscapeAboveLatin1(source, out var why));
+        Assert.Null(why);
+    }
+
+    [Fact]
+    public void CharactersAboveLatin1AreServedAsEscapesOfTheSameCodeUnits()
+    {
+        // One escape per UTF-16 code unit: the emoji becomes its surrogate pair; Latin-1 stays as written.
+        Assert.Equal("'\\u2014\\uD83E\\uDEBC \\u2192 é'", ClientScriptBundle.EscapeAboveLatin1("'—🪼 → é'", out var why));
+        Assert.Null(why);
+
+        // Comments, a template, a regular expression, strings and a BMP identifier character, over several lines.
+        var source = "(function () {\n    // ── section ──\n    const ж = `${n} → done`;\n    return /коммент|解説/i.test(ж) ? '🪼 ready' : 'é';\n})();\n";
+        var served = ClientScriptBundle.EscapeAboveLatin1(source, out why);
+        Assert.Null(why);
+        Assert.Equal(-1, served.AsSpan().IndexOfAnyExceptInRange('\u0000', '\u00FF'));
+        Assert.Equal(source.Count(c => c == '\n'), served.Count(c => c == '\n'));
+        Assert.Equal(source.Length + 5 * source.Count(c => c > '\u00FF'), served.Length);
+        Assert.True(StartsWithSource(served, source));
+    }
+
+    [Theory]
+    [InlineData("var s = '\\—';", "follows a backslash")] // "\\u2014" would read as a backslash and "u2014"
+    [InlineData("var re = /\\—/;", "follows a backslash")]
+    [InlineData("var s = 'a\U00002028b'; // —", "line terminator")]
+    [InlineData("// note\U00002028var x = '—';", "line terminator")] // ends the comment; an escape would not
+    [InlineData("var\U00003000x = '—';", "white space")] // ideographic space between tokens
+    [InlineData("\U0000FEFFvar x = '—';", "white space")]
+    [InlineData("var \U0001D465 = '—';", "identifier")] // mathematical italic x: surrogate escapes are not allowed in names
+    public void ModulesAnEscapeCouldChangeAreServedAsWritten(string source, string reason)
+    {
+        Assert.Same(source, ClientScriptBundle.EscapeAboveLatin1(source, out var why));
+        Assert.Contains(reason, why);
     }
 
     [Fact]
@@ -133,7 +199,7 @@ public class ApiAssetTests
             using var original = typeof(JellyfinEnhancedController).Assembly.GetManifestResourceStream("Jellyfin.Plugin.JellyfinEnhanced.js." + paths[i].Replace('/', '.'))!;
             using var reader = new StreamReader(original);
             var source = reader.ReadToEnd();
-            Assert.Equal(source, string.Join('\n', lines.Skip(line)).Substring(0, source.Length));
+            Assert.True(StartsWithSource(string.Join('\n', lines.Skip(line)), source), paths[i]);
             var lineCount = source.Count(c => c == '\n') + (source.EndsWith('\n') ? 0 : 1);
             Assert.Equal(lineCount, sourceMap.GetProperty("mappings").GetString()!.Split(';').Length);
         }
@@ -240,7 +306,7 @@ public class ApiAssetTests
             using var original = typeof(JellyfinEnhancedController).Assembly.GetManifestResourceStream("Jellyfin.Plugin.JellyfinEnhanced.js." + paths[i].Replace('/', '.'))!;
             using var reader = new StreamReader(original);
             var source = reader.ReadToEnd();
-            Assert.Equal(source, string.Join('\n', lines.Skip(line)).Substring(0, source.Length));
+            Assert.True(StartsWithSource(string.Join('\n', lines.Skip(line)), source), paths[i]);
         }
 
         // The same combination is served from the cache; a single group reuses the built piece.
@@ -263,6 +329,77 @@ public class ApiAssetTests
         static string[] Markers(string script) => script.Split('\n').Where(line => line.StartsWith("/* ---- js/", StringComparison.Ordinal)).OrderBy(line => line, StringComparer.Ordinal).ToArray();
         Assert.Equal(Markers(whole), Markers(grouped));
         Assert.Equal(ClientScriptBundle.GetComponentScripts().Count, Markers(grouped).Length);
+    }
+
+    [Fact]
+    public void BundleKeepsOneMarkerLineAndOneWrapperLineAroundEachModule()
+    {
+        // Pins the line layout the source-map offsets rely on, whatever the wrapper looks like:
+        // the four prologue lines, then per module a marker line, an opening line, the file's own
+        // lines and a closing line, then the array close and the sourceMappingURL line.
+        using var fixture = new CoreFixture();
+        var bundle = ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger);
+        var lines = Encoding.UTF8.GetString(bundle.Script).Split('\n');
+        using var map = JsonDocument.Parse(bundle.SourceMap);
+        var sections = map.RootElement.GetProperty("sections").EnumerateArray().ToArray();
+        var paths = ClientScriptBundle.GetComponentScripts();
+        Assert.Equal("window.__JE_BUNDLE_MODULES = [", lines[3]);
+        var expected = 4;
+        for (var i = 0; i < paths.Count; i++)
+        {
+            expected += 2;
+            Assert.Equal(expected, sections[i].GetProperty("offset").GetProperty("line").GetInt32());
+            Assert.Equal($"/* ---- js/{paths[i]} ---- */", lines[expected - 2]);
+            expected += sections[i].GetProperty("map").GetProperty("mappings").GetString()!.Split(';').Length + 1;
+        }
+        Assert.Equal(new[] { "];", "//# sourceMappingURL=bundle.js.map?v=regression-version", string.Empty }, lines.Skip(expected));
+    }
+
+    [Fact]
+    public void BundleWrapsEachModuleInAParenthesisedFunctionSoV8CompilesItWithTheScript()
+    {
+        // "(function () {" is V8's likely-called hint: the wrapper and its module IIFE are compiled
+        // eagerly with the script instead of lazily at call time (see ClientScriptBundle).
+        using var fixture = new CoreFixture();
+        var groups = ClientScriptBundle.GetComponentGroups();
+        var ids = groups.Select(g => g.Id).ToArray();
+        var scripts = new[]
+        {
+            ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger),
+            ClientScriptBundle.GetGroupBundle("regression-version", ids, true, fixture.Logger)
+        };
+        foreach (var bundle in scripts)
+        {
+            var lines = Encoding.UTF8.GetString(bundle.Script).Split('\n');
+            using var map = JsonDocument.Parse(bundle.SourceMap);
+            var sections = map.RootElement.GetProperty("sections").EnumerateArray().ToArray();
+            Assert.Equal(ClientScriptBundle.GetComponentScripts().Count, sections.Length);
+            foreach (var section in sections)
+            {
+                var line = section.GetProperty("offset").GetProperty("line").GetInt32();
+                var lineCount = section.GetProperty("map").GetProperty("mappings").GetString()!.Split(';').Length;
+                Assert.Equal($"/* ---- js/{section.GetProperty("map").GetProperty("file").GetString()} ---- */", lines[line - 2]);
+                Assert.Equal("(function () {", lines[line - 1]);
+                Assert.Equal("}),", lines[line + lineCount]);
+            }
+        }
+    }
+
+    [Fact]
+    public void ModuleMissingFromTheAssemblyBecomesAParenthesisedFunctionThatReportsIt()
+    {
+        using var fixture = new CoreFixture();
+        var writerType = typeof(ClientScriptBundle).GetNestedType("ScriptWriter", System.Reflection.BindingFlags.NonPublic)!;
+        var writer = Activator.CreateInstance(writerType, 1024)!;
+        writerType.GetMethod("AppendModule")!.Invoke(writer, new object[] { typeof(ClientScriptBundle).Assembly, "enhanced/not-embedded.js", fixture.Logger });
+        var text = Encoding.UTF8.GetString((byte[])writerType.GetMethod("ToBytes")!.Invoke(writer, null)!);
+        Assert.Equal(
+            "/* ---- js/enhanced/not-embedded.js (missing) ---- */\n"
+            + "(function () { console.error(\"\\uD83E\\uDEBC Jellyfin Enhanced: Failed to load script 'enhanced/not-embedded.js' (not found in bundle)\"); }),\n",
+            text);
+        // Two lines and no source-map section, as before: the stub maps to no original file.
+        Assert.Equal(2, (int)writerType.GetProperty("Line")!.GetValue(writer)!);
+        Assert.Empty((System.Collections.IEnumerable)writerType.GetProperty("Sections")!.GetValue(writer)!);
     }
 
     [Fact]

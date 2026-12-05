@@ -5,7 +5,8 @@ import { createHarness } from '../helpers/harness.mjs';
 // The settings panel's "Manage Hidden Content" button closes the panel and opens the Hidden Content page.
 // Placed as a native Home tab, a Custom Tabs tab or a Plugin Page, that page never opens over the current
 // view, so the button opens the management dialog instead.
-const pageModules = ['state', 'styles', 'admin', 'cards', 'render', 'nav', 'init'].map(name => `enhanced/hiddencontent/hidden-content-page-${name}.js`);
+// The page loads with its entry group (hidden-content-page-entry.js, which resolves the drawer the page reads).
+const pageModules = ['entry', 'state', 'styles', 'admin', 'cards', 'render', 'nav', 'init'].map(name => `enhanced/hiddencontent/hidden-content-page-${name}.js`);
 
 function setup(t, config, { pluginPagesLink = false } = {}) {
   const calls = [];

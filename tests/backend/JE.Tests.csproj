@@ -37,6 +37,7 @@
     <EmbeddedResource Include="../fixtures/genre-styles.json" LogicalName="GenreStyles.json" />
     <EmbeddedResource Include="../fixtures/hidden-tag-labels.json" LogicalName="HiddenTagLabels.json" />
     <EmbeddedResource Include="../fixtures/admin-tags-page-fields.json" LogicalName="AdminTagsPageFields.json" />
+    <EmbeddedResource Include="../fixtures/tag-cache-lean-wire.json" LogicalName="TagCacheLeanWire.json" />
     <ProjectReference Include="../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

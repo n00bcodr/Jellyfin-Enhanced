@@ -108,7 +108,7 @@
         // when navigating to the admin dashboard — an observer bound to the old
         // element would become orphaned after returning to home (issue 536).
         // Routes to the shared multiplexed body observer.
-        JE.helpers.observeTabContainers('bookmarks-library-custom-tab', '.sections.bookmarks', renderIfSectionExists);
+        JE.helpers.observeTabContainers('bookmarks-library-custom-tab', '.sections.bookmarks', renderIfSectionExists, { passMatches: true });
 
         // Try immediate render in case tab is already visible
         renderIfSectionExists();

@@ -2,8 +2,10 @@
  * @file Hidden Content Page — shared page state, scope-label helpers, and the
  * styled unhide-confirmation dialog.
  * Split from hidden-content-page.js (code motion; bodies verbatim). Loads
- * first: owns the state object and parse-time sidebar/Plugin-Pages detection
- * that every other hidden-content-page-* module reads.
+ * first of the page's modules: owns the state object every other
+ * hidden-content-page-* module reads. The parse-time sidebar/Plugin-Pages
+ * detection they read is hidden-content-page-entry.js's, which loads before the
+ * page (at boot while the page is delivered standalone).
  */
 (function () {
   "use strict";
@@ -11,11 +13,6 @@
   const JE = window.JellyfinEnhanced;
   JE.internals = JE.internals || {};
   const internal = JE.internals.hiddenContentPage = JE.internals.hiddenContentPage || {};
-
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.HiddenContentPage"]'
-  );
 
   // ============================================================
   // State
@@ -143,8 +140,6 @@
 
   Object.assign(internal, {
     state,
-    sidebar,
-    pluginPagesExists,
     scopeBadgeText,
     scopeUnhideText,
     POSTER_MAX_WIDTH,

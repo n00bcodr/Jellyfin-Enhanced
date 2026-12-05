@@ -671,8 +671,11 @@
         var holder = document.querySelector('.backdropContainer');
         if (!bg || !holder) return;
         var mine = holder.querySelector('.je-backdrop');
-        var onOurPage = !!document.querySelector('#indexPage .tabContent.is-active .jellyfinenhanced, #indexPage .tabContent.is-active .sections.bookmarks');
-        if (!onOurPage || !isOnHomePage()) {
+        // Off Home the answer is not needed, and the query would walk the
+        // hidden Home page jellyfin-web keeps, on every DOM change there.
+        var onOurPage = isOnHomePage() &&
+            !!document.querySelector('#indexPage .tabContent.is-active .jellyfinenhanced, #indexPage .tabContent.is-active .sections.bookmarks');
+        if (!onOurPage) {
             if (mine) {
                 mine.remove();
                 // Only drop the class if no Jellyfin backdrop took over meanwhile.

@@ -252,14 +252,35 @@
     }
 
     /**
+     * Whether a node is one of the video player's own elements: the player container, the
+     * subtitle container or one of its cue boxes.
+     * @param {Node|null|undefined} node A mutation record's target or one of its added nodes.
+     * @returns {boolean} True for a player element.
+     */
+    function isPlayerElement(node) {
+        if (!node || node.nodeType !== 1) return false;
+        const classes = /** @type {Element} */ (node).classList;
+        return classes.contains('videoPlayerContainer') || classes.contains('videoSubtitles')
+            || classes.contains('videoSubtitlesInner') || classes.contains('videoSecondarySubtitlesInner');
+    }
+
+    /**
      * Watches for subtitle elements and applies styles to them as they appear.
      */
     function startSubtitleObserver() {
         if (subtitleObserver) subtitleObserver.unsubscribe();
         subtitleObserver = JE.helpers.onBodyMutation('subtitles', (mutations) => {
+            // This stays subscribed after playback ends, and a subtitle preset chosen in the
+            // panel starts it on any page. Off the video page only the player adds subtitles (a
+            // theme video plays there): jellyfin-web puts .videoPlayerContainer into <body>,
+            // .videoSubtitles into that container and the cue boxes into .videoSubtitles. So look
+            // at those alone instead of walking, twice, every element a page build adds.
+            const offVideoPage = typeof JE.isVideoPage === 'function' && !JE.isVideoPage();
             for (const mutation of mutations) {
+                const intoPlayer = !offVideoPage || isPlayerElement(mutation.target);
                 for (const node of mutation.addedNodes) {
                     if (node.nodeType === 1) {
+                        if (!intoPlayer && !isPlayerElement(node)) continue;
                         if (node.matches(TEXT_SELECTOR)) {
                             forceApplyInlineStyles(node);
                         } else if (node.querySelectorAll) {

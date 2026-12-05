@@ -8,7 +8,7 @@ import { createHarness, englishT, jsonResponse, plain } from '../helpers/harness
 
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-busy.js',
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-busy.js',
   'jellyseerr/discovery/discovery-menu.js', 'jellyseerr/discovery/discovery-roles.js', 'jellyseerr/discovery/discovery-section.js',
   'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js',
   'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-address.js'];

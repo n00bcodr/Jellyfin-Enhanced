@@ -1,21 +1,26 @@
 {
-  "description": "Budget for what a cold Home load downloads and runs under the component-group loader (js/plugin.js, js/component-groups.json). Checked by tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs, which boots the real loader with the real manifest and groups file for each scenario and reads the groups it asks for before JE.initialized. Per scenario: the exact list of groups, the module count, raw bytes (sum of the module files) and gzip bytes (level 9 of the module files concatenated in run order). Scenarios: allFeaturesOn (every user-facing feature on as on the performance-review lab, every poster tag type on, JE native Home tabs for the pages, administrator), defaults (PluginConfiguration.cs stock defaults, a user with no saved settings), tagsOnly (defaults plus the nine poster tag types). Also: core's raw bytes, allFeaturesOn's share of the whole manifest's raw bytes, and a ceiling for any one group other than core, tags, seerr and settings. HOW TO UPDATE: run `node scripts/bundle-budgets.mjs` to print today's numbers. When the group list of a scenario changes on purpose, copy it into measured.scenarios. To change a limit, add a history entry (date, change, measured, limits, reason) and copy its limits into `limits`: `limits` is always the last entry's. It is a ratchet: lowering a limit needs no reason; an entry that raises any limit must say why in `reason`. Headroom is about 3% over the measured value.",
+  "description": "Budget for what a cold Home load downloads and runs under the component-group loader (js/plugin.js, js/component-groups.json). Checked by tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs, which boots the real loader with the real manifest and groups file for each scenario and reads the groups it asks for before JE.initialized. Per scenario: the exact list of groups, the module count, raw bytes (sum of the module files) and gzip bytes (level 9 of the module files concatenated in run order). Scenarios: allFeaturesOn (every user-facing feature on as on the performance-review lab, every poster tag type on, JE native Home tabs for the pages, administrator), defaults (PluginConfiguration.cs stock defaults, a user with no saved settings), tagsOnly (defaults plus the nine poster tag types), standalonePages (defaults plus every JE page with its own address on and delivered standalone, behind its sidebar link, and Seerr on). Also: core's raw bytes, allFeaturesOn's share of the whole manifest's raw bytes, and a ceiling for any one group other than core, tags, seerr, seerr-discovery and settings-media-tags. HOW TO UPDATE: run `node scripts/bundle-budgets.mjs` to print today's numbers. When the group list of a scenario changes on purpose, copy it into measured.scenarios. To change a limit, add a history entry (date, change, measured, limits, reason) and copy its limits into `limits`: `limits` is always the last entry's. It is a ratchet: lowering a limit needs no reason; an entry that raises any limit must say why in `reason`. Headroom is about 3% over the measured value.",
   "limits": {
     "scenarios": {
       "allFeaturesOn": {
         "maxModules": 74,
-        "maxRawBytes": 2018000,
-        "maxGzipBytes": 506000
+        "maxRawBytes": 2116000,
+        "maxGzipBytes": 533000
       },
       "defaults": {
-        "maxModules": 33,
-        "maxRawBytes": 636000,
-        "maxGzipBytes": 165000
+        "maxModules": 27,
+        "maxRawBytes": 519000,
+        "maxGzipBytes": 140000
       },
       "tagsOnly": {
-        "maxModules": 54,
-        "maxRawBytes": 1699000,
-        "maxGzipBytes": 431000
+        "maxModules": 48,
+        "maxRawBytes": 1675000,
+        "maxGzipBytes": 432000
+      },
+      "standalonePages": {
+        "maxModules": 49,
+        "maxRawBytes": 925000,
+        "maxGzipBytes": 218000
       }
     },
     "coreMaxRawBytes": 488000,
@@ -24,9 +29,9 @@
   },
   "measured": {
     "manifest": {
-      "modules": 196,
-      "rawBytes": 5323415,
-      "gzipBytes": 1268436
+      "modules": 203,
+      "rawBytes": 5543128,
+      "gzipBytes": 1327546
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -42,37 +47,51 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 1990100,
-        "gzipBytes": 500146
+        "rawBytes": 2059698,
+        "gzipBytes": 518935
       },
       "defaults": {
         "groups": [
           "core",
-          "bookmarks",
-          "bookmarks-library"
+          "bookmarks-library-entry"
         ],
-        "modules": 32,
-        "rawBytes": 621025,
-        "gzipBytes": 160867
+        "modules": 26,
+        "rawBytes": 514210,
+        "gzipBytes": 138329
       },
       "tagsOnly": {
         "groups": [
           "core",
           "tags",
-          "bookmarks",
-          "bookmarks-library"
+          "bookmarks-library-entry"
         ],
-        "modules": 52,
-        "rawBytes": 1680243,
-        "gzipBytes": 426807
+        "modules": 46,
+        "rawBytes": 1630132,
+        "gzipBytes": 419905
+      },
+      "standalonePages": {
+        "groups": [
+          "core",
+          "hidden-content",
+          "hidden-content-page-entry",
+          "bookmarks-library-entry",
+          "seerr-api",
+          "seerr-styles",
+          "recommendations-entry",
+          "requests-page-entry",
+          "calendar-page-entry"
+        ],
+        "modules": 47,
+        "rawBytes": 915161,
+        "gzipBytes": 215282
       }
     },
-    "coreRawBytes": 477752,
+    "coreRawBytes": 486902,
     "largestOtherGroup": {
       "id": "player",
-      "rawBytes": 262195
+      "rawBytes": 270878
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3738
+    "allFeaturesOnShareOfManifestRaw": 0.3716
   },
   "history": [
     {
@@ -421,6 +440,300 @@
         "groupMaxRawBytes": 279000
       },
       "reason": "enhanced/player/playback.js gained the two optional buttons and the player group went 1,136 bytes over its 270,000 ceiling (271,136). The ceiling is the new size plus about 3% headroom; every other limit is unchanged."
+    },
+    {
+      "date": "2026-11-23",
+      "change": "JE pages on intent (branch perf/pages-on-intent): a page with its own address delivered standalone, behind its sidebar link, loads when it is opened; its entry group (the page CSS and a stand-in for the sidebar link and the address) loads at boot instead, and so does seerr-styles (the Seerr group's two stylesheets injected as it loads) while Recommendations is deferred",
+      "measured": {
+        "manifest": {
+          "modules": 201,
+          "rawBytes": 5370909,
+          "gzipBytes": 1281560
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 1990452,
+            "gzipBytes": 500288
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 504695,
+            "gzipBytes": 135696
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1563913,
+            "gzipBytes": 402000
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 898080,
+            "gzipBytes": 211228
+          }
+        },
+        "coreRawBytes": 477752,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 262195
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3706
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2018000,
+            "maxGzipBytes": 506000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1610000,
+            "maxGzipBytes": 414000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 488000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 270000
+      },
+      "reason": "Adds the standalonePages scenario (every JE page with its own address on and delivered standalone, with Seerr on): the five entry groups boot, and seerr-styles (ui-styles.js and more-info-modal-styles.js, 83,421 raw bytes) so the Seerr group's sheets keep their place ahead of the stage-6 sheets as when Recommendations booted Seerr; the pages themselves and the rest of the Seerr group load when opened. Its limits are today's measured values plus about 3%. defaults and tagsOnly no longer boot the bookmarks and bookmarks-library groups (116,330 raw / 25,171 gzip-9 bytes and 6 modules less), so their limits are lowered to the new measured values plus about 3%; the other limits are unchanged."
+    },
+    {
+      "date": "2026-11-29",
+      "change": "Combined performance programme on main 8a5284ffd (branch perf/combined): 30 performance items in one tree, among them the tag pipeline changes (no rescans of its own tag nodes, the lean wire form, facet patches, access reconciles that re-send only what may be stale, the Spoiler Guard rider digest, cards on screen first, the IndexedDB read-ahead and the boot hold), the Seerr group split, pages on intent and the settings panel without the Media Tags hub",
+      "measured": {
+        "manifest": {
+          "modules": 203,
+          "rawBytes": 5504061,
+          "gzipBytes": 1316819
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2053974,
+            "gzipBytes": 517393
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 510533,
+            "gzipBytes": 137314
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1625427,
+            "gzipBytes": 418625
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 910350,
+            "gzipBytes": 213990
+          }
+        },
+        "coreRawBytes": 483225,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 264496
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3732
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 488000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 270000
+      },
+      "reason": "Every scenario boots the same groups and module count as before. allFeaturesOn and tagsOnly grow by the items' client code in groups they already boot: tags/tag-pipeline.js is 50,674 raw bytes larger than on main (the tags group 54,896 in all) and core 2,986, so allFeaturesOn measures 2,053,974 raw / 517,393 gzip-9 bytes and tagsOnly 1,625,427 / 418,625; tagsOnly's limit had been lowered by pages-on-intent from sizes measured before main's newer tag code. Their raw and gzip limits are today's measured values plus about 3%; module limits and every other limit are unchanged."
+    },
+    {
+      "date": "2026-12-04",
+      "change": "the combined performance programme rebased on main e7182591 (#1116)",
+      "measured": {
+        "manifest": {
+          "modules": 203,
+          "rawBytes": 5543128,
+          "gzipBytes": 1327546
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2059698,
+            "gzipBytes": 518935
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 514210,
+            "gzipBytes": 138329
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1630132,
+            "gzipBytes": 419905
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 915161,
+            "gzipBytes": 215282
+          }
+        },
+        "coreRawBytes": 486902,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 270878
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3716
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 488000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 279000
+      },
+      "reason": "The two entries above were measured on a main without the player buttons of #1127, so they carry the old 270,000 group ceiling. This restores main's 279,000 for the player group; every other limit is the combined programme's, unchanged."
     }
   ]
 }

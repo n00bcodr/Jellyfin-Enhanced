@@ -159,3 +159,10 @@ test('without a stored copy, a library past the memory cap is not held: cards as
   for (let i = 0; i < 20; i++) await settle();
   assert.equal(requests.filter(r => !('since' in r)).length, 11);
 });
+
+test('every page of a full load and the catch-up delta ask for the lean entry form, as the bool the server binds', async t => {
+  const { requests } = await pagedHarness(t, { total: 2500 });
+  for (let i = 0; i < 40 && !requests.some(r => 'since' in r); i++) await settle();
+  assert.ok(requests.filter(r => !('since' in r)).length === 2 && requests.some(r => 'since' in r));
+  assert.ok(requests.every(r => r.lean === 'true'), 'lean=true on every page and delta (never 1, which the server answers with 400)');
+});
