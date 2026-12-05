@@ -86,15 +86,53 @@ test('a missing status and an explicit unknown share one tab that shows both row
   assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['A', 'B']);
 });
 
-test('a refresh that empties the selected status returns to All instead of an empty list', t => {
+test('a refresh that empties the selected status keeps the choice and its tab, so All stays one click away', t => {
   const h = cards(t, { page: true });
   h.P.state.downloads = [{ source: 'Radarr', title: 'A', status: 'completed' }, { source: 'Radarr', title: 'B', status: 'downloading' }];
   h.P.state.downloadsActiveTab = 'completed'; h.P.renderPage();
   assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['A']);
+  // Rows moved on, or the instance that had them failed this round: never switch the user's filter for them.
   h.P.state.downloads = [{ source: 'Radarr', title: 'A', status: 'warning' }, { source: 'Radarr', title: 'B', status: 'warning' }];
   h.P.renderPage();
-  assert.equal(h.P.state.downloadsActiveTab, 'all');
-  assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['A', 'B']);
+  assert.equal(h.P.state.downloadsActiveTab, 'completed');
+  const tabs = [...h.document.querySelectorAll('.je-downloads-tab')].map(b => [b.dataset.tab, b.querySelector('.je-downloads-tab-count').textContent, b.classList.contains('active')]);
+  assert.deepEqual(tabs, [['all', '2', false], ['warning', '2', false], ['completed', '0', true]]);
+  // An empty queue in between changes nothing either.
+  h.P.state.downloads = []; h.P.renderPage();
+  h.P.state.downloads = [{ source: 'Radarr', title: 'C', status: 'completed' }, { source: 'Radarr', title: 'D', status: 'paused' }]; h.P.renderPage();
+  assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['C']);
+  assert.ok(h.document.querySelector('.je-downloads-tab[data-tab="completed"].active'));
+});
+
+test('season-pack episode labels show gaps when a status splits the season', t => {
+  const h = cards(t);
+  assert.equal(h.P.formatEpisodeRanges([5, 1, 3]), 'E01, E03, E05');
+  assert.equal(h.P.formatEpisodeRanges([1, 2, 3, 5, 6, 9]), 'E01-E03, E05-E06, E09');
+  const groups = h.P.groupDownloads([ep(1, 'completed'), ep(2, 'warning'), ep(3, 'completed'), ep(4, 'warning'), ep(5, 'completed')]);
+  assert.deepEqual([...groups].filter(g => g.type === 'seasonPack').map(g => String(g.episodeRange)), ['E01, E03, E05']);
+});
+
+test('tab counts use the same Hidden Content-filtered queue as the cards', t => {
+  const h = cards(t, { page: true });
+  h.JE.hiddenContent = { filterRequestItems: items => items.filter(i => i.title !== 'Hidden') };
+  h.P.state.downloads = [{ source: 'Radarr', title: 'Hidden', status: 'completed' }, { source: 'Radarr', title: 'A', status: 'downloading' }, { source: 'Radarr', title: 'B', status: 'paused' }];
+  h.P.renderPage();
+  assert.deepEqual([...h.document.querySelectorAll('.je-downloads-tab')].map(b => b.dataset.tab), ['all', 'downloading', 'paused']);
+  assert.equal(h.document.querySelector('.je-downloads-tab[data-tab="all"] .je-downloads-tab-count').textContent, '2');
+});
+
+test('filtering by a raw camelCase status selects its tab, and an upstream "ALL" never collides with All', t => {
+  const h = cards(t, { page: true });
+  h.load('arr/requests/requests-page-actions.js');
+  h.P.state.downloads = [{ source: 'Radarr', title: 'A', status: 'downloadClientUnavailable' }, { source: 'Radarr', title: 'B', status: 'ALL' }, { source: 'Radarr', title: 'C', status: 'queued' }];
+  h.P.filterDownloads('downloadClientUnavailable');
+  assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['A']);
+  h.P.filterDownloads('all');
+  assert.equal(h.document.querySelectorAll('.je-downloads-tab.active').length, 1);
+  assert.equal(h.document.querySelector('.je-downloads-tab.active').dataset.tab, 'all');
+  h.P.filterDownloads('ALL');
+  assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['B']);
+  assert.equal(h.document.querySelectorAll('.je-downloads-tab.active').length, 1);
 });
 
 test('the search box keeps a query with quotes and markup as typed', t => {

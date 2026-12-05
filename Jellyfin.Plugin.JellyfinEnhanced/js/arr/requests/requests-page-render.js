@@ -245,10 +245,11 @@
     } else {
       // Get statuses and pagination info
       const statuses = getDownloadStatuses();
-      // A refresh can empty the selected status (its last row moved on); fall back to All
-      // rather than keep a filter whose tab is gone.
+      // A refresh can empty the selected status (its rows moved on, or that instance failed this time).
+      // Keep the selection, and keep its tab on screen with a count of 0, so the filter is never applied
+      // without a visible way back to All; nothing here changes what the user picked.
       if (state.downloadsActiveTab !== "all" && !statuses.some(([status]) => status === state.downloadsActiveTab)) {
-        state.downloadsActiveTab = "all";
+        statuses.push([state.downloadsActiveTab, 0]);
       }
       const showSearchBar = state.downloads.length > 0; // Show search when there are any downloads
 

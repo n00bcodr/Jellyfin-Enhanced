@@ -57,7 +57,28 @@
    * @returns {string} Lower-case status key.
    */
   function statusKey(status) {
-    return String(status || 'unknown').toLowerCase();
+    const key = String(status || 'unknown').toLowerCase();
+    // "all" is the All control's own id; an upstream status spelled that way keeps a tab of its own.
+    return key === 'all' ? 'status-all' : key;
+  }
+
+  /**
+   * Compact episode list for a season-pack card: contiguous runs become
+   * ranges, gaps stay visible (E01-E03, E05).
+   * @param {number[]} numbers - Episode numbers (any order, may repeat).
+   * @returns {string} Label such as "E01-E03, E05".
+   */
+  function formatEpisodeRanges(numbers) {
+    const nums = [...new Set(numbers.filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+    const pad = (n) => `E${String(n).padStart(2, "0")}`;
+    const parts = [];
+    for (let i = 0; i < nums.length; i++) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      parts.push(i === j ? pad(nums[i]) : `${pad(nums[i])}-${pad(nums[j])}`);
+      i = j;
+    }
+    return parts.join(", ");
   }
 
   /**
@@ -91,8 +112,10 @@
     const statuses = new Map();
     const statusOrder = ["Downloading", "Queued", "Paused", "Importing", "Completed", "Warning", "Failed", "Unknown"];
 
-    // Group downloads first so season packs are counted as 1
-    const groupedDownloads = groupDownloads(state.downloads);
+    // Group downloads first so season packs are counted as 1. Count the same Hidden Content-filtered
+    // queue the cards show, so a tab never counts rows its grid can't display.
+    const visible = JE.hiddenContent ? JE.hiddenContent.filterRequestItems(state.downloads) : state.downloads;
+    const groupedDownloads = groupDownloads(visible);
 
     for (const group of groupedDownloads) {
       const item = group.type === "seasonPack" ? group.item : group.item;
@@ -421,17 +444,11 @@
       if (episodes.length >= 3) {
         // 3+ episodes with same progress = season pack, collapse them
         const first = episodes[0];
-        const episodeNums = episodes
-          .map((e) => e.episodeNumber)
-          .sort((a, b) => a - b);
-        const minEp = episodeNums[0];
-        const maxEp = episodeNums[episodeNums.length - 1];
-
         grouped.push({
           type: "seasonPack",
           item: first,
           episodes: episodes,
-          episodeRange: `E${String(minEp).padStart(2, "0")}-E${String(maxEp).padStart(2, "0")}`,
+          episodeRange: formatEpisodeRanges(episodes.map((e) => e.episodeNumber)),
           episodeCount: episodes.length,
         });
       } else {
@@ -449,6 +466,7 @@
   P.translateStatus = translateStatus;
   P.statusColor = statusColor;
   P.statusKey = statusKey;
+  P.formatEpisodeRanges = formatEpisodeRanges;
   P.getDownloadStatuses = getDownloadStatuses;
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;
