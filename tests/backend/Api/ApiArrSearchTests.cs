@@ -800,6 +800,26 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Contains(status.Items, row => row.EpisodeNumber == 3 && row.Progress == null && row.Status == "unknown");
     }
 
+    /// <summary>The same pending Sonarr release shows as fallback in Manage and Downloads.</summary>
+    [Fact]
+    public async Task FallbackQueueStatusAgreesBetweenManageAndDownloads()
+    {
+        Config.RadarrInstances = "[]";
+        const string records = """
+            {"records":[{"seriesId":7,"series":{"title":"Series","tmdbId":123},
+                         "episode":{"seasonNumber":1,"episodeNumber":2},"status":"fallback","size":100,"sizeleft":100}]}
+            """;
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response(records)
+            : Standard(request));
+
+        var manage = Ok<ArrItemStatusDto>(await _controller.GetStatus(_series.Id));
+        var downloads = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await MainController().GetDownloadQueue()).Value);
+        var downloadsStatus = Assert.Single(downloads.GetProperty("items").EnumerateArray()).GetProperty("status").GetString();
+        Assert.Equal("fallback", downloadsStatus);
+        Assert.Equal(downloadsStatus, Assert.Single(manage.Items).Status);
+    }
+
     [Fact]
     public async Task StatusWithoutIdentityDoesNotLookUp()
     {

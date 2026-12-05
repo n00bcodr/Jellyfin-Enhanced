@@ -127,6 +127,7 @@ public sealed class CoreArrSearchMappingTests
     [InlineData("failed", "importing", "error", "failed")]
     [InlineData("downloadClientUnavailable", null, null, "downloadclientunavailable")]
     [InlineData("delay", null, null, "delay")]
+    [InlineData("fallback", null, null, "fallback")]
     [InlineData("queued", null, null, "queued")]
     [InlineData("paused", null, null, "paused")]
     [InlineData("downloading", null, null, "downloading")]

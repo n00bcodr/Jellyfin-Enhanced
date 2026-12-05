@@ -153,7 +153,7 @@ internal sealed class ArrManageQueue(ArrHttp http)
             return "failed";
         if (state == "importblocked" || trackedStatus is "warning" or "error" || status is "warning" or "error")
             return "importblocked";
-        if (status == "downloadclientunavailable")
+        if (status is "downloadclientunavailable" or "fallback")
             return status;
         if (state is "importpending" or "importing")
             return state;
