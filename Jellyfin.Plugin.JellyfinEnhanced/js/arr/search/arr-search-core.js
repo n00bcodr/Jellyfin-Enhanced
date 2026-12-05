@@ -750,6 +750,15 @@
      * answer replaces the rows; an incomplete one also keeps the previous rows of
      * every instance its errors name (by instanceName) and that it has no rows of
      * its own for, so known progress never turns into "nothing in the queue".
+     *
+     * An instance that sent any rows is current, even when its answer is partial
+     * (the arr listed more queue rows than were read): only its new rows are
+     * shown, and none of its earlier ones are kept as last known. The partial
+     * reason in errors[] is what tells the admin the list is cut (Manage lists
+     * it under the "couldn't be read" notice). Earlier rows are deliberately
+     * not merged back in: queue rows carry no stable id, and while an
+     * instance's answers stay partial a kept row could never age out, so a
+     * download that finished or was removed would keep showing.
      * @param {QueueRow[]|null|undefined} prevItems The rows shown so far.
      * @param {StatusAnswer} response From P.fetchStatus.
      * @returns {StatusAnswer & {kept: string[]}} kept: the instances whose rows are last-known ones.
