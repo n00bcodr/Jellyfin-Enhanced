@@ -125,9 +125,9 @@ public sealed class ArrActionService
             return result;
         }
 
+        // A caller that left also cancels the budget: the rest are not sent, and what was sent is still reported.
         foreach (var match in matches)
         {
-            ct.ThrowIfCancellationRequested();
             var command = AutoSearchCommand(item, match.ArrId, match.EpisodeIds);
             if (budget.IsCancellationRequested || command == null)
             {

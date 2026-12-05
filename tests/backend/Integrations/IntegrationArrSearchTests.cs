@@ -642,6 +642,70 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(2, _requests.Count(request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("grab")]
+    [InlineData("monitor")]
+    [InlineData("add")]
+    [InlineData("addAccepted")]
+    public async Task CallerLeavingAfterAWriteIsSentStillReportsItAndRefreshesTheQueue(string write)
+    {
+        // The admin closes or reloads the tab (Jellyfin cancels RequestAborted) once the write is on the wire.
+        using var caller = new CancellationTokenSource();
+        _reply = async (request, ct) =>
+        {
+            if (request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal))
+                return IntegrationTransport.Response("""{"records":[],"totalRecords":0}""");
+            if (request.Method == HttpMethod.Get)
+                return Standard(request);
+            caller.Cancel();
+            if (write == "addAccepted")
+                return new HttpResponseMessage(HttpStatusCode.Created) { Content = new CancelledBody() };
+            await Task.Delay(Timeout.Infinite, ct);
+            return Standard(request);
+        };
+        var key = write == "grab" ? Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key : null;
+        await _service.GetStatusAsync(Movie, Snapshot, default);
+
+        switch (write)
+        {
+            case "auto":
+                Assert.True(Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, caller.Token)).Errors).OutcomeUnknown);
+                break;
+            case "grab":
+                Assert.Equal((ArrHttp.OutcomeUnknown, 504), Pair(await _service.GrabAsync(Movie, Snapshot, key!, Caller, caller.Token)));
+                break;
+            case "monitor":
+                Assert.True(Assert.Single((await _service.SetMonitoredAsync(Movie, Snapshot, false, "movies", caller.Token)).Errors).OutcomeUnknown);
+                break;
+            default:
+                var (error, _, _, unknown) = await _service.AddAsync(Movie, Snapshot, AddRequest(true), caller.Token);
+                Assert.Equal(write == "add" ? ArrHttp.OutcomeUnknown : null, error);
+                Assert.Equal(write == "add", unknown);
+                break;
+        }
+
+        // A monitoring change never touches the queue, so only the others read it again.
+        await _service.GetStatusAsync(Movie, Snapshot, default);
+        Assert.Equal(write == "monitor" ? 1 : 2, _requests.Count(request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A success answer whose body read is cancelled (the caller left after the arr accepted the write).</summary>
+    private sealed class CancelledBody : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new OperationCanceledException("caller left");
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            throw new OperationCanceledException("caller left");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     private static HttpListener StartListener(out string url)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);

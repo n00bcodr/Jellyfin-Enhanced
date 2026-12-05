@@ -140,7 +140,9 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
             return add ? new(error == null ? result : null, null) : new(result, error);
         }
         catch (StaleConfigurationException) { return new(null, ArrInstanceConfiguration.ConfigurationChanged); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        // The caller leaving (a closed tab) cancels only what was never sent. A write already on the
+        // wire, or an add the arr accepted, is still answered, so it is audited and the queue refreshed.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !addAccepted && content?.Sent != true) { throw; }
         catch (OperationCanceledException)
         {
             if (addAccepted)
@@ -154,9 +156,10 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         catch (HttpRequestException ex) when (ex.InnerException is RejectedAddressException) { return Reject(instance); }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            ct.ThrowIfCancellationRequested();
             if (addAccepted)
                 return new(null, null);
+            if (content?.Sent != true)
+                ct.ThrowIfCancellationRequested();
             if (rejectionStatus.HasValue)
                 return new(null, $"HTTP {rejectionStatus.Value}");
             if (content?.Sent != true)
