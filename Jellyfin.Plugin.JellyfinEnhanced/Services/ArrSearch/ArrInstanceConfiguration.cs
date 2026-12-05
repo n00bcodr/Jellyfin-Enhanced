@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -69,6 +70,19 @@ internal static class ArrInstanceConfiguration
 
         return new ArrInstancePool(generation, enabled.Count > 0, instances, errors);
     }
+
+    /// <summary>Normalizes equivalent URL spellings for destination comparisons, preserving base path case.</summary>
+    internal static string Destination(string url)
+    {
+        var trimmed = url.Trim().TrimEnd('/');
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? string.Create(CultureInfo.InvariantCulture, $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.ToLowerInvariant()}:{uri.Port}{uri.AbsolutePath.TrimEnd('/')}")
+            : trimmed;
+    }
+
+    /// <summary>Identifies the configured add destination without including credentials.</summary>
+    internal static string Revision(string service, ArrInstance instance) =>
+        Hash($"{service}\n{instance.Name}\n{Destination(instance.Url)}")[..16].ToLowerInvariant();
 
     internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

@@ -153,17 +153,21 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(0, _transport.Calls);
     }
 
-    [Fact]
-    public async Task UpstreamWriteFailuresUse502AndAnErrorEnvelope()
+    /// <summary>JE's definite failure response identifies itself even when the upstream status differs.</summary>
+    [Theory]
+    [InlineData("grab", "Grab failed: HTTP 500")]
+    [InlineData("add", "Add failed: HTTP 500")]
+    public async Task UpstreamWriteFailuresUse502AndAnErrorEnvelope(string action, string reason)
     {
         var releases = Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies"));
         Respond(request => request.Method == HttpMethod.Post ? IntegrationTransport.Response(status: 500) : Standard(request));
-        Assert.Equal("Grab failed: HTTP 500",
-            Reason(await _controller.Grab(new() { ItemId = _movie.Id, Key = Assert.Single(releases.Releases).Key }), 502));
-        Assert.Equal("Add failed: HTTP 500", Reason(await _controller.Add(new()
-        {
-            ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies"
-        }), 502));
+        var result = action == "grab"
+            ? await _controller.Grab(new() { ItemId = _movie.Id, Key = Assert.Single(releases.Releases).Key })
+            : await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        Assert.Equal(reason, Reason(result, 502));
+        var body = JsonSerializer.SerializeToElement(Assert.IsType<ObjectResult>(result).Value, JsonDefaults.Options);
+        Assert.False(body.GetProperty("outcomeUnknown").GetBoolean());
     }
 
     [Theory]
@@ -198,7 +202,7 @@ public sealed class ApiArrSearchTests : IDisposable
         else
         {
             Assert.Equal(action == "grab" ? "Grab failed: HTTP 502" : "Add failed: HTTP 502", Reason(result, 502));
-            Assert.False(body.TryGetProperty("outcomeUnknown", out _));
+            Assert.False(body.GetProperty("outcomeUnknown").GetBoolean());
         }
     }
 
@@ -299,7 +303,7 @@ public sealed class ApiArrSearchTests : IDisposable
             Assert.Equal("No answer from the server. The action may still have gone through — check Downloads before retrying.", reason);
         }
         else
-            Assert.False(body.TryGetProperty("outcomeUnknown", out _));
+            Assert.False(body.GetProperty("outcomeUnknown").GetBoolean());
     }
 
     [Fact]
@@ -352,6 +356,49 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Empty(result.Dispatched);
         var error = Assert.Single(JsonSerializer.SerializeToElement(result, JsonDefaults.Options).GetProperty("errors").EnumerateArray());
         Assert.Equal(sent, error.GetProperty("outcomeUnknown").GetBoolean());
+    }
+
+    /// <summary>Add options identify the instance, and stale revisions are refused before any upstream call.</summary>
+    [Theory]
+    [InlineData("matching")]
+    [InlineData("missing")]
+    [InlineData("mismatched")]
+    [InlineData("replaced")]
+    [InlineData("removed")]
+    public async Task AddRevisionBindsTheFormToItsInstance(string change)
+    {
+        // SHA-256 of "radarr\nmovies\nhttp://127.0.0.1:80", truncated to 16 lowercase hex characters.
+        const string expected = "84fd04791a0e8db8";
+        var options = Ok<ArrAddOptionsDto>(await _controller.GetAddOptions(_movie.Id, "movies"));
+        var optionsBody = JsonSerializer.SerializeToElement(options, JsonDefaults.Options);
+        if (change == "replaced")
+            Config.RadarrInstances = JsonSerializer.Serialize(new[] { new ArrInstance { Name = "movies", Url = "http://127.0.0.2", ApiKey = "replacement" } });
+        else if (change == "removed")
+            Config.RadarrInstances = "[]";
+
+        var beforeAdd = _transport.Calls;
+        var request = new Dictionary<string, object>
+        {
+            ["itemId"] = _movie.Id, ["instanceName"] = "movies", ["qualityProfileId"] = 4, ["rootFolderPath"] = "/movies"
+        };
+        if (change != "missing")
+            request["revision"] = change == "mismatched" ? "stale" : expected;
+
+        var result = await _controller.Add(JsonSerializer.Deserialize<ArrAddRequest>(JsonSerializer.Serialize(request))!);
+        if (change is "matching" or "missing")
+        {
+            Assert.IsType<OkObjectResult>(result);
+            Assert.Equal(beforeAdd + 4, _transport.Calls);
+            if (change == "matching")
+                Assert.Equal(expected, optionsBody.GetProperty("revision").GetString());
+        }
+        else
+        {
+            Assert.Equal(beforeAdd, _transport.Calls);
+            Assert.Equal("instance configuration changed; try again", Reason(result, 400));
+            var body = JsonSerializer.SerializeToElement(Assert.IsType<BadRequestObjectResult>(result).Value);
+            Assert.Equal("configurationChanged", body.GetProperty("code").GetString());
+        }
     }
 
     [Theory]
@@ -507,7 +554,11 @@ public sealed class ApiArrSearchTests : IDisposable
 
         var response = await pending;
         if (action == "add")
+        {
             Assert.Equal("instance configuration changed; try again", Reason(response, 400));
+            var body = JsonSerializer.SerializeToElement(Assert.IsType<BadRequestObjectResult>(response).Value);
+            Assert.Equal("configurationChanged", body.GetProperty("code").GetString());
+        }
         else
         {
             var result = Ok<ArrDispatchResultDto>(response);
@@ -518,10 +569,20 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SeasonMonitorSerializesWithOtherSeasonAndSeriesWrites(bool seriesLevel, bool alias)
     {
+        if (alias)
+        {
+            Config.SonarrInstances = JsonSerializer.Serialize(new[]
+            {
+                new ArrInstance { Name = "tv", Url = "http://LOCALHOST", ApiKey = "sk" },
+                new ArrInstance { Name = "tv-alias", Url = "http://localhost:80", ApiKey = "sk" }
+            });
+        }
+
         var secondSeason = new Season { Id = Guid.NewGuid(), SeriesId = _series.Id, IndexNumber = 2 };
         _library.Setup(lib => lib.GetItemById(secondSeason.Id)).Returns(secondSeason);
         var firstWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -566,7 +627,7 @@ public sealed class ApiArrSearchTests : IDisposable
         await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var second = _controller.Monitor(new()
         {
-            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = "tv", Monitored = false
+            ItemId = seriesLevel ? _series.Id : secondSeason.Id, InstanceName = alias ? "tv-alias" : "tv", Monitored = false
         });
         try
         {

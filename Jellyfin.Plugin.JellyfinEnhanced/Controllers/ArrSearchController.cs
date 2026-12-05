@@ -86,8 +86,8 @@ public sealed class ArrSearchController : RemovalControllerBase
         var item = ArrItemResolver.Resolve(found, LibraryManager);
         var (reason, status, instance) = await _actions.GrabAsync(item, config!, request.Key, caller, aborted).ConfigureAwait(false);
         Audit(item, "grabbed a release for", instance, reason, status == 504);
-        if (status == 504)
-            return StatusCode(status, new { error = reason, outcomeUnknown = true });
+        if (status is 502 or 504)
+            return StatusCode(status, new { error = reason, outcomeUnknown = status == 504 });
         return reason == null ? Ok(new { ok = true }) : StatusCode(status, new { error = reason });
     });
 
@@ -137,7 +137,10 @@ public sealed class ArrSearchController : RemovalControllerBase
             return StatusCode(504, new { error = reason, outcomeUnknown = true });
         if (reason == null)
             return Ok(new { ok = true, arrId });
-        return refusal ? BadRequest(new { error = reason }) : StatusCode(502, new { error = $"Add failed: {reason}" });
+        if (reason == ArrInstanceConfiguration.ConfigurationChanged)
+            return BadRequest(new { error = reason, code = "configurationChanged" });
+        return refusal ? BadRequest(new { error = reason })
+            : StatusCode(502, new { error = $"Add failed: {reason}", outcomeUnknown = false });
     });
 
     [HttpGet("status")]

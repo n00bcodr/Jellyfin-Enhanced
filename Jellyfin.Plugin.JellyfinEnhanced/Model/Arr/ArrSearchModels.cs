@@ -206,6 +206,9 @@ public sealed class ArrAddOptionsDto
     [JsonPropertyName("instanceName")]
     public string InstanceName { get; set; } = string.Empty;
 
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
     [JsonPropertyName("qualityProfiles")]
     public List<ArrQualityProfileDto> QualityProfiles { get; set; } = new();
 
@@ -313,6 +316,9 @@ public sealed class ArrAddRequest
 
     [JsonPropertyName("instanceName")]
     public string? InstanceName { get; set; }
+
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
 
     [JsonPropertyName("qualityProfileId")]
     public int QualityProfileId { get; set; }

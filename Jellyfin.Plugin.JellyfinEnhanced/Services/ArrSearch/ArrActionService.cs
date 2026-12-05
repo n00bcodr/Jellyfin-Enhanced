@@ -298,8 +298,8 @@ public sealed class ArrActionService
     private async Task<ArrHttpResult> MonitorSeriesAsync(
         ArrResolvedItem item, ArrInstanceMatch match, bool monitored, long generation, CancellationToken ct, CancellationToken budget)
     {
-        // Use the destination so that a rename or a second name for the same Sonarr still shares the lock.
-        var key = (match.Instance.Url.Trim().TrimEnd('/'), match.ArrId);
+        // Names, host case and explicit default ports can differ for the same Sonarr destination.
+        var key = (Destination(match.Instance.Url), match.ArrId);
         SeriesMonitorLock entry;
         lock (_monitorGate)
         {
@@ -398,6 +398,7 @@ public sealed class ArrActionService
             return result;
         }
 
+        result.Revision = Revision(item.Service, instance);
         var (profiles, profileError) = await GetAsync(instance, "/api/v3/qualityprofile", pool.Generation, ct).ConfigureAwait(false);
         if (profileError != null)
         {
@@ -444,12 +445,14 @@ public sealed class ArrActionService
             return ("This item has no TMDB/TVDB id.", null, true, false);
         if (!HasAddIdentity(item))
             return ("This series needs a TVDB id.", null, true, false);
-        if (request.QualityProfileId <= 0 || string.IsNullOrWhiteSpace(request.RootFolderPath))
-            return ("Choose a quality profile and root folder.", null, true, false);
-
         var pool = config.For(item);
         var name = request.InstanceName ?? string.Empty;
-        if (pool.Find(name) is not { } instance)
+        var instance = pool.Find(name);
+        if (request.Revision != null && (instance == null || request.Revision != Revision(item.Service, instance)))
+            return (ConfigurationChanged, null, true, false);
+        if (request.QualityProfileId <= 0 || string.IsNullOrWhiteSpace(request.RootFolderPath))
+            return ("Choose a quality profile and root folder.", null, true, false);
+        if (instance == null)
             return (pool.NameError(name), null, true, false);
         if (item.IsRadarr && request.MinimumAvailability != null && !MinimumAvailability.Contains(request.MinimumAvailability, StringComparer.Ordinal))
             return ("Unknown minimum availability.", null, true, false);

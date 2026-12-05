@@ -170,7 +170,7 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         => (instance.Name, SeriesDestination(instance));
 
     private static string SeriesDestination(ArrInstance instance)
-        => ArrInstanceConfiguration.Hash(instance.Url.Trim().TrimEnd('/'));
+        => ArrInstanceConfiguration.Hash(ArrInstanceConfiguration.Destination(instance.Url));
 
     private static (JsonObject? Match, string? Error) FindFiltered(JsonNode? node, string provider, int? id)
     {
