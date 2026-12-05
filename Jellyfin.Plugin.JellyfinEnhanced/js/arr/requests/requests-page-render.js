@@ -196,22 +196,44 @@
   }
 
   /**
+   * The container a render without an explicit target goes to, picked by the
+   * surface on screen: the standalone #/downloads page when it is showing (its
+   * own #je-downloads-container, never the copy a cached Plugin Pages view may
+   * hold); else the Home or Custom Tabs tab container while it is still in the
+   * document (Jellyfin keeps the Home view cached and hidden after leaving it,
+   * so being connected alone does not mean visible), except on the Plugin
+   * Pages route; else the default #je-downloads-container. The tab container
+   * is kept while the standalone page shows, so the tab can render into it
+   * again; the tab's own remount passes its container explicitly anyway.
+   * @returns {HTMLElement|null}
+   */
+  function activeContainer() {
+    if (state.pageVisible) {
+      const page = document.getElementById("je-downloads-page");
+      const own = page && !page.classList.contains("hide") ? page.querySelector("#je-downloads-container") : null;
+      if (own) return own;
+    }
+    if (state._customTabContainer && document.contains(state._customTabContainer)
+      && window.location.hash.indexOf('userpluginsettings') === -1) {
+      return state._customTabContainer;
+    }
+    state._customTabContainer = null;
+    return document.getElementById("je-downloads-container");
+  }
+
+  /**
    * Render the full page.
    * @param {HTMLElement} [targetContainer] - Optional container to render into
-   *   (used by custom-tab mode to avoid duplicate-ID conflicts).
+   *   (used by custom-tab mode to avoid duplicate-ID conflicts). Without one,
+   *   the surface on screen decides (activeContainer).
    */
   function renderPage(targetContainer) {
     let container;
     if (targetContainer) {
       state._customTabContainer = targetContainer;
       container = targetContainer;
-    } else if (state._customTabContainer && document.contains(state._customTabContainer)
-      && window.location.hash.indexOf('userpluginsettings') === -1) {
-      // Re-use stored custom tab container, but not on Plugin Pages route
-      container = state._customTabContainer;
     } else {
-      state._customTabContainer = null;
-      container = document.getElementById("je-downloads-container");
+      container = activeContainer();
       if (!container) return;
     }
 
@@ -391,13 +413,13 @@
 
         // Debounce rendering to avoid losing focus
         state.searchDebounceTimer = setTimeout(() => {
-          const currentInput = document.querySelector('.je-downloads-search-input');
+          const currentInput = activeContainer()?.querySelector('.je-downloads-search-input');
           const cursorPosition = currentInput ? currentInput.selectionStart : 0;
 
           renderPage();
 
-          // Restore focus and cursor position
-          const newInput = document.querySelector('.je-downloads-search-input');
+          // Restore focus and cursor position (in the surface on screen, not a cached hidden tab)
+          const newInput = activeContainer()?.querySelector('.je-downloads-search-input');
           if (newInput) {
             newInput.focus();
             newInput.setSelectionRange(cursorPosition, cursorPosition);
@@ -532,10 +554,7 @@
    * @param {"requests"|"issues"|"history"} name
    */
   function renderSection(name) {
-    const container = state._customTabContainer && document.contains(state._customTabContainer)
-      && window.location.hash.indexOf('userpluginsettings') === -1
-      ? state._customTabContainer
-      : document.getElementById("je-downloads-container");
+    const container = activeContainer();
     const current = container?.querySelector(SECTIONS[name].selector);
     if (!current) {
       renderPage();
