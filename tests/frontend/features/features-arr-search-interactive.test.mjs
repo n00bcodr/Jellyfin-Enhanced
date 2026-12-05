@@ -576,11 +576,12 @@ test('a grab that settles after the dialog closed is a toast (U11), escaped; aft
 
 test('a releases timeout shows the timeout (K1); a slow search shows the hint and Cancel after a while (U12)', async t => {
   const h = setup(t, { routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': hang } });
-  h.P.interactiveTiming.slowMs = 15;
+  // Room for opening under coverage instrumentation in the full suite: 15 ms was flaky there.
+  h.P.interactiveTiming.slowMs = 150;
   const handle = await h.open();
   assert.ok(h.$('.je-as-list .je-as-spinner'));
   assert.equal(h.$('.je-as-slow'), null);
-  await h.wait(40);
+  await h.wait(200);
   assert.equal(h.$('.je-as-slow .je-as-hint').textContent, 'arr_search_slow_hint');
   const req = h.of('/arr/search/releases')[0];
   h.click(h.$('.je-as-slow button'));
