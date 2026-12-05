@@ -383,6 +383,20 @@ test('while not every instance could be checked, the context is retried on the p
   await s.done();
 });
 
+test('unresolved context: an instance that answers the retry but not the reload cannot extend the poll budget (r5 S5, C3)', async t => {
+  const down = { ...EPISODE_CTX, kind: 'season', episodeNumber: null, targets: [], resolutionComplete: false, errors: [{ instanceName: 'TV', reason: 'timeout' }] };
+  const up = { ...down, targets: [{ instanceName: 'TV', service: 'sonarr', monitored: true, hasFile: false }], resolutionComplete: true, errors: [] };
+  let n = 0;
+  // Read 1 (open) is down; every poll retry (even reads) answers; every reload after it (odd reads) is down again.
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: { '/arr/search/context': () => (++n % 2 === 0 ? up : down), '/arr/search/status': EMPTY } });
+  await s.open();
+  await s.until(() => s.calls('/arr/search/context').length >= 7, 'three retries, each answered and each followed by a failing reload');
+  await s.wait(60);
+  assert.equal(s.calls('/arr/search/context').length, 7, 'the reloads do not refill the budget');
+  assert.match(s.body().textContent, /arr_search_tracking_unknown/);
+  await s.done();
+});
+
 test('tracked on one instance while another did not answer: Try again beside Search now; each poll reads the context too and redraws only when it changed, focus kept (S5)', async t => {
   const TV = EPISODE_CTX.targets[0];
   const down = { ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }, { instanceName: 'Anime', reason: 'season not found' }] };

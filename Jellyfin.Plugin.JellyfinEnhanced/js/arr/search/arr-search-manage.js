@@ -591,7 +591,9 @@
         /**
          * Read the context again while not every instance could be checked (C3), on the
          * status poll's timer, budget and visibility rules. The view stays as it is
-         * (no flicker, focus kept) until the answer differs: then a full load draws it.
+         * (no flicker, focus kept) until the answer differs: then a full load draws it,
+         * keeping the poll budget left (r5 S5: an instance that answers the retry but
+         * not the reload must not refill it, as with the partial reload in pollStatus).
          * @returns {Promise<void>}
          */
         const pollContext = async () => {
@@ -612,8 +614,15 @@
                 // Only the latest poll goes on (an aborted one was replaced or stopped).
                 if (pollCtl === ctl) {
                     pollCtl = null;
-                    if (changed) void load();
-                    else schedulePoll(P.timing.pollMs);
+                    if (changed) {
+                        // load() resets the budget before its first await; an instance that answers
+                        // the retry but not the reload must not extend it (r5 S5).
+                        const left = pollsRemaining;
+                        void load();
+                        pollsRemaining = left;
+                    } else {
+                        schedulePoll(P.timing.pollMs);
+                    }
                 }
             }
         };
