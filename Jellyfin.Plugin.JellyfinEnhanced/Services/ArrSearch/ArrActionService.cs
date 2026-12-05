@@ -418,6 +418,13 @@ public sealed class ArrActionService
             var readPath = item.Kind == ArrMediaKind.Season ? path : ArrTargetResolver.EpisodeListPath(item, match.ArrId);
             var node = await ReadBackAsync(instance, readPath, generation, budget).ConfigureAwait(false);
             var confirmed = MonitorStateMatches(item, match, monitored, node);
+            if (item.Kind == ArrMediaKind.Season && confirmed == false)
+            {
+                var episodes = await ReadBackAsync(instance, ArrTargetResolver.EpisodeListPath(item, match.ArrId),
+                    generation, budget).ConfigureAwait(false);
+                if (!SeasonEpisodesStillHaveOldFlag(episodes, monitored))
+                    confirmed = null;
+            }
             _resolver.InvalidateSeriesList(instance);
             return confirmed switch
             {
@@ -428,6 +435,11 @@ public sealed class ArrActionService
         }
         return write;
     }
+
+    /// <summary>Whether a valid season episode list shows no episode with the requested monitoring flag.</summary>
+    private static bool SeasonEpisodesStillHaveOldFlag(JsonNode? node, bool monitored) =>
+        node is JsonArray episodes && episodes.All(episode =>
+            episode is JsonObject row && bool.TryParse(Str(row["monitored"]), out var actual) && actual != monitored);
 
     /// <summary>Compares the requested flags, or returns null if the read could not establish their state.</summary>
     private static bool? MonitorStateMatches(ArrResolvedItem item, ArrInstanceMatch match, bool monitored, JsonNode? node)
