@@ -147,6 +147,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "category": "Controllers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs",
       "category": "Controllers"
     },
@@ -331,6 +335,14 @@
       "category": "Model"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrResolvedItem.cs",
+      "category": "Model"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrSearchModels.cs",
+      "category": "Model"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrType.cs",
       "category": "Model"
     },
@@ -508,6 +520,38 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/AnilistReviewsService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrActionService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrHttp.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrInstanceConfiguration.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrItemResolver.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrManageQueue.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrReleaseHandles.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrSearchMapping.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrTargetResolver.cs",
       "category": "Services"
     },
     {
@@ -1076,6 +1120,22 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-styles.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
       "category": "js"
     },
     {
@@ -2084,6 +2144,62 @@
     }
   ],
   "routes": [
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/context",
+      "method": "GetContext",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/auto",
+      "method": "AutoSearch",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/releases",
+      "method": "ListReleases",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/grab",
+      "method": "Grab",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/monitor",
+      "method": "Monitor",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/add-options",
+      "method": "GetAddOptions",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/add",
+      "method": "Add",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/status",
+      "method": "GetStatus",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
     {
       "verb": "POST",
       "path": "/JellyfinEnhanced/catchup/event",
@@ -6647,6 +6763,22 @@
       "type": "string",
       "initializer": null,
       "constructor_assignment": "\"\"",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrSearchEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrSearchManageEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -11234,9 +11366,9 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 517,
-    "routes": 227,
-    "configuration_properties": 808,
+    "files": 532,
+    "routes": 235,
+    "configuration_properties": 810,
     "storage_references": 92,
     "scheduled_tasks": 17,
     "locales": 33

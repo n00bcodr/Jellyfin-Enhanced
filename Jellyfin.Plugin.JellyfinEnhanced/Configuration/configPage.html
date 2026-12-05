@@ -249,6 +249,7 @@
                     <div data-je-section="arr-reclaimerr"></div>
                     <div data-je-section="arr-leaving-soon"></div>
                     <div data-je-section="arr-links"></div>
+                    <div data-je-section="arr-search"></div>
                     <div data-je-section="arr-tags"></div>
                 </div>
 
@@ -5431,6 +5432,7 @@
             { parent: 'downloadsShowHistory', label: 'Show Download History Section', children: ['downloadsHistoryAdminOnly'] },
             { parent: 'downloadsPagePollingEnabled', label: 'Enable Auto-Refresh', children: ['downloadsPollIntervalSeconds'] },
             { parent: 'arrLinksEnabled', label: 'Enable *arr Links', children: ['showArrLinksAsText', 'arrLinksShowStatusSingle'] },
+            { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled'] },
             { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter'] },
             { parent: 'arrTagsShowAsLinks', label: 'Show synced tags as links', children: ['arrTagsLinksFilter', 'arrTagsLinksHideFilter'] },
             { parent: 'audioLanguageTagSyncEnabled', label: 'Enable Audio Language Tags Sync', children: ['audioLanguageTagPrefix', 'audioLanguageTagShowAsLinks'] },
@@ -6224,12 +6226,14 @@
                 var el = document.getElementById(id);
                 return el ? (el.value || '').trim() : '';
             }
-            function anyArrConfigured() {
+            function anyArrConfigured(requireEnabled) {
                 var cards = document.querySelectorAll('#sonarrInstancesList .arr-instance-card, #radarrInstancesList .arr-instance-card');
                 for (var i = 0; i < cards.length; i++) {
                     var url = cards[i].querySelector('.arr-instance-url');
                     var key = cards[i].querySelector('.arr-instance-apikey');
-                    if (url && key && url.value.trim() && key.value.trim()) return true;
+                    var enabled = cards[i].querySelector('.arr-instance-enabled');
+                    if (url && key && url.value.trim() && key.value.trim()
+                        && (!requireEnabled || !enabled || enabled.checked)) return true;
                 }
                 return false;
             }
@@ -6327,6 +6331,10 @@
             feat('*arr detail-page links', bool('arrLinksEnabled'), 'arr',
                 arrLinksWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 arrLinksWarn);
+            var arrSearchWarn = bool('arrSearchEnabled') && !anyArrConfigured(true);
+            feat('*arr Search & Manage', bool('arrSearchEnabled'), 'arr',
+                arrSearchWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
+                arrSearchWarn);
             var tagsSyncWarn = bool('arrTagsSyncEnabled') && !anyArrConfigured();
             feat('*arr tags sync', bool('arrTagsSyncEnabled'), 'arr',
                 tagsSyncWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',

@@ -1528,6 +1528,17 @@
         // Administrators only (its start-up checks), and it reports a broken
         // Sonarr/Radarr setup as it starts, so it keeps starting at boot.
         'arr-links': { needed: () => !!(JE.pluginConfig || {}).ArrLinksEnabled && userSetting('isAdmin') },
+        // Administrators only, with an enabled Sonarr or Radarr instance (the private
+        // config's lists). Its item-menu hook has to see the first menu that opens.
+        'arr-search': {
+            needed: () => {
+                const c = JE.pluginConfig || {};
+                const anyEnabled = (list) => Array.isArray(list) && list.some(i => !!i && i.Enabled !== false && String(i.Url || '').trim() !== '');
+                return c.ArrSearchEnabled === true && userSetting('isAdmin') && (anyEnabled(c.SonarrInstances) || anyEnabled(c.RadarrInstances));
+            }
+        },
+        // Opened from the item menu (JE.loader.ensure), never by a page.
+        'arr-search-dialogs': { needed: () => false },
         'seerr-api': { needed: () => !!(JE.pluginConfig || {}).JellyseerrEnabled },
         // Seerr's own stylesheets also style the Requests page's download rows and Spoiler
         // Guard's More Info toggle, by load order. A standalone Recommendations page booted

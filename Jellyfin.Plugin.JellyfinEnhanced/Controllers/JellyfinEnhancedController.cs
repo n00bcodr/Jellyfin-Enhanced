@@ -938,8 +938,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             lock (_seerrStatusCacheLock) { _seerrStatusCache = null; }
             // Arr instance URLs/keys may have just changed too — drop the merged
             // queue/history caches rather than waiting out their TTL.
-            lock (_arrQueueCacheLock) { _arrQueueCache = null; }
+            InvalidateArrQueueCache();
             lock (_arrHistoryCacheLock) { _arrHistoryCache = null; }
+        }
+
+        internal static void InvalidateArrQueueCache()
+        {
+            lock (_arrQueueCacheLock)
+            {
+                _arrQueueGeneration++;
+                _arrQueueCache = null;
+            }
         }
 
         /// <summary>
@@ -4675,6 +4684,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.ArrLinksEnabled,
                 config.ShowArrLinksAsText,
                 config.ArrLinksShowStatusSingle,
+
+                // Arr Search Settings
+                config.ArrSearchEnabled,
+                config.ArrSearchManageEnabled,
 
                 // Arr Tags Sync Settings
                 config.ArrTagsSyncEnabled,
@@ -12838,6 +12851,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         // user-specific is ever stored in these caches.
         private static (List<object> Items, List<object> Errors, DateTime CachedAt)? _arrQueueCache;
         private static readonly object _arrQueueCacheLock = new();
+        private static long _arrQueueGeneration;
         private static (List<dynamic> Items, DateTime CachedAt)? _arrHistoryCache;
         private static readonly object _arrHistoryCacheLock = new();
 
@@ -12893,8 +12907,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var ttl = GetArrPollCacheTtl(config);
             List<object>? rawItems = null;
             List<object>? errors = null;
+            long generation;
             lock (_arrQueueCacheLock)
             {
+                generation = _arrQueueGeneration;
                 if (_arrQueueCache.HasValue && DateTime.UtcNow - _arrQueueCache.Value.CachedAt < ttl)
                 {
                     rawItems = _arrQueueCache.Value.Items;
@@ -12936,7 +12952,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 lock (_arrQueueCacheLock)
                 {
-                    _arrQueueCache = (rawItems, errors, DateTime.UtcNow);
+                    if (generation == _arrQueueGeneration)
+                        _arrQueueCache = (rawItems, errors, DateTime.UtcNow);
                 }
             }
 
@@ -13141,18 +13158,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private static string ResolveQueueStatus(string? status, string? trackedDownloadState, string? trackedDownloadStatus)
         {
-            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase))
+            // An explicit failure wins: Sonarr/Radarr mark a failed download "error" + failedPending/failed.
+            var state = trackedDownloadState?.ToLowerInvariant();
+            if (state is "failedpending" or "failed")
+                return "failed";
+
+            // "error" (Sonarr v4 / Radarr v5) and an import the arr has blocked both need the admin's attention;
+            // left to the raw status they show as "Completed" although nothing was imported.
+            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trackedDownloadStatus, "error", StringComparison.OrdinalIgnoreCase)
+                || state == "importblocked")
                 return "warning";
 
-            switch (trackedDownloadState?.ToLowerInvariant())
-            {
-                case "importpending":
-                case "importing":
-                    return "importing";
-                case "failedpending":
-                case "failed":
-                    return "failed";
-            }
+            if (state is "importpending" or "importing")
+                return "importing";
 
             return status ?? "Unknown";
         }

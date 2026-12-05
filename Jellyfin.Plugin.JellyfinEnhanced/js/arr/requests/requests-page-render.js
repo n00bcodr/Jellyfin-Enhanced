@@ -9,6 +9,7 @@
   const P = (JE.internals.requestsPage = JE.internals.requestsPage || {});
 
   const state = P.state;
+  const escapeHtml = JE.escapeHtml;
   const translateStatus = P.translateStatus;
   const getDownloadStatuses = P.getDownloadStatuses;
   const getFilteredDownloads = P.getFilteredDownloads;
@@ -232,6 +233,59 @@
       </div>
     `;
 
+    // Controls first, whatever the queue looks like: a picked status keeps All and its own tab on screen
+    // (also while loading or empty), and an open search keeps its toggle so it can be closed.
+    const picked = state.downloadsActiveTab !== "all";
+    const statuses = state.downloads.length > 0 ? getDownloadStatuses() : [];
+    // A refresh can empty the selected status (its rows moved on, or that instance failed this time).
+    // Keep the selection, and its tab with a count of 0; nothing here changes what the user picked.
+    if (picked && !statuses.some(([status]) => status === state.downloadsActiveTab)) {
+      statuses.push([state.downloadsActiveTab, 0]);
+    }
+    const showSearchBar = state.downloads.length > 0 || state.downloadsSearchVisible;
+    const showTabs = statuses.length > 1 || picked || state.downloadsSearchVisible;
+
+    if (showTabs || (showSearchBar && state.downloadsSearchVisible)) {
+      html += `<div class="je-downloads-controls">`;
+
+      if (showTabs) {
+        // Calculate total count from grouped downloads
+        const totalGroupedCount = statuses.reduce((sum, [_, count]) => sum + count, 0);
+
+        html += `<div class="je-downloads-tabs">`;
+        html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${picked ? "" : "active"}" data-tab="all">
+          <span>${escapeHtml(translateStatus("All"))}</span>
+          <span class="je-downloads-tab-count">${totalGroupedCount}</span>
+        </button>`;
+
+        for (const [status, count] of statuses) {
+          html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${escapeHtml(status)}">
+            <span>${escapeHtml(translateStatus(status))}</span>
+            <span class="je-downloads-tab-count">${count}</span>
+          </button>`;
+        }
+
+        // Add search icon button after tabs
+        if (showSearchBar) {
+          html += `<button class="je-downloads-search-toggle ${state.downloadsSearchVisible ? 'active' : ''}">
+            <span class="material-icons">search</span>
+          </button>`;
+        }
+
+        html += `</div>`;
+      }
+
+      // Render search input if visible
+      if (showSearchBar && state.downloadsSearchVisible) {
+        html += `<div class="je-downloads-search-container">
+          <span class="material-icons je-downloads-search-icon">search</span>
+          <input type="text" class="je-downloads-search-input" value="${escapeHtml(state.downloadsSearchQuery)}" autofocus>
+        </div>`;
+      }
+
+      html += `</div>`;
+    }
+
     if (state.isLoading && state.downloads.length === 0) {
       html += JE.core.ui.skeletonGridHtml(6);
     } else if (state.downloads.length === 0) {
@@ -242,53 +296,6 @@
         </div>
       `;
     } else {
-      // Get statuses and pagination info
-      const statuses = getDownloadStatuses();
-      const showSearchBar = state.downloads.length > 0; // Show search when there are any downloads
-
-      // Render tabs and search
-      if (statuses.length > 1 || showSearchBar) {
-        html += `<div class="je-downloads-controls">`;
-
-        // Render tabs if there are multiple statuses
-        if (statuses.length > 1) {
-          // Calculate total count from grouped downloads
-          const totalGroupedCount = statuses.reduce((sum, [_, count]) => sum + count, 0);
-
-          html += `<div class="je-downloads-tabs">`;
-          html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === "all" ? "active" : ""}" data-tab="all">
-            <span>${translateStatus("All")}</span>
-            <span class="je-downloads-tab-count">${totalGroupedCount}</span>
-          </button>`;
-
-          for (const [status, count] of statuses) {
-            html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${status}">
-              <span>${translateStatus(status)}</span>
-              <span class="je-downloads-tab-count">${count}</span>
-            </button>`;
-          }
-
-          // Add search icon button after tabs
-          if (showSearchBar) {
-            html += `<button class="je-downloads-search-toggle ${state.downloadsSearchVisible ? 'active' : ''}">
-              <span class="material-icons">search</span>
-            </button>`;
-          }
-
-          html += `</div>`;
-        }
-
-        // Render search input if visible
-        if (showSearchBar && state.downloadsSearchVisible) {
-          html += `<div class="je-downloads-search-container">
-            <span class="material-icons je-downloads-search-icon">search</span>
-            <input type="text" class="je-downloads-search-input" value="${state.downloadsSearchQuery}" autofocus>
-          </div>`;
-        }
-
-        html += `</div>`;
-      }
-
       // Get filtered downloads
       const filteredDownloads = getFilteredDownloads();
 
