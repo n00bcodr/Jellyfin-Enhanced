@@ -143,6 +143,8 @@ The groups, in the order they run:
 | `recommendations` | The Recommendations page. | `seerr`, `seerr-discovery`, `recommendations-entry` | JE page rule above. |
 | `arr-links` | Sonarr, Radarr and Bazarr links on details pages. | | At boot, when \*arr links are enabled and the user is an administrator. |
 | `arr-tag-links` | \*arr tags shown as links on details pages. | | On an item's details page, when \*arr tags are shown as links. |
+| `arr-search` | Administrators' Sonarr/Radarr rows in the item menu (Search, Interactive Search, Manage): shared core, dialog shell and menu injection. | | At boot, when arr Search is on, the user is an administrator and an enabled Sonarr or Radarr instance exists. Its item-menu hook has to see the first menu that opens. |
+| `arr-search-dialogs` | The Interactive Search and Manage dialogs. | `arr-search` | When Interactive Search or Manage is opened from the item menu. |
 | `requests-page-entry` | The Requests page's CSS and its stand-in (`requests-page-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `requests-page`. |
 | `requests-page` | The Requests / Downloads page. | `requests-page-entry` | JE page rule above. |
 | `calendar-page-entry` | The Calendar page's CSS and its stand-in (`calendar-page-entry.js`). | | At boot, when the page is delivered standalone; otherwise with `calendar-page`. |
@@ -433,9 +435,11 @@ Administrator settings under **Pages**:
 
 See [Seerr Features](../seerr/seerr-features.md) for permissions and integration requirements.
 
-### Calendar and requests: `js/arr/`
+### Calendar, requests and item-menu search: `js/arr/`
 
 `arr-links.js` adds administrator detail links to Sonarr, Radarr and Bazarr; `arr-tag-links.js` turns synced *arr tags into filtered links.
+
+`arr/search/` has four modules for the administrators' item-menu Search and Manage actions: `arr-search-core.js` (feature gates, calls to the admin-only `/JellyfinEnhanced/arr/search` routes, toasts and the in-dialog status line, formatters, the download-queue presenter and the shared dialog shell), `arr-search-menu.js` (captures the item when its menu opens and adds the **Search in Sonarr/Radarr**, **Interactive Search** and **Manage** rows; the way `tags/maintainerr-item-menu.js` adds its rows), `arr-search-interactive.js` (the release picker) and `arr-search-manage.js` (monitoring switches, the add form and the polled queue rows). The first two form `arr-search`; the dialogs form `arr-search-dialogs`, loaded with `JE.loader.ensure` on the first open. They share `JE.internals.arrSearch`; `JE.arrSearch` is the test surface. See [Search and Manage](../arr/arr-features.md#search-and-manage).
 
 `arr/calendar/` has eight modules: `calendar-page-styles.js`, `calendar-page-entry.js` (the page's stand-in before it loads), `calendar-page-data.js`, `calendar-page-render-events.js`, `calendar-page-render-views.js`, `calendar-page-actions.js`, `calendar-page-init.js`, `calendar-custom-tab.js`.
 

@@ -1,11 +1,11 @@
 # *arr Features
 
-Connect Sonarr and Radarr for item links, metadata tags, upcoming releases, and download monitoring. Bazarr adds subtitle-management links; Shoko adds anime events to **Calendar**.
+Connect Sonarr and Radarr for item links, metadata tags, upcoming releases, and download monitoring. Administrators can also search for, monitor, and add titles from Jellyfin's item menu. Bazarr adds subtitle-management links; Shoko adds anime events to **Calendar**.
 
 ## Features
 
 !!! note "Who can use these features"
-    Service links are available to Jellyfin administrators. Signed-in viewers can use tag links and enabled **Calendar** and **Requests** pages. What they see depends on library access, request ownership, section settings, and Seerr permissions.
+    Service links and the item-menu **Search and Manage** actions are available to Jellyfin administrators. Signed-in viewers can use tag links and enabled **Calendar** and **Requests** pages. What they see depends on library access, request ownership, section settings, and Seerr permissions.
 
 Configure connections under **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr). Configure the pages under **Pages**. See [*arr settings](arr-settings.md) for every control and its default, or [troubleshooting](troubleshooting-support.md) if results are missing.
 
@@ -104,6 +104,81 @@ Keep a configuration backup if you may need to restore an earlier setup.
     An explicitly empty instance list can fall back to the legacy connection fields. Saving cards copies the first complete card into the legacy URL, API key, and mappings, even if that card is disabled. Removing all cards and saving clears the legacy fields.
 
     An unreadable instance list does not fall back to legacy fields; see [instance recovery](troubleshooting-support.md#connection-errors-and-instance-recovery).
+
+## Search and Manage
+
+Start a Sonarr or Radarr search, pick a release yourself, or change what an instance monitors, straight from Jellyfin's item menu. These are administrator tools and are off by default.
+
+### Setup
+
+1. Configure at least one enabled, named Sonarr (TV) or Radarr (movies) instance under [**\*arr**](../open-in-jellyfin.md?tab=arr).
+2. In [**Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**.
+3. Optionally turn on **Enable Manage (monitor and add)**.
+4. Click **Save Settings**, then reload the Jellyfin web client.
+
+### Usage
+
+1. Sign in as an administrator.
+2. Open the **⋮** menu of a movie, series, season, or episode: on a card, a list row, or the details page's **More** button.
+3. Choose one of the rows JE adds:
+
+| Row | What it does |
+|---|---|
+| **Search in Sonarr** / **Search in Radarr** | Asks every instance that has the title to search its indexers, as the arr's own automatic search does. A message says how many instances started. |
+| **Interactive Search** | Movies, seasons, and episodes only. Opens a list of releases to choose from; see below. |
+| **Manage in Sonarr** / **Manage in Radarr** | Needs **Enable Manage (monitor and add)**. Opens the Manage dialog; see below. |
+
+The rows appear whether or not an instance has the title yet; the dialog tells you if none does. Movies need an enabled Radarr instance and TV items an enabled Sonarr instance. Menus for several selected items don't get these rows.
+
+### Interactive Search
+
+Interactive Search lists the releases one instance's indexers return for the movie, season, or episode, so you can choose the one to download.
+
+1. Choose **Interactive Search**. Searching indexers often takes a minute and can take up to 90 seconds; after 5 seconds a hint and **Cancel** appear. A reverse proxy in front of Jellyfin may need a longer timeout; see [troubleshooting](troubleshooting-support.md#search-and-manage-not-working).
+2. With more than one instance tracking the title, choose it under **Instance**.
+3. Narrow the list with **Filter releases…** and **Sort** (**Best match**, **Size**, **Age**, **Seeders**, or **Format score**).
+4. Click a release's download button to grab it. Sonarr or Radarr sends it to its download client, and the button turns into a check mark.
+
+Each release shows its title, quality, size, age, indexer, seeders and leechers (torrents), release group, custom format score, and languages. **Hide rejected** is on by default; when it hides every release, **Show** brings them back. Rejected releases show the arr's reasons and can still be grabbed, as in the arr's own interface. Long lists show 100 releases at a time; use **Show more** for the rest.
+
+??? info "When a release list expires"
+    JE keeps each release list on the server for 30 minutes. A list also expires after many newer searches, when you save JE's settings, or when the arr no longer has the release. Grabbing from an expired list shows **This release list has expired.** with **Search again**; nothing reloads by itself.
+
+### Manage
+
+Manage shows what each instance has for the title and lets you change it.
+
+- **Tracked in** lists each instance that has the title: **Downloaded** for a movie or episode with a file, or how many episodes it has for a series or season (for example **8 of 16 episodes**). Its switch (**Monitor this movie**, **Monitor this series**, and so on) turns monitoring on or off in that instance.
+- **Add to** lists the instances that don't have a movie or series yet. **Add** opens a form with **Quality profile**, **Root folder** (with its free space), **Minimum availability** (Radarr; **Released** by default), **Series type** (Sonarr; **Automatic** keeps the type Sonarr's lookup suggests), **Monitored**, and **Search on add**. A season or episode can't be added on its own; add its series from the series' menu.
+- **Downloads** lists the title's rows in the tracking instances' download queues, with status, progress, time left, and instance. Three or more episodes from one season pack show as one **Season N · k episodes** row.
+- **Search now** starts the same automatic search as **Search in Sonarr/Radarr**. **View in Downloads** opens the [Downloads page](#downloads-page) when it is on and the queue has rows.
+
+Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens, after **Search now**, or after an add, and pause while the browser tab is hidden. After **Search now**, or an add with **Search on add**, **Sent. Waiting for Sonarr or Radarr to pick it up…** shows until a row appears or three refreshes pass.
+
+| Status | Meaning |
+|---|---|
+| **Downloading**, **Queued**, **Paused**, **Delayed** | The transfer is running, waiting for the download client, paused, or held by a delay profile. |
+| **Waiting for import** | The transfer has finished; the arr hasn't started importing yet. |
+| **Importing** | The arr is importing the file. |
+| **Import needs attention** | The import is blocked or reported a warning or error. Check the arr's queue. |
+| **Failed**, **Download client unavailable**, **Unknown** | The download failed, the arr can't reach its download client, or the arr reported another state. |
+
+??? info "Messages, phones, and TV"
+    While a dialog is open, results appear in its status line. **Search in Sonarr/Radarr** reports with a toast, or a Jellyfin alert when toasts are off. A result that arrives after you close the dialog appears as a toast.
+
+    If the server doesn't answer in time, a search, grab, add, or monitoring change shows **No answer from the server. The action may still have gone through — check Downloads before retrying.**
+
+    On a phone the dialogs fill the screen and the Back button closes them. On the TV layout, a remote's menu button or the details page's **More** button opens the item menu; drop-down lists open as a list inside the dialog, and Back closes it.
+
+??? info "How titles are matched"
+    Radarr matches a movie by its TMDB id. Sonarr matches a series by its TVDB id and, when the series has none, by its TMDB id and then its IMDb id. TVDB is a separate plugin since Jellyfin 10.9, so TMDB-only libraries use this fallback. Seasons and episodes use Jellyfin's season and episode numbers; an episode with its own TVDB id matches by that id.
+
+    A file holding several episodes (S01E01-E02) searches and monitors all of them; Interactive Search uses the first. Changing a season's monitoring saves the whole series, as Sonarr's own interface does, so a Sonarr edit made at the same moment can be overwritten.
+
+    Instances are picked by name. Each must have a name that no other instance of the same service uses; instances that don't are skipped and named in the dialog's errors.
+
+??? info "Privacy"
+    The browser never receives Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden.
 
 ## ARR Tags
 
