@@ -45,7 +45,7 @@
         </div>
         <div class="je-download-stats">
           <span>${item.progress || 0}%</span>
-          ${item.timeRemaining ? `<span>ETA: ${formatTimeRemaining(item.timeRemaining)}</span>` : ""}
+          ${item.timeRemaining ? `<span>ETA: ${escapeHtml(formatTimeRemaining(item.timeRemaining))}</span>` : ""}
           ${item.totalSize ? `<span>${formatDownloadStats(item.totalSize, item.sizeRemaining)}</span>` : ""}
         </div>
       </div>
@@ -382,7 +382,7 @@
         </div>
         <div class="je-download-stats">
           <span>${item.progress || 0}%</span>
-          ${item.timeRemaining ? `<span>ETA: ${formatTimeRemaining(item.timeRemaining)}</span>` : ""}
+          ${item.timeRemaining ? `<span>ETA: ${escapeHtml(formatTimeRemaining(item.timeRemaining))}</span>` : ""}
           ${totalSize ? `<span>${formatDownloadStats(totalSize, sizeRemaining)}</span>` : ""}
         </div>
       </div>

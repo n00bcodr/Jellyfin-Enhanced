@@ -245,6 +245,11 @@
     } else {
       // Get statuses and pagination info
       const statuses = getDownloadStatuses();
+      // A refresh can empty the selected status (its last row moved on); fall back to All
+      // rather than keep a filter whose tab is gone.
+      if (state.downloadsActiveTab !== "all" && !statuses.some(([status]) => status === state.downloadsActiveTab)) {
+        state.downloadsActiveTab = "all";
+      }
       const showSearchBar = state.downloads.length > 0; // Show search when there are any downloads
 
       // Render tabs and search
@@ -283,7 +288,7 @@
         if (showSearchBar && state.downloadsSearchVisible) {
           html += `<div class="je-downloads-search-container">
             <span class="material-icons je-downloads-search-icon">search</span>
-            <input type="text" class="je-downloads-search-input" value="${state.downloadsSearchQuery}" autofocus>
+            <input type="text" class="je-downloads-search-input" value="${escapeHtml(state.downloadsSearchQuery)}" autofocus>
           </div>`;
         }
 

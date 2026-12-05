@@ -45,8 +45,19 @@
    * @returns {string} CSS colour.
    */
   function statusColor(colors, status) {
-    const key = String(status || 'unknown').toLowerCase();
-    return colors[key] || colors.unknown;
+    const key = statusKey(status);
+    return Object.prototype.hasOwnProperty.call(colors, key) ? colors[key] : colors.unknown;
+  }
+
+  /**
+   * Canonical key for a download status, shared by tab counts, the selected
+   * tab and filtering: a missing status and the arrs' "unknown" are one tab,
+   * and camelCase arr values compare case-insensitively.
+   * @param {string|null|undefined} status - Status as sent by the server.
+   * @returns {string} Lower-case status key.
+   */
+  function statusKey(status) {
+    return String(status || 'unknown').toLowerCase();
   }
 
   /**
@@ -85,7 +96,7 @@
 
     for (const group of groupedDownloads) {
       const item = group.type === "seasonPack" ? group.item : group.item;
-      const status = item.status || "Unknown";
+      const status = statusKey(item.status);
       if (!statuses.has(status)) {
         statuses.set(status, 0);
       }
@@ -113,7 +124,7 @@
 
     // Filter by status tab
     if (state.downloadsActiveTab !== "all") {
-      filtered = filtered.filter(d => d.status === state.downloadsActiveTab);
+      filtered = filtered.filter(d => statusKey(d.status) === state.downloadsActiveTab);
     }
 
     // Filter by search query
@@ -392,7 +403,8 @@
       // Only group sonarr items with season numbers
       if (item.source === "Sonarr" && item.seasonNumber != null) {
         // Group by show title + season + progress (same progress = likely season pack)
-        const key = `${item.title}|${item.seasonNumber}|${item.progress}|${item.instanceName || ''}`;
+        // Status is part of the key so a pack never hides an episode in another state (a warning among completed rows).
+        const key = `${item.title}|${item.seasonNumber}|${item.progress}|${item.instanceName || ''}|${statusKey(item.status)}`;
 
         if (!seasonPackMap.has(key)) {
           seasonPackMap.set(key, []);
@@ -436,6 +448,7 @@
   P.getStatusColors = getStatusColors;
   P.translateStatus = translateStatus;
   P.statusColor = statusColor;
+  P.statusKey = statusKey;
   P.getDownloadStatuses = getDownloadStatuses;
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;

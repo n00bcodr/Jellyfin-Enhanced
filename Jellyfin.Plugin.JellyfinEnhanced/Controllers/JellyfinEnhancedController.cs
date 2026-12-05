@@ -13138,23 +13138,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private static string ResolveQueueStatus(string? status, string? trackedDownloadState, string? trackedDownloadStatus)
         {
+            // An explicit failure wins: Sonarr/Radarr mark a failed download "error" + failedPending/failed.
+            var state = trackedDownloadState?.ToLowerInvariant();
+            if (state is "failedpending" or "failed")
+                return "failed";
+
             // "error" (Sonarr v4 / Radarr v5) and an import the arr has blocked both need the admin's attention;
             // left to the raw status they show as "Completed" although nothing was imported.
             if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trackedDownloadStatus, "error", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(trackedDownloadStatus, "error", StringComparison.OrdinalIgnoreCase)
+                || state == "importblocked")
                 return "warning";
 
-            switch (trackedDownloadState?.ToLowerInvariant())
-            {
-                case "importblocked":
-                    return "warning";
-                case "importpending":
-                case "importing":
-                    return "importing";
-                case "failedpending":
-                case "failed":
-                    return "failed";
-            }
+            if (state is "importpending" or "importing")
+                return "importing";
 
             return status ?? "Unknown";
         }
