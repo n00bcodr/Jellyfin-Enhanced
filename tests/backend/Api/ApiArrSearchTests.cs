@@ -859,6 +859,106 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(2, queueCalls);
     }
 
+    [Theory]
+    [InlineData("context")]
+    [InlineData("releases")]
+    [InlineData("add-options")]
+    [InlineData("status")]
+    [InlineData("queue")]
+    [InlineData("history")]
+    public async Task AReadTheAdminLeavesEndsQuietlyWhileADeadlineStillAnswers(string route)
+    {
+        // Jellyfin cancels RequestAborted when the browser goes away; that is not a server error.
+        using var left = new CancellationTokenSource();
+        var downloads = MainController();
+        _controller.HttpContext.RequestAborted = left.Token;
+        downloads.HttpContext.RequestAborted = left.Token;
+        _reply = async (_, ct) =>
+        {
+            left.Cancel();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+        var quiet = Assert.IsType<StatusCodeResult>(await Read(route, downloads));
+        Assert.Equal(499, quiet.StatusCode);
+
+        // Any other cancellation (an upstream deadline) is still answered as before.
+        _controller.HttpContext.RequestAborted = default;
+        downloads.HttpContext.RequestAborted = default;
+        JellyfinEnhancedController.InvalidateArrQueueCache();
+        _reply = (_, _) => throw new TaskCanceledException("deadline");
+        Assert.IsType<OkObjectResult>(await Read(route, downloads));
+    }
+
+    [Theory]
+    [InlineData("grab")]
+    [InlineData("monitor")]
+    [InlineData("add")]
+    public async Task AWriteTheAdminLeftBeforeItWasSentEndsQuietlyAndIsNotAudited(string action)
+    {
+        var key = Assert.Single(Ok<ArrReleaseListDto>(await _controller.ListReleases(_movie.Id, "movies")).Releases).Key;
+        using var left = new CancellationTokenSource();
+        _controller.HttpContext.RequestAborted = left.Token;
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Standard(request);
+            left.Cancel();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+
+        var result = action switch
+        {
+            "grab" => await _controller.Grab(new() { ItemId = _movie.Id, Key = key }),
+            "monitor" => await _controller.Monitor(new() { ItemId = _movie.Id, InstanceName = "movies", Monitored = false }),
+            _ => await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" })
+        };
+
+        Assert.Equal(499, Assert.IsType<StatusCodeResult>(result).StatusCode);
+        Assert.Empty(AuditLines());
+    }
+
+    [Fact]
+    public async Task AutoSearchTheAdminLeavesBetweenInstancesStillAuditsWhatWasSent()
+    {
+        Config.RadarrInstances = JsonSerializer.Serialize(new[] { "first", "second" }
+            .Select(name => new ArrInstance { Name = name, Url = "http://127.0.0.1", ApiKey = name }));
+        using var left = new CancellationTokenSource();
+        _controller.HttpContext.RequestAborted = left.Token;
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Get || request.Headers.GetValues("X-Api-Key").Single() == "first")
+                return Standard(request);
+            // The tab closes while the second command is still connecting: it is never sent.
+            left.Cancel();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+
+        var result = Ok<ArrDispatchResultDto>(await _controller.AutoSearch(new() { ItemId = _movie.Id }));
+
+        Assert.Equal("first", Assert.Single(result.Dispatched).InstanceName);
+        Assert.False(Assert.Single(result.Errors).OutcomeUnknown);
+        var audit = Assert.Single(AuditLines());
+        Assert.Contains("searched for \"Movie\" on first (radarr)", audit, StringComparison.Ordinal);
+    }
+
+    private Task<IActionResult> Read(string route, JellyfinEnhancedController downloads) => route switch
+    {
+        "context" => _controller.GetContext(_movie.Id),
+        "releases" => _controller.ListReleases(_movie.Id, "movies"),
+        "add-options" => _controller.GetAddOptions(_movie.Id, "movies"),
+        "status" => _controller.GetStatus(_movie.Id),
+        "queue" => downloads.GetDownloadQueue(),
+        _ => downloads.GetDownloadHistory()
+    };
+
+    private List<string> AuditLines() => Directory.GetFiles(_fixture.Core.Root, "JellyfinEnhanced_*.log")
+        .SelectMany(File.ReadAllLines)
+        .Where(line => line.Contains("[Arr Search]", StringComparison.Ordinal) && !line.Contains("[ERROR]", StringComparison.Ordinal))
+        .ToList();
+
     [Fact]
     public void PublicConfigHasBothFlagsAndPrivateConfigDoesNotShipApiKeys()
     {

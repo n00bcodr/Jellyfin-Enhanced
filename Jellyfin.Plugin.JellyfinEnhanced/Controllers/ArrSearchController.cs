@@ -30,30 +30,30 @@ public sealed class ArrSearchController : RemovalControllerBase
     }
 
     [HttpGet("context")]
-    public async Task<IActionResult> GetContext([FromQuery] Guid? itemId)
+    public Task<IActionResult> GetContext([FromQuery] Guid? itemId) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(itemId);
         if (error != null)
             return error;
-        var context = await _actions.BuildContextAsync(item!, config!, HttpContext.RequestAborted).ConfigureAwait(false);
+        var context = await _actions.BuildContextAsync(item!, config!, aborted).ConfigureAwait(false);
         if (item!.Kind == ArrMediaKind.Episode && HidesEpisodeTitle(item))
             context.Name = item.SeriesName;
         return Ok(context);
-    }
+    });
 
     [HttpPost("auto")]
-    public async Task<IActionResult> AutoSearch([FromBody] ArrAutoSearchRequest request)
+    public Task<IActionResult> AutoSearch([FromBody] ArrAutoSearchRequest request) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(request.ItemId, supported: true);
         if (error != null)
             return error;
-        var result = await _actions.DispatchAutoSearchAsync(item!, config!, request.InstanceName, HttpContext.RequestAborted).ConfigureAwait(false);
+        var result = await _actions.DispatchAutoSearchAsync(item!, config!, request.InstanceName, aborted).ConfigureAwait(false);
         AuditDispatch(item!, "searched for", result, logFailures: false);
         return Ok(result);
-    }
+    });
 
     [HttpGet("releases")]
-    public async Task<IActionResult> ListReleases([FromQuery] Guid? itemId, [FromQuery] string? instanceName)
+    public Task<IActionResult> ListReleases([FromQuery] Guid? itemId, [FromQuery] string? instanceName) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(itemId, supported: true);
         if (error != null)
@@ -66,11 +66,11 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (UserHelper.GetCurrentUserId(User) is not { } caller || caller == Guid.Empty)
             return Forbid();
 
-        return Ok(await _actions.ListReleasesAsync(item, config!, instanceName, caller, HttpContext.RequestAborted).ConfigureAwait(false));
-    }
+        return Ok(await _actions.ListReleasesAsync(item, config!, instanceName, caller, aborted).ConfigureAwait(false));
+    });
 
     [HttpPost("grab")]
-    public async Task<IActionResult> Grab([FromBody] ArrGrabRequest request)
+    public Task<IActionResult> Grab([FromBody] ArrGrabRequest request) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, gateError) = Gate(manage: false);
         if (gateError != null)
@@ -84,15 +84,15 @@ public sealed class ArrSearchController : RemovalControllerBase
             return StatusCode(410, new { error = ArrActionService.Expired });
 
         var item = ArrItemResolver.Resolve(found, LibraryManager);
-        var (reason, status, instance) = await _actions.GrabAsync(item, config!, request.Key, caller, HttpContext.RequestAborted).ConfigureAwait(false);
+        var (reason, status, instance) = await _actions.GrabAsync(item, config!, request.Key, caller, aborted).ConfigureAwait(false);
         Audit(item, "grabbed a release for", instance, reason, status == 504);
         if (status == 504)
             return StatusCode(status, new { error = reason, outcomeUnknown = true });
         return reason == null ? Ok(new { ok = true }) : StatusCode(status, new { error = reason });
-    }
+    });
 
     [HttpPost("monitor")]
-    public async Task<IActionResult> Monitor([FromBody] ArrMonitorRequest request)
+    public Task<IActionResult> Monitor([FromBody] ArrMonitorRequest request) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(request.ItemId, manage: true, supported: true);
         if (error != null)
@@ -103,13 +103,13 @@ public sealed class ArrSearchController : RemovalControllerBase
             return BadRequest(new { error = "instanceName is required." });
 
         var result = await _actions.SetMonitoredAsync(item!, config!, request.Monitored.Value, request.InstanceName,
-            HttpContext.RequestAborted).ConfigureAwait(false);
+            aborted).ConfigureAwait(false);
         AuditDispatch(item!, request.Monitored.Value ? "monitored" : "unmonitored", result, logFailures: true);
         return Ok(result);
-    }
+    });
 
     [HttpGet("add-options")]
-    public async Task<IActionResult> GetAddOptions([FromQuery] Guid? itemId, [FromQuery] string? instanceName)
+    public Task<IActionResult> GetAddOptions([FromQuery] Guid? itemId, [FromQuery] string? instanceName) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(itemId, manage: true);
         if (error != null)
@@ -119,11 +119,11 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (!item!.CanAdd)
             return BadRequest(new { error = "Only a movie or series can be added." });
 
-        return Ok(await _actions.GetAddOptionsAsync(item, config!, instanceName, HttpContext.RequestAborted).ConfigureAwait(false));
-    }
+        return Ok(await _actions.GetAddOptionsAsync(item, config!, instanceName, aborted).ConfigureAwait(false));
+    });
 
     [HttpPost("add")]
-    public async Task<IActionResult> Add([FromBody] ArrAddRequest request)
+    public Task<IActionResult> Add([FromBody] ArrAddRequest request) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(request.ItemId, manage: true);
         if (error != null)
@@ -131,22 +131,43 @@ public sealed class ArrSearchController : RemovalControllerBase
         if (string.IsNullOrWhiteSpace(request.InstanceName))
             return BadRequest(new { error = "instanceName is required." });
 
-        var (reason, arrId, refusal, outcomeUnknown) = await _actions.AddAsync(item!, config!, request, HttpContext.RequestAborted).ConfigureAwait(false);
+        var (reason, arrId, refusal, outcomeUnknown) = await _actions.AddAsync(item!, config!, request, aborted).ConfigureAwait(false);
         Audit(item!, "added", request.InstanceName, reason, outcomeUnknown);
         if (outcomeUnknown)
             return StatusCode(504, new { error = reason, outcomeUnknown = true });
         if (reason == null)
             return Ok(new { ok = true, arrId });
         return refusal ? BadRequest(new { error = reason }) : StatusCode(502, new { error = $"Add failed: {reason}" });
-    }
+    });
 
     [HttpGet("status")]
-    public async Task<IActionResult> GetStatus([FromQuery] Guid? itemId)
+    public Task<IActionResult> GetStatus([FromQuery] Guid? itemId) => UnlessCallerLeftAsync(async aborted =>
     {
         var (config, item, error) = Resolve(itemId);
         if (error != null)
             return error;
-        return Ok(await _actions.GetStatusAsync(item!, config!, HttpContext.RequestAborted).ConfigureAwait(false));
+        return Ok(await _actions.GetStatusAsync(item!, config!, aborted).ConfigureAwait(false));
+    });
+
+    /// <summary>
+    /// Runs a route and ends it quietly when the caller went away: Jellyfin cancels RequestAborted then and
+    /// nobody reads the answer, so it is not a server error. A cancellation from anything else (a deadline or
+    /// time budget) is left as it was. A write already sent never ends here: ArrHttp answers it as outcome
+    /// unknown, so it is still audited.
+    /// </summary>
+    /// <param name="route">The route body, given the caller's RequestAborted token.</param>
+    /// <returns>The route's result, or 499 when the caller left.</returns>
+    private async Task<IActionResult> UnlessCallerLeftAsync(Func<CancellationToken, Task<IActionResult>> route)
+    {
+        var aborted = HttpContext.RequestAborted;
+        try
+        {
+            return await route(aborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            return StatusCode(499); // browser went away
+        }
     }
 
     private (ArrSearchConfiguration? Config, IActionResult? Error) Gate(bool manage)

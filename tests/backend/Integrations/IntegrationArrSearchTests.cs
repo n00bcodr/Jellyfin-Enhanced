@@ -691,6 +691,30 @@ public sealed class IntegrationArrSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(408)]
+    [InlineData(504)]
+    [InlineData(520)]
+    [InlineData(524)]
+    public async Task GatewayTimeoutOnAReadIsAFailureNotAnUnknownOutcome(int status)
+    {
+        // Nothing is written by a GET, so a proxy timeout on a lookup, queue or release read is just a failure.
+        _reply = (request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? IntegrationTransport.Response("<html>gateway</html>", status, "text/html") : Standard(request));
+
+        var auto = Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default)).Errors);
+        Assert.Equal(($"HTTP {status}", false), (auto.Reason, auto.OutcomeUnknown));
+        var monitor = Assert.Single((await _service.SetMonitoredAsync(Movie, Snapshot, false, "movies", default)).Errors);
+        Assert.Equal(($"HTTP {status}", false), (monitor.Reason, monitor.OutcomeUnknown));
+        Assert.Equal($"HTTP {status}", (await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Error);
+        var statusRead = await _service.GetStatusAsync(Movie, Snapshot, default);
+        Assert.False(statusRead.IsComplete);
+        Assert.Equal($"HTTP {status}", Assert.Single(statusRead.Errors).Reason);
+        var (error, _, _, unknown) = await _service.AddAsync(Movie, Snapshot, AddRequest(true), default);
+        Assert.Equal(($"HTTP {status}", false), (error, unknown));
+        Assert.DoesNotContain(_requests, request => request.Method != HttpMethod.Get);
+    }
+
+    [Theory]
     [InlineData("grab", 504, true)]
     [InlineData("grab", 524, true)]
     [InlineData("grab", 520, true)]

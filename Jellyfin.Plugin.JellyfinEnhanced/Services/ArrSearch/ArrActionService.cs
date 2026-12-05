@@ -136,8 +136,18 @@ public sealed class ArrActionService
                 continue;
             }
 
-            var write = await _http.SendWriteAsync(match.Instance, HttpMethod.Post, "/api/v3/command", command.Body,
-                CommandTimeout, ct, pool.Generation, budget.Token).ConfigureAwait(false);
+            ArrHttpResult write;
+            try
+            {
+                write = await _http.SendWriteAsync(match.Instance, HttpMethod.Post, "/api/v3/command", command.Body,
+                    CommandTimeout, ct, pool.Generation, budget.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // ArrHttp throws only for a command never sent; an earlier instance's search still has to be reported.
+                result.Errors.Add(DispatchError(match.Instance.Name, "not attempted (time budget)"));
+                continue;
+            }
             if (write.Error == null || write.IsWriteUncertain)
                 InvalidateQueue();
             if (write.Error == null)

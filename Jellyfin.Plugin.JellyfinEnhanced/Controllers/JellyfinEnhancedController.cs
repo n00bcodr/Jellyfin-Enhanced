@@ -12921,8 +12921,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var sonarrTasks = sonarrInstances.Select(i => FetchSonarrQueue(i, ct)).ToList();
                 var radarrTasks = radarrInstances.Select(i => FetchRadarrQueue(i, ct)).ToList();
 
-                var sonarrResults = await Task.WhenAll(sonarrTasks);
-                var radarrResults = await Task.WhenAll(radarrTasks);
+                (List<object> Items, string? Error)[] sonarrResults;
+                (List<object> Items, string? Error)[] radarrResults;
+                try
+                {
+                    sonarrResults = await Task.WhenAll(sonarrTasks);
+                    radarrResults = await Task.WhenAll(radarrTasks);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return StatusCode(499); // browser went away; nothing was cached
+                }
 
                 rawItems = new List<object>();
                 errors = new List<object>();
@@ -13215,8 +13224,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var sonarrTasks = sonarrInstances.Select(i => FetchSonarrHistory(i, ct)).ToList();
                 var radarrTasks = radarrInstances.Select(i => FetchRadarrHistory(i, ct)).ToList();
 
-                var sonarrResults = await Task.WhenAll(sonarrTasks);
-                var radarrResults = await Task.WhenAll(radarrTasks);
+                (List<dynamic> Items, string? Error)[] sonarrResults;
+                (List<dynamic> Items, string? Error)[] radarrResults;
+                try
+                {
+                    sonarrResults = await Task.WhenAll(sonarrTasks);
+                    radarrResults = await Task.WhenAll(radarrTasks);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return StatusCode(499); // browser went away; nothing was cached
+                }
 
                 var merged = new List<dynamic>();
                 foreach (var result in sonarrResults) merged.AddRange(result.Items);
