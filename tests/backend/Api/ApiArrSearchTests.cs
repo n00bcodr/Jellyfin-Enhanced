@@ -339,6 +339,43 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AddAcceptedByTheArrIsInEvenWhenItsAnswerNeverArrives(bool stall)
+    {
+        // The arr answered 201; the body then breaks off (dropped connection) or never comes (deadline).
+        _reply = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return Standard(request);
+            await request.Content!.CopyToAsync(Stream.Null, ct);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Created) { Content = new BrokenBody(stall) };
+        };
+
+        var result = await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.True(body.GetProperty("ok").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("arrId").ValueKind);
+    }
+
+    /// <summary>A response body that fails once read: an IOException, or (stall) a read cancelled by the deadline.</summary>
+    private sealed class BrokenBody(bool stall) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            throw new IOException("connection reset");
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            stall ? throw new OperationCanceledException("deadline") : throw new IOException("connection reset");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Theory]
     [InlineData("""[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":2}]}]""", "season not found")]
     [InlineData("""[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":null}]}]""", "invalid response")]
     [InlineData("""[{"id":7,"tvdbId":81189}]""", "invalid response")]

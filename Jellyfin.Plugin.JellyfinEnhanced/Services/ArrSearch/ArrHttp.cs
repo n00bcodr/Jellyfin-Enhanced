@@ -79,6 +79,8 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         var token = limit.Token;
         WriteContent? content = null;
         int? rejectionStatus = null;
+        // The arr answered an add with success: whatever happens to the body after that, the add is in.
+        var addAccepted = false;
 
         try
         {
@@ -131,6 +133,7 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
             // Write endpoints have no response payload in JE, except Add which returns the arr id.
             if (method != HttpMethod.Get && !add)
                 return new(null, null);
+            addAccepted = add;
 
             var (result, error) = await ReadAsync(response.Content, token).ConfigureAwait(false);
             // The arr accepted the add; an answer JE cannot read only loses the new id.
@@ -140,6 +143,8 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)
         {
+            if (addAccepted)
+                return new(null, null);
             if (rejectionStatus.HasValue)
                 return new(null, $"HTTP {rejectionStatus.Value}");
             return content?.Sent == true
@@ -150,6 +155,8 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             ct.ThrowIfCancellationRequested();
+            if (addAccepted)
+                return new(null, null);
             if (rejectionStatus.HasValue)
                 return new(null, $"HTTP {rejectionStatus.Value}");
             if (content?.Sent != true)
