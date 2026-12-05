@@ -9,6 +9,7 @@
   const P = (JE.internals.requestsPage = JE.internals.requestsPage || {});
 
   const state = P.state;
+  const escapeHtml = JE.escapeHtml;
   const translateStatus = P.translateStatus;
   const getDownloadStatuses = P.getDownloadStatuses;
   const getFilteredDownloads = P.getFilteredDownloads;
@@ -262,8 +263,8 @@
           </button>`;
 
           for (const [status, count] of statuses) {
-            html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${status}">
-              <span>${translateStatus(status)}</span>
+            html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${escapeHtml(status)}">
+              <span>${escapeHtml(translateStatus(status))}</span>
               <span class="je-downloads-tab-count">${count}</span>
             </button>`;
           }

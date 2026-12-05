@@ -31,9 +31,23 @@
       declined: "#f44336",
       downloadclientunavailable: "#f44336",
       fallbackmode: "#ff9800",
+      fallback: "#ff9800",
       delay: "#ff9800"
     };
   };
+
+  /**
+   * Colour for a download status. The arrs send camelCase values
+   * (downloadClientUnavailable) and the server sends "Unknown" for a missing
+   * status, so the lookup is case-insensitive and falls back to "unknown".
+   * @param {Object<string, string>} colors - Map from getStatusColors().
+   * @param {string} status - Status as sent by the server.
+   * @returns {string} CSS colour.
+   */
+  function statusColor(colors, status) {
+    const key = String(status || 'unknown').toLowerCase();
+    return colors[key] || colors.unknown;
+  }
 
   /**
    * Translate download status to localized label
@@ -48,9 +62,14 @@
       "completed": JE.t?.("downloads_status_completed") || "Completed",
       "warning": JE.t?.("downloads_status_warning") || "Warning",
       "failed": JE.t?.("downloads_status_failed") || "Failed",
-      "unknown": JE.t?.("downloads_status_unknown") || "Unknown"
+      "unknown": JE.t?.("downloads_status_unknown") || "Unknown",
+      "delay": JE.t?.("downloads_status_delayed") || "Delayed",
+      "downloadclientunavailable": JE.t?.("downloads_status_client_unavailable") || "Download client unavailable",
+      "fallback": JE.t?.("downloads_status_fallback") || "Fallback"
     };
-    return translations[status] || status;
+    if (Object.prototype.hasOwnProperty.call(translations, status)) return translations[status];
+    const key = String(status || 'unknown').toLowerCase();
+    return Object.prototype.hasOwnProperty.call(translations, key) ? translations[key] : status;
   }
 
   /**
@@ -416,6 +435,7 @@
 
   P.getStatusColors = getStatusColors;
   P.translateStatus = translateStatus;
+  P.statusColor = statusColor;
   P.getDownloadStatuses = getDownloadStatuses;
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;

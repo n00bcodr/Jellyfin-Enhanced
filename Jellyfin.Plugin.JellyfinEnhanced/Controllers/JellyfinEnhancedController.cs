@@ -13138,11 +13138,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private static string ResolveQueueStatus(string? status, string? trackedDownloadState, string? trackedDownloadStatus)
         {
-            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase))
+            // "error" (Sonarr v4 / Radarr v5) and an import the arr has blocked both need the admin's attention;
+            // left to the raw status they show as "Completed" although nothing was imported.
+            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trackedDownloadStatus, "error", StringComparison.OrdinalIgnoreCase))
                 return "warning";
 
             switch (trackedDownloadState?.ToLowerInvariant())
             {
+                case "importblocked":
+                    return "warning";
                 case "importpending":
                 case "importing":
                     return "importing";
