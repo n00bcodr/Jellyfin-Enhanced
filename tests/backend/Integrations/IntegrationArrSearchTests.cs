@@ -146,14 +146,19 @@ public sealed class IntegrationArrSearchTests : IDisposable
 
         var search = await _service.DispatchAutoSearchAsync(item, Snapshot, "tv", default);
         var status = await _service.GetStatusAsync(item, Snapshot, default);
+        var context = await _service.BuildContextAsync(item, Snapshot, default);
 
         const string reason = "Sonarr numbers this multi-episode file differently; act on it in Sonarr";
         Assert.Empty(search.Dispatched);
         var error = Assert.Single(search.Errors);
         Assert.Equal(("tv", reason), (error.InstanceName, error.Reason));
-        Assert.False(status.IsComplete);
+        // A definite answer, not an unreadable instance: Manage names the reason and doesn't offer Try again.
+        Assert.Empty(context.Targets);
+        Assert.True(context.ResolutionComplete);
+        Assert.Equal(reason, Assert.Single(context.Errors).Reason);
+        Assert.True(status.IsComplete);
         Assert.Empty(status.Items);
-        Assert.Equal(reason, Assert.Single(status.Errors).Reason);
+        Assert.Empty(status.Errors);
         Assert.All(_requests, request => Assert.Equal(HttpMethod.Get, request.Method));
         Assert.DoesNotContain(_requests, request => request.Path.StartsWith("/api/v3/queue", StringComparison.Ordinal));
     }

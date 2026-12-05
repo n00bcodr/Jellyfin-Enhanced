@@ -10,6 +10,9 @@ internal sealed class ArrTargetResolver(ArrHttp http)
     internal const int MaxResolvedInstances = 32;
     private readonly SemaphoreSlim _gate = new(4);
     internal const string SeasonNotFound = "season not found";
+
+    /// <summary>A definite answer: this Sonarr numbers a multi-episode file differently, so JE won't act on it.</summary>
+    internal const string NumberingDiffers = "Sonarr numbers this multi-episode file differently; act on it in Sonarr";
     private readonly object _seriesCacheLock = new();
     private readonly MemoryCache _seriesLists = new(new MemoryCacheOptions { SizeLimit = MaxResolvedInstances });
 
@@ -39,7 +42,8 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         {
             if (result.Match != null)
                 matches.Add(result.Match);
-            if (result.Error == SeasonNotFound)
+            // Definite answers (the instance was read), not an incomplete check.
+            if (result.Error is SeasonNotFound or NumberingDiffers)
                 absent.Add(ArrInstanceConfiguration.Error(name, result.Error));
             else if (result.Error != null)
                 errors.Add(ArrInstanceConfiguration.Error(name, result.Error));
@@ -94,7 +98,7 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         if (item.EpisodeNumberEnd > item.EpisodeNumber && providerMatch != null
             && (IntN(providerMatch["seasonNumber"]) != item.SeasonNumber
                 || IntN(providerMatch["episodeNumber"]) != item.EpisodeNumber))
-            return (null, "Sonarr numbers this multi-episode file differently; act on it in Sonarr");
+            return (null, NumberingDiffers);
 
         var first = providerMatch
             ?? rows.Find(row => IntN(row["seasonNumber"]) == item.SeasonNumber && IntN(row["episodeNumber"]) == item.EpisodeNumber);
