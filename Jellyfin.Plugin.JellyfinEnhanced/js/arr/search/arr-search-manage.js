@@ -407,12 +407,17 @@
             handle.foot.replaceChildren();
             progressHost = null;
             switches.clear();
-            const guard = (ctx.kind === 'unknown' || !ctx.service) ? JE.t('arr_search_not_arr_item')
+            const notArr = ctx.kind === 'unknown' || !ctx.service;
+            const notConfigured = !notArr && !!ctx.hasIdentity && !ctx.serviceConfigured;
+            const guard = notArr ? JE.t('arr_search_not_arr_item')
                 : !ctx.hasIdentity ? JE.t('arr_search_no_identity')
-                    : !ctx.serviceConfigured ? JE.t('arr_search_service_not_configured')
+                    : notConfigured ? JE.t('arr_search_service_not_configured')
                         : '';
             if (guard) {
-                handle.body.replaceChildren(P.message('info', guard));
+                // Not configured: list the server's reason (a corrupt instance list, every instance
+                // disabled; S3). Only a settings edit changes it, so no Try again and no polling.
+                const reasons = notConfigured && ctx.errors.length ? [errorList(ctx.errors)] : [];
+                handle.body.replaceChildren(P.message('info', guard), ...reasons);
                 return;
             }
 

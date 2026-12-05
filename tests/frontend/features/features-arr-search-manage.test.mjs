@@ -413,6 +413,22 @@ test('guards: not an arr item, no identity, not configured', async t => {
   await s.done();
 });
 
+test('not configured with the server\'s reason (corrupt list, every instance disabled): the reason is listed as text, no Try again, no polling (S3)', async t => {
+  for (const reason of ['config corrupt — see server logs', 'all Radarr instances are <b>disabled</b>']) {
+    const ctx = { ...MOVIE_CTX, serviceConfigured: false, resolutionComplete: false, targets: [], addableInstances: [], errors: [{ instanceName: 'Radarr', reason }] };
+    const s = setup(t, { timing: { pollMs: 2, maxPolls: 5 }, routes: { '/arr/search/context': ctx, '/arr/search/status': EMPTY } });
+    await s.open();
+    await s.wait(30);
+    assert.match(s.body().textContent, /^infoarr_search_service_not_configured/);
+    assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-errors div')).map(e => e.textContent), [`Radarr: ${reason}`]);
+    assert.equal(s.body().querySelector('b'), null, 'server strings are text');
+    assert.doesNotMatch(s.body().textContent, /arr_search_tracking_unknown/);
+    assert.deepEqual(s.footTexts(), [], 'no Try again: only a settings edit changes this');
+    assert.equal(s.calls('/arr/search/context').length, 1, 'no polling');
+    await s.done();
+  }
+});
+
 test('the Monitored switch: named instance and explicit boolean (A2), success in the status line, failure reverts, unknown outcome keeps the switch and reloads, a late result is a toast (U11)', async t => {
   let monitor = null;
   // What the arr has: the context reads it, so a reload shows the arr's real value.
