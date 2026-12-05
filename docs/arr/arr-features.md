@@ -128,7 +128,7 @@ Start a Sonarr or Radarr search, pick a release yourself, or change what an inst
 | **Interactive Search** | Movies, seasons, and episodes only. Opens a list of releases to choose from; see below. |
 | **Manage in Sonarr** / **Manage in Radarr** | Needs **Enable Manage (monitor and add)**. Opens the Manage dialog; see below. |
 
-The rows appear whether or not an instance has the title yet; the dialog tells you if none does. Movies need an enabled Radarr instance and TV items an enabled Sonarr instance. Menus for several selected items don't get these rows.
+The rows appear whether or not an instance has the title yet. The dialog tells you what the tracking check found. Movies need an enabled Radarr instance and TV items an enabled Sonarr instance. Menus for several selected items don't get these rows.
 
 ### Interactive Search
 
@@ -149,16 +149,19 @@ Each release shows its title, quality, size, age, indexer, seeders and leechers 
 Manage shows what each instance has for the title and lets you change it.
 
 - **Tracked in** lists each instance that has the title: **Downloaded** for a movie or episode with a file, or how many episodes it has for a series or season (for example **8 of 16 episodes**). Its switch (**Monitor this movie**, **Monitor this series**, and so on) turns monitoring on or off in that instance.
-- **Add to** lists the instances that don't have a movie or series yet. **Add** opens a form with **Quality profile**, **Root folder** (with its free space), **Minimum availability** (Radarr; **Released** by default), **Series type** (Sonarr; **Automatic** keeps the type Sonarr's lookup suggests), **Monitored**, and **Search on add**. A season or episode can't be added on its own; add its series from the series' menu.
+- **Add to** lists the instances that don't have a movie or series yet. **Add** opens a form with **Quality profile**, **Root folder** (with its free space), **Minimum availability** (Radarr; **Released** by default), **Series type** (Sonarr; **Automatic** keeps the type Sonarr's lookup suggests), **Monitored**, and **Search on add**. Add a season or episode from its series’ menu. If the selected instance’s destination changed while the form was open, JE refuses the add and reloads the options.
 - **Downloads** lists the title's rows in the tracking instances' download queues, with status, quality, progress, time left, and instance. Three or more episodes of one season-pack download show as one **Season N · k episodes** row; episodes queued separately stay separate rows. When two rows would read the same, such as two releases of one season pack, each also shows its release title. The instances and switches show as soon as they are read; **Checking the download queue…** shows until the queue is read. When an instance's queue can't be read, its earlier rows stay, dimmed and marked **Last known**, beside **Some Sonarr or Radarr instances couldn't be read.**
 - **Search now** starts the same automatic search as **Search in Sonarr/Radarr**. **View in Downloads** opens the [Downloads page](#downloads-page) when it is on and the queue has rows.
+
+When Manage finds no tracking targets and could not finish checking the instances, choose **Try again** to reload the tracking check. Manage also retries the check while its refresh window is active.
 
 Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens, after **Search now**, or after an add, and pause while the browser tab is hidden. After **Search now**, or an add with **Search on add**, **Sent. Waiting for Sonarr or Radarr to pick it up…** shows until a row appears or three refreshes pass.
 
 | Status | Meaning |
 |---|---|
 | **Downloading**, **Queued**, **Paused**, **Delayed** | The transfer is running, waiting for the download client, paused, or held by a delay profile. |
-| **Waiting for import** | The transfer has finished; the arr hasn't started importing yet. |
+| **Fallback** | The arr is holding a release because the preferred download client is unavailable. |
+| **Waiting for import** | The transfer has finished and is awaiting import. |
 | **Importing** | The arr is importing the file. |
 | **Import needs attention** | The import is blocked or reported a warning or error. Check the arr's queue. |
 | **Failed**, **Download client unavailable**, **Unknown** | The download failed, the arr can't reach its download client, or the arr reported another state. |
@@ -166,7 +169,7 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
 ??? info "Messages, phones, and TV"
     While a dialog is open, results appear in its status line. **Search in Sonarr/Radarr** reports with a toast, or a Jellyfin alert when toasts are off. A result that arrives after you close the dialog appears as a toast.
 
-    If the server or an instance doesn't answer in time after the request was sent, or drops the connection before answering, or a reverse proxy or CDN answers that it stopped waiting or lost the server (HTTP 408, 502, 504, or Cloudflare's 520 or 524), or the connection to Jellyfin fails with no answer, a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure. A failure JE reports itself, such as **Grab failed: HTTP 500**, stays a failure:
+    If the server or an instance doesn't answer in time after the request was sent, or drops the connection before answering, or a reverse proxy or CDN answers that it stopped waiting or lost the server (HTTP 408, 502, 504, or Cloudflare's 520 or 524), or the connection to Jellyfin fails with no answer, a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure. JE’s grab and add failure responses include `outcomeUnknown: false` on HTTP 502. The warning says to check Downloads before retrying:
 
     - A grab or add shows **No answer from the server. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
     - A search names the instances that didn't answer: **No answer from {instance} in time. The search may still have started there…**
@@ -177,7 +180,7 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
 ??? info "How titles are matched"
     Radarr matches a movie by its TMDB id. Sonarr matches a series by its TVDB id and, when the series has none, by its TMDB id and then its IMDb id. TVDB is a separate plugin since Jellyfin 10.9, so TMDB-only libraries use this fallback. Seasons and episodes use Jellyfin's season and episode numbers; an episode with its own TVDB id matches by that id.
 
-    A file holding several episodes (S01E01-E02) searches and monitors all of them; Interactive Search uses the first. A season can be searched or monitored only if it exists in Sonarr. Changing a season's monitoring saves the whole series. JE applies its own series and season changes one at a time for that series, but an edit made in the Sonarr interface at the same moment can be overwritten.
+    A file holding several episodes (S01E01-E02) searches and monitors the resolved range. Interactive Search uses the first resolved episode. If Sonarr’s TVDB match for the first episode has a different season or episode number from Jellyfin, use Sonarr directly for that file. A season can be searched or monitored only if it exists in Sonarr. Changing a season's monitoring saves the whole series. JE applies its own series and season changes one at a time for that series, but an edit made in the Sonarr interface at the same moment can be overwritten.
 
     Instances are picked by name. Each must have a name that no other instance of the same service uses; instances that don't are skipped and named in the dialog's errors.
 
