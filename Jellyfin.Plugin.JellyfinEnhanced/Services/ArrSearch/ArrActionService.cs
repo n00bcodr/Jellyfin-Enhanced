@@ -143,7 +143,7 @@ public sealed class ArrActionService
             if (write.Error == null)
                 result.Dispatched.Add(new ArrDispatchDto { InstanceName = match.Instance.Name, CommandName = command.Name });
             else
-                result.Errors.Add(DispatchError(match.Instance.Name, write.Error, write.OutcomeUnknown));
+                result.Errors.Add(DispatchError(match.Instance.Name, write.Error, write.IsWriteUncertain));
         }
 
         if (result.Dispatched.Count == 0 && result.Errors.Count == 0)
@@ -277,7 +277,7 @@ public sealed class ArrActionService
         if (write.Error == "not attempted (time budget)")
             write = write with { Error = "timeout" };
         if (write.Error != null)
-            result.Errors.Add(DispatchError(instanceName, write.Error, write.OutcomeUnknown));
+            result.Errors.Add(DispatchError(instanceName, write.Error, write.IsWriteUncertain));
         else
             result.Dispatched.Add(new ArrDispatchDto { InstanceName = instanceName, CommandName = monitored ? "monitor" : "unmonitor" });
         return result;

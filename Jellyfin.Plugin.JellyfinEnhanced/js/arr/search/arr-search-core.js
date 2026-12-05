@@ -1326,6 +1326,9 @@
 .je-as-btn,.je-as-x,.je-as-select,.je-as-input,.je-as-tv-picker-option{min-height:44px}
 .je-as-grab{width:44px;height:44px}
 .je-as-check,.je-as-switch{min-height:44px}
+.je-as-target{flex-wrap:nowrap}
+.je-as-target-name{flex:1 1 0}
+.je-as-target>.je-as-switch,.je-as-target>.je-as-btn{flex:0 1 auto}
 .je-as-toolbar{flex-direction:column;align-items:stretch}
 .je-as-toolbar>.je-as-field{flex:0 0 auto}
 .je-as-rel-meta{font-size:.76em}

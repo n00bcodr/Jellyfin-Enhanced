@@ -203,7 +203,7 @@ The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage*
 | Season or episode actions hit the wrong season | Jellyfin's season and episode numbers differ from Sonarr's, for example DVD order against aired order. Episodes with their own TVDB id still match correctly. |
 
 ??? info "What Search and Manage read and send"
-    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout after the request was sent shows the "no answer" message instead of an error. Manage reads only the tracking instances' download queues and refreshes them every 10 seconds, for about 10 minutes at a time, while the dialog is open.
+    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout or a dropped connection after the request was sent shows the "no answer" message instead of an error. Manage reads only the tracking instances' download queues and refreshes them every 10 seconds, for about 10 minutes at a time, while the dialog is open.
 
 ### Hidden Content filtering
 

@@ -289,13 +289,15 @@ public sealed class ApiArrSearchTests : IDisposable
             .ToDictionary(row => row.GetProperty("instanceName").GetString()!, row => row.GetProperty("outcomeUnknown").GetBoolean());
         Assert.True(errors["late"]);
         Assert.False(errors["unsent"]);
-        Assert.False(errors["dropped"]);
+        // The connection closed after the command was flushed: the arr may have queued it.
+        Assert.True(errors["dropped"]);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MonitorReportsWhetherTheWriteWasSent(bool sent)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MonitorReportsWhetherTheWriteWasSent(bool sent, bool dropped)
     {
         _reply = async (request, ct) =>
         {
@@ -303,6 +305,8 @@ public sealed class ApiArrSearchTests : IDisposable
                 return Standard(request);
             if (sent)
                 await request.Content!.CopyToAsync(Stream.Null, ct);
+            if (dropped)
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "connection dropped");
             throw new TaskCanceledException("deadline");
         };
         var result = Ok<ArrDispatchResultDto>(await _controller.Monitor(new()
@@ -312,6 +316,26 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Empty(result.Dispatched);
         var error = Assert.Single(JsonSerializer.SerializeToElement(result, JsonDefaults.Options).GetProperty("errors").EnumerateArray());
         Assert.Equal(sent, error.GetProperty("outcomeUnknown").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("<html>signed in</html>")]
+    [InlineData("\"unterminated")]
+    public async Task AddAcceptedByTheArrIsNeverReportedAsFailed(string answer)
+    {
+        _reply = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return Standard(request);
+            await request.Content!.CopyToAsync(Stream.Null, ct);
+            return IntegrationTransport.Response(answer, 201);
+        };
+
+        var result = await _controller.Add(new() { ItemId = _movie.Id, InstanceName = "movies", QualityProfileId = 4, RootFolderPath = "/movies" });
+
+        var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.True(body.GetProperty("ok").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("arrId").ValueKind);
     }
 
     [Theory]

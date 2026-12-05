@@ -133,7 +133,8 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
                 return new(null, null);
 
             var (result, error) = await ReadAsync(response.Content, token).ConfigureAwait(false);
-            return new(result, error);
+            // The arr accepted the add; an answer JE cannot read only loses the new id.
+            return add ? new(error == null ? result : null, null) : new(result, error);
         }
         catch (StaleConfigurationException) { return new(null, ArrInstanceConfiguration.ConfigurationChanged); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -153,7 +154,7 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
                 return new(null, $"HTTP {rejectionStatus.Value}");
             if (content?.Sent != true)
                 return new(null, budget.IsCancellationRequested ? "not attempted (time budget)" : "network error");
-            // A dropped reply is ambiguous for a single write. Dispatch results mark timeouts only.
+            // A dropped reply is as ambiguous as a timeout: the arr may have applied the write.
             return new(null, "network error", ConnectionLostAfterSend: true);
         }
         catch (Exception ex)

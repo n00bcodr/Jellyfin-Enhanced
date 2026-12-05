@@ -522,3 +522,22 @@ test('JE\'s shortcuts skip keys typed in the dialog (K5)', async t => {
   handle.close();
   await h.wait(30);
 });
+
+test('phone width: a Manage target row keeps its Monitored switch beside the name, badge or not (L3)', t => {
+  const { P, document } = setup(t);
+  P.openDialog({ title: 'x' });
+  const css = document.getElementById('je-arr-search')?.textContent || '';
+  const at = css.indexOf('@media (max-width:640px){');
+  assert.ok(at >= 0, 'phone block present');
+  let depth = 0;
+  let end = at;
+  for (let i = css.indexOf('{', at); i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) { end = i; break; }
+  }
+  const phone = css.slice(at, end);
+  // A badge made the row wrap the switch onto its own left-aligned line; the name block wraps instead.
+  assert.match(phone, /\.je-as-target\{flex-wrap:nowrap\}/);
+  assert.match(phone, /\.je-as-target-name\{flex:1 1 0\}/);
+  assert.match(phone, /\.je-as-target>\.je-as-switch,\.je-as-target>\.je-as-btn\{flex:0 1 auto\}/);
+});

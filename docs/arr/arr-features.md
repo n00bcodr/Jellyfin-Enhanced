@@ -166,7 +166,7 @@ Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens,
 ??? info "Messages, phones, and TV"
     While a dialog is open, results appear in its status line. **Search in Sonarr/Radarr** reports with a toast, or a Jellyfin alert when toasts are off. A result that arrives after you close the dialog appears as a toast.
 
-    If the server or an instance doesn't answer in time after the request was sent, or a reverse proxy answers with a gateway timeout (504), a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure:
+    If the server or an instance doesn't answer in time after the request was sent, or drops the connection before answering, or a reverse proxy answers with a gateway timeout (504), a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure:
 
     - A grab or add shows **No answer from the server. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
     - A search names the instances that didn't answer: **No answer from {instance} in time. The search may still have started there…**
