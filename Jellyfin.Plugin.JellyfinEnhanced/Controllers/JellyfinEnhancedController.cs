@@ -939,7 +939,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // Arr instance URLs/keys may have just changed too — drop the merged
             // queue/history caches rather than waiting out their TTL.
             InvalidateArrQueueCache();
-            lock (_arrHistoryCacheLock) { _arrHistoryCache = null; }
+            InvalidateArrHistoryCache();
         }
 
         internal static void InvalidateArrQueueCache()
@@ -948,6 +948,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             {
                 _arrQueueGeneration++;
                 _arrQueueCache = null;
+            }
+        }
+
+        // The generation stops a history read already waiting on the arrs from
+        // storing what it read after this cleared the cache.
+        internal static void InvalidateArrHistoryCache()
+        {
+            lock (_arrHistoryCacheLock)
+            {
+                _arrHistoryGeneration++;
+                _arrHistoryCache = null;
             }
         }
 
@@ -12851,6 +12862,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         private static long _arrQueueGeneration;
         private static (List<dynamic> Items, DateTime CachedAt)? _arrHistoryCache;
         private static readonly object _arrHistoryCacheLock = new();
+        private static long _arrHistoryGeneration;
 
         private static TimeSpan GetArrPollCacheTtl(PluginConfiguration config)
         {
@@ -13212,8 +13224,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
             var ttl = GetArrPollCacheTtl(config);
             List<dynamic>? rawItems = null;
+            long generation;
             lock (_arrHistoryCacheLock)
             {
+                generation = _arrHistoryGeneration;
                 if (_arrHistoryCache.HasValue && DateTime.UtcNow - _arrHistoryCache.Value.CachedAt < ttl)
                     rawItems = _arrHistoryCache.Value.Items;
             }
@@ -13247,7 +13261,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 lock (_arrHistoryCacheLock)
                 {
-                    _arrHistoryCache = (rawItems, DateTime.UtcNow);
+                    if (generation == _arrHistoryGeneration)
+                        _arrHistoryCache = (rawItems, DateTime.UtcNow);
                 }
             }
 

@@ -895,6 +895,46 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(2, queueCalls);
     }
 
+    [Fact]
+    public async Task ConfigurationSavePreventsAnInflightHistoryReadFromRepopulatingCache()
+    {
+        // A Downloads history read already waiting on the arr when the admin saves the plugin configuration
+        // (a new URL or key) must not put what it read back into the shared cache the save just cleared.
+        JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange();
+        Config.SonarrInstances = "[]";
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var historyCalls = 0;
+        _reply = async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath != "/api/v3/history")
+                return Standard(request);
+            var call = Interlocked.Increment(ref historyCalls);
+            if (call == 1)
+            {
+                entered.SetResult();
+                await resume.Task.WaitAsync(ct);
+            }
+            var title = call == 1 ? "Before save" : "After save";
+            return IntegrationTransport.Response(
+                "{\"records\":[{\"eventType\":\"downloadFolderImported\",\"date\":\"2026-01-01T00:00:00Z\",\"movie\":{\"title\":\""
+                + title + "\",\"tmdbId\":27205}}]}");
+        };
+        var downloads = MainController();
+        static string Title(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value)
+            .GetProperty("items")[0].GetProperty("title").GetString()!;
+
+        var pending = downloads.GetDownloadHistory();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        JellyfinEnhancedController.ClearAllSeerrCachesOnConfigChange();
+        resume.SetResult();
+        Assert.Equal("Before save", Title(await pending));
+
+        Assert.Equal("After save", Title(await downloads.GetDownloadHistory()));
+        Assert.Equal("After save", Title(await downloads.GetDownloadHistory()));
+        Assert.Equal(2, historyCalls);
+    }
+
     [Theory]
     [InlineData("context")]
     [InlineData("releases")]
