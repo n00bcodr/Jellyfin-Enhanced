@@ -97,8 +97,10 @@ test('a refresh that empties the selected status keeps the choice and its tab, s
   assert.equal(h.P.state.downloadsActiveTab, 'completed');
   const tabs = [...h.document.querySelectorAll('.je-downloads-tab')].map(b => [b.dataset.tab, b.querySelector('.je-downloads-tab-count').textContent, b.classList.contains('active')]);
   assert.deepEqual(tabs, [['all', '2', false], ['warning', '2', false], ['completed', '0', true]]);
-  // An empty queue in between changes nothing either.
+  // An empty queue in between changes nothing either, and All stays on screen to clear the choice.
   h.P.state.downloads = []; h.P.renderPage();
+  assert.deepEqual([...h.document.querySelectorAll('.je-downloads-tab')].map(b => [b.dataset.tab, b.classList.contains('active')]), [['all', false], ['completed', true]]);
+  assert.ok(h.document.querySelector('.je-empty-state'));
   h.P.state.downloads = [{ source: 'Radarr', title: 'C', status: 'completed' }, { source: 'Radarr', title: 'D', status: 'paused' }]; h.P.renderPage();
   assert.deepEqual([...h.document.querySelectorAll('.je-download-title')].map(e => e.textContent), ['C']);
   assert.ok(h.document.querySelector('.je-downloads-tab[data-tab="completed"].active'));
@@ -142,4 +144,23 @@ test('the search box keeps a query with quotes and markup as typed', t => {
   h.P.renderPage();
   assert.equal(h.document.querySelector('.je-downloads-search-input').value, 'The "Movie"><b>x');
   assert.equal(h.document.querySelector('#je-downloads-container b'), null);
+});
+
+test('when only the picked status remains, or Hidden Content hides every row, All is still on screen', t => {
+  const h = cards(t, { page: true });
+  h.P.state.downloads = [{ source: 'Radarr', title: 'A', status: 'completed' }];
+  h.P.state.downloadsActiveTab = 'completed'; h.P.renderPage();
+  assert.ok(h.document.querySelector('.je-downloads-tab[data-tab="all"]'));
+  h.JE.hiddenContent = { filterRequestItems: () => [] };
+  h.P.state.downloads = [{ source: 'Radarr', title: 'Hidden', status: 'paused' }]; h.P.renderPage();
+  assert.ok(h.document.querySelector('.je-downloads-tab[data-tab="all"]'));
+  assert.ok(h.document.querySelector('.je-downloads-tab[data-tab="completed"].active'));
+});
+
+test('a season pack counts distinct episodes, matching its label', t => {
+  const h = cards(t);
+  const groups = h.P.groupDownloads([ep(1, 'queued'), ep(1, 'queued'), ep(3, 'queued')]);
+  const pack = [...groups].find(g => g.type === 'seasonPack');
+  assert.equal(pack.episodeCount, 2);
+  assert.equal(String(pack.episodeRange), 'E01, E03');
 });

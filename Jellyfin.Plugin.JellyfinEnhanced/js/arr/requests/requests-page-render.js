@@ -237,6 +237,19 @@
       html += JE.core.ui.skeletonGridHtml(6);
     } else if (state.downloads.length === 0) {
       const labelNoActiveDownloads = (JE.t && JE.t('requests_no_active_downloads')) || 'No active downloads';
+      // A status picked before the queue emptied stays picked; keep All and that tab on screen so it can be cleared.
+      if (state.downloadsActiveTab !== "all") {
+        html += `<div class="je-downloads-controls"><div class="je-downloads-tabs">
+          <button is="emby-button" type="button" class="je-downloads-tab emby-button" data-tab="all">
+            <span>${escapeHtml(translateStatus("All"))}</span>
+            <span class="je-downloads-tab-count">0</span>
+          </button>
+          <button is="emby-button" type="button" class="je-downloads-tab emby-button active" data-tab="${escapeHtml(state.downloadsActiveTab)}">
+            <span>${escapeHtml(translateStatus(state.downloadsActiveTab))}</span>
+            <span class="je-downloads-tab-count">0</span>
+          </button>
+        </div></div>`;
+      }
       html += `
         <div class="je-empty-state">
           <div>${labelNoActiveDownloads}</div>
@@ -254,11 +267,11 @@
       const showSearchBar = state.downloads.length > 0; // Show search when there are any downloads
 
       // Render tabs and search
-      if (statuses.length > 1 || showSearchBar) {
+      if (statuses.length > 1 || showSearchBar || state.downloadsActiveTab !== "all") {
         html += `<div class="je-downloads-controls">`;
 
-        // Render tabs if there are multiple statuses
-        if (statuses.length > 1) {
+        // Render tabs if there are multiple statuses, or a status is picked (its tab is the way back to All)
+        if (statuses.length > 1 || state.downloadsActiveTab !== "all") {
           // Calculate total count from grouped downloads
           const totalGroupedCount = statuses.reduce((sum, [_, count]) => sum + count, 0);
 

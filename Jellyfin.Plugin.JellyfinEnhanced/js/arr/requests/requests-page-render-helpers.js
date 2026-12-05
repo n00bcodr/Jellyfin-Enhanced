@@ -449,7 +449,8 @@
           item: first,
           episodes: episodes,
           episodeRange: formatEpisodeRanges(episodes.map((e) => e.episodeNumber)),
-          episodeCount: episodes.length,
+          // Distinct episodes, the same numbers the range label lists (a queue can repeat one episode).
+          episodeCount: new Set(episodes.map((e) => e.episodeNumber)).size,
         });
       } else {
         // Few episodes - show individually
