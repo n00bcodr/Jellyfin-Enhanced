@@ -383,6 +383,68 @@ test('while not every instance could be checked, the context is retried on the p
   await s.done();
 });
 
+test('tracked on one instance while another did not answer: Try again beside Search now; each poll reads the context too and redraws only when it changed, focus kept (S5)', async t => {
+  const TV = EPISODE_CTX.targets[0];
+  const down = { ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }, { instanceName: 'Anime', reason: 'season not found' }] };
+  let ctx = down;
+  let status = { items: [], errors: [{ instanceName: 'Backup TV', reason: 'timeout' }], isComplete: false };
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 60 }, routes: { '/arr/search/context': () => ctx, '/arr/search/status': () => status } });
+  await s.open();
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now', 'refresharr_search_try_again']);
+  const switches = () => Array.from(s.body().querySelectorAll('input[role="switch"]'));
+  const first = switches()[0];
+  // While nothing changes the context is read again on every poll, and the view is left alone.
+  await s.until(() => s.calls('/arr/search/context').length >= 4, 'context re-reads on the poll');
+  assert.equal(switches()[0], first, 'no redraw while the answer is the same');
+  assert.ok(Math.abs(s.calls('/arr/search/status').length - s.calls('/arr/search/context').length) <= 1, 'one context read per status poll');
+  first.focus();
+
+  // Backup TV answers again: one full load draws its switch, drops its error and keeps focus on TV's switch.
+  ctx = { ...EPISODE_CTX, resolutionComplete: true, errors: [{ instanceName: 'Anime', reason: 'season not found' }] };
+  status = { items: [{ instanceName: 'Backup TV', service: 'sonarr', status: 'downloading', progress: 10, seasonNumber: 1, episodeNumber: 2 }], errors: [], isComplete: true };
+  await s.until(() => switches().length === 2 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'Backup TV\'s switch');
+  assert.equal(switches()[1].getAttribute('aria-label'), 'arr_search_monitored_in:Backup TV');
+  assert.doesNotMatch(s.body().textContent, /timeout/, 'the stale error is gone');
+  assert.equal(s.document.activeElement, switches()[0], 'focus on the switch it was on');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+  // Complete now: status polls go on, the context is not read again.
+  const contexts = s.calls('/arr/search/context').length;
+  const polls = s.calls('/arr/search/status').length;
+  await s.until(() => s.calls('/arr/search/status').length >= polls + 3, 'status polls');
+  assert.equal(s.calls('/arr/search/context').length, contexts, 'no context re-read once complete');
+  await s.done();
+});
+
+test('partial context: Try again reloads it; a hidden tab reads nothing; a flapping instance cannot extend the poll budget (S5)', async t => {
+  const TV = EPISODE_CTX.targets[0];
+  let n = 0;
+  // Each read names a different unreadable instance: always "changed".
+  const flapping = () => ({ ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: `B${++n}`, reason: 'timeout' }] });
+  let context = () => ({ ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }] });
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 4 }, routes: { '/arr/search/context': () => context(), '/arr/search/status': EMPTY } });
+  s.setVisibility('hidden');
+  await s.open();
+  await s.wait(30);
+  assert.equal(s.calls('/arr/search/context').length, 1, 'hidden: no re-read');
+
+  // Try again: a fresh load in place.
+  context = () => ({ ...EPISODE_CTX, resolutionComplete: true });
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelectorAll('input[role="switch"]').length === 2, 'Try again');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+
+  // Budget: 4 polls, each reading the context and reloading on the change, and no more.
+  context = flapping;
+  s.setVisibility('hidden');
+  await s.open();
+  s.setVisibility('visible');
+  const start = s.calls('/arr/search/context').length;
+  await s.until(() => s.calls('/arr/search/context').length >= start + 8, 'four polls, each with a reload');
+  await s.wait(40);
+  assert.equal(s.calls('/arr/search/context').length, start + 8, 'the budget is not reset by the reloads');
+  await s.done();
+});
+
 test('an older server (no resolutionComplete) and a complete resolution keep "not tracked" and never poll', async t => {
   for (const extra of [{}, { resolutionComplete: true }]) {
     const ctx = { ...MOVIE_CTX, targets: [], addableInstances: [], errors: [{ instanceName: 'movies', reason: 'x' }], ...extra };
