@@ -31,6 +31,10 @@ public sealed class ArrContextDto
     [JsonPropertyName("canManage")]
     public bool CanManage { get; set; }
 
+    [JsonPropertyName("resolutionComplete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public bool ResolutionComplete { get; set; }
+
     [JsonPropertyName("targets")]
     public List<ArrTargetDto> Targets { get; set; } = new();
 

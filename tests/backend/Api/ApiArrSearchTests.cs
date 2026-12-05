@@ -423,6 +423,8 @@ public sealed class ApiArrSearchTests : IDisposable
         var context = Ok<ArrContextDto>(await _controller.GetContext(_season.Id));
         Assert.Empty(context.Targets);
         Assert.Equal(reason, Assert.Single(context.Errors).Reason);
+        var body = JsonSerializer.SerializeToElement(context, JsonDefaults.Options);
+        Assert.Equal(reason == "season not found", body.GetProperty("resolutionComplete").GetBoolean());
         var auto = Ok<ArrDispatchResultDto>(await _controller.AutoSearch(new() { ItemId = _season.Id, InstanceName = "tv" }));
         Assert.Empty(auto.Dispatched);
         Assert.Equal(reason, Assert.Single(auto.Errors).Reason);
@@ -435,6 +437,27 @@ public sealed class ApiArrSearchTests : IDisposable
         var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_season.Id));
         Assert.Equal(reason == "season not found", status.IsComplete);
         Assert.Equal(5, _transport.Calls);
+    }
+
+    /// <summary>Tracking is unknown if each instance is unreachable or the pool is misconfigured.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContextDistinguishesResolutionFailureFromAnAbsentTarget(bool duplicateNames)
+    {
+        Config.RadarrInstances = JsonSerializer.Serialize(new[]
+        {
+            new ArrInstance { Name = "movies", Url = "http://127.0.0.1", ApiKey = "rk" },
+            new ArrInstance { Name = duplicateNames ? "movies" : "movies-alt", Url = "http://127.0.0.2", ApiKey = "rk2" }
+        });
+        Respond(_ => IntegrationTransport.Response(status: 503));
+
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        Assert.Empty(context.Targets);
+        Assert.Equal(duplicateNames ? 1 : 2, context.Errors.Count);
+        Assert.Equal(duplicateNames ? 0 : 2, _transport.Calls);
+        var body = JsonSerializer.SerializeToElement(context, JsonDefaults.Options);
+        Assert.False(body.GetProperty("resolutionComplete").GetBoolean());
     }
 
     [Theory]

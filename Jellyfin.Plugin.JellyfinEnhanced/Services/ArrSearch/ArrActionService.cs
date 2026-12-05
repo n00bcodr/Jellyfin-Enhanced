@@ -44,6 +44,7 @@ public sealed class ArrActionService
             SeasonNumber = item.SeasonNumber,
             EpisodeNumber = item.EpisodeNumber,
             HasIdentity = item.HasArrIdentity,
+            ResolutionComplete = true,
             SupportsInteractive = item.SupportsInteractive,
             CanManage = config.ManageEnabled
         };
@@ -56,6 +57,7 @@ public sealed class ArrActionService
         var (matches, errors, absent) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
         result.Errors.AddRange(errors);
         result.Errors.AddRange(absent);
+        result.ResolutionComplete = pool.Errors.Count == 0 && errors.Count == 0;
         foreach (var match in matches)
         {
             result.Targets.Add(new ArrTargetDto
