@@ -50,6 +50,11 @@ public sealed class ArrTargetDto
     [JsonPropertyName("instanceName")]
     public string InstanceName { get; set; } = string.Empty;
 
+    /// <summary>Revision of the configured destination that supplied this target.</summary>
+    [JsonPropertyName("revision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Revision { get; set; }
+
     [JsonPropertyName("service")]
     public string Service { get; set; } = string.Empty;
 
@@ -73,6 +78,11 @@ public class ArrErrorDto
     [JsonPropertyName("instanceName")]
     public string InstanceName { get; set; } = string.Empty;
 
+    /// <summary>Destination revision when the error is about one configured instance.</summary>
+    [JsonPropertyName("revision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Revision { get; set; }
+
     [JsonPropertyName("reason")]
     public string Reason { get; set; } = string.Empty;
 }
@@ -82,6 +92,11 @@ public sealed class ArrDispatchErrorDto : ArrErrorDto
     [JsonPropertyName("outcomeUnknown")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public bool OutcomeUnknown { get; set; }
+
+    /// <summary>Machine-readable code for a configuration change that prevented dispatch.</summary>
+    [JsonPropertyName("code")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; set; }
 }
 
 public sealed class ArrDispatchDto
@@ -227,6 +242,11 @@ public sealed class ArrItemQueueRowDto
     [JsonPropertyName("instanceName")]
     public string InstanceName { get; set; } = string.Empty;
 
+    /// <summary>Revision of the configured destination that supplied this row.</summary>
+    [JsonPropertyName("revision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Revision { get; set; }
+
     [JsonPropertyName("service")]
     public string Service { get; set; } = string.Empty;
 
@@ -307,6 +327,10 @@ public sealed class ArrMonitorRequest
 
     [JsonPropertyName("instanceName")]
     public string? InstanceName { get; set; }
+
+    /// <summary>Optional destination revision from the context target that supplied the switch.</summary>
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
 }
 
 public sealed class ArrAddRequest

@@ -103,7 +103,7 @@ public sealed class ArrSearchController : RemovalControllerBase
             return BadRequest(new { error = "instanceName is required." });
 
         var result = await _actions.SetMonitoredAsync(item!, config!, request.Monitored.Value, request.InstanceName,
-            aborted).ConfigureAwait(false);
+            aborted, request.Revision).ConfigureAwait(false);
         AuditDispatch(item!, request.Monitored.Value ? "monitored" : "unmonitored", result, logFailures: true);
         return Ok(result);
     });

@@ -80,13 +80,15 @@ internal static class ArrInstanceConfiguration
             : trimmed;
     }
 
-    /// <summary>Identifies the configured add destination without including credentials.</summary>
+    /// <summary>Identifies the configured destination without including credentials.</summary>
     internal static string Revision(string service, ArrInstance instance) =>
         Hash($"{service}\n{instance.Name}\n{Destination(instance.Url)}")[..16].ToLowerInvariant();
 
     internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    internal static ArrErrorDto Error(string instance, string reason) => new() { InstanceName = instance, Reason = reason };
+    /// <summary>Reports a read error, with the destination revision when one instance is known.</summary>
+    internal static ArrErrorDto Error(string instance, string reason, string? revision = null) =>
+        new() { InstanceName = instance, Reason = reason, Revision = revision };
 }
 
 internal sealed record ArrSearchConfiguration(bool Enabled, bool ManageEnabled, long Generation, ArrInstancePool Sonarr, ArrInstancePool Radarr)

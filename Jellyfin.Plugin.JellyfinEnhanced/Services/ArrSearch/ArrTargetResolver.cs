@@ -34,19 +34,23 @@ internal sealed class ArrTargetResolver(ArrHttp http)
             try
             {
                 ct.ThrowIfCancellationRequested();
-                return (instance.Name, Result: await ResolveOneAsync(item, instance, generation, ct).ConfigureAwait(false));
+                return (instance, Result: await ResolveOneAsync(item, instance, generation, ct).ConfigureAwait(false));
             }
             finally { _gate.Release(); }
         })).ConfigureAwait(false);
-        foreach (var (name, result) in results)
+        foreach (var (instance, result) in results)
         {
             if (result.Match != null)
                 matches.Add(result.Match);
+            if (result.Error == null)
+                continue;
+            var error = ArrInstanceConfiguration.Error(instance.Name, result.Error,
+                ArrInstanceConfiguration.Revision(item.Service, instance));
             // Definite answers (the instance was read), not an incomplete check.
             if (result.Error is SeasonNotFound or NumberingDiffers)
-                absent.Add(ArrInstanceConfiguration.Error(name, result.Error));
-            else if (result.Error != null)
-                errors.Add(ArrInstanceConfiguration.Error(name, result.Error));
+                absent.Add(error);
+            else
+                errors.Add(error);
         }
         return (matches, errors, absent);
     }

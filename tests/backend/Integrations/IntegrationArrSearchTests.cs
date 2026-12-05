@@ -355,6 +355,9 @@ public sealed class IntegrationArrSearchTests : IDisposable
                     monitored = false;
                 return IntegrationTransport.Response(status: 500);
             }
+            if (kind == ArrMediaKind.Season && sent && outcome == "unchanged"
+                && request.Path == "/api/v3/episode?seriesId=7&seasonNumber=1")
+                return IntegrationTransport.Response("""[{"id":701,"monitored":true},{"id":702,"monitored":true}]""");
             if (request.Path != path)
                 return Standard(request);
             if (sent && outcome == "unreadable")
@@ -380,6 +383,42 @@ public sealed class IntegrationArrSearchTests : IDisposable
         }
         Assert.Single(_requests, request => request.Method == HttpMethod.Put);
         Assert.Equal(2, _requests.Count(request => request.Method == HttpMethod.Get && request.Path == path));
+    }
+
+    /// <summary>An unchanged season flag can hide an episode update after a sent Sonarr write.</summary>
+    [Theory]
+    [InlineData("""[{"id":701,"monitored":false},{"id":702,"monitored":false}]""", true)]
+    [InlineData("""[{"id":701,"monitored":true},{"id":702,"monitored":false}]""", true)]
+    [InlineData(null, true)]
+    [InlineData("""[{"id":701,"monitored":true},{"id":702}]""", true)]
+    [InlineData("""[{"id":701,"monitored":true},{"id":702,"monitored":true}]""", false)]
+    [InlineData("[]", false)]
+    public async Task SeasonMonitor500ChecksEpisodesWhenTheSeasonIsUnchanged(string? episodes, bool unknown)
+    {
+        const string episodePath = "/api/v3/episode?seriesId=7&seasonNumber=1";
+        Respond(request => request.Path switch
+        {
+            "/api/v3/series/7" when request.Method == HttpMethod.Put => IntegrationTransport.Response(status: 500),
+            "/api/v3/series/7" => IntegrationTransport.Response("""{"id":7,"seasons":[{"seasonNumber":1,"monitored":true}]}"""),
+            episodePath => episodes == null ? IntegrationTransport.Response(status: 503) : IntegrationTransport.Response(episodes),
+            _ => Standard(request)
+        });
+
+        var item = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 };
+        var result = await _service.SetMonitoredAsync(item, Snapshot, false, "tv", default);
+        Assert.Empty(result.Dispatched);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(unknown, error.OutcomeUnknown);
+        Assert.Equal(unknown ? ArrHttp.OutcomeUnknown : "HTTP 500", error.Reason);
+        Assert.Single(_requests, request => request.Method == HttpMethod.Put);
+        Assert.Single(_requests, request => request.Method == HttpMethod.Get && request.Path == episodePath);
+        if (unknown)
+        {
+            var retry = await _service.SetMonitoredAsync(item, Snapshot, false, "tv", default);
+            Assert.Empty(retry.Dispatched);
+            Assert.Contains("hasn't settled yet", Assert.Single(retry.Errors).Reason);
+            Assert.Single(_requests, request => request.Method == HttpMethod.Put);
+        }
     }
 
     /// <summary>A sent season or series monitor write can still apply after its caller times out.</summary>

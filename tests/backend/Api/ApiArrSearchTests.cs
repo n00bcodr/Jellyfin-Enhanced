@@ -431,6 +431,57 @@ public sealed class ApiArrSearchTests : IDisposable
         }
     }
 
+    /// <summary>A monitor request from an open Manage dialog is bound to the destination it displayed.</summary>
+    [Theory]
+    [InlineData("changed", "http://127.0.0.2", true)]
+    [InlineData("removed", null, true)]
+    [InlineData("equivalent", "http://LOCALHOST:80", false)]
+    [InlineData("omitted", "http://127.0.0.2", false)]
+    public async Task MonitorRevisionBindsTheSwitchToItsInstance(string change, string? url, bool refused)
+    {
+        var original = new ArrInstance { Name = "tv", Url = "http://localhost", ApiKey = "sk" };
+        Config.SonarrInstances = JsonSerializer.Serialize(new[] { original });
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_series.Id));
+        var target = JsonSerializer.SerializeToElement(Assert.Single(context.Targets), JsonDefaults.Options);
+        // Exercise the monitor contract even on a server that omits the context revision.
+        var revision = target.TryGetProperty("revision", out var field)
+            ? field.GetString() : ArrInstanceConfiguration.Revision("sonarr", original);
+
+        _fixture.Plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            ArrSearchEnabled = true,
+            ArrSearchManageEnabled = true,
+            SonarrInstances = url == null ? "[]" : JsonSerializer.Serialize(new[] { new ArrInstance { Name = "tv", Url = url, ApiKey = "new-key" } })
+        });
+        var request = new Dictionary<string, object?>
+        {
+            ["itemId"] = _series.Id, ["instanceName"] = "tv", ["monitored"] = false
+        };
+        if (change != "omitted")
+            request["revision"] = revision;
+
+        var before = _transport.Calls;
+        var result = Ok<ArrDispatchResultDto>(await _controller.Monitor(
+            JsonSerializer.Deserialize<ArrMonitorRequest>(JsonSerializer.Serialize(request))!));
+        if (refused)
+        {
+            Assert.Equal(before, _transport.Calls);
+            Assert.Empty(result.Dispatched);
+            var error = JsonSerializer.SerializeToElement(Assert.Single(result.Errors), JsonDefaults.Options);
+            Assert.Equal("tv", error.GetProperty("instanceName").GetString());
+            Assert.Equal("configurationChanged", error.GetProperty("code").GetString());
+            Assert.Equal("instance configuration changed; try again", error.GetProperty("reason").GetString());
+            Assert.False(error.GetProperty("outcomeUnknown").GetBoolean());
+            Assert.Contains("(failed: instance configuration changed; try again)", Assert.Single(AuditLines()));
+        }
+        else
+        {
+            Assert.Equal(before + 2, _transport.Calls);
+            Assert.Equal("unmonitor", Assert.Single(result.Dispatched).CommandName);
+            Assert.Empty(result.Errors);
+        }
+    }
+
     [Theory]
     [InlineData("<html>signed in</html>")]
     [InlineData("\"unterminated")]
@@ -759,6 +810,18 @@ public sealed class ApiArrSearchTests : IDisposable
         var error = Assert.Single(status.Errors);
         Assert.Equal("extra", error.InstanceName);
         Assert.Equal(lookupFailure ? "HTTP 503" : "two instances share this name; rename one in the *arr settings", error.Reason);
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        foreach (var instanceError in new[] { error, Assert.Single(context.Errors) })
+        {
+            var json = JsonSerializer.SerializeToElement(instanceError, JsonDefaults.Options);
+            if (lookupFailure)
+            {
+                var extra = Config.GetRadarrInstances().Single(instance => instance.Name == "extra");
+                Assert.Equal(ArrInstanceConfiguration.Revision("radarr", extra), json.GetProperty("revision").GetString());
+            }
+            else
+                Assert.False(json.TryGetProperty("revision", out _));
+        }
     }
 
     [Fact]
@@ -873,6 +936,30 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal("Episode spoiler", Ok<ArrContextDto>(await _controller.GetContext(_episode.Id)).Name);
     }
 
+    /// <summary>Context targets, status rows and queue errors identify the same destination as Add options.</summary>
+    [Fact]
+    public async Task ManageResponsesUseTheAddOptionsRevision()
+    {
+        const string revision = "84fd04791a0e8db8";
+        var options = Ok<ArrAddOptionsDto>(await _controller.GetAddOptions(_movie.Id, "movies"));
+        Assert.Equal(revision, options.Revision);
+
+        // Error first, then change the key to invalidate that queue snapshot without changing the revision.
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response(status: 500) : Standard(request));
+        var failure = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response("""{"records":[{"movieId":42}]}""") : Standard(request));
+        Config.RadarrInstances = """[{"Name":"movies","Url":"http://127.0.0.1","ApiKey":"new-key"}]""";
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        var context = Ok<ArrContextDto>(await _controller.GetContext(_movie.Id));
+        foreach (var entry in new object[] { Assert.Single(context.Targets), Assert.Single(status.Items), Assert.Single(failure.Errors) })
+        {
+            var json = JsonSerializer.SerializeToElement(entry, JsonDefaults.Options);
+            Assert.Equal(revision, json.GetProperty("revision").GetString());
+        }
+    }
+
     [Fact]
     public async Task MovieStatusUsesOnlyTrackingInstancesAndFiltersByLocalId()
     {
@@ -890,7 +977,7 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Null(row.SeasonNumber);
         Assert.Empty(status.Errors);
         Assert.True(status.IsComplete);
-        Assert.Contains("/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200", _requests);
+        Assert.Contains("/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200&sortKey=added&sortDirection=ascending&page=1", _requests);
         Assert.DoesNotContain(_requests, path => path.Contains("series", StringComparison.Ordinal));
         // The release title and quality tell two downloads apart (N5); nothing else of the record is sent.
         Assert.Equal("Secret.2010.1080p.BluRay", row.ReleaseTitle);
@@ -911,7 +998,7 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(count, status.Items.Count);
         Assert.True(status.IsComplete);
         Assert.Empty(status.Errors);
-        Assert.Contains("/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000", _requests);
+        Assert.Contains("/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000&sortKey=added&sortDirection=ascending&page=1", _requests);
         Assert.Contains(status.Items, row => row.EpisodeNumber == 2 && row.Progress == 50 && row.Status == "importblocked");
         Assert.Contains(status.Items, row => row.EpisodeNumber == 3 && row.Progress == null && row.Status == "unknown");
     }
@@ -970,37 +1057,69 @@ public sealed class ApiArrSearchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1500, false)]
-    [InlineData(1, true)]
-    [InlineData(null, true)]
-    public async Task AQueueReadTheArrSaysIsCutKeepsItsRowsButIsNotComplete(int? totalRecords, bool complete)
+    [InlineData(1)]
+    [InlineData(null)]
+    public async Task QueueStatusIsCompleteWhenTheFirstPageHasAllRows(int? totalRecords)
     {
-        // N3: Radarr pages its queue; past one page totalRecords says more rows exist than were returned.
         var records = JsonSerializer.Serialize(new { totalRecords, records = new[] { new { movieId = 42, status = "queued" } } });
         Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
             ? IntegrationTransport.Response(records) : Standard(request));
         var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
         Assert.Single(status.Items);
-        Assert.Equal(complete, status.IsComplete);
-        if (complete)
-        {
-            Assert.Empty(status.Errors);
-            return;
-        }
-        var error = Assert.Single(status.Errors);
-        Assert.Equal(("movies", "the queue lists 1500 rows; only the first 1 were read"), (error.InstanceName, error.Reason));
+        Assert.True(status.IsComplete);
+        Assert.Empty(status.Errors);
+        Assert.Single(_requests, path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task ACutSonarrQueueIsNotComplete()
+    /// <summary>Additional pages retain item and episode filtering, and a failed page preserves earlier rows.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueueStatusReadsLaterPages(bool sonarr, bool secondPageFails)
     {
+        var first = sonarr
+            ? """{"totalRecords":4,"records":[{"seriesId":7,"episodeId":701,"title":"first"},{"seriesId":7,"episodeId":702,"title":"second"}]}"""
+            : """{"totalRecords":3,"records":[{"movieId":42,"title":"first"},{"movieId":42,"title":"second"}]}""";
+        var second = sonarr
+            ? """{"totalRecords":4,"records":[{"seriesId":7,"episodeId":701,"title":"third"},{"seriesId":7,"episodeId":703,"title":"other episode"}]}"""
+            : """{"totalRecords":3,"records":[{"movieId":42,"title":"third"}]}""";
+        Respond(request => request.RequestUri!.AbsolutePath != "/api/v3/queue" ? Standard(request)
+            : !request.RequestUri.Query.Contains("&page=2", StringComparison.Ordinal) ? IntegrationTransport.Response(first)
+            : secondPageFails ? IntegrationTransport.Response(status: 503) : IntegrationTransport.Response(second));
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(sonarr ? _episode.Id : _movie.Id));
+        Assert.Equal(!secondPageFails, status.IsComplete);
+        Assert.Equal(secondPageFails ? ["first", "second"] : new[] { "first", "second", "third" },
+            status.Items.Select(row => row.ReleaseTitle));
+        if (secondPageFails)
+            Assert.Equal("queue page 2: HTTP 503", Assert.Single(status.Errors).Reason);
+        else
+            Assert.Empty(status.Errors);
+        var prefix = sonarr ? "/api/v3/queue?seriesIds=7&includeEpisode=true&pageSize=1000"
+            : "/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200";
+        Assert.Equal(new[] { prefix + "&sortKey=added&sortDirection=ascending&page=1", prefix + "&sortKey=added&sortDirection=ascending&page=2" },
+            _requests.Where(path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The read cap counts upstream records before filtering or applying the response cap.</summary>
+    [Fact]
+    public async Task QueueStatusStopsAtTheReadCap()
+    {
+        var records = JsonSerializer.Serialize(new
+        {
+            totalRecords = 1001,
+            records = Enumerable.Repeat(new { movieId = 99 }, 199).Append(new { movieId = 42 })
+        });
         Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
-            ? IntegrationTransport.Response("""{"totalRecords":1001,"records":[{"seriesId":7,"episode":{"seasonNumber":1,"episodeNumber":2},"status":"queued"}]}""")
-            : Standard(request));
-        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_series.Id));
-        Assert.Single(status.Items);
+            ? IntegrationTransport.Response(records) : Standard(request));
+
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.Equal(5, status.Items.Count);
         Assert.False(status.IsComplete);
-        Assert.Equal("the queue lists 1001 rows; only the first 1 were read", Assert.Single(status.Errors).Reason);
+        Assert.Equal("the queue lists 1001 rows; only the first 1000 were read", Assert.Single(status.Errors).Reason);
+        Assert.Equal(5, _requests.Count(path => path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
     }
 
     [Fact]
