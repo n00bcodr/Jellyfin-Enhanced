@@ -703,8 +703,11 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.True(status.IsComplete);
         Assert.Contains("/api/v3/queue?movieIds=42&includeMovie=false&pageSize=200", _requests);
         Assert.DoesNotContain(_requests, path => path.Contains("series", StringComparison.Ordinal));
+        // The release title and quality tell two downloads apart (N5); nothing else of the record is sent.
+        Assert.Equal("Secret.2010.1080p.BluRay", row.ReleaseTitle);
+        Assert.Equal("Bluray-1080p", row.Quality);
         var json = JsonSerializer.Serialize(status);
-        foreach (var field in new[] { "title", "subtitle", "posterUrl", "movieId", "downloadId" })
+        foreach (var field in new[] { "\"title\"", "subtitle", "posterUrl", "movieId", "downloadId", "SECRET-DOWNLOAD-ID", "outputPath" })
             Assert.DoesNotContain(field, json, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -755,6 +758,40 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.Equal(500, status.Items.Count);
         Assert.Equal("status response is limited to 500 rows", Assert.Single(status.Errors).Reason);
         Assert.False(status.IsComplete);
+    }
+
+    [Theory]
+    [InlineData(1500, false)]
+    [InlineData(1, true)]
+    [InlineData(null, true)]
+    public async Task AQueueReadTheArrSaysIsCutKeepsItsRowsButIsNotComplete(int? totalRecords, bool complete)
+    {
+        // N3: Radarr pages its queue; past one page totalRecords says more rows exist than were returned.
+        var records = JsonSerializer.Serialize(new { totalRecords, records = new[] { new { movieId = 42, status = "queued" } } });
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response(records) : Standard(request));
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_movie.Id));
+        Assert.Single(status.Items);
+        Assert.Equal(complete, status.IsComplete);
+        if (complete)
+        {
+            Assert.Empty(status.Errors);
+            return;
+        }
+        var error = Assert.Single(status.Errors);
+        Assert.Equal(("movies", "the queue lists 1500 rows; only the first 1 were read"), (error.InstanceName, error.Reason));
+    }
+
+    [Fact]
+    public async Task ACutSonarrQueueIsNotComplete()
+    {
+        Respond(request => request.RequestUri!.AbsolutePath == "/api/v3/queue"
+            ? IntegrationTransport.Response("""{"totalRecords":1001,"records":[{"seriesId":7,"episode":{"seasonNumber":1,"episodeNumber":2},"status":"queued"}]}""")
+            : Standard(request));
+        var status = Ok<ArrItemStatusDto>(await _controller.GetStatus(_series.Id));
+        Assert.Single(status.Items);
+        Assert.False(status.IsComplete);
+        Assert.Equal("the queue lists 1001 rows; only the first 1 were read", Assert.Single(status.Errors).Reason);
     }
 
     [Fact]
@@ -832,7 +869,8 @@ public sealed class ApiArrSearchTests : IDisposable
         "/api/v3/rootfolder" => """[{"path":"/movies","freeSpace":200}]""",
         "/api/v3/movie/lookup" => """[{"tmdbId":27205}]""",
         "/api/v3/queue" when request.Headers.GetValues("X-Api-Key").Single() == "rk" => """
-        {"records":[{"movieId":42,"title":"Secret","posterUrl":"Secret","status":"downloadClientUnavailable","size":0,"sizeleft":0},
+        {"records":[{"movieId":42,"title":"Secret.2010.1080p.BluRay","posterUrl":"Secret","downloadId":"SECRET-DOWNLOAD-ID","outputPath":"/downloads/x",
+                     "quality":{"quality":{"id":7,"name":"Bluray-1080p"}},"status":"downloadClientUnavailable","size":0,"sizeleft":0},
                     {"movieId":99,"status":"downloading","size":100,"sizeleft":50}]}
         """,
         "/api/v3/queue" => """

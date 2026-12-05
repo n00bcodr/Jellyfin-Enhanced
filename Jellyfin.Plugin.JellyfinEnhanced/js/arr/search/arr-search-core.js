@@ -62,6 +62,8 @@
      * @property {number|null} seasonNumber
      * @property {number|null} episodeNumber
      * @property {string|null} [groupKey] Opaque id of the arr download the row belongs to (null: none given).
+     * @property {string|null} [quality] The release's quality name (e.g. Bluray-1080p).
+     * @property {string|null} [releaseTitle] The download's release title; shown only to tell alike rows apart.
      */
 
     /**
@@ -365,19 +367,31 @@
     };
 
     /**
+     * HTTP statuses a reverse proxy or CDN answers when it stopped waiting for
+     * Jellyfin, which may already have sent the write on: 408 (request
+     * timeout), 504 (gateway timeout), 520 (Cloudflare: the origin reset the
+     * connection) and 524 (Cloudflare: the origin took too long). A 502 is not
+     * one: it stays a failure unless its body says outcomeUnknown.
+     */
+    const GATEWAY_TIMEOUTS = [408, 504, 520, 524];
+
+    /**
      * Whether a failed write may still have gone through: our own client
      * timeout (A8), the server's answer that the arr got the write and did not
-     * answer in time (504 with outcomeUnknown), or any other 504: a reverse
-     * proxy's gateway timeout can follow a write that went through, so a
-     * second grab or add must not look safe.
+     * answer in time (outcomeUnknown in the body), a proxy's gateway timeout
+     * (GATEWAY_TIMEOUTS), or the connection failing with no HTTP answer
+     * (fetch's TypeError) or a success answer that could not be read
+     * (SyntaxError): the request may have reached the server, so a second
+     * grab or add must not look safe.
      * @param {any} err
      * @returns {boolean}
      */
     P.isOutcomeUnknown = (err) => {
         if (P.isTimeout(err)) return true;
-        if (err?.status === 504) return true;
+        if (GATEWAY_TIMEOUTS.includes(err?.status)) return true;
         const json = err?.responseJSON;
-        return !!json && typeof json === 'object' && json.outcomeUnknown === true;
+        if (!!json && typeof json === 'object' && json.outcomeUnknown === true) return true;
+        return !err?.status && (err?.name === 'TypeError' || err?.name === 'SyntaxError');
     };
 
     /**
@@ -722,7 +736,7 @@
 
     /**
      * The title of a queue group: "Season 2 · 10 episodes" for a pack, S01E02 for a
-     * Sonarr episode row, else the item's name (never a release or downloader title).
+     * Sonarr episode row, else the item's name (never the release title: P.collidingGroups decides when that is shown too).
      * @param {{type: string, item: QueueRow, count: number}} group
      * @param {string|null|undefined} itemName
      * @returns {string}
@@ -732,6 +746,25 @@
         if (group.type === 'seasonPack') return JE.t('arr_search_season_pack', { season: /** @type {number} */ (row.seasonNumber), count: group.count });
         if (row.service === 'sonarr' && Number.isFinite(row.seasonNumber) && Number.isFinite(row.episodeNumber)) return P.episodeCode(row.seasonNumber, row.episodeNumber);
         return itemName || '—';
+    };
+
+    /**
+     * The queue groups that would read alike: two or more with the same title
+     * (P.queueTitle) on the same instance, such as two season packs of one season
+     * in different releases. Manage shows their release titles to tell them apart (N5).
+     * @param {{type: string, item: QueueRow, count: number}[]} groups From P.groupQueue.
+     * @param {string|null|undefined} itemName
+     * @returns {Set<{type: string, item: QueueRow, count: number}>}
+     */
+    P.collidingGroups = (groups, itemName) => {
+        /** @type {Map<string, {type: string, item: QueueRow, count: number}[]>} */
+        const byLabel = new Map();
+        for (const group of Array.isArray(groups) ? groups : []) {
+            const key = JSON.stringify([group.item.instanceName, P.queueTitle(group, itemName)]);
+            if (!byLabel.has(key)) byLabel.set(key, []);
+            /** @type {any[]} */ (byLabel.get(key)).push(group);
+        }
+        return new Set(Array.from(byLabel.values()).filter((list) => list.length > 1).flat());
     };
 
     // ── DOM helpers ───────────────────────────────────────────────────────────

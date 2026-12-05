@@ -18,7 +18,7 @@ const MOVIE_CTX = {
   targets: [{ instanceName: 'movies', service: 'radarr', monitored: true, hasFile: true }],
 };
 const PARTIAL = {
-  items: [{ instanceName: 'TV', service: 'sonarr', status: 'importing', progress: 42.37, timeRemaining: '00:05:09', seasonNumber: 1, episodeNumber: 2, title: 'PRIVATE.DOWNLOADER.RELEASE.NAME' }],
+  items: [{ instanceName: 'TV', service: 'sonarr', status: 'importing', progress: 42.37, timeRemaining: '00:05:09', seasonNumber: 1, episodeNumber: 2, title: 'PRIVATE.DOWNLOADER.RELEASE.NAME', releaseTitle: 'PRIVATE.DOWNLOADER.RELEASE.NAME' }],
   errors: [{ instanceName: 'Backup TV', reason: 'page 1: network error' }],
   isComplete: false,
 };
@@ -100,7 +100,7 @@ function setup(t, { config = {}, routes = {}, timing = { pollMs: 60000, maxPolls
   return { ...h, P, requests, wait, until, dialog, body, foot, status, calls, toasts, footTexts, open, setVisibility, click, done, openedPages, switchUser };
 }
 
-test('status rows show the lifecycle chip, a labelled progress bar and meta under the context name; never a release title; degraded notice for tracking instances', async t => {
+test('status rows show the lifecycle chip, a labelled progress bar and meta under the context name; no release title on a row nothing else looks like; degraded notice for tracking instances', async t => {
   const s = setup(t, { routes: { '/arr/search/context': EPISODE_CTX, '/arr/search/status': PARTIAL } });
   const handle = s.P.openManage(ITEM);
   assert.equal(s.dialog().querySelector('.je-as-title').textContent, 'dnsarr_search_manage');
@@ -120,7 +120,7 @@ test('status rows show the lifecycle chip, a labelled progress bar and meta unde
   assert.deepEqual(['aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-label'].map(a => bar.getAttribute(a)), ['0', '100', '42.4', 'arr_search_progress:42.4']);
   assert.equal(bar.querySelector('.je-as-bar-fill').style.width, '42.37%');
   assert.deepEqual(Array.from(row.querySelectorAll('.je-as-q-meta span')).map(e => e.textContent), ['42%', 'arr_search_time_remaining:5m 9s', 'Sonarr · TV']);
-  assert.ok(!s.dialog().textContent.includes('PRIVATE'), 'no downloader title is ever shown');
+  assert.ok(!s.dialog().textContent.includes('PRIVATE'), 'a release title only shows to tell alike rows apart (N5)');
 
   const notice = progress.querySelector('.je-as-notice');
   assert.equal(notice.getAttribute('role'), 'status');
@@ -142,7 +142,7 @@ test('status rows show the lifecycle chip, a labelled progress bar and meta unde
   await s.done();
 });
 
-test('progress null shows no bar and no 0 %; a movie row is titled by the context; A7 states; errors of instances that do not track the item are not shown (K18)', async t => {
+test('progress null shows no bar and no 0 %; a movie row is titled by the context; A7 states; every status error is shown, also for an instance that does not track the item (N1)', async t => {
   let answer = { items: [{ instanceName: 'movies', service: 'radarr', status: 'queued', progress: null, timeRemaining: null }], errors: [], isComplete: true };
   const s = setup(t, { routes: { '/arr/search/context': MOVIE_CTX, '/arr/search/status': () => answer } });
   await s.open();
@@ -154,12 +154,12 @@ test('progress null shows no bar and no 0 %; a movie row is titled by the contex
   assert.equal(s.body().querySelector('.je-as-notice'), null);
   assert.equal(s.body().querySelector('.je-as-target .je-as-switch').textContent, 'arr_search_monitor_scope_movie');
 
-  // An instance that does not track the movie failed: the answer still counts as complete (K18).
+  // The server sends an error only when it could not tell what an instance has: the answer is incomplete,
+  // whichever instance it names (N1; this used to be hidden for instances the context did not list).
   answer = { items: [{ instanceName: 'movies', service: 'radarr', status: 'importBlocked', progress: 100 }], errors: [{ instanceName: 'other', reason: 'down' }], isComplete: false };
   await s.open();
   assert.equal(s.body().querySelector('.je-as-chip').textContent, 'arr_search_status_import_blocked');
-  assert.equal(s.body().querySelector('.je-as-notice'), null);
-  assert.ok(!s.body().textContent.includes('other: down'));
+  assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-notice .je-as-errors div')).map(e => e.textContent), ['other: down']);
 
   // An aggregate row (named after the service) and a missing isComplete are degraded.
   answer = { items: [{ instanceName: 'movies', service: 'radarr', status: 'importpending', progress: 100 }], errors: [{ instanceName: 'Radarr', reason: 'status response is limited to 500 rows' }], isComplete: false };
@@ -170,6 +170,50 @@ test('progress null shows no bar and no 0 %; a movie row is titled by the contex
   await s.open();
   assert.ok(s.body().querySelector('.je-as-notice'), 'missing isComplete is not a success');
   assert.ok(!s.body().textContent.includes('arr_search_queue_empty'));
+  await s.done();
+});
+
+test('an instance renamed while Manage is open: its status error is shown and the empty queue is not called empty (N1)', async t => {
+  // The context was read while the instance was "TV"; the admin then renamed it, and its queue read failed.
+  let answer = { items: [{ instanceName: 'TV', service: 'sonarr', status: 'downloading', progress: 10, seasonNumber: 1, episodeNumber: 2 }], errors: [], isComplete: true };
+  const s = setup(t, { timing: { pollMs: 5, maxPolls: 60 }, routes: { '/arr/search/context': EPISODE_CTX, '/arr/search/status': () => answer } });
+  await s.open();
+  assert.equal(s.body().querySelectorAll('.je-as-q').length, 1);
+  answer = { items: [], errors: [{ instanceName: 'TV (rig)', reason: 'HTTP 500' }], isComplete: false };
+  await s.until(() => s.body().querySelector('.je-as-notice'), 'the degraded notice');
+  assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-notice .je-as-errors div')).map(e => e.textContent), ['TV (rig): HTTP 500']);
+  assert.ok(!s.body().textContent.includes('arr_search_queue_empty'), 'an incomplete answer never reads as an empty queue');
+  // An error the context already lists is not listed twice, but the answer still reads as incomplete.
+  answer = { items: [], errors: [{ instanceName: 'Backup TV', reason: 'two instances share this name; rename one in the *arr settings' }], isComplete: false };
+  await s.done();
+  const dup = setup(t, { routes: { '/arr/search/context': { ...EPISODE_CTX, errors: [{ instanceName: 'Backup TV', reason: 'two instances share this name; rename one in the *arr settings' }] }, '/arr/search/status': () => answer } });
+  await dup.open();
+  const notice = dup.body().querySelector('.je-as-notice');
+  assert.ok(notice, 'incomplete');
+  assert.equal(notice.querySelector('.je-as-errors'), null, 'the line is in the context errors below');
+  assert.equal(Array.from(dup.body().querySelectorAll('.je-as-errors div')).filter(e => e.textContent.startsWith('Backup TV: two')).length, 1);
+  assert.ok(!dup.body().textContent.includes('arr_search_queue_empty'));
+  await dup.done();
+});
+
+test('two downloads that read alike (two packs of one season) show their release titles; each row shows its quality; titles stay text (N5)', async t => {
+  const pack = (e, groupKey, quality, releaseTitle) => ({ instanceName: 'Sonarr (rig)', service: 'sonarr', status: 'importBlocked', progress: 100, seasonNumber: 1, episodeNumber: e, groupKey, quality, releaseTitle });
+  const blu = [1, 2, 3, 4, 5, 6].map(e => pack(e, 'aaaaaaaaaaaaaaaa', 'Bluray-1080p', 'Show.S01.1080p.BluRay.x264-GRP'));
+  const web = [1, 2, 3, 4, 5, 6].map(e => pack(e, 'bbbbbbbbbbbbbbbb', 'WEBDL-1080p', 'Show.S01.1080p.WEB-DL<img src=x onerror=alert(1)>'));
+  const lone = { instanceName: 'Sonarr (rig)', service: 'sonarr', status: 'downloading', progress: 5, seasonNumber: 1, episodeNumber: 7, groupKey: null, quality: 'HDTV-720p', releaseTitle: 'Show.S01E07.720p.HDTV' };
+  const ctx = { ...EPISODE_CTX, kind: 'season', episodeNumber: null, targets: [{ instanceName: 'Sonarr (rig)', service: 'sonarr', monitored: true, hasFile: true, episodeFileCount: 0, episodeCount: 7 }] };
+  const s = setup(t, { routes: { '/arr/search/context': ctx, '/arr/search/status': { items: [...blu, ...web, lone], errors: [], isComplete: true } } });
+  await s.open();
+  const rows = Array.from(s.body().querySelectorAll('.je-as-q'));
+  assert.equal(rows.length, 3);
+  const packs = rows.filter(r => r.querySelector('.je-as-q-title').textContent === 'arr_search_season_pack:1|6');
+  assert.equal(packs.length, 2, 'two packs, not one');
+  assert.deepEqual(packs.map(r => r.querySelector('.je-as-q-release').textContent).sort(), ['Show.S01.1080p.BluRay.x264-GRP', 'Show.S01.1080p.WEB-DL<img src=x onerror=alert(1)>']);
+  assert.equal(s.body().querySelector('img'), null, 'a release title is text, never markup');
+  assert.deepEqual(packs.map(r => r.querySelector('.je-as-q-meta .je-as-badge').textContent).sort(), ['Bluray-1080p', 'WEBDL-1080p']);
+  const single = rows.find(r => r.querySelector('.je-as-q-title').textContent === 'S01E07');
+  assert.equal(single.querySelector('.je-as-q-release'), null, 'a row nothing else looks like keeps one line');
+  assert.equal(single.querySelector('.je-as-q-meta .je-as-badge').textContent, 'HDTV-720p');
   await s.done();
 });
 

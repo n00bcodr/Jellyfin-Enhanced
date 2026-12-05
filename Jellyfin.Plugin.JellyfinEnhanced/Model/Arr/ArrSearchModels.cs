@@ -242,6 +242,17 @@ public sealed class ArrItemQueueRowDto
     [JsonPropertyName("sizeRemaining")]
     public long? SizeRemaining { get; set; }
 
+    /// <summary>The release's quality name (e.g. "Bluray-1080p"), or null when the arr gives none.</summary>
+    [JsonPropertyName("quality")]
+    public string? Quality { get; set; }
+
+    /// <summary>
+    /// The download's release title as the arr lists it (the same kind of name Interactive Search shows),
+    /// or null. Manage shows it only to tell apart downloads whose other labels are the same.
+    /// </summary>
+    [JsonPropertyName("releaseTitle")]
+    public string? ReleaseTitle { get; set; }
+
     [JsonPropertyName("seasonNumber")]
     public int? SeasonNumber { get; set; }
 

@@ -197,6 +197,43 @@ test('a read cut off by the client timeout is a timeout (K1), the caller\'s own 
   await assert.rejects(pending, err => { assert.equal(h.P.isAbort(err, ctl.signal), true); assert.equal(h.P.isTimeout(err), false); return true; });
 });
 
+test('a proxy gateway timeout (408, 504, 520, 524), a dropped connection or an unreadable success on a write is an unknown outcome; 502 and 500 stay failures (N2)', async t => {
+  let reply = null;
+  const h = setup(t, { routes: { '/arr/search/grab': () => reply(), '/arr/search/add': () => reply(), '/arr/search/monitor': () => reply() } });
+  const { P } = h;
+  const writes = [
+    () => P.grab(MOVIE, 'k'),
+    () => P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv' }),
+    () => P.setMonitored(MOVIE, true, 'tv'),
+  ];
+  /** Every write fails with `make()`; `unknown` is what describeWriteError must say. */
+  const expect = async (make, unknown, what) => {
+    reply = make;
+    for (const write of writes) {
+      const before = h.requests.length;
+      await assert.rejects(write(), err => {
+        assert.equal(P.isOutcomeUnknown(err), unknown, what);
+        assert.equal(plain(P.describeWriteError(err)).tone, unknown ? 'warning' : 'error', what);
+        return true;
+      });
+      assert.equal(h.requests.length - before, 1, `${what}: sent once`);
+    }
+  };
+  const html = status => () => new Response('<html>proxy</html>', { status, headers: { 'Content-Type': 'text/html' } });
+  await expect(html(524), true, 'Cloudflare 524');
+  await expect(html(520), true, 'Cloudflare 520');
+  await expect(html(408), true, '408 request timeout');
+  await expect(html(504), true, 'a bare 504');
+  await expect(() => { throw new TypeError('Failed to fetch'); }, true, 'the connection failed with no answer');
+  await expect(() => new Response('<html>signed in</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }), true, 'a 200 that is not JSON');
+  await expect(html(502), false, 'a 502 is a failure');
+  await expect(() => jsonResponse({ error: 'Bad gateway', outcomeUnknown: true }, 502), true, 'a 502 whose body says outcomeUnknown');
+  await expect(() => jsonResponse({ error: 'Grab failed: HTTP 500' }, 500), false, 'a 500 is a failure');
+  await expect(() => jsonResponse({ error: 'bad' }, 400), false, 'a 400 is a refusal');
+  // A refusal JE raises itself before sending is not unknown either.
+  await assert.rejects(P.setMonitored(MOVIE, 'yes', 'tv'), err => { assert.equal(P.isOutcomeUnknown(err), false); return true; });
+});
+
 test('writes go once (no retry on a 502); a write timeout is an unknown outcome (A8); 410 is an expired list', async t => {
   let grabStatus = 502;
   const routesRef = { grab: null };

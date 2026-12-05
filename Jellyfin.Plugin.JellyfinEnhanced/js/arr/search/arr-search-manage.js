@@ -187,18 +187,17 @@
             && !!ctx.serviceConfigured && !!ctx.hasIdentity && ctx.targets.length > 0;
 
         /**
-         * The status errors worth showing: the tracking instances' and aggregate rows
-         * (named after the service or unnamed), never an instance that does not track the item (K18).
+         * The status errors to list under the "couldn't be read" notice: every one the
+         * server sent (each means the answer is incomplete, including an instance the
+         * loaded context does not name, such as one renamed while the dialog is open: N1),
+         * except a line the context's own error list already shows word for word.
          * @param {{instanceName: string, reason: string}[]} errors
          * @returns {{instanceName: string, reason: string}[]}
          */
-        const relevantErrors = (errors) => {
-            const names = new Set((ctx?.targets || []).map((/** @type {any} */ t) => t.instanceName));
-            return errors.filter((err) => {
-                if (!err || typeof err !== 'object') return false;
-                const name = String(err.instanceName || '').trim();
-                return !name || /^(sonarr|radarr)$/i.test(name) || names.has(err.instanceName);
-            });
+        const statusErrorsToList = (errors) => {
+            const shown = new Set((ctx?.errors || []).filter((/** @type {any} */ e) => !!e && typeof e === 'object')
+                .map((/** @type {any} */ e) => errorLine(e)));
+            return errors.filter((err) => !!err && typeof err === 'object' && !shown.has(errorLine(err)));
         };
 
         /**
@@ -217,9 +216,11 @@
         /**
          * One queue group (an episode, a movie, or a folded season pack).
          * @param {{type: string, item: any, episodes: any[], count: number}} group
+         * @param {boolean} [showRelease] Another row has the same title on the same instance:
+         *   add the release title as a second line so the two can be told apart (N5).
          * @returns {HTMLElement}
          */
-        const queueRow = (group) => {
+        const queueRow = (group, showRelease = false) => {
             const row = group.item;
             const state = P.queueStatus(row.status);
             const box = P.el('div', 'je-as-q');
@@ -229,6 +230,8 @@
             chip.style.background = state.color;
             head.appendChild(chip);
             box.appendChild(head);
+            const release = typeof row.releaseTitle === 'string' ? row.releaseTitle.trim() : '';
+            if (showRelease && release) box.appendChild(P.el('div', 'je-as-q-release', release));
 
             const progress = clampProgress(row.progress);
             if (progress !== null) {
@@ -251,6 +254,8 @@
                 box.classList.add('je-as-q-stale');
                 meta.appendChild(P.el('span', '', JE.t('arr_search_status_last_known')));
             }
+            const quality = typeof row.quality === 'string' ? row.quality.trim() : '';
+            if (quality) meta.appendChild(P.el('span', 'je-as-badge', quality));
             if (progress !== null) meta.appendChild(P.el('span', '', `${progress.toFixed(0)}%`));
             const time = P.formatTimeRemaining(row.timeRemaining);
             if (time) meta.appendChild(P.el('span', '', JE.t('arr_search_time_remaining', { time })));
@@ -273,9 +278,9 @@
                 parts.push(loading);
             }
             if (transportError && !pending) parts.push(inlineMessage('error', JE.t('arr_search_status_refresh_failed'), true));
-            const errors = pending ? [] : relevantErrors(queueErrors);
-            // Errors only from instances that do not track the item leave the answer complete (K18).
-            const complete = !pending && (queueComplete || (queueErrors.length > 0 && errors.length === 0));
+            const errors = pending ? [] : statusErrorsToList(queueErrors);
+            // Only the server's isComplete makes the queue complete: any error it sent leaves it incomplete (N1).
+            const complete = !pending && queueComplete;
             // A failed read is already said above; "degraded" without a named instance would repeat it.
             if (errors.length || (!complete && !transportError && !pending)) {
                 const notice = P.el('div', 'je-as-notice');
@@ -286,7 +291,9 @@
             }
             if (queue.length) {
                 const box = section(JE.t('requests_downloads'));
-                for (const group of P.groupQueue(queue)) box.appendChild(queueRow(group));
+                const groups = P.groupQueue(queue);
+                const twins = P.collidingGroups(groups, ctx?.name);
+                for (const group of groups) box.appendChild(queueRow(group, twins.has(group)));
                 parts.push(box);
             } else if (pending) {
                 // The loading line above is all there is to say.
@@ -827,6 +834,7 @@
 .je-as-manage .je-as-inline{padding:6px 0;justify-content:flex-start;text-align:left}
 .je-as-manage .je-as-notice .je-as-errors{margin:0 0 8px 28px}
 .je-as-manage .je-as-q-title{font-weight:500}
+.je-as-manage .je-as-q-release{font-size:.85em;opacity:.75;margin:2px 0 4px;overflow-wrap:anywhere;word-break:break-word}
 .je-as-manage .je-as-q-stale{opacity:.7}
 .je-as-manage .je-as-q-loading{margin:0}
 .je-as-manage .je-as-waiting{font-style:italic}

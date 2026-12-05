@@ -9,6 +9,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 internal sealed class ArrManageQueue(ArrHttp http)
 {
     private const int MaxRows = 500;
+    private const int RadarrPageSize = 200;
+    private const int SonarrPageSize = 1000;
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 64 });
     private long _queueGeneration;
 
@@ -24,13 +26,16 @@ internal sealed class ArrManageQueue(ArrHttp http)
         var truncated = false;
         for (var index = 0; index < snapshots.Length; index++)
         {
-            var (rows, error) = snapshots[index];
+            var (rows, error, partial) = snapshots[index];
             var match = matches[index];
             if (error != null)
             {
                 result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, error));
                 continue;
             }
+            // A cut queue read keeps its rows, but the answer is not complete (the rest may be this item's).
+            if (partial != null)
+                result.Errors.Add(ArrInstanceConfiguration.Error(match.Instance.Name, partial));
             foreach (var row in rows.Where(row => Includes(item, match, row)))
             {
                 if (result.Items.Count == MaxRows)
@@ -56,9 +61,10 @@ internal sealed class ArrManageQueue(ArrHttp http)
             return cached;
 
         var radarr = service == "radarr";
+        var pageSize = radarr ? RadarrPageSize : SonarrPageSize;
         var path = radarr
-            ? $"/api/v3/queue?movieIds={match.ArrId}&includeMovie=false&pageSize=200"
-            : $"/api/v3/queue?seriesIds={match.ArrId}&includeEpisode=true&pageSize=1000";
+            ? $"/api/v3/queue?movieIds={match.ArrId}&includeMovie=false&pageSize={pageSize}"
+            : $"/api/v3/queue?seriesIds={match.ArrId}&includeEpisode=true&pageSize={pageSize}";
         var (node, error) = await http.SendAsync(match.Instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct,
             generation: generation).ConfigureAwait(false);
         var records = (node as JsonObject)?["records"];
@@ -67,13 +73,24 @@ internal sealed class ArrManageQueue(ArrHttp http)
 
         var rows = Objects(records)
             .Where(row => Int(row[radarr ? "movieId" : "seriesId"]) == match.ArrId)
-            .Take(1000)
+            .Take(SonarrPageSize)
             .Select(row => Map(row, service, match.Instance.Name))
             .ToArray();
-        var snapshot = new QueueSnapshot(rows, error);
+        var snapshot = new QueueSnapshot(rows, error, error == null ? Partial(node, records) : null);
         if (generation == ArrInstanceConfiguration.Generation && queueGeneration == Interlocked.Read(ref _queueGeneration))
             _cache.Set(key, snapshot, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(5) });
         return snapshot;
+    }
+
+    /// <summary>
+    /// Why one queue read is not the whole queue, or null when it is: the arr says it has more
+    /// records (<c>totalRecords</c>) than the page returned, as it does past one page.
+    /// </summary>
+    private static string? Partial(JsonNode? node, JsonNode? records)
+    {
+        var total = LongN((node as JsonObject)?["totalRecords"]);
+        var read = (records as JsonArray)?.Count ?? 0;
+        return total > read ? $"the queue lists {total} rows; only the first {read} were read" : null;
     }
 
     private static bool Includes(ArrResolvedItem item, ArrInstanceMatch match, QueueRow row) => item.Kind switch
@@ -108,12 +125,16 @@ internal sealed class ArrManageQueue(ArrHttp http)
                 ? time : null,
             TotalSize = size,
             SizeRemaining = sizeLeft,
+            Quality = NonBlank(Str(((row["quality"] as JsonObject)?["quality"] as JsonObject)?["name"])),
+            ReleaseTitle = NonBlank(Str(row["title"])),
             SeasonNumber = service == "sonarr" ? IntN(episode?["seasonNumber"] ?? row["seasonNumber"]) : null,
             EpisodeNumber = service == "sonarr" ? IntN(episode?["episodeNumber"] ?? row["episodeNumber"]) : null
         };
 
         return new(IntN(row["episodeId"] ?? episode?["id"]), IntN(episode?["tvdbId"]), dto);
     }
+
+    private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static long? ByteSize(JsonNode? node)
     {
@@ -148,6 +169,7 @@ internal sealed class ArrManageQueue(ArrHttp http)
 
     private static string? Canonical(string? value) => value?.Trim().Replace("_", "").Replace("-", "").ToLowerInvariant();
 
-    private sealed record QueueSnapshot(QueueRow[] Rows, string? Error);
+    /// <summary>One instance's queue read: its rows, a failure (no rows), or a reason it is incomplete (rows kept).</summary>
+    private sealed record QueueSnapshot(QueueRow[] Rows, string? Error, string? Partial);
     private sealed record QueueRow(int? EpisodeId, int? TvdbId, ArrItemQueueRowDto Dto);
 }
