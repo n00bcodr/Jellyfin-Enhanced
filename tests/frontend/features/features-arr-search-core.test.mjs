@@ -379,7 +379,7 @@ test('Search reports instances that got the request but did not answer in time a
   assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_started:1 arr_search_outcome_unknown_on:tv, tv4k']);
   answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }, { instanceName: 'tv', reason: 'x', outcomeUnknown: true }] };
   await h.P.runAutoSearch(MOVIE, handle);
-  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown_on:tv arr_search_none_started: other: HTTP 500']);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown_on:tv arr_search_not_started_on:other|HTTP 500']);
   // outcomeUnknown false is an ordinary failure.
   answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }] };
   await h.P.runAutoSearch(MOVIE, handle);
@@ -397,6 +397,37 @@ test('Search reports instances that got the request but did not answer in time a
   assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown']);
   assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 7);
   handle.close();
+  await h.wait(30);
+});
+
+test('Search reports every outcome by instance: started, may have started, and each definite failure on its own instance (r4 S8)', async t => {
+  let answer = null;
+  const h = setup(t, { routes: { '/arr/search/auto': () => answer } });
+  const handle = h.P.openDialog({ title: 'Manage' });
+  const status = () => [h.document.querySelector('.je-as-status').className.replace('je-as-status je-as-status-', ''), h.document.querySelector('.je-as-status-text')?.textContent];
+  const run = async (value) => { answer = value; await h.P.runAutoSearch(MOVIE, handle); return status(); };
+  const refused = (instanceName, reason = 'HTTP 500') => ({ instanceName, reason, outcomeUnknown: false });
+  const unknown = instanceName => ({ instanceName, reason: 'no answer', outcomeUnknown: true });
+
+  // A may have started, B refused: B's refusal is B's, not a failure of the whole search.
+  assert.deepEqual(await run({ dispatched: [], errors: [unknown('a'), refused('b')] }), ['warning', 'arr_search_outcome_unknown_on:a arr_search_not_started_on:b|HTTP 500']);
+  // A started, B refused: a warning that names B, not a success.
+  assert.deepEqual(await run({ dispatched: [{ instanceName: 'a' }], errors: [refused('b')] }), ['warning', 'arr_search_started:1 arr_search_not_started_on:b|HTTP 500']);
+  // C started, A may have, B refused: all three outcomes.
+  assert.deepEqual(await run({ dispatched: [{ instanceName: 'c' }], errors: [unknown('a'), refused('b', 'refused')] }), ['warning', 'arr_search_started:1 arr_search_outcome_unknown_on:a arr_search_not_started_on:b|refused']);
+  // Every instance refused: the all-failed words, each refusal named.
+  assert.deepEqual(await run({ dispatched: [], errors: [refused('b', 'r1'), refused('d', 'r2')] }), ['error', 'arr_search_none_started: b: r1; d: r2']);
+  // More than three: three named, then "+N more".
+  assert.deepEqual(await run({ dispatched: [], errors: ['b', 'd', 'e', 'f', 'g'].map(n => refused(n)) }), ['error', 'arr_search_none_started: b: HTTP 500; d: HTTP 500; e: HTTP 500; arr_search_more_failed:2']);
+  assert.deepEqual(await run({ dispatched: [{ instanceName: 'a' }], errors: ['b', 'd', 'e', 'f'].map(n => refused(n)) }), ['warning', 'arr_search_started:1 arr_search_not_started_on:b|HTTP 500 arr_search_not_started_on:d|HTTP 500 arr_search_not_started_on:e|HTTP 500 arr_search_more_failed:1']);
+  // Success only when everything started.
+  assert.deepEqual(await run({ dispatched: [{ instanceName: 'a' }, { instanceName: 'b' }], errors: [] }), ['success', 'arr_search_started:2']);
+  handle.close();
+
+  // From the menu (no dialog) the toast names the refused instance too, escaped.
+  answer = { dispatched: [{ instanceName: 'a' }], errors: [refused('<b>4k</b>')] };
+  await h.P.runAutoSearch(MOVIE);
+  assert.equal(h.toasts().at(-1), 'arr_search_started:1 arr_search_not_started_on:&lt;b&gt;4k&lt;/b&gt;|HTTP 500');
   await h.wait(30);
 });
 

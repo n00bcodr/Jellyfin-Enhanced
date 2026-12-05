@@ -1228,6 +1228,8 @@
     "arr_search_started_downloads": "Search started on {count} instances. Follow it on the Downloads page.",
     "arr_search_started_downloads_one": "Search started on {count} instance. Follow it on the Downloads page.",
     "arr_search_none_started": "Couldn't start the search",
+    "arr_search_not_started_on": "Couldn't start the search on {instance}: {reason}",
+    "arr_search_more_failed": "+{count} more",
     "arr_search_waiting_for_arr": "Sent. Waiting for Sonarr or Radarr to pick it up…",
     "arr_search_queue_empty": "Nothing for this item is in the download queue.",
     "arr_search_status_degraded": "Some Sonarr or Radarr instances couldn't be read.",

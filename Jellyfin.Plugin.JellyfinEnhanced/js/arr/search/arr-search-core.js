@@ -533,10 +533,32 @@
         return 'toast';
     };
 
+    /** How many definite failures a search report names one by one; the rest are "+N more". */
+    const REPORTED_FAILURES = 3;
+
     /**
-     * Say what an automatic search did. Instances whose answer did not come in
-     * time (outcomeUnknown) are "may still have started" (a warning), never
-     * failures: searching again could start a second search.
+     * The definite failures of a search, each with its own instance and reason,
+     * the first REPORTED_FAILURES of them, then "+N more".
+     * @param {DispatchError[]} failed
+     * @param {(e: DispatchError) => string} format One failure's words.
+     * @param {string} separator
+     * @returns {string}
+     */
+    function failureList(failed, format, separator) {
+        const shown = failed.slice(0, REPORTED_FAILURES).map(format);
+        if (failed.length > REPORTED_FAILURES) shown.push(JE.t('arr_search_more_failed', { count: failed.length - REPORTED_FAILURES }));
+        return shown.join(separator);
+    }
+
+    /**
+     * Say what an automatic search did, instance by instance (r4 S8): how many
+     * started, where it may have started (instances whose answer did not come in
+     * time, outcomeUnknown: a warning, never a failure, as searching again could
+     * start a second search) and each definite failure with its instance and
+     * reason (the first three, then "+N more"). Success only when every instance
+     * started; an error only when it started nowhere and nowhere may have; a
+     * warning for every mix. "Couldn't start the search: …" is the wording only
+     * when nothing started or may have started.
      * @param {{dispatched: any[], errors: DispatchError[]}} result
      * @param {DialogHandle|null} [handle]
      * @param {number} [epoch]
@@ -546,22 +568,35 @@
         const errors = result.errors.filter((e) => !!e && typeof e === 'object');
         const unknown = errors.filter((e) => e.outcomeUnknown === true);
         const failed = errors.filter((e) => e.outcomeUnknown !== true);
-        if (unknown.length > 0) {
-            const names = unknown.map((e) => String(e.instanceName || '').trim()).filter(Boolean).join(', ');
-            /** @type {string[]} */
-            const parts = [];
-            if (count > 0) parts.push(JE.t('arr_search_started', { count }));
-            parts.push(names ? JE.t('arr_search_outcome_unknown_on', { instance: names }) : JE.t('arr_search_outcome_unknown'));
-            if (count === 0 && failed.length > 0) parts.push(`${JE.t('arr_search_none_started')}: ${failed[0].instanceName || ''}: ${failed[0].reason || ''}`);
-            P.report(handle, parts.join(' '), 'warning', { epoch });
-        } else if (count > 0) {
-            P.report(handle, P.downloadsAvailable() ? JE.t('arr_search_started_downloads', { count }) : JE.t('arr_search_started', { count }), 'success', { epoch });
-        } else if (failed.length > 0) {
-            const first = failed[0];
-            P.report(handle, `${JE.t('arr_search_none_started')}: ${first.instanceName || ''}: ${first.reason || ''}`, 'error', { epoch });
-        } else {
-            P.report(handle, JE.t('arr_search_not_tracked'), 'info', { epoch });
+        /**
+         * @param {DispatchError} e
+         * @returns {string} The instance it is about, or ''.
+         */
+        const name = (e) => String(e.instanceName || '').trim();
+        if (count === 0 && unknown.length === 0) {
+            if (failed.length === 0) { P.report(handle, JE.t('arr_search_not_tracked'), 'info', { epoch }); return; }
+            const list = failureList(failed, (e) => `${e.instanceName || ''}: ${e.reason || ''}`, '; ');
+            P.report(handle, `${JE.t('arr_search_none_started')}: ${list}`, 'error', { epoch });
+            return;
         }
+        if (unknown.length === 0 && failed.length === 0) {
+            P.report(handle, P.downloadsAvailable() ? JE.t('arr_search_started_downloads', { count }) : JE.t('arr_search_started', { count }), 'success', { epoch });
+            return;
+        }
+        /** @type {string[]} */
+        const parts = [];
+        if (count > 0) parts.push(JE.t('arr_search_started', { count }));
+        if (unknown.length > 0) {
+            const names = unknown.map(name).filter(Boolean).join(', ');
+            parts.push(names ? JE.t('arr_search_outcome_unknown_on', { instance: names }) : JE.t('arr_search_outcome_unknown'));
+        }
+        if (failed.length > 0) {
+            // An error that names no instance (a configuration error) keeps the unscoped words.
+            parts.push(failureList(failed, (e) => (name(e)
+                ? JE.t('arr_search_not_started_on', { instance: name(e), reason: String(e.reason || '') })
+                : `${JE.t('arr_search_none_started')}: ${e.reason || ''}`), ' '));
+        }
+        P.report(handle, parts.join(' '), 'warning', { epoch });
     };
 
     /**
