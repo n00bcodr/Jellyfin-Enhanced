@@ -9,15 +9,18 @@ internal sealed class ArrTargetResolver(ArrHttp http)
 {
     internal const int MaxResolvedInstances = 32;
     private readonly SemaphoreSlim _gate = new(4);
+    internal const string SeasonNotFound = "season not found";
+    private readonly object _seriesCacheLock = new();
     private readonly MemoryCache _seriesLists = new(new MemoryCacheOptions { SizeLimit = MaxResolvedInstances });
 
-    public async Task<(List<ArrInstanceMatch> Matches, List<ArrErrorDto> Errors)> ResolveAsync(
+    public async Task<(List<ArrInstanceMatch> Matches, List<ArrErrorDto> Errors, List<ArrErrorDto> Absent)> ResolveAsync(
         ArrResolvedItem item, IReadOnlyList<ArrInstance> instances, long generation, CancellationToken ct)
     {
         var errors = new List<ArrErrorDto>();
         var matches = new List<ArrInstanceMatch>();
+        var absent = new List<ArrErrorDto>();
         if (!item.HasArrIdentity)
-            return (matches, errors);
+            return (matches, errors, absent);
 
         if (instances.Count > MaxResolvedInstances)
             errors.Add(ArrInstanceConfiguration.Error(item.ServiceLabel, "resolution is limited to 32 configured instances"));
@@ -36,23 +39,28 @@ internal sealed class ArrTargetResolver(ArrHttp http)
         {
             if (result.Match != null)
                 matches.Add(result.Match);
-            if (result.Error != null)
+            if (result.Error == SeasonNotFound)
+                absent.Add(ArrInstanceConfiguration.Error(name, result.Error));
+            else if (result.Error != null)
                 errors.Add(ArrInstanceConfiguration.Error(name, result.Error));
         }
-        return (matches, errors);
+        return (matches, errors, absent);
     }
 
     private async Task<(ArrInstanceMatch? Match, string? Error)> ResolveOneAsync(
         ArrResolvedItem item, ArrInstance instance, long generation, CancellationToken ct)
     {
+        if (generation != ArrInstanceConfiguration.Generation)
+            return (null, ArrInstanceConfiguration.ConfigurationChanged);
+
         if (item.IsRadarr)
         {
-            var (node, error) = await GetAsync(instance, $"/api/v3/movie?tmdbId={item.TmdbId}", ct).ConfigureAwait(false);
+            var (node, error) = await GetAsync(instance, $"/api/v3/movie?tmdbId={item.TmdbId}", generation, ct).ConfigureAwait(false);
             if (error != null || node is not JsonArray)
                 return (null, error ?? "invalid response");
-            var movie = FindFiltered(node, "tmdbId", item.TmdbId);
+            var (movie, movieError) = FindFiltered(node, "tmdbId", item.TmdbId);
             var id = Int(movie?["id"]);
-            return (id > 0 ? new(instance, id, Array.Empty<int>(), Bool(movie?["monitored"]), Bool(movie?["hasFile"])) : null, error);
+            return (id > 0 ? new(instance, id, Array.Empty<int>(), Bool(movie?["monitored"]), Bool(movie?["hasFile"])) : null, movieError);
         }
 
         var (series, seriesError) = await FindSeriesAsync(item, instance, generation, ct).ConfigureAwait(false);
@@ -62,18 +70,23 @@ internal sealed class ArrTargetResolver(ArrHttp http)
 
         if (item.Kind is ArrMediaKind.Series or ArrMediaKind.Season)
         {
-            var target = item.Kind == ArrMediaKind.Series
-                ? series
-                : Objects(series["seasons"]).FirstOrDefault(row => IntN(row["seasonNumber"]) == item.SeasonNumber);
-            var statistics = target?["statistics"] as JsonObject;
+            var target = series;
+            if (item.Kind == ArrMediaKind.Season)
+            {
+                var (season, error) = FindSeason(series, item.SeasonNumber);
+                if (season == null)
+                    return (null, error);
+                target = season;
+            }
+            var statistics = target["statistics"] as JsonObject;
             var episodeFileCount = IntN(statistics?["episodeFileCount"]);
             var episodeCount = IntN(statistics?["episodeCount"]);
-            return (new(instance, seriesId, Array.Empty<int>(), Bool(target?["monitored"]),
+            return (new(instance, seriesId, Array.Empty<int>(), Bool(target["monitored"]),
                 episodeFileCount > 0, episodeFileCount, episodeCount), null);
         }
 
         var seasonFilter = item.EpisodeTvdbId > 0 ? string.Empty : $"&seasonNumber={item.SeasonNumber}";
-        var (episodes, episodeError) = await GetAsync(instance, $"/api/v3/episode?seriesId={seriesId}{seasonFilter}", ct).ConfigureAwait(false);
+        var (episodes, episodeError) = await GetAsync(instance, $"/api/v3/episode?seriesId={seriesId}{seasonFilter}", generation, ct).ConfigureAwait(false);
         if (episodeError != null || episodes is not JsonArray)
             return (null, episodeError ?? "invalid response");
         var rows = Objects(episodes).Where(row => Int(row["id"]) > 0).ToList();
@@ -95,39 +108,91 @@ internal sealed class ArrTargetResolver(ArrHttp http)
     {
         if (item.SeriesTvdbId > 0)
         {
-            var (node, error) = await GetAsync(instance, $"/api/v3/series?tvdbId={item.SeriesTvdbId}", ct).ConfigureAwait(false);
+            var (node, error) = await GetAsync(instance, $"/api/v3/series?tvdbId={item.SeriesTvdbId}", generation, ct).ConfigureAwait(false);
             return error != null || node is not JsonArray
                 ? (null, error ?? "invalid response")
-                : (FindFiltered(node, "tvdbId", item.SeriesTvdbId), null);
+                : FindFiltered(node, "tvdbId", item.SeriesTvdbId);
         }
 
-        var key = (generation, instance.Name, ArrInstanceConfiguration.Hash(instance.Url));
-        if (!_seriesLists.TryGetValue(key, out JsonArray? series))
+        SeriesList entry;
+        lock (_seriesCacheLock)
         {
-            var (node, error) = await GetAsync(instance, "/api/v3/series", ct).ConfigureAwait(false);
+            if (generation != ArrInstanceConfiguration.Generation)
+                return (null, ArrInstanceConfiguration.ConfigurationChanged);
+
+            var key = SeriesListKey(instance);
+            if (!_seriesLists.TryGetValue<SeriesList>(key, out var cached) || cached?.Generation != generation)
+            {
+                cached = new SeriesList(generation);
+                _seriesLists.Set(key, cached, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
+            }
+            entry = cached;
+        }
+
+        var series = Volatile.Read(ref entry.Rows);
+        if (series == null)
+        {
+            var (node, error) = await GetAsync(instance, "/api/v3/series", generation, ct).ConfigureAwait(false);
             if (error != null)
                 return (null, error);
             if (node is not JsonArray array)
                 return (null, "invalid response");
             series = array;
-            if (generation == ArrInstanceConfiguration.Generation)
-                _seriesLists.Set(key, array, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
+            // Invalidation removes the entry itself. In-flight reads can only fill the
+            // detached entry, even when they finish after a new list has been cached.
+            Volatile.Write(ref entry.Rows, array);
         }
 
-        var rows = Objects(series);
+        var rows = Objects(series).Where(row => Int(row["id"]) > 0);
         return (rows.FirstOrDefault(row => item.SeriesTmdbId > 0 && IntN(row["tmdbId"]) == item.SeriesTmdbId)
             ?? rows.FirstOrDefault(row => item.SeriesImdbId != null && string.Equals(Str(row["imdbId"]), item.SeriesImdbId, StringComparison.OrdinalIgnoreCase)), null);
     }
 
-    private static JsonObject? FindFiltered(JsonNode? node, string provider, int? id)
+    public void InvalidateSeriesList(ArrInstance instance)
     {
-        var rows = Objects(node);
-        return rows.FirstOrDefault(row => IntN(row[provider]) == id)
-            ?? (node is JsonArray { Count: 1 } array && array[0] is JsonObject only && only[provider] == null ? only : null);
+        var destination = SeriesDestination(instance);
+        lock (_seriesCacheLock)
+        {
+            foreach (var key in _seriesLists.Keys.OfType<(string Name, string Destination)>())
+            {
+                if (key.Destination == destination)
+                    _seriesLists.Remove(key);
+            }
+        }
     }
 
-    private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, CancellationToken ct)
-        => http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct);
+    private static (string Name, string Destination) SeriesListKey(ArrInstance instance)
+        => (instance.Name, SeriesDestination(instance));
+
+    private static string SeriesDestination(ArrInstance instance)
+        => ArrInstanceConfiguration.Hash(instance.Url.Trim().TrimEnd('/'));
+
+    private static (JsonObject? Match, string? Error) FindFiltered(JsonNode? node, string provider, int? id)
+    {
+        var rows = Objects(node).Where(row => Int(row["id"]) > 0).ToList();
+        if (rows.Any(row => IntN(row[provider]) is not > 0))
+            return (null, "invalid response");
+        return (rows.Find(row => IntN(row[provider]) == id), null);
+    }
+
+    internal static (JsonObject? Season, string? Error) FindSeason(JsonObject series, int? number)
+    {
+        if (series["seasons"] is not JsonArray seasons
+            || seasons.Any(row => row is not JsonObject season || IntN(season["seasonNumber"]) is not >= 0))
+            return (null, "invalid response");
+
+        var match = Objects(seasons).FirstOrDefault(row => IntN(row["seasonNumber"]) == number);
+        return match == null ? (null, SeasonNotFound) : (match, null);
+    }
+
+    private Task<(JsonNode? Node, string? Error)> GetAsync(ArrInstance instance, string path, long generation, CancellationToken ct)
+        => http.SendAsync(instance, HttpMethod.Get, path, null, ArrHttp.LookupTimeout, ct, generation: generation);
+
+    private sealed class SeriesList(long generation)
+    {
+        public long Generation { get; } = generation;
+        public JsonArray? Rows;
+    }
 }
 
 internal sealed record ArrInstanceMatch(ArrInstance Instance, int ArrId, IReadOnlyList<int> EpisodeIds, bool Monitored,

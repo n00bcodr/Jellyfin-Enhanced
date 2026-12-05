@@ -94,11 +94,14 @@ internal sealed class ArrManageQueue(ArrHttp http)
             ? Math.Round(Math.Clamp((1 - (double)sizeLeft.Value / size.Value) * 100, 0, 100), 1)
             : (double?)null;
         var time = Str(row["timeleft"] ?? row["timeLeft"]);
+        var downloadId = Str(row["downloadId"]);
 
         var dto = new ArrItemQueueRowDto
         {
             InstanceName = instance,
             Service = service,
+            GroupKey = string.IsNullOrWhiteSpace(downloadId) ? null
+                : ArrInstanceConfiguration.Hash($"{instance.Length}:{instance}{downloadId}")[..16],
             Status = Normalize(Str(row["status"]), Str(row["trackedDownloadState"]), Str(row["trackedDownloadStatus"])),
             Progress = progress,
             TimeRemaining = TimeSpan.TryParse(time, CultureInfo.InvariantCulture, out var duration) && duration >= TimeSpan.Zero

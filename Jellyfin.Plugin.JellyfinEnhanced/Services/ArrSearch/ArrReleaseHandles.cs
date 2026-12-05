@@ -12,7 +12,7 @@ internal sealed class ArrReleaseHandles(TimeProvider clock)
     private readonly object _gate = new();
     private readonly LinkedList<Listing> _listings = new();
 
-    public bool TryStore(ArrResolvedItem item, ArrInstance instance, long generation, List<ArrReleaseRow> releases)
+    public bool TryStore(ArrResolvedItem item, ArrInstanceMatch match, Guid caller, long generation, List<ArrReleaseRow> releases)
     {
         lock (_gate)
         {
@@ -21,12 +21,13 @@ internal sealed class ArrReleaseHandles(TimeProvider clock)
             var now = clock.GetUtcNow();
             Prune(now, generation);
             var rows = new Dictionary<string, Entry>(StringComparer.Ordinal);
-            var urlHash = ArrInstanceConfiguration.Hash(instance.Url);
+            var scope = new ListingScope(caller, item.ItemId, match.Instance.Name, item.Service, generation,
+                ArrInstanceConfiguration.Hash(match.Instance.Url), match.ArrId, match.EpisodeIds);
             foreach (var release in releases)
             {
                 var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))
                     .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                rows.Add(key, new(item.ItemId, instance.Name, item.Service, generation, urlHash, release.Guid, release.IndexerId));
+                rows.Add(key, new(scope, release.Guid, release.IndexerId));
                 release.Dto.Key = key;
             }
             _listings.AddFirst(new Listing(generation, now + Ttl, rows));
@@ -36,7 +37,7 @@ internal sealed class ArrReleaseHandles(TimeProvider clock)
         }
     }
 
-    public Entry? Get(string key, long generation)
+    public Entry? Get(string key, Guid caller, long generation)
     {
         if (key.Length != 22)
             return null;
@@ -48,7 +49,7 @@ internal sealed class ArrReleaseHandles(TimeProvider clock)
             Prune(clock.GetUtcNow(), generation);
             for (var listing = _listings.First; listing != null; listing = listing.Next)
             {
-                if (!listing.Value.Rows.TryGetValue(key, out var entry))
+                if (!listing.Value.Rows.TryGetValue(key, out var entry) || entry.Scope.Caller != caller)
                     continue;
                 _listings.Remove(listing);
                 _listings.AddFirst(listing);
@@ -70,5 +71,7 @@ internal sealed class ArrReleaseHandles(TimeProvider clock)
     }
 
     private sealed record Listing(long Generation, DateTimeOffset Expires, Dictionary<string, Entry> Rows);
-    internal sealed record Entry(Guid ItemId, string InstanceName, string Service, long Generation, string UrlHash, string Guid, int IndexerId);
+    internal sealed record Entry(ListingScope Scope, string Guid, int IndexerId);
+    internal sealed record ListingScope(Guid Caller, Guid ItemId, string InstanceName, string Service, long Generation,
+        string UrlHash, int ArrId, IReadOnlyList<int> EpisodeIds);
 }

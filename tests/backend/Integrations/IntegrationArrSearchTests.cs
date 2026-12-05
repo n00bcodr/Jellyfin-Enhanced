@@ -17,8 +17,10 @@ public sealed class IntegrationArrSearchTests : IDisposable
     private static readonly ArrResolvedItem Series = new(Guid.NewGuid(), ArrMediaKind.Series, SeriesTvdbId: 81189);
     private static readonly ArrResolvedItem Episode = Series with { Kind = ArrMediaKind.Episode, SeasonNumber = 1, EpisodeNumber = 2 };
     private static readonly string MovieData = """[{"id":42,"tmdbId":27205,"monitored":true,"hasFile":true}]""";
-    private static readonly string SeriesData = """[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":1,"monitored":true}]}]""";
+    private static readonly string SeriesData = """[{"id":7,"tvdbId":81189,"seasons":[{"seasonNumber":0},{"seasonNumber":1,"monitored":true}]}]""";
     private static readonly string Releases = """[{"guid":"guid-xyz","indexerId":4,"title":"Release"}]""";
+
+    private static readonly Guid Caller = Guid.NewGuid();
 
     private readonly CoreFixture _fixture = new();
     private readonly IntegrationTransport _transport;
@@ -31,6 +33,8 @@ public sealed class IntegrationArrSearchTests : IDisposable
         SonarrInstances = JsonSerializer.Serialize(new[] { Instance("tv", "sk") }),
         ArrSearchManageEnabled = true
     };
+
+    private ArrSearchConfiguration Snapshot => ArrInstanceConfiguration.Capture(_config);
 
     private Func<Request, CancellationToken, Task<HttpResponseMessage>> _reply = (request, _) => Task.FromResult(Standard(request));
 
@@ -56,21 +60,51 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [Fact]
     public async Task MovieAutoSearchWritesOnceAndMissingIdentityDoesNotLookUp()
     {
-        var result = await _service.DispatchAutoSearchAsync(Movie, _config, null, default);
+        var result = await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default);
         Assert.Equal("MoviesSearch", Assert.Single(result.Dispatched).CommandName);
         Assert.Empty(result.Errors);
         var command = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
         Assert.Equal(("/api/v3/command", "rk", 42), (command.Path, command.Key, command.Body!["movieIds"]![0]!.GetValue<int>()));
         var count = _transport.Calls;
-        await _service.DispatchAutoSearchAsync(Movie with { TmdbId = null }, _config, null, default);
+        await _service.DispatchAutoSearchAsync(Movie with { TmdbId = null }, Snapshot, null, default);
         Assert.Equal(count, _transport.Calls);
+    }
+
+    [Fact]
+    public async Task OverallAutoBudgetPreservesDispatchesAndReportsOnlyTheSentWriteAsUnknown()
+    {
+        _config.RadarrInstances = JsonSerializer.Serialize(new[] { Instance("first", "one"), Instance("late", "two"), Instance("unreached", "three") });
+        _reply = async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Post && request.Key == "two")
+            {
+                Assert.NotNull(request.Body);
+                _clock.ExpireBudget!();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return Standard(request);
+        };
+
+        var result = await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default);
+        Assert.Equal("first", Assert.Single(result.Dispatched).InstanceName);
+        Assert.Collection(result.Errors, error =>
+        {
+            Assert.Equal("late", error.InstanceName);
+            Assert.True(error.OutcomeUnknown);
+        }, error =>
+        {
+            Assert.Equal("unreached", error.InstanceName);
+            Assert.Equal("not attempted (time budget)", error.Reason);
+            Assert.False(error.OutcomeUnknown);
+        });
+        Assert.DoesNotContain(_requests, request => request.Key == "three" && request.Method == HttpMethod.Post);
     }
 
     [Fact]
     public async Task UntrackedMovieDoesNotWrite()
     {
         _reply = (_, _) => Task.FromResult(IntegrationTransport.Response("[]"));
-        var result = await _service.DispatchAutoSearchAsync(Movie, _config, null, default);
+        var result = await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default);
         Assert.Empty(result.Dispatched);
         Assert.Equal("not tracked in any configured instance", Assert.Single(result.Errors).Reason);
         Assert.Equal(HttpMethod.Get, Assert.Single(_requests).Method);
@@ -88,7 +122,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
                  {"id":901,"seasonNumber":2,"episodeNumber":8,"tvdbId":900}]
                 """)
             : Standard(request));
-        var result = await _service.DispatchAutoSearchAsync(Episode with { EpisodeTvdbId = providerId, EpisodeNumberEnd = end }, _config, "tv", default);
+        var result = await _service.DispatchAutoSearchAsync(Episode with { EpisodeTvdbId = providerId, EpisodeNumberEnd = end }, Snapshot, "tv", default);
         Assert.Equal("EpisodeSearch", Assert.Single(result.Dispatched).CommandName);
         var sent = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
         Assert.Equal(JsonSerializer.Serialize(expected), sent.Body!["episodeIds"]!.ToJsonString());
@@ -98,7 +132,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
     public async Task SeasonSearchIncludesSpecials()
     {
         var season = Series with { Kind = ArrMediaKind.Season, SeasonNumber = 0 };
-        var result = await _service.DispatchAutoSearchAsync(season, _config, "tv", default);
+        var result = await _service.DispatchAutoSearchAsync(season, Snapshot, "tv", default);
         Assert.Equal("SeasonSearch", Assert.Single(result.Dispatched).CommandName);
         var sent = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
         Assert.Equal(7, sent.Body!["seriesId"]!.GetValue<int>());
@@ -108,22 +142,22 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [Fact]
     public async Task ListingAndGrabUseOpaqueItemBoundExpiringKeys()
     {
-        var list = await _service.ListReleasesAsync(Movie, _config, "movies", default);
+        var list = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
         var release = Assert.Single(list.Releases);
         Assert.Equal(22, release.Key.Length);
         var dto = JsonSerializer.Serialize(list);
         Assert.DoesNotContain("guid", dto);
         Assert.DoesNotContain("indexerId", dto);
-        var wrongItem = await _service.GrabAsync(Movie with { ItemId = Guid.NewGuid() }, _config, release.Key, default);
+        var wrongItem = await _service.GrabAsync(Movie with { ItemId = Guid.NewGuid() }, Snapshot, release.Key, Caller, default);
         Assert.Equal(("This release belongs to another item.", 400), (wrongItem.Error, wrongItem.Status));
-        Assert.Equal(410, (await _service.GrabAsync(Movie, _config, new string('x', 22), default)).Status);
-        Assert.Equal(200, (await _service.GrabAsync(Movie, _config, release.Key, default)).Status);
+        Assert.Equal(410, (await _service.GrabAsync(Movie, Snapshot, new string('x', 22), Caller, default)).Status);
+        Assert.Equal(200, (await _service.GrabAsync(Movie, Snapshot, release.Key, Caller, default)).Status);
         var sent = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
         Assert.Equal("/api/v3/release", sent.Path);
         Assert.Equal("guid-xyz", sent.Body!["guid"]!.GetValue<string>());
         Assert.Equal(4, sent.Body["indexerId"]!.GetValue<int>());
         _clock.Now += TimeSpan.FromMinutes(30);
-        Assert.Equal(410, (await _service.GrabAsync(Movie, _config, release.Key, default)).Status);
+        Assert.Equal(410, (await _service.GrabAsync(Movie, Snapshot, release.Key, Caller, default)).Status);
         Assert.Single(_requests, request => request.Method == HttpMethod.Post);
     }
 
@@ -135,24 +169,24 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Respond(request => request.Path.StartsWith("/api/v3/release?", StringComparison.Ordinal)
             ? IntegrationTransport.Response(large)
             : Standard(request));
-        var first = await _service.ListReleasesAsync(Movie, _config, "movies", default);
+        var first = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
         Assert.True(first.Truncated);
         Assert.Equal(2000, first.Releases.Count);
         Respond(Standard);
-        var second = await _service.ListReleasesAsync(Movie, _config, "movies", default);
+        var second = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
         for (var index = 2; index < ArrReleaseHandles.MaxListings; index++)
-            await _service.ListReleasesAsync(Movie, _config, "movies", default);
-        Assert.Equal(200, (await _service.GrabAsync(Movie, _config, first.Releases[^1].Key, default)).Status);
-        await _service.ListReleasesAsync(Movie, _config, "movies", default);
-        Assert.Equal(410, (await _service.GrabAsync(Movie, _config, Assert.Single(second.Releases).Key, default)).Status);
-        Assert.Equal(200, (await _service.GrabAsync(Movie, _config, first.Releases[0].Key, default)).Status);
+            await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
+        Assert.Equal(200, (await _service.GrabAsync(Movie, Snapshot, first.Releases[^1].Key, Caller, default)).Status);
+        await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
+        Assert.Equal(410, (await _service.GrabAsync(Movie, Snapshot, Assert.Single(second.Releases).Key, Caller, default)).Status);
+        Assert.Equal(200, (await _service.GrabAsync(Movie, Snapshot, first.Releases[0].Key, Caller, default)).Status);
     }
 
     [Fact]
     public async Task ListingRetainsResolutionError()
     {
         Respond(_ => IntegrationTransport.Response(status: 401));
-        var list = await _service.ListReleasesAsync(Movie, _config, "movies", default);
+        var list = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
         Assert.Equal("authentication failed (401)", list.Error);
         Assert.Equal("/api/v3/movie?tmdbId=27205", Assert.Single(_requests).Path);
     }
@@ -162,18 +196,18 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [InlineData("new-name", "http://127.0.0.1")]
     public async Task ParsedInstanceChangeExpiresHandles(string name, string url)
     {
-        var key = Assert.Single((await _service.ListReleasesAsync(Movie, _config, "movies", default)).Releases).Key;
+        var key = Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key;
         _config.RadarrInstances = JsonSerializer.Serialize(new[] { Instance(name, "replacement", url) });
         var count = _transport.Calls;
         Assert.Equal(("This release list has expired. Search again.", 410),
-            Pair(await _service.GrabAsync(Movie, _config, key, default)));
+            Pair(await _service.GrabAsync(Movie, Snapshot, key, Caller, default)));
         Assert.Equal(count, _transport.Calls);
     }
 
     [Fact]
     public async Task SaveInvalidatesHandlesAndAnInFlightListing()
     {
-        var key = Assert.Single((await _service.ListReleasesAsync(Movie, _config, "movies", default)).Releases).Key;
+        var key = Assert.Single((await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default)).Releases).Key;
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _reply = async (request, cancellation) =>
@@ -185,7 +219,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
             }
             return Standard(request);
         };
-        var pending = _service.ListReleasesAsync(Movie, _config, "movies", default);
+        var pending = _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
         ArrInstanceConfiguration.Invalidate();
         _config.RadarrInstances = JsonSerializer.Serialize(new[] { Instance("movies", "new-key", "http://127.0.0.2") });
@@ -194,7 +228,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal("This release list has expired. Search again.", stale.Error);
         Assert.Empty(stale.Releases);
         var count = _transport.Calls;
-        Assert.Equal(410, (await _service.GrabAsync(Movie, _config, key, default)).Status);
+        Assert.Equal(410, (await _service.GrabAsync(Movie, Snapshot, key, Caller, default)).Status);
         Assert.Equal(count, _transport.Calls);
     }
 
@@ -205,7 +239,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
     public async Task MonitorWritesTheCorrectEditorBody(ArrMediaKind kind, string path, string field, string ids)
     {
         var item = kind switch { ArrMediaKind.Movie => Movie, ArrMediaKind.Series => Series, _ => Episode with { EpisodeNumberEnd = 3 } };
-        var result = await _service.SetMonitoredAsync(item, _config, false, item.IsRadarr ? "movies" : "tv", default);
+        var result = await _service.SetMonitoredAsync(item, Snapshot, false, item.IsRadarr ? "movies" : "tv", default);
         Assert.Equal("unmonitor", Assert.Single(result.Dispatched).CommandName);
         var write = Assert.Single(_requests, request => request.Method == HttpMethod.Put);
         Assert.Equal(path, write.Path);
@@ -222,7 +256,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
             ? IntegrationTransport.Response("""{"id":7,"title":"Title","seasons":[{"seasonNumber":0,"monitored":true},{"seasonNumber":1,"monitored":true}]}""")
             : Standard(request));
         var result = await _service.SetMonitoredAsync(Series with { Kind = ArrMediaKind.Season, SeasonNumber = season },
-            _config, false, "tv", default);
+            Snapshot, false, "tv", default);
         var writes = _requests.Where(request => request.Method == HttpMethod.Put);
         if (expectedError != null)
         {
@@ -236,10 +270,37 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal("""{"id":7,"title":"Title","seasons":[{"seasonNumber":0,"monitored":true},{"seasonNumber":1,"monitored":false}]}""", write.Body!.ToJsonString());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MonitorBudgetCoversTheLockedReadAndMarksOnlyASentWriteUnknown(bool duringWrite)
+    {
+        _reply = async (request, ct) =>
+        {
+            var seriesRead = request.Method == HttpMethod.Get && request.Path == "/api/v3/series/7";
+            if (duringWrite ? request.Method == HttpMethod.Put : seriesRead)
+            {
+                _clock.ExpireBudget!();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return seriesRead
+                ? IntegrationTransport.Response("""{"id":7,"seasons":[{"seasonNumber":1,"monitored":true}]}""")
+                : Standard(request);
+        };
+
+        var result = await _service.SetMonitoredAsync(Series with { Kind = ArrMediaKind.Season, SeasonNumber = 1 },
+            Snapshot, false, "tv", default);
+        Assert.Empty(result.Dispatched);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(duringWrite, error.OutcomeUnknown);
+        Assert.Equal(duringWrite ? ArrHttp.OutcomeUnknown : "timeout", error.Reason);
+        Assert.Equal(duringWrite ? 1 : 0, _requests.Count(request => request.Method == HttpMethod.Put));
+    }
+
     [Fact]
     public async Task AddMovieSetsProfileRootAndDefaults()
     {
-        var result = await _service.AddAsync(Movie, _config, AddRequest(true), default);
+        var result = await _service.AddAsync(Movie, Snapshot, AddRequest(true), default);
         Assert.Null(result.Error);
         Assert.Equal(88, result.ArrId);
         var write = Assert.Single(_requests, request => request.Method == HttpMethod.Post);
@@ -262,7 +323,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
         var add = AddRequest(false);
         add.SeriesType = type;
         add.SearchOnAdd = false;
-        var result = await _service.AddAsync(Series, _config, add, default);
+        var result = await _service.AddAsync(Series, Snapshot, add, default);
         Assert.Null(result.Error);
         var body = Assert.Single(_requests, request => request.Method == HttpMethod.Post).Body!;
         Assert.Equal(expected, body["seriesType"]!.GetValue<string>());
@@ -283,7 +344,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
         add.QualityProfileId = profile;
         add.RootFolderPath = root;
         add.MinimumAvailability = availability;
-        var result = await _service.AddAsync(Movie, _config, add, default);
+        var result = await _service.AddAsync(Movie, Snapshot, add, default);
         Assert.True(result.IsRefusal);
         Assert.Equal(expected, result.Error);
         Assert.DoesNotContain(_requests, request => request.Method == HttpMethod.Post);
@@ -296,7 +357,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
     public async Task AddRequiresExactlyOneProviderMatch(string lookup)
     {
         Respond(request => request.Path.Contains("/lookup?", StringComparison.Ordinal) ? IntegrationTransport.Response(lookup) : Standard(request));
-        var result = await _service.AddAsync(Series, _config, AddRequest(false), default);
+        var result = await _service.AddAsync(Series, Snapshot, AddRequest(false), default);
         Assert.Equal("Couldn't find exactly one match for this item on tv.", result.Error);
         Assert.True(result.IsRefusal);
         Assert.DoesNotContain(_requests, request => request.Method == HttpMethod.Post);
@@ -307,8 +368,8 @@ public sealed class IntegrationArrSearchTests : IDisposable
     {
         var request = AddRequest(false);
         request.SeriesType = "anything";
-        Assert.Equal("Unknown series type.", (await _service.AddAsync(Series, _config, request, default)).Error);
-        Assert.Equal("This series needs a TVDB id.", (await _service.AddAsync(Series with { SeriesTvdbId = null, SeriesTmdbId = 123 }, _config, request, default)).Error);
+        Assert.Equal("Unknown series type.", (await _service.AddAsync(Series, Snapshot, request, default)).Error);
+        Assert.Equal("This series needs a TVDB id.", (await _service.AddAsync(Series with { SeriesTvdbId = null, SeriesTmdbId = 123 }, Snapshot, request, default)).Error);
         Assert.Equal(0, _transport.Calls);
     }
 
@@ -321,7 +382,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
     {
         var body = JsonSerializer.Serialize(new[] { new { errorMessage = upstream } });
         Respond(request => request.Method == HttpMethod.Post ? IntegrationTransport.Response(body, 400) : Standard(request));
-        var result = await _service.AddAsync(Movie, _config, AddRequest(true), default);
+        var result = await _service.AddAsync(Movie, Snapshot, AddRequest(true), default);
         Assert.Equal(expected, result.Error);
         Assert.False(result.IsRefusal);
     }
@@ -340,7 +401,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
             "fail" => IntegrationTransport.Response(status: 500),
             _ => Standard(request)
         });
-        var result = await _service.BuildContextAsync(Movie, _config, default);
+        var result = await _service.BuildContextAsync(Movie, Snapshot, default);
         var target = Assert.Single(result.Targets);
         Assert.Equal(("movies", true, true), (target.InstanceName, target.Monitored, target.HasFile));
         Assert.Equal("empty", Assert.Single(result.AddableInstances));
@@ -348,11 +409,11 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Single(result.Errors, error => error.InstanceName == "duplicate");
         Assert.Single(result.Errors, error => error.Reason == "an instance has no name; name it in the *arr settings");
         Assert.Equal(3, _transport.Calls);
-        Assert.False((await _service.BuildContextAsync(Series, _config, default)).SupportsInteractive);
+        Assert.False((await _service.BuildContextAsync(Series, Snapshot, default)).SupportsInteractive);
         var count = _transport.Calls;
-        Assert.Single((await _service.DispatchAutoSearchAsync(Movie, _config, "duplicate", default)).Errors);
+        Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, "duplicate", default)).Errors);
         Assert.Equal(count, _transport.Calls);
-        await _service.DispatchAutoSearchAsync(Movie, _config, " ", default);
+        await _service.DispatchAutoSearchAsync(Movie, Snapshot, " ", default);
         Assert.DoesNotContain(_requests, request => request.Key is "blank" or "one" or "two");
     }
 
@@ -364,11 +425,11 @@ public sealed class IntegrationArrSearchTests : IDisposable
             """) : Standard(request));
         var item = Series with { SeriesTvdbId = null, SeriesTmdbId = 123, SeriesImdbId = "tt456" };
         for (var index = 0; index < 2; index++)
-            Assert.Single((await _service.DispatchAutoSearchAsync(item, _config, "tv", default)).Dispatched);
+            Assert.Single((await _service.DispatchAutoSearchAsync(item, Snapshot, "tv", default)).Dispatched);
         Assert.Single(_requests, request => request.Path == "/api/v3/series");
         Assert.All(_requests.Where(request => request.Method == HttpMethod.Post), request => Assert.Equal(11, request.Body!["seriesId"]!.GetValue<int>()));
         _config.SonarrInstances = JsonSerializer.Serialize(new[] { Instance("tv", "new-key", "http://127.0.0.2") });
-        await _service.DispatchAutoSearchAsync(item with { SeriesTmdbId = null }, _config, "tv", default);
+        await _service.DispatchAutoSearchAsync(item with { SeriesTmdbId = null }, Snapshot, "tv", default);
         Assert.Equal(2, _requests.Count(request => request.Path == "/api/v3/series"));
         Assert.Equal(10, _requests.Last().Body!["seriesId"]!.GetValue<int>());
     }
@@ -377,15 +438,15 @@ public sealed class IntegrationArrSearchTests : IDisposable
     public async Task CapDoesNotBlockNamedSelectionAndMissingNameSendsNothing()
     {
         _config.RadarrInstances = JsonSerializer.Serialize(Enumerable.Range(0, 33).Select(index => Instance($"movies-{index}", $"key-{index}")));
-        var context = await _service.BuildContextAsync(Movie, _config, default);
+        var context = await _service.BuildContextAsync(Movie, Snapshot, default);
         Assert.Equal(32, context.Targets.Count);
         Assert.Equal("resolution is limited to 32 configured instances", Assert.Single(context.Errors).Reason);
         Assert.Equal(32, _transport.Calls);
-        var named = await _service.DispatchAutoSearchAsync(Movie, _config, "movies-32", default);
+        var named = await _service.DispatchAutoSearchAsync(Movie, Snapshot, "movies-32", default);
         Assert.Equal("movies-32", Assert.Single(named.Dispatched).InstanceName);
         Assert.All(_requests.Skip(32), request => Assert.Equal("key-32", request.Key));
         Assert.Equal(34, _transport.Calls);
-        Assert.Equal("instance not found", Assert.Single((await _service.DispatchAutoSearchAsync(Movie, _config, "missing", default)).Errors).Reason);
+        Assert.Equal("instance not found", Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, "missing", default)).Errors).Reason);
         Assert.Equal(34, _transport.Calls);
     }
 
@@ -406,11 +467,11 @@ public sealed class IntegrationArrSearchTests : IDisposable
             finally { Interlocked.Decrement(ref live); }
             return Standard(request);
         };
-        var first = _service.BuildContextAsync(Movie, _config, default);
+        var first = _service.BuildContextAsync(Movie, Snapshot, default);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         using var cancellation = new CancellationTokenSource();
-        var canceled = _service.BuildContextAsync(Movie, _config, cancellation.Token);
-        var second = _service.BuildContextAsync(Movie, _config, default);
+        var canceled = _service.BuildContextAsync(Movie, Snapshot, cancellation.Token);
+        var second = _service.BuildContextAsync(Movie, Snapshot, default);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
         Assert.Equal(4, _transport.Calls);
@@ -473,7 +534,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
             return IntegrationTransport.Response();
         };
         using var cancellation = new CancellationTokenSource();
-        var call = _service.BuildContextAsync(Movie, _config, cancellation.Token);
+        var call = _service.BuildContextAsync(Movie, Snapshot, cancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
@@ -507,29 +568,68 @@ public sealed class IntegrationArrSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task NamedClientDistinguishesPreSendTimeoutFromLostReply(bool sendBody, bool dropConnection)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        // A silent TLS peer stalls before any HTTP request can be written.
+        var url = new UriBuilder(sendBody ? "http" : "https", endpoint.Address.ToString(), endpoint.Port).Uri.ToString();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var services = new ServiceCollection();
+        ArrHttp.AddHttpClient(services);
+        using var provider = services.BuildServiceProvider();
+        var http = new ArrHttp(provider.GetRequiredService<IHttpClientFactory>(), _fixture.Logger);
+        var body = new JsonObject { ["movieId"] = 42 };
+        var pending = http.SendWriteAsync(Instance("movies", "secret", url), HttpMethod.Post, "/api/v3/release",
+            body, TimeSpan.FromSeconds(2), cancellation.Token, Snapshot.Generation);
+
+        using var socket = await listener.AcceptTcpClientAsync(cancellation.Token);
+        if (sendBody)
+        {
+            using var reader = new StreamReader(socket.GetStream(), leaveOpen: true);
+            Assert.StartsWith("POST /api/v3/release ", await reader.ReadLineAsync(cancellation.Token));
+            while (await reader.ReadLineAsync(cancellation.Token) is { Length: > 0 }) { }
+            var contents = new char[body.ToJsonString().Length];
+            Assert.Equal(contents.Length, await reader.ReadBlockAsync(contents, cancellation.Token));
+            Assert.Equal(body.ToJsonString(), new string(contents));
+        }
+        if (dropConnection)
+            socket.Dispose();
+
+        var response = await pending;
+        Assert.Equal(sendBody && !dropConnection, response.OutcomeUnknown);
+        Assert.Equal(dropConnection, response.ConnectionLostAfterSend);
+        Assert.Equal(dropConnection ? "network error" : sendBody ? ArrHttp.OutcomeUnknown : "timeout", response.Error);
+    }
+
+    [Theory]
     [InlineData("auto")]
     [InlineData("grab")]
     [InlineData("add")]
     public async Task SuccessfulWritesInvalidateManageQueue(string write)
     {
         Respond(request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal) ? IntegrationTransport.Response("""{"records":[]}""") : Standard(request));
-        await _service.GetStatusAsync(Movie, _config, default);
-        await _service.GetStatusAsync(Movie, _config, default);
+        await _service.GetStatusAsync(Movie, Snapshot, default);
+        await _service.GetStatusAsync(Movie, Snapshot, default);
         Assert.Single(_requests, request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal));
         switch (write)
         {
             case "auto":
-                Assert.Single((await _service.DispatchAutoSearchAsync(Movie, _config, null, default)).Dispatched);
+                Assert.Single((await _service.DispatchAutoSearchAsync(Movie, Snapshot, null, default)).Dispatched);
                 break;
             case "grab":
-                var list = await _service.ListReleasesAsync(Movie, _config, "movies", default);
-                Assert.Equal(200, (await _service.GrabAsync(Movie, _config, Assert.Single(list.Releases).Key, default)).Status);
+                var list = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
+                Assert.Equal(200, (await _service.GrabAsync(Movie, Snapshot, Assert.Single(list.Releases).Key, Caller, default)).Status);
                 break;
             case "add":
-                Assert.Null((await _service.AddAsync(Movie, _config, AddRequest(true), default)).Error);
+                Assert.Null((await _service.AddAsync(Movie, Snapshot, AddRequest(true), default)).Error);
                 break;
         }
-        await _service.GetStatusAsync(Movie, _config, default);
+        await _service.GetStatusAsync(Movie, Snapshot, default);
         Assert.Equal(2, _requests.Count(request => request.Path.StartsWith("/api/v3/queue?", StringComparison.Ordinal)));
     }
 
@@ -578,5 +678,13 @@ public sealed class IntegrationArrSearchTests : IDisposable
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
+        public Action? ExpireBudget { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == TimeSpan.FromSeconds(45))
+                ExpireBudget = () => callback(state);
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
     }
 }

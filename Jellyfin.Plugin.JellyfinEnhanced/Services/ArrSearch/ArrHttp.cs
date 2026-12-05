@@ -55,14 +55,34 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
         throw new SocketException((int)SocketError.HostUnreachable);
     }
 
+    internal const string OutcomeUnknown = "No answer from the server. The action may still have gone through — check Downloads before retrying.";
+
     public async Task<(JsonNode? Node, string? Error)> SendAsync(ArrInstance instance, HttpMethod method,
-        string pathAndQuery, JsonNode? body, TimeSpan timeout, CancellationToken ct, bool add = false, long? generation = null)
+        string pathAndQuery, JsonNode? body, TimeSpan timeout, CancellationToken ct, long? generation = null)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var result = await SendCoreAsync(instance, method, pathAndQuery, body, timeout, ct, generation).ConfigureAwait(false);
+        return (result.Node, result.Error);
+    }
+
+    public Task<ArrHttpResult> SendWriteAsync(ArrInstance instance, HttpMethod method,
+        string pathAndQuery, JsonNode body, TimeSpan timeout, CancellationToken ct, long generation,
+        CancellationToken budget = default, bool add = false)
+        => SendCoreAsync(instance, method, pathAndQuery, body, timeout, ct, generation, budget, add);
+
+    private async Task<ArrHttpResult> SendCoreAsync(ArrInstance instance, HttpMethod method,
+        string pathAndQuery, JsonNode? body, TimeSpan timeout, CancellationToken ct, long? generation,
+        CancellationToken budget = default, bool add = false)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, budget);
         limit.CancelAfter(timeout);
         var token = limit.Token;
+        WriteContent? content = null;
+        int? rejectionStatus = null;
+
         try
         {
+            token.ThrowIfCancellationRequested();
+            CheckGeneration(generation);
             var url = instance.Url.Trim().TrimEnd('/');
             if (!await ArrUrlGuard.IsAllowedSearchUrlAsync(url, token).ConfigureAwait(false))
                 return Reject(instance);
@@ -74,50 +94,114 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
             request.Headers.Accept.ParseAdd("application/json");
             request.Headers.TryAddWithoutValidation("X-Api-Key", instance.ApiKey.Trim());
             if (body != null)
-                request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+                request.Content = content = new WriteContent(body.ToJsonString(), generation);
 
-            if (generation.HasValue && generation.Value != ArrInstanceConfiguration.Generation)
-                return (null, ArrInstanceConfiguration.ConfigurationChanged);
-
+            token.ThrowIfCancellationRequested();
+            CheckGeneration(generation);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             if (status is >= 300 and < 400 || (response.RequestMessage?.RequestUri is { } effective && effective != target))
-                return (null, "redirected (redirects are not followed)");
+                return new(null, "redirected (redirects are not followed)");
             if (status is 401 or 403)
-                return (null, $"authentication failed ({status})");
+                return new(null, $"authentication failed ({status})");
             if (!response.IsSuccessStatusCode)
             {
+                rejectionStatus = status;
                 var fallback = $"HTTP {status}";
                 if (add && status is 400 or 409 or 422)
                 {
                     var (validation, _) = await ReadAsync(response.Content, token).ConfigureAwait(false);
-                    return (null, AddError(validation, instance.Name) ?? fallback);
+                    return new(null, AddError(validation, instance.Name) ?? fallback);
                 }
-                return (null, fallback);
+                if (method == HttpMethod.Post && pathAndQuery == "/api/v3/release" && status == 404)
+                {
+                    var (node, _) = await ReadAsync(response.Content, token).ConfigureAwait(false);
+                    var message = ArrSearchMapping.Str((node as JsonObject)?["message"]);
+                    if (string.Equals(message, "Couldn't find requested release in cache, try searching again", StringComparison.OrdinalIgnoreCase))
+                        return new(null, fallback, ReleaseCacheMiss: true);
+                }
+                return new(null, fallback);
             }
 
             // Write endpoints have no response payload in JE, except Add which returns the arr id.
             if (method != HttpMethod.Get && !add)
-                return (null, null);
+                return new(null, null);
 
-            return await ReadAsync(response.Content, token).ConfigureAwait(false);
+            var (result, error) = await ReadAsync(response.Content, token).ConfigureAwait(false);
+            return new(result, error);
         }
+        catch (StaleConfigurationException) { return new(null, ArrInstanceConfiguration.ConfigurationChanged); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException) { return (null, "timeout"); }
+        catch (OperationCanceledException)
+        {
+            if (rejectionStatus.HasValue)
+                return new(null, $"HTTP {rejectionStatus.Value}");
+            return content?.Sent == true
+                ? new(null, OutcomeUnknown, OutcomeUnknown: true)
+                : new(null, budget.IsCancellationRequested ? "not attempted (time budget)" : "timeout");
+        }
         catch (HttpRequestException ex) when (ex.InnerException is RejectedAddressException) { return Reject(instance); }
-        catch (HttpRequestException) { return (null, "network error"); }
-        catch (IOException) { return (null, "network error"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (rejectionStatus.HasValue)
+                return new(null, $"HTTP {rejectionStatus.Value}");
+            if (content?.Sent != true)
+                return new(null, budget.IsCancellationRequested ? "not attempted (time budget)" : "network error");
+            // A dropped reply is ambiguous for a single write. Dispatch results mark timeouts only.
+            return new(null, "network error", ConnectionLostAfterSend: true);
+        }
         catch (Exception ex)
         {
             logger.Error($"[Arr Search] {method} on {instance.Name}: {ex.GetType().Name}");
-            return (null, "internal error");
+            return new(null, "internal error");
         }
     }
 
-    private (JsonNode?, string) Reject(ArrInstance instance)
+    private static void CheckGeneration(long? generation)
+    {
+        if (generation.HasValue && generation.Value != ArrInstanceConfiguration.Generation)
+            throw new StaleConfigurationException();
+    }
+
+    private ArrHttpResult Reject(ArrInstance instance)
     {
         logger.Error($"[Arr Search] {instance.Name} URL rejected by the address guard");
-        return (null, Rejected);
+        return new(null, Rejected);
+    }
+
+    // SocketsHttpHandler starts serialization after connecting. Mark the write after the body is
+    // flushed so a DNS, connect or TLS timeout cannot be mistaken for a write awaiting its reply.
+    private sealed class WriteContent : HttpContent
+    {
+        private readonly byte[] _body;
+        private readonly long? _generation;
+        public bool Sent { get; private set; }
+
+        public WriteContent(string body, long? generation)
+        {
+            _body = Encoding.UTF8.GetBytes(body);
+            _generation = generation;
+            Headers.ContentType = new("application/json") { CharSet = "utf-8" };
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = _body.Length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            CheckGeneration(_generation);
+            await stream.WriteAsync(_body, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            Sent = true;
+        }
     }
 
     private static async Task<(JsonNode?, string?)> ReadAsync(HttpContent content, CancellationToken ct)
@@ -167,4 +251,11 @@ internal sealed class ArrHttp(IHttpClientFactory factory, Logger logger)
     }
 
     private sealed class RejectedAddressException : Exception { }
+    private sealed class StaleConfigurationException : Exception { }
+}
+
+internal sealed record ArrHttpResult(JsonNode? Node, string? Error, bool OutcomeUnknown = false,
+    bool ConnectionLostAfterSend = false, bool ReleaseCacheMiss = false)
+{
+    public bool IsWriteUncertain => OutcomeUnknown || ConnectionLostAfterSend;
 }

@@ -64,13 +64,20 @@ public sealed class ArrTargetDto
     public int? EpisodeCount { get; set; }
 }
 
-public sealed class ArrErrorDto
+public class ArrErrorDto
 {
     [JsonPropertyName("instanceName")]
     public string InstanceName { get; set; } = string.Empty;
 
     [JsonPropertyName("reason")]
     public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class ArrDispatchErrorDto : ArrErrorDto
+{
+    [JsonPropertyName("outcomeUnknown")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public bool OutcomeUnknown { get; set; }
 }
 
 public sealed class ArrDispatchDto
@@ -88,7 +95,7 @@ public sealed class ArrDispatchResultDto
     public List<ArrDispatchDto> Dispatched { get; set; } = new();
 
     [JsonPropertyName("errors")]
-    public List<ArrErrorDto> Errors { get; set; } = new();
+    public List<ArrDispatchErrorDto> Errors { get; set; } = new();
 }
 
 public sealed class ArrReleaseDto
@@ -215,6 +222,10 @@ public sealed class ArrItemQueueRowDto
 
     [JsonPropertyName("service")]
     public string Service { get; set; } = string.Empty;
+
+    [JsonPropertyName("groupKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? GroupKey { get; set; }
 
     [JsonPropertyName("status")]
     public string Status { get; set; } = string.Empty;
