@@ -297,6 +297,21 @@ public sealed class ArrItemStatusDto
 
     [JsonPropertyName("isComplete")]
     public bool IsComplete { get; set; } = true;
+
+    /// <summary>Resolved tracking instances, including those with an empty or unreadable queue.</summary>
+    [JsonPropertyName("targets")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ArrStatusTargetDto>? Targets { get; set; }
+}
+
+/// <summary>A tracking instance and the revision of its configured destination.</summary>
+public sealed class ArrStatusTargetDto
+{
+    [JsonPropertyName("instanceName")]
+    public string InstanceName { get; set; } = string.Empty;
+
+    [JsonPropertyName("revision")]
+    public string Revision { get; set; } = string.Empty;
 }
 
 public sealed class ArrAutoSearchRequest

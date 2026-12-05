@@ -17,6 +17,9 @@ public sealed class ArrActionService
     private const string MonitorUnsettled = "A previous change to this series hasn't settled yet; try again in a minute.";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(90);
+
+    /// <summary>Leaves time within the client's 30-second timeout for status to read the matched queues.</summary>
+    private static readonly TimeSpan ResolutionBudget = TimeSpan.FromSeconds(15);
     private static readonly string[] MinimumAvailability = ["announced", "inCinemas", "released"];
     private static readonly string[] SeriesTypes = ["standard", "daily", "anime"];
     internal const string Expired = "This release list has expired. Search again.";
@@ -60,7 +63,8 @@ public sealed class ArrActionService
         var pool = config.For(item);
         result.ServiceConfigured = pool.ServiceConfigured;
         result.Errors.AddRange(pool.Errors);
-        var (matches, errors, absent) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
+        using var deadline = new CancellationTokenSource(ResolutionBudget, _clock);
+        var (matches, errors, absent) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct, deadline.Token).ConfigureAwait(false);
         result.Errors.AddRange(errors);
         result.Errors.AddRange(absent);
         result.ResolutionComplete = pool.Errors.Count == 0 && errors.Count == 0;
@@ -666,11 +670,20 @@ public sealed class ArrActionService
         if (!item.HasArrIdentity)
             return new ArrItemStatusDto();
         var pool = config.For(item);
-        var (matches, errors, _) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct).ConfigureAwait(false);
+        using var deadline = new CancellationTokenSource(ResolutionBudget, _clock);
+        var (matches, errors, _) = await _resolver.ResolveAsync(item, pool.Instances, pool.Generation, ct, deadline.Token).ConfigureAwait(false);
         var status = await _queue.GetAsync(item, matches, pool.Generation, ct).ConfigureAwait(false);
         status.Errors.AddRange(pool.Errors);
         status.Errors.AddRange(errors);
         status.IsComplete = status.Errors.Count == 0;
+        if (matches.Count > 0 || status.IsComplete)
+        {
+            status.Targets = matches.Select(match => new ArrStatusTargetDto
+            {
+                InstanceName = match.Instance.Name,
+                Revision = Revision(item.Service, match.Instance)
+            }).ToList();
+        }
         return status;
     }
 
