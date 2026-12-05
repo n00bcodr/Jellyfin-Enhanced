@@ -363,9 +363,22 @@
         });
     }
 
+    /**
+     * A Home or library tab switch cancels a row action still waiting on the
+     * dialogs (S7): the card it came from is no longer on screen. jellyfin-web's
+     * emby-tabs dispatches a non-bubbling beforetabchange on the tab strip
+     * before it switches (also for a TV remote or a programmatic select), while
+     * a clicked tab leaves the address as it is, so neither routeNow nor
+     * P.routeKey can see it. Bumping the press generation fails stillBound for
+     * every pending row action; the open dialogs themselves are not affected.
+     */
+    function onTabChange() { captureGen++; }
+
     document.addEventListener('click', capture, true);
     document.addEventListener('contextmenu', capture, true);
     document.addEventListener('command', capture, true);
+    // Capture phase: the event does not bubble from the tab strip.
+    document.addEventListener('beforetabchange', onTabChange, true);
     JE.core.dom?.onBodyMutation?.('arr-search-item-menu', (mutations) => {
         if (scheduled || !touchesSheet(mutations)) return;
         // Without a fresh press only a multi-select sheet holding our rows needs work.

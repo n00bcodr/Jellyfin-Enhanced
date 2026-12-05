@@ -48,6 +48,7 @@
      * @property {ArrTarget[]} targets
      * @property {string[]} addableInstances
      * @property {{instanceName: string, reason: string}[]} errors
+     * @property {boolean} [resolutionComplete] Contract C3: false when an instance did not answer or was misconfigured while the targets were found, so an empty targets list does not mean "not tracked". Absent from older servers.
      */
 
     /**
@@ -283,7 +284,10 @@
      * @param {string} itemId
      * @param {string} instanceName
      * @param {AbortSignal} [signal]
-     * @returns {Promise<{service: string, instanceName: string, qualityProfiles: {id: number, name: string}[], rootFolders: {path: string, freeSpace: number}[], minimumAvailabilityOptions: string[]|null, error: string|null}>}
+     * revision identifies the instance these options came from (contract C2):
+     * P.addItem sends it back, so an add the form built from a replaced instance
+     * is refused instead of applied to whatever now has that name.
+     * @returns {Promise<{service: string, instanceName: string, revision?: string, qualityProfiles: {id: number, name: string}[], rootFolders: {path: string, freeSpace: number}[], minimumAvailabilityOptions: string[]|null, error: string|null}>}
      */
     P.fetchAddOptions = async (itemId, instanceName, signal) => {
         const q = `itemId=${encodeURIComponent(itemId)}&instanceName=${encodeURIComponent(instanceName)}`;
@@ -300,7 +304,11 @@
     /**
      * Add the movie or series to one instance. A write: sent once. seriesType
      * 'auto' (or none) is sent as null: the server keeps the lookup's (A9).
-     * @param {{itemId: string, instanceName: string, qualityProfileId: number|string, rootFolderPath: string, monitored?: boolean, searchOnAdd?: boolean, minimumAvailability?: string|null, seriesType?: string|null}} body
+     * revision is the add options' own (contract C2), sent only when the server
+     * gave one: the server refuses with 400 code configurationChanged when the
+     * instance under that name is no longer the one the options came from
+     * (P.isConfigurationChanged).
+     * @param {{itemId: string, instanceName: string, qualityProfileId: number|string, rootFolderPath: string, monitored?: boolean, searchOnAdd?: boolean, minimumAvailability?: string|null, seriesType?: string|null, revision?: string|null}} body
      * @returns {Promise<{ok: boolean, arrId?: number|null}>}
      */
     P.addItem = (body) => call('/arr/search/add', {
@@ -314,6 +322,7 @@
             searchOnAdd: body.searchOnAdd !== false,
             minimumAvailability: body.minimumAvailability || null,
             seriesType: body.seriesType && body.seriesType !== 'auto' ? body.seriesType : null,
+            ...(typeof body.revision === 'string' && body.revision !== '' ? { revision: body.revision } : {}),
         },
         skipRetry: true,
         timeoutMs: P.TIMEOUTS.add,
@@ -371,7 +380,8 @@
      * Jellyfin, which may already have sent the write on: 408 (request
      * timeout), 504 (gateway timeout), 520 (Cloudflare: the origin reset the
      * connection) and 524 (Cloudflare: the origin took too long). A 502 is
-     * handled apart (P.isOutcomeUnknown): JE uses it for its own failures.
+     * handled apart (P.isOutcomeUnknown): JE uses it for its own failures,
+     * marked with outcomeUnknown: false.
      */
     const GATEWAY_TIMEOUTS = [408, 504, 520, 524];
 
@@ -379,13 +389,20 @@
      * Whether a failed write may still have gone through: our own client
      * timeout (A8), the server's answer that the arr got the write and did not
      * answer in time (outcomeUnknown in the body), a proxy's gateway timeout
-     * (GATEWAY_TIMEOUTS), a proxy's 502 (a 502 without JE's JSON
-     * {error: string} body: nginx answers 502 when Jellyfin closes the
-     * connection after reading the request), or the connection failing with
+     * (GATEWAY_TIMEOUTS), a proxy's 502, or the connection failing with
      * no HTTP answer (fetch's TypeError) or a success answer that could not
      * be read (SyntaxError): the request may have reached the server, so a
-     * second grab or add must not look safe. JE's own 502 ("Grab failed: …",
-     * "Add failed: …") always carries {error} and stays a failure.
+     * second grab or add must not look safe.
+     *
+     * A 502 is a definite failure only when its body is JE's own marked
+     * refusal (contract C1): a JSON object with outcomeUnknown === false and a
+     * string error, as JE sends for "Grab failed: …" and "Add failed: …".
+     * Every other 502 is unknown: an HTML or empty page (nginx answers 502
+     * when Jellyfin closes the connection after reading the request) and a
+     * proxy's or gateway's own JSON such as {"error":"Bad Gateway"} (Spring
+     * Cloud Gateway, Fastify, hapi), which carries no marker. A JE server
+     * too old to send the marker is read as unknown too: a warning, the safe
+     * side.
      * @param {any} err
      * @returns {boolean}
      */
@@ -394,8 +411,20 @@
         if (GATEWAY_TIMEOUTS.includes(err?.status)) return true;
         const json = err?.responseJSON;
         if (!!json && typeof json === 'object' && json.outcomeUnknown === true) return true;
-        if (err?.status === 502) return !(!!json && typeof json === 'object' && typeof json.error === 'string');
+        if (err?.status === 502) return !(!!json && typeof json === 'object' && json.outcomeUnknown === false && typeof json.error === 'string');
         return !err?.status && (err?.name === 'TypeError' || err?.name === 'SyntaxError');
+    };
+
+    /**
+     * Whether the server refused a write because the instance's configuration
+     * changed since the dialog read it (contract C2: HTTP 400 with code
+     * configurationChanged). Nothing was sent to the arr.
+     * @param {any} err
+     * @returns {boolean}
+     */
+    P.isConfigurationChanged = (err) => {
+        const json = err?.responseJSON;
+        return err?.status === 400 && !!json && typeof json === 'object' && json.code === 'configurationChanged';
     };
 
     /**
@@ -722,6 +751,15 @@
      * answer replaces the rows; an incomplete one also keeps the previous rows of
      * every instance its errors name (by instanceName) and that it has no rows of
      * its own for, so known progress never turns into "nothing in the queue".
+     *
+     * An instance that sent any rows is current, even when its answer is partial
+     * (the arr listed more queue rows than were read): only its new rows are
+     * shown, and none of its earlier ones are kept as last known. The partial
+     * reason in errors[] is what tells the admin the list is cut (Manage lists
+     * it under the "couldn't be read" notice). Earlier rows are deliberately
+     * not merged back in: queue rows carry no stable id, and while an
+     * instance's answers stay partial a kept row could never age out, so a
+     * download that finished or was removed would keep showing.
      * @param {QueueRow[]|null|undefined} prevItems The rows shown so far.
      * @param {StatusAnswer} response From P.fetchStatus.
      * @returns {StatusAnswer & {kept: string[]}} kept: the instances whose rows are last-known ones.
