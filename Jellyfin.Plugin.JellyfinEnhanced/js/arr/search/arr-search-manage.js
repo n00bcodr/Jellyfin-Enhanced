@@ -191,6 +191,43 @@
         const unresolved = () => !!ctx && ctx.targets.length === 0 && ctx.resolutionComplete === false;
 
         /**
+         * S5: some instance tracks the item, but another did not answer when the
+         * context was read (resolutionComplete false), so its switch, its add row
+         * and its error may be out of date. Try again is offered, and each status
+         * poll reads the context again too.
+         * @returns {boolean}
+         */
+        const partial = () => !!ctx && ctx.targets.length > 0 && ctx.resolutionComplete === false;
+
+        /**
+         * The sorted, distinct instance names in a context list (targets or errors), as one key.
+         * @param {any[]} list
+         * @returns {string}
+         */
+        const instanceNames = (list) => JSON.stringify(Array.from(new Set((Array.isArray(list) ? list : [])
+            .map((/** @type {any} */ x) => (x && typeof x === 'object' ? String(x.instanceName ?? '') : '')))).sort());
+
+        /**
+         * Whether a context read again while partial() says something the one on
+         * screen does not (S5): every instance answered, or the instances that
+         * track the item or that report an error are not the same ones.
+         * @param {any} next The context read again.
+         * @returns {boolean}
+         */
+        const contextChanged = (next) => !!ctx && (next.resolutionComplete !== false
+            || instanceNames(next.targets) !== instanceNames(ctx.targets)
+            || instanceNames(next.errors) !== instanceNames(ctx.errors));
+
+        /**
+         * The instance whose Monitored switch has focus, if any.
+         * @returns {string|null}
+         */
+        const focusedSwitchName = () => {
+            for (const [name, input] of switches) if (input === document.activeElement) return name;
+            return null;
+        };
+
+        /**
          * Polling makes sense: open, main view, an item some instance tracks (status
          * polls), or one whose instances could not all be checked (context polls, C3).
          * @returns {boolean}
@@ -319,7 +356,7 @@
             host.replaceChildren(...parts);
         };
 
-        /** The footer of the main view: Search now, View in Downloads. */
+        /** The footer of the main view: Search now (with Try again while partial()), View in Downloads. */
         const renderFooter = () => {
             if (!handle.isActive() || !ctx || view !== 'main') return;
             /** @type {HTMLButtonElement[]} */
@@ -328,6 +365,8 @@
                 const search = P.button({ text: JE.t('arr_search_search_now'), icon: 'search', primary: true, onClick: () => { void searchNow(search); } });
                 search.disabled = searching;
                 buttons.push(search);
+                // S5: an instance did not answer; reading the context again may show its switch.
+                if (partial()) buttons.push(P.button({ text: JE.t('arr_search_try_again'), icon: 'refresh', onClick: () => { if (handle.isActive()) void load(); } }));
             } else if (unresolved()) {
                 buttons.push(P.button({ text: JE.t('arr_search_try_again'), icon: 'refresh', onClick: () => { if (handle.isActive()) void load(); } }));
             }
@@ -407,12 +446,17 @@
             handle.foot.replaceChildren();
             progressHost = null;
             switches.clear();
-            const guard = (ctx.kind === 'unknown' || !ctx.service) ? JE.t('arr_search_not_arr_item')
+            const notArr = ctx.kind === 'unknown' || !ctx.service;
+            const notConfigured = !notArr && !!ctx.hasIdentity && !ctx.serviceConfigured;
+            const guard = notArr ? JE.t('arr_search_not_arr_item')
                 : !ctx.hasIdentity ? JE.t('arr_search_no_identity')
-                    : !ctx.serviceConfigured ? JE.t('arr_search_service_not_configured')
+                    : notConfigured ? JE.t('arr_search_service_not_configured')
                         : '';
             if (guard) {
-                handle.body.replaceChildren(P.message('info', guard));
+                // Not configured: list the server's reason (a corrupt instance list, every instance
+                // disabled; S3). Only a settings edit changes it, so no Try again and no polling.
+                const reasons = notConfigured && ctx.errors.length ? [errorList(ctx.errors)] : [];
+                handle.body.replaceChildren(P.message('info', guard), ...reasons);
                 return;
             }
 
@@ -448,7 +492,11 @@
         };
 
         /**
-         * Poll the item's queue rows once, then schedule the next poll.
+         * Poll the item's queue rows once, then schedule the next poll. While an
+         * instance did not answer the context read (partial(), S5) the context is
+         * read again on the same poll (same controller, budget and visibility); a
+         * full load redraws the view only when that answer changed (contextChanged),
+         * keeping focus on the focused switch and the poll budget left.
          * @returns {Promise<void>}
          */
         const pollStatus = async () => {
@@ -462,6 +510,12 @@
             statusCtl?.abort();
             statusCtl = null;
             const hadRows = queue.length > 0;
+            const mine = seq;
+            /** @type {Promise<any>} The context read again (S5), or null when not needed or it failed. */
+            const contextRead = !partial() ? Promise.resolve(null) : P.fetchContext(itemId, ctl.signal).catch((err) => {
+                if (!P.isAbort(err, ctl.signal)) console.warn(LOG, 'context re-read failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
+                return null;
+            });
             try {
                 const status = await P.fetchStatus(itemId, ctl.signal);
                 if (!pollingEnabled || !handle.isActive() || ctl.signal.aborted) return;
@@ -481,10 +535,18 @@
                 if (waitPolls > 0) waitPolls -= 1;
                 renderProgress();
             } finally {
+                const next = await contextRead;
                 // Only the latest poll schedules the next (an aborted one was replaced or stopped).
                 if (pollCtl === ctl) {
                     pollCtl = null;
-                    schedulePoll(P.timing.pollMs);
+                    if (next && mine === seq && view === 'main' && handle.isActive() && contextChanged(next)) {
+                        // load() resets the budget before its first await; a flapping instance must not extend it.
+                        const left = pollsRemaining;
+                        void load(focusedSwitchName());
+                        pollsRemaining = left;
+                    } else {
+                        schedulePoll(P.timing.pollMs);
+                    }
                 }
             }
         };

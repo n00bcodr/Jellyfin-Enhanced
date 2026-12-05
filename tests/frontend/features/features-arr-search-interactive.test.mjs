@@ -118,10 +118,22 @@ test('guards: unknown, no identity, a whole series, no instance, not tracked (wi
     assert.equal(h.$('.je-as-body .je-as-msg').textContent, `info${key}`, key);
     assert.equal(h.$('.je-as-toolbar'), null);
   }
-  ctx = movieCtx({ targets: [], errors: [{ instanceName: '<img src=x onerror=alert(1)>', reason: 'HTTP 500' }, { instanceName: 'b', reason: 'timeout' }] });
+  // An older server (no resolutionComplete) and a complete resolution keep "not tracked".
+  for (const extra of [{}, { resolutionComplete: true }]) {
+    ctx = movieCtx({ targets: [], errors: [{ instanceName: '<img src=x onerror=alert(1)>', reason: 'HTTP 500' }, { instanceName: 'b', reason: 'season not found' }], ...extra });
+    await h.open();
+    assert.equal(h.$('.je-as-body .je-as-msg').textContent, 'infoarr_search_not_tracked');
+    assert.deepEqual(h.$$('.je-as-errors > div').map(el => el.textContent), ['<img src=x onerror=alert(1)>: HTTP 500', 'b: season not found']);
+    assert.equal(h.$('.je-as-body img'), null, 'server strings are text');
+    assert.equal(h.$('.je-as-foot button'), null);
+  }
+  // Not configured with the server's reason (S3): the reason is listed, as text; no Try again.
+  ctx = movieCtx({ serviceConfigured: false, resolutionComplete: false, targets: [], errors: [{ instanceName: 'Radarr', reason: 'config <b>corrupt</b>' }] });
   await h.open();
-  assert.deepEqual(h.$$('.je-as-errors > div').map(el => el.textContent), ['<img src=x onerror=alert(1)>: HTTP 500', 'b: timeout']);
-  assert.equal(h.$('.je-as-body img'), null, 'server strings are text');
+  assert.equal(h.$('.je-as-body .je-as-msg').textContent, 'infoarr_search_service_not_configured');
+  assert.deepEqual(h.$$('.je-as-errors > div').map(el => el.textContent), ['Radarr: config <b>corrupt</b>']);
+  assert.equal(h.$('.je-as-body b'), null);
+  assert.equal(h.$('.je-as-foot button'), null);
   assert.equal(h.of('/arr/search/releases').length, 0);
 });
 
@@ -367,6 +379,81 @@ test('a proxy\'s JSON 502 {"error":"Bad Gateway"} after a grab is an unknown out
   const button = h.$('.je-as-grab');
   assert.equal(button.disabled, true, 'no blind second grab');
   assert.ok(button.classList.contains('je-as-unknown'));
+  h.click(button);
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');
+});
+
+test('no target because an instance did not answer (resolutionComplete false): "couldn\'t check", never "not tracked"; Try again reads the context again in the same dialog (S4/C3)', async t => {
+  let ctx = movieCtx({ targets: [], resolutionComplete: false, errors: [{ instanceName: '<i>movies</i>', reason: 'timeout' }] });
+  const h = setup(t, { routes: { '/arr/search/context': () => ctx, '/arr/search/releases': { releases: [rel('k')] } } });
+  await h.open();
+  assert.equal(h.$('.je-as-body .je-as-msg').textContent, 'errorarr_search_tracking_unknown');
+  assert.ok(h.$('.je-as-body .je-as-msg-error'));
+  assert.deepEqual(h.$$('.je-as-errors > div').map(el => el.textContent), ['<i>movies</i>: timeout']);
+  assert.equal(h.$('.je-as-body i'), null, 'server strings are text');
+  assert.equal(h.$('.je-as-toolbar'), null);
+  assert.equal(h.of('/arr/search/releases').length, 0);
+  const retry = () => h.$('.je-as-foot button');
+  assert.equal(retry().textContent, 'refresharr_search_try_again');
+
+  // Still down: the same view again, from a second read.
+  h.click(retry());
+  await h.settle();
+  assert.equal(h.of('/arr/search/context').length, 2);
+  assert.equal(h.$('.je-as-body .je-as-msg').textContent, 'errorarr_search_tracking_unknown');
+
+  // Back: the release view mounts in the same dialog, and Try again is gone.
+  ctx = movieCtx({ resolutionComplete: true });
+  h.click(retry());
+  await h.settle();
+  assert.equal(h.of('/arr/search/context').length, 3);
+  assert.equal(h.$$('.je-as-backdrop').length, 1, 'no second dialog');
+  assert.ok(h.$('.je-as-toolbar'), 'the release view');
+  assert.deepEqual(h.titles(), ['Release k']);
+  assert.equal(h.$('.je-as-foot button'), null);
+  assert.ok(h.$('.je-as-dialog').contains(h.document.activeElement), 'focus stays in the dialog');
+});
+
+test('Try again in Interactive: a read that settles after close draws nothing; a failed read shows the error (S4)', async t => {
+  let ctx = movieCtx({ targets: [], resolutionComplete: false, errors: [{ instanceName: 'movies', reason: 'timeout' }] });
+  let gate = null;
+  const h = setup(t, { routes: { '/arr/search/context': async () => { if (gate) await gate.promise; return typeof ctx === 'function' ? ctx() : ctx; }, '/arr/search/releases': { releases: [rel('k')] } } });
+  const handle = await h.open();
+  gate = deferred();
+  h.click(h.$('.je-as-foot button'));
+  await h.settle();
+  assert.ok(h.$('.je-as-body .je-as-spinner'), 'loading');
+  assert.equal(h.$('.je-as-foot button'), null, 'Try again goes while it reads');
+  handle.close();
+  ctx = movieCtx();
+  gate.resolve();
+  await h.settle();
+  await h.wait(30);
+  assert.equal(h.$('.je-as-dialog'), null);
+  assert.equal(h.of('/arr/search/releases').length, 0, 'nothing loads for a closed dialog');
+
+  gate = null;
+  ctx = movieCtx({ targets: [], resolutionComplete: false, errors: [{ instanceName: 'movies', reason: 'timeout' }] });
+  await h.open();
+  ctx = () => jsonResponse({ error: 'Server <b>down</b>' }, 400);
+  h.click(h.$('.je-as-foot button'));
+  await h.settle();
+  assert.equal(h.$('.je-as-body .je-as-msg').textContent, 'errorServer <b>down</b>');
+  assert.equal(h.$('.je-as-body b'), null);
+});
+
+test('an empty 2xx after a grab (a proxy\'s made-up success) is an unknown outcome, not "sent": the Grab stays off and points to Downloads (S7)', async t => {
+  const h = setup(t, { config: { DownloadsPageEnabled: true }, routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': () => new Response(null, { status: 200 }) } });
+  await h.open();
+  h.click(h.$('.je-as-grab'));
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1);
+  assert.deepEqual(h.status(), { text: 'arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: 'downloadarr_search_view_downloads' });
+  const button = h.$('.je-as-grab');
+  assert.equal(button.disabled, true, 'no blind second grab');
+  assert.ok(button.classList.contains('je-as-unknown'));
+  assert.ok(!button.classList.contains('je-as-grabbed'));
   h.click(button);
   await h.settle();
   assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');

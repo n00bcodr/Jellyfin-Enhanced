@@ -383,6 +383,68 @@ test('while not every instance could be checked, the context is retried on the p
   await s.done();
 });
 
+test('tracked on one instance while another did not answer: Try again beside Search now; each poll reads the context too and redraws only when it changed, focus kept (S5)', async t => {
+  const TV = EPISODE_CTX.targets[0];
+  const down = { ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }, { instanceName: 'Anime', reason: 'season not found' }] };
+  let ctx = down;
+  let status = { items: [], errors: [{ instanceName: 'Backup TV', reason: 'timeout' }], isComplete: false };
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 60 }, routes: { '/arr/search/context': () => ctx, '/arr/search/status': () => status } });
+  await s.open();
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now', 'refresharr_search_try_again']);
+  const switches = () => Array.from(s.body().querySelectorAll('input[role="switch"]'));
+  const first = switches()[0];
+  // While nothing changes the context is read again on every poll, and the view is left alone.
+  await s.until(() => s.calls('/arr/search/context').length >= 4, 'context re-reads on the poll');
+  assert.equal(switches()[0], first, 'no redraw while the answer is the same');
+  assert.ok(Math.abs(s.calls('/arr/search/status').length - s.calls('/arr/search/context').length) <= 1, 'one context read per status poll');
+  first.focus();
+
+  // Backup TV answers again: one full load draws its switch, drops its error and keeps focus on TV's switch.
+  ctx = { ...EPISODE_CTX, resolutionComplete: true, errors: [{ instanceName: 'Anime', reason: 'season not found' }] };
+  status = { items: [{ instanceName: 'Backup TV', service: 'sonarr', status: 'downloading', progress: 10, seasonNumber: 1, episodeNumber: 2 }], errors: [], isComplete: true };
+  await s.until(() => switches().length === 2 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'Backup TV\'s switch');
+  assert.equal(switches()[1].getAttribute('aria-label'), 'arr_search_monitored_in:Backup TV');
+  assert.doesNotMatch(s.body().textContent, /timeout/, 'the stale error is gone');
+  assert.equal(s.document.activeElement, switches()[0], 'focus on the switch it was on');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+  // Complete now: status polls go on, the context is not read again.
+  const contexts = s.calls('/arr/search/context').length;
+  const polls = s.calls('/arr/search/status').length;
+  await s.until(() => s.calls('/arr/search/status').length >= polls + 3, 'status polls');
+  assert.equal(s.calls('/arr/search/context').length, contexts, 'no context re-read once complete');
+  await s.done();
+});
+
+test('partial context: Try again reloads it; a hidden tab reads nothing; a flapping instance cannot extend the poll budget (S5)', async t => {
+  const TV = EPISODE_CTX.targets[0];
+  let n = 0;
+  // Each read names a different unreadable instance: always "changed".
+  const flapping = () => ({ ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: `B${++n}`, reason: 'timeout' }] });
+  let context = () => ({ ...EPISODE_CTX, targets: [TV], resolutionComplete: false, errors: [{ instanceName: 'Backup TV', reason: 'timeout' }] });
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 4 }, routes: { '/arr/search/context': () => context(), '/arr/search/status': EMPTY } });
+  s.setVisibility('hidden');
+  await s.open();
+  await s.wait(30);
+  assert.equal(s.calls('/arr/search/context').length, 1, 'hidden: no re-read');
+
+  // Try again: a fresh load in place.
+  context = () => ({ ...EPISODE_CTX, resolutionComplete: true });
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelectorAll('input[role="switch"]').length === 2, 'Try again');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+
+  // Budget: 4 polls, each reading the context and reloading on the change, and no more.
+  context = flapping;
+  s.setVisibility('hidden');
+  await s.open();
+  s.setVisibility('visible');
+  const start = s.calls('/arr/search/context').length;
+  await s.until(() => s.calls('/arr/search/context').length >= start + 8, 'four polls, each with a reload');
+  await s.wait(40);
+  assert.equal(s.calls('/arr/search/context').length, start + 8, 'the budget is not reset by the reloads');
+  await s.done();
+});
+
 test('an older server (no resolutionComplete) and a complete resolution keep "not tracked" and never poll', async t => {
   for (const extra of [{}, { resolutionComplete: true }]) {
     const ctx = { ...MOVIE_CTX, targets: [], addableInstances: [], errors: [{ instanceName: 'movies', reason: 'x' }], ...extra };
@@ -411,6 +473,22 @@ test('guards: not an arr item, no identity, not configured', async t => {
   assert.equal(s.body().textContent, 'infoarr_search_service_not_configured');
   assert.deepEqual(s.footTexts(), []);
   await s.done();
+});
+
+test('not configured with the server\'s reason (corrupt list, every instance disabled): the reason is listed as text, no Try again, no polling (S3)', async t => {
+  for (const reason of ['config corrupt — see server logs', 'all Radarr instances are <b>disabled</b>']) {
+    const ctx = { ...MOVIE_CTX, serviceConfigured: false, resolutionComplete: false, targets: [], addableInstances: [], errors: [{ instanceName: 'Radarr', reason }] };
+    const s = setup(t, { timing: { pollMs: 2, maxPolls: 5 }, routes: { '/arr/search/context': ctx, '/arr/search/status': EMPTY } });
+    await s.open();
+    await s.wait(30);
+    assert.match(s.body().textContent, /^infoarr_search_service_not_configured/);
+    assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-errors div')).map(e => e.textContent), [`Radarr: ${reason}`]);
+    assert.equal(s.body().querySelector('b'), null, 'server strings are text');
+    assert.doesNotMatch(s.body().textContent, /arr_search_tracking_unknown/);
+    assert.deepEqual(s.footTexts(), [], 'no Try again: only a settings edit changes this');
+    assert.equal(s.calls('/arr/search/context').length, 1, 'no polling');
+    await s.done();
+  }
 });
 
 test('the Monitored switch: named instance and explicit boolean (A2), success in the status line, failure reverts, unknown outcome keeps the switch and reloads, a late result is a toast (U11)', async t => {
@@ -452,6 +530,9 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
     { label: 'client timeout', applied: true, answer: hang },
     { label: 'instance outcomeUnknown', applied: false, answer: () => ({ dispatched: [], errors: [{ instanceName: 'Backup TV', reason: 'No answer in time.', outcomeUnknown: true }] }) },
     { label: '504 outcomeUnknown', applied: true, answer: () => jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) },
+    // S7: an empty 2xx (a proxy's made-up success) is no acknowledgement: never "monitor on".
+    { label: 'empty 200', applied: true, answer: () => new Response(null, { status: 200 }) },
+    { label: 'empty 204', applied: false, answer: () => new Response(null, { status: 204 }) },
   ];
   s.P.TIMEOUTS.monitor = 5;
   for (const c of unknownCases) {
@@ -474,7 +555,7 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
   const late = deferred();
   monitor = () => late.promise;
   switches()[0].click();
-  await s.until(() => s.calls('/arr/search/monitor').length === 6);
+  await s.until(() => s.calls('/arr/search/monitor').length === 8);
   s.dialog().querySelector('.je-as-x').dispatchEvent(new s.window.MouseEvent('click', { bubbles: true }));
   assert.equal(s.dialog(), null);
   late.resolve({ dispatched: [{ instanceName: 'TV', commandName: 'monitor' }], errors: [] });
@@ -784,6 +865,23 @@ test('Add (Sonarr): series type "Automatic" by default is sent as null, a refusa
   s.click(submit);
   await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-section'));
   assert.equal(s.calls('/arr/search/add')[1].body.seriesType, 'anime');
+  await s.done();
+});
+
+test('Add answered by an empty 2xx (a proxy\'s made-up success) is an unknown outcome: a warning and a reload, never "added" (S7)', async t => {
+  let tracked = false;
+  const context = () => (tracked
+    ? { ...MOVIE_CTX, addableInstances: [], targets: [...MOVIE_CTX.targets, { instanceName: '4k', service: 'radarr', monitored: true, hasFile: false }] }
+    : MOVIE_CTX);
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': () => { tracked = true; return new Response(null, { status: 200 }); } } });
+  await s.open();
+  s.click(s.body().querySelector('.je-as-section:last-child .je-as-btn'));
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-target') && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'the reload');
+  assert.equal(s.calls('/arr/search/add').length, 1, 'sent once');
+  assert.ok(s.status().classList.contains('je-as-status-warning'));
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_outcome_unknown');
   await s.done();
 });
 
