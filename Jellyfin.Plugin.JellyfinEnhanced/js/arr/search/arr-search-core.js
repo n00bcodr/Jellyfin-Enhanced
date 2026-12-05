@@ -575,8 +575,9 @@
 
     /**
      * Say what an automatic search did, instance by instance (r4 S8): how many
-     * started, where it may have started (instances whose answer did not come in
-     * time, outcomeUnknown: a warning, never a failure, as searching again could
+     * started, where it may have started (instances whose answer JE couldn't
+     * confirm: a timeout, a proxy's 408/502/504/520/524 or a connection lost after
+     * sending, outcomeUnknown: a warning, never a failure, as searching again could
      * start a second search) and each definite failure with its instance and
      * reason (the first three, then "+N more"). Success only when every instance
      * started; an error only when it started nowhere and nowhere may have; a
