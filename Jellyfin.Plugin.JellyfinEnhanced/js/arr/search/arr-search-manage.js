@@ -182,9 +182,21 @@
             pollCtl = null;
         };
 
-        /** @returns {boolean} Status polling makes sense: open, main view, an item some instance tracks. */
+        /**
+         * Contract C3: no instance tracks the item as far as JE could tell, but not every
+         * instance could be checked (one did not answer or is misconfigured), so "not
+         * tracked" is unknown. An older server sends no resolutionComplete: today's view.
+         * @returns {boolean}
+         */
+        const unresolved = () => !!ctx && ctx.targets.length === 0 && ctx.resolutionComplete === false;
+
+        /**
+         * Polling makes sense: open, main view, an item some instance tracks (status
+         * polls), or one whose instances could not all be checked (context polls, C3).
+         * @returns {boolean}
+         */
         const canPoll = () => !disposed && handle.isActive() && view === 'main' && !!ctx && !!ctx.service
-            && !!ctx.serviceConfigured && !!ctx.hasIdentity && ctx.targets.length > 0;
+            && !!ctx.serviceConfigured && !!ctx.hasIdentity && (ctx.targets.length > 0 || unresolved());
 
         /**
          * The status errors to list under the "couldn't be read" notice: every one the
@@ -314,6 +326,8 @@
                 const search = P.button({ text: JE.t('arr_search_search_now'), icon: 'search', primary: true, onClick: () => { void searchNow(search); } });
                 search.disabled = searching;
                 buttons.push(search);
+            } else if (unresolved()) {
+                buttons.push(P.button({ text: JE.t('arr_search_try_again'), icon: 'refresh', onClick: () => { if (handle.isActive()) void load(); } }));
             }
             if (P.downloadsAvailable() && queue.length) {
                 buttons.push(P.button({ text: JE.t('arr_search_view_downloads'), icon: 'download', onClick: () => { if (handle.isActive()) void P.openDownloads(handle); } }));
@@ -408,6 +422,9 @@
                 const tracked = section(JE.t('arr_search_tracked_in'));
                 for (const target of ctx.targets) tracked.appendChild(targetRow(target));
                 parts.push(tracked);
+            } else if (unresolved()) {
+                // C3: an instance that did not answer may track it; never claim "not tracked".
+                parts.push(inlineMessage('error', JE.t('arr_search_tracking_unknown')));
             } else {
                 parts.push(inlineMessage('info', JE.t('arr_search_not_tracked')));
                 const hint = P.addSeriesHint(ctx.kind);
@@ -434,6 +451,7 @@
          */
         const pollStatus = async () => {
             if (!pollingEnabled || !canPoll() || pollsRemaining <= 0 || document.visibilityState !== 'visible') return;
+            if (unresolved()) { await pollContext(); return; }
             pollsRemaining -= 1;
             const ctl = new AbortController();
             pollCtl?.abort();
@@ -465,6 +483,36 @@
                 if (pollCtl === ctl) {
                     pollCtl = null;
                     schedulePoll(P.timing.pollMs);
+                }
+            }
+        };
+
+        /**
+         * Read the context again while not every instance could be checked (C3), on the
+         * status poll's timer, budget and visibility rules. The view stays as it is
+         * (no flicker, focus kept) until the answer differs: then a full load draws it.
+         * @returns {Promise<void>}
+         */
+        const pollContext = async () => {
+            pollsRemaining -= 1;
+            const ctl = new AbortController();
+            pollCtl?.abort();
+            pollCtl = ctl;
+            const mine = seq;
+            let changed = false;
+            try {
+                const next = await P.fetchContext(itemId, ctl.signal);
+                if (!pollingEnabled || !handle.isActive() || ctl.signal.aborted || mine !== seq) return;
+                changed = next.targets.length > 0 || next.resolutionComplete !== false;
+            } catch (err) {
+                if (!pollingEnabled || !handle.isActive() || P.isAbort(err, ctl.signal)) return;
+                console.warn(LOG, 'context retry failed:', P.isTimeout(err) ? 'timeout' : (/** @type {any} */ (err)?.status || ''));
+            } finally {
+                // Only the latest poll goes on (an aborted one was replaced or stopped).
+                if (pollCtl === ctl) {
+                    pollCtl = null;
+                    if (changed) void load();
+                    else schedulePoll(P.timing.pollMs);
                 }
             }
         };

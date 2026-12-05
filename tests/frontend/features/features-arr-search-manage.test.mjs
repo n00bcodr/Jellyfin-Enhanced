@@ -322,6 +322,69 @@ test('an untracked season never polls, has no Search now, and points to the seri
   await s.done();
 });
 
+test('every tracking instance unreadable at open: not called untracked, Try again reads the context again and draws the target it finds (S9/C3)', async t => {
+  const down = { ...MOVIE_CTX, targets: [], addableInstances: [], resolutionComplete: false, errors: [{ instanceName: 'movies', reason: 'Connection <b>refused</b>' }] };
+  let ctx = down;
+  const s = setup(t, { routes: { '/arr/search/context': () => ctx, '/arr/search/status': EMPTY } });
+  await s.open();
+  const text = s.body().textContent;
+  assert.doesNotMatch(text, /arr_search_not_tracked/);
+  assert.match(text, /arr_search_tracking_unknown/);
+  assert.equal(s.body().querySelector('.je-as-hint'), null, 'no add hint');
+  assert.deepEqual(Array.from(s.body().querySelectorAll('.je-as-errors div')).map(e => e.textContent), ['movies: Connection <b>refused</b>']);
+  assert.equal(s.body().querySelector('b'), null);
+  assert.deepEqual(s.footTexts(), ['refresharr_search_try_again']);
+
+  ctx = { ...MOVIE_CTX, resolutionComplete: true };
+  s.click(s.foot().querySelector('button'));
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-target'), 'the context read again');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+  assert.doesNotMatch(s.body().textContent, /arr_search_tracking_unknown/);
+  await s.done();
+});
+
+test('while not every instance could be checked, the context is retried on the poll timer within its budget and visibility, then the view redraws (S9/C3)', async t => {
+  const down = { ...EPISODE_CTX, kind: 'season', episodeNumber: null, targets: [], resolutionComplete: false, errors: [{ instanceName: 'TV', reason: 'timeout' }] };
+  let ctx = down;
+  const s = setup(t, { timing: { pollMs: 2, maxPolls: 3 }, routes: { '/arr/search/context': () => ctx, '/arr/search/status': EMPTY } });
+  await s.open();
+  // Budget: three retries, then nothing more; status is not polled meanwhile (no targets to follow).
+  await s.until(() => s.calls('/arr/search/context').length === 4, 'three context retries');
+  await s.wait(30);
+  assert.equal(s.calls('/arr/search/context').length, 4, 'the budget stops the retries');
+  assert.equal(s.calls('/arr/search/status').length, 1);
+  assert.match(s.body().textContent, /arr_search_tracking_unknown/, 'the view stays while nothing changed');
+
+  // A fresh load (Try again) gets a fresh budget; hidden, nothing is retried; visible again, it retries at once.
+  s.setVisibility('hidden');
+  s.click(s.foot().querySelector('button'));
+  await s.until(() => s.calls('/arr/search/context').length === 5 && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'));
+  await s.wait(30);
+  assert.equal(s.calls('/arr/search/context').length, 5, 'no retries while hidden');
+  ctx = { ...down, targets: [{ instanceName: 'TV', service: 'sonarr', monitored: true, hasFile: false }], resolutionComplete: true, errors: [] };
+  s.setVisibility('visible');
+  // The retry sees the instance back and draws the view with a full load (context and status), and status polling runs.
+  await s.until(() => s.body().querySelector('.je-as-target') && s.calls('/arr/search/status').length >= 3, 'the redraw and a status poll');
+  assert.equal(s.calls('/arr/search/context').length, 7, 'one retry, then the load');
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+  await s.done();
+});
+
+test('an older server (no resolutionComplete) and a complete resolution keep "not tracked" and never poll', async t => {
+  for (const extra of [{}, { resolutionComplete: true }]) {
+    const ctx = { ...MOVIE_CTX, targets: [], addableInstances: [], errors: [{ instanceName: 'movies', reason: 'x' }], ...extra };
+    const s = setup(t, { timing: { pollMs: 2, maxPolls: 5 }, routes: { '/arr/search/context': ctx, '/arr/search/status': EMPTY } });
+    await s.open();
+    await s.wait(30);
+    assert.match(s.body().textContent, /arr_search_not_tracked/);
+    assert.doesNotMatch(s.body().textContent, /arr_search_tracking_unknown/);
+    assert.deepEqual(s.footTexts(), []);
+    assert.equal(s.calls('/arr/search/context').length, 1);
+    assert.equal(s.calls('/arr/search/status').length, 1);
+    await s.done();
+  }
+});
+
 test('guards: not an arr item, no identity, not configured', async t => {
   let ctx = { ...MOVIE_CTX, kind: 'unknown', service: null };
   const s = setup(t, { routes: { '/arr/search/context': () => ctx, '/arr/search/status': EMPTY } });

@@ -1152,6 +1152,8 @@
     "arr_search_no_identity": "This item has no TMDB, TVDB or IMDb id, so Sonarr and Radarr can't find it. Identify it in Jellyfin first.",
     "arr_search_interactive_unsupported": "Interactive search isn't available for a whole series. Open a season or an episode.",
     "arr_search_not_tracked": "This item isn't in any configured Sonarr or Radarr instance yet.",
+    "arr_search_tracking_unknown": "Couldn't check every Sonarr or Radarr instance.",
+    "arr_search_try_again": "Try again",
     "arr_search_service_not_configured": "No Sonarr or Radarr instance is configured.",
     "arr_search_no_releases": "No releases found.",
     "arr_search_no_matches": "No releases match your filter.",

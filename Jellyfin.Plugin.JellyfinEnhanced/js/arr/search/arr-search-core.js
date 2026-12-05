@@ -48,6 +48,7 @@
      * @property {ArrTarget[]} targets
      * @property {string[]} addableInstances
      * @property {{instanceName: string, reason: string}[]} errors
+     * @property {boolean} [resolutionComplete] Contract C3: false when an instance did not answer or was misconfigured while the targets were found, so an empty targets list does not mean "not tracked". Absent from older servers.
      */
 
     /**
