@@ -372,6 +372,22 @@ test('a proxy\'s JSON 502 {"error":"Bad Gateway"} after a grab is an unknown out
   assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');
 });
 
+test('an empty 2xx after a grab (a proxy\'s made-up success) is an unknown outcome, not "sent": the Grab stays off and points to Downloads (S7)', async t => {
+  const h = setup(t, { config: { DownloadsPageEnabled: true }, routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1')] }, '/arr/search/grab': () => new Response(null, { status: 200 }) } });
+  await h.open();
+  h.click(h.$('.je-as-grab'));
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1);
+  assert.deepEqual(h.status(), { text: 'arr_search_outcome_unknown', cls: 'je-as-status je-as-status-warning', action: 'downloadarr_search_view_downloads' });
+  const button = h.$('.je-as-grab');
+  assert.equal(button.disabled, true, 'no blind second grab');
+  assert.ok(button.classList.contains('je-as-unknown'));
+  assert.ok(!button.classList.contains('je-as-grabbed'));
+  h.click(button);
+  await h.settle();
+  assert.equal(h.of('/arr/search/grab').length, 1, 'a click on the unknown release sends nothing');
+});
+
 test('410: the list expired: status line with Search again, no automatic reload, every Grab off until it reloads (K11, U10)', async t => {
   let round = 0;
   const h = setup(t, {

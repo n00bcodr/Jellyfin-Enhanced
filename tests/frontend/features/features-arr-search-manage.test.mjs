@@ -452,6 +452,9 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
     { label: 'client timeout', applied: true, answer: hang },
     { label: 'instance outcomeUnknown', applied: false, answer: () => ({ dispatched: [], errors: [{ instanceName: 'Backup TV', reason: 'No answer in time.', outcomeUnknown: true }] }) },
     { label: '504 outcomeUnknown', applied: true, answer: () => jsonResponse({ error: 'No answer in time.', outcomeUnknown: true }, 504) },
+    // S7: an empty 2xx (a proxy's made-up success) is no acknowledgement: never "monitor on".
+    { label: 'empty 200', applied: true, answer: () => new Response(null, { status: 200 }) },
+    { label: 'empty 204', applied: false, answer: () => new Response(null, { status: 204 }) },
   ];
   s.P.TIMEOUTS.monitor = 5;
   for (const c of unknownCases) {
@@ -474,7 +477,7 @@ test('the Monitored switch: named instance and explicit boolean (A2), success in
   const late = deferred();
   monitor = () => late.promise;
   switches()[0].click();
-  await s.until(() => s.calls('/arr/search/monitor').length === 6);
+  await s.until(() => s.calls('/arr/search/monitor').length === 8);
   s.dialog().querySelector('.je-as-x').dispatchEvent(new s.window.MouseEvent('click', { bubbles: true }));
   assert.equal(s.dialog(), null);
   late.resolve({ dispatched: [{ instanceName: 'TV', commandName: 'monitor' }], errors: [] });
@@ -784,6 +787,23 @@ test('Add (Sonarr): series type "Automatic" by default is sent as null, a refusa
   s.click(submit);
   await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-section'));
   assert.equal(s.calls('/arr/search/add')[1].body.seriesType, 'anime');
+  await s.done();
+});
+
+test('Add answered by an empty 2xx (a proxy\'s made-up success) is an unknown outcome: a warning and a reload, never "added" (S7)', async t => {
+  let tracked = false;
+  const context = () => (tracked
+    ? { ...MOVIE_CTX, addableInstances: [], targets: [...MOVIE_CTX.targets, { instanceName: '4k', service: 'radarr', monitored: true, hasFile: false }] }
+    : MOVIE_CTX);
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': () => { tracked = true; return new Response(null, { status: 200 }); } } });
+  await s.open();
+  s.click(s.body().querySelector('.je-as-section:last-child .je-as-btn'));
+  await s.until(() => s.body().querySelector('.je-as-form'));
+  s.click(s.foot().querySelectorAll('button')[1]);
+  await s.until(() => s.calls('/arr/search/context').length === 2 && s.body().querySelector('.je-as-target') && !s.body().querySelector('.je-as-spinner, .je-as-q-loading'), 'the reload');
+  assert.equal(s.calls('/arr/search/add').length, 1, 'sent once');
+  assert.ok(s.status().classList.contains('je-as-status-warning'));
+  assert.equal(s.status().querySelector('.je-as-status-text').textContent, 'arr_search_outcome_unknown');
   await s.done();
 });
 

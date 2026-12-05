@@ -216,6 +216,38 @@
     }
 
     /**
+     * An Error for a write whose 2xx answer is not JE's acknowledgement (S7): an
+     * empty body (api-client reads it as {}), or an object without the expected
+     * ok / dispatched / errors fields, as a proxy or WAF that makes up a success
+     * would send. The write may or may not have reached the arr, so it is marked
+     * outcomeUnknown (P.isOutcomeUnknown): a warning, never a definite success
+     * or failure.
+     * @returns {Error & {outcomeUnknown: true}}
+     */
+    function unacknowledged() {
+        return /** @type {Error & {outcomeUnknown: true}} */ (Object.assign(new Error(JE.t('arr_search_outcome_unknown')), { outcomeUnknown: true }));
+    }
+
+    /**
+     * Whether a 2xx answer is JE's dispatch result: an object whose dispatched
+     * and errors are both arrays (S7).
+     * @param {any} res
+     * @returns {boolean}
+     */
+    function isDispatchResult(res) {
+        return !!res && typeof res === 'object' && Array.isArray(res.dispatched) && Array.isArray(res.errors);
+    }
+
+    /**
+     * Whether a 2xx answer is JE's write acknowledgement: an object with ok === true (S7).
+     * @param {any} res
+     * @returns {boolean}
+     */
+    function isAcknowledged(res) {
+        return !!res && typeof res === 'object' && res.ok === true;
+    }
+
+    /**
      * @param {string} itemId
      * @param {AbortSignal} [signal]
      * @returns {Promise<ArrContext>} Which instances track the item, and what can be done.
@@ -235,13 +267,16 @@
 
     /**
      * Automatic search on every tracking instance (null) or one named instance. A write: sent once.
+     * A 2xx answer without JE's dispatched and errors arrays (an empty body, or a
+     * proxy's own) rejects with outcomeUnknown (S7): a search may have started.
      * @param {string} itemId
      * @param {string|null} [instanceName]
      * @returns {Promise<{dispatched: {instanceName: string, commandName: string}[], errors: DispatchError[]}>}
      */
     P.autoSearch = async (itemId, instanceName = null) => {
         const res = await call('/arr/search/auto', { method: 'POST', body: { itemId, instanceName: instanceName || null }, skipRetry: true, timeoutMs: P.TIMEOUTS.auto });
-        return { dispatched: Array.isArray(res?.dispatched) ? res.dispatched : [], errors: Array.isArray(res?.errors) ? res.errors : [] };
+        if (!isDispatchResult(res)) throw unacknowledged();
+        return { dispatched: res.dispatched, errors: res.errors };
     };
 
     /**
@@ -260,14 +295,22 @@
 
     /**
      * Grab one listed release. A write: sent once. 410 = the list expired (K11).
+     * A 2xx answer that is not JE's { ok: true } (an empty body, or a proxy's own)
+     * rejects with outcomeUnknown (S7): the grab may have gone through.
      * @param {string} itemId
      * @param {string} key The release's opaque key from fetchReleases.
-     * @returns {Promise<any>}
+     * @returns {Promise<{ok: true}>}
      */
-    P.grab = (itemId, key) => call('/arr/search/grab', { method: 'POST', body: { itemId, key }, skipRetry: true, timeoutMs: P.TIMEOUTS.grab });
+    P.grab = async (itemId, key) => {
+        const res = await call('/arr/search/grab', { method: 'POST', body: { itemId, key }, skipRetry: true, timeoutMs: P.TIMEOUTS.grab });
+        if (!isAcknowledged(res)) throw unacknowledged();
+        return res;
+    };
 
     /**
      * Turn monitoring on or off on one named instance (A2: never a fan-out). A write: sent once.
+     * A 2xx answer without JE's dispatched and errors arrays (an empty body, or a
+     * proxy's own) rejects with outcomeUnknown (S7): the change may have been made.
      * @param {string} itemId
      * @param {boolean} monitored
      * @param {string} instanceName
@@ -276,7 +319,8 @@
     P.setMonitored = async (itemId, monitored, instanceName) => {
         if (typeof monitored !== 'boolean' || !String(instanceName || '').trim()) throw new Error(JE.t('unknown_error'));
         const res = await call('/arr/search/monitor', { method: 'POST', body: { itemId, monitored, instanceName }, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
-        return { dispatched: Array.isArray(res?.dispatched) ? res.dispatched : [], errors: Array.isArray(res?.errors) ? res.errors : [] };
+        if (!isDispatchResult(res)) throw unacknowledged();
+        return { dispatched: res.dispatched, errors: res.errors };
     };
 
     /**
@@ -307,26 +351,32 @@
      * revision is the add options' own (contract C2), sent only when the server
      * gave one: the server refuses with 400 code configurationChanged when the
      * instance under that name is no longer the one the options came from
-     * (P.isConfigurationChanged).
+     * (P.isConfigurationChanged). A 2xx answer that is not JE's { ok: true, … }
+     * (an empty body, or a proxy's own) rejects with outcomeUnknown (S7): the
+     * add may have gone through.
      * @param {{itemId: string, instanceName: string, qualityProfileId: number|string, rootFolderPath: string, monitored?: boolean, searchOnAdd?: boolean, minimumAvailability?: string|null, seriesType?: string|null, revision?: string|null}} body
-     * @returns {Promise<{ok: boolean, arrId?: number|null}>}
+     * @returns {Promise<{ok: true, arrId?: number|null}>}
      */
-    P.addItem = (body) => call('/arr/search/add', {
-        method: 'POST',
-        body: {
-            itemId: body.itemId,
-            instanceName: body.instanceName,
-            qualityProfileId: Number(body.qualityProfileId) || 0,
-            rootFolderPath: body.rootFolderPath || '',
-            monitored: body.monitored !== false,
-            searchOnAdd: body.searchOnAdd !== false,
-            minimumAvailability: body.minimumAvailability || null,
-            seriesType: body.seriesType && body.seriesType !== 'auto' ? body.seriesType : null,
-            ...(typeof body.revision === 'string' && body.revision !== '' ? { revision: body.revision } : {}),
-        },
-        skipRetry: true,
-        timeoutMs: P.TIMEOUTS.add,
-    });
+    P.addItem = async (body) => {
+        const res = await call('/arr/search/add', {
+            method: 'POST',
+            body: {
+                itemId: body.itemId,
+                instanceName: body.instanceName,
+                qualityProfileId: Number(body.qualityProfileId) || 0,
+                rootFolderPath: body.rootFolderPath || '',
+                monitored: body.monitored !== false,
+                searchOnAdd: body.searchOnAdd !== false,
+                minimumAvailability: body.minimumAvailability || null,
+                seriesType: body.seriesType && body.seriesType !== 'auto' ? body.seriesType : null,
+                ...(typeof body.revision === 'string' && body.revision !== '' ? { revision: body.revision } : {}),
+            },
+            skipRetry: true,
+            timeoutMs: P.TIMEOUTS.add,
+        });
+        if (!isAcknowledged(res)) throw unacknowledged();
+        return res;
+    };
 
     /**
      * The item's rows in the download queues of the instances that track it.
@@ -386,8 +436,9 @@
     const GATEWAY_TIMEOUTS = [408, 504, 520, 524];
 
     /**
-     * Whether a failed write may still have gone through: our own client
-     * timeout (A8), the server's answer that the arr got the write and did not
+     * Whether a failed write may still have gone through: an error marked
+     * outcomeUnknown (a 2xx answer that was not JE's acknowledgement, S7), our
+     * own client timeout (A8), the server's answer that the arr got the write and did not
      * answer in time (outcomeUnknown in the body), a proxy's gateway timeout
      * (GATEWAY_TIMEOUTS), a proxy's 502, or the connection failing with
      * no HTTP answer (fetch's TypeError) or a success answer that could not
@@ -407,6 +458,7 @@
      * @returns {boolean}
      */
     P.isOutcomeUnknown = (err) => {
+        if (err?.outcomeUnknown === true) return true;
         if (P.isTimeout(err)) return true;
         if (GATEWAY_TIMEOUTS.includes(err?.status)) return true;
         const json = err?.responseJSON;

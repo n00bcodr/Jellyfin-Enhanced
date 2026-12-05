@@ -199,12 +199,13 @@ test('a read cut off by the client timeout is a timeout (K1), the caller\'s own 
 
 test('a proxy gateway timeout (408, 504, 520, 524), a proxy 502, a dropped connection or an unreadable success on a write is an unknown outcome; JE\'s own 502 and a 500 stay failures (N2)', async t => {
   let reply = null;
-  const h = setup(t, { routes: { '/arr/search/grab': () => reply(), '/arr/search/add': () => reply(), '/arr/search/monitor': () => reply() } });
+  const h = setup(t, { routes: { '/arr/search/grab': () => reply(), '/arr/search/add': () => reply(), '/arr/search/monitor': () => reply(), '/arr/search/auto': () => reply() } });
   const { P } = h;
   const writes = [
     () => P.grab(MOVIE, 'k'),
     () => P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv' }),
     () => P.setMonitored(MOVIE, true, 'tv'),
+    () => P.autoSearch(MOVIE),
   ];
   /** Every write fails with `make()`; `unknown` is what describeWriteError must say. */
   const expect = async (make, unknown, what) => {
@@ -226,6 +227,12 @@ test('a proxy gateway timeout (408, 504, 520, 524), a proxy 502, a dropped conne
   await expect(html(504), true, 'a bare 504');
   await expect(() => { throw new TypeError('Failed to fetch'); }, true, 'the connection failed with no answer');
   await expect(() => new Response('<html>signed in</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }), true, 'a 200 that is not JSON');
+  // S7: a 2xx without JE's acknowledgement (api-client reads an empty body as {}) may follow a write that went through.
+  await expect(() => new Response(null, { status: 200 }), true, 'an empty 200');
+  await expect(() => new Response(null, { status: 204 }), true, 'a 204');
+  await expect(() => jsonResponse({}), true, 'a 200 without JE\'s answer');
+  await expect(() => jsonResponse([]), true, 'a 200 with a JSON array');
+  await expect(() => jsonResponse({ ok: 'true', dispatched: {}, errors: null }), true, 'a 200 whose fields have the wrong types');
   // nginx answers 502 when Jellyfin closes the connection after reading the write: no JE body, so unknown.
   await expect(html(502), true, 'a proxy 502 with an HTML body');
   await expect(() => new Response(null, { status: 502 }), true, 'a proxy 502 with no body');
@@ -244,6 +251,20 @@ test('a proxy gateway timeout (408, 504, 520, 524), a proxy 502, a dropped conne
   await expect(() => jsonResponse({ error: 'bad' }, 400), false, 'a 400 is a refusal');
   // A refusal JE raises itself before sending is not unknown either.
   await assert.rejects(P.setMonitored(MOVIE, 'yes', 'tv'), err => { assert.equal(P.isOutcomeUnknown(err), false); return true; });
+  // JE's own acknowledgements are successes.
+  reply = () => jsonResponse({ ok: true, arrId: 3, dispatched: [{ instanceName: 'tv', commandName: 'x' }], errors: [] });
+  for (const write of writes) await write();
+  // Grab and add need ok === true; monitor and auto need both arrays.
+  reply = () => jsonResponse({ ok: true });
+  await P.grab(MOVIE, 'k');
+  await assert.rejects(P.setMonitored(MOVIE, true, 'tv'), err => P.isOutcomeUnknown(err));
+  reply = () => jsonResponse({ dispatched: [], errors: [] });
+  await P.setMonitored(MOVIE, true, 'tv');
+  await assert.rejects(P.grab(MOVIE, 'k'), err => P.isOutcomeUnknown(err));
+  reply = () => jsonResponse({ dispatched: [] });
+  await assert.rejects(P.autoSearch(MOVIE), err => P.isOutcomeUnknown(err));
+  // The marker on the error itself counts first.
+  assert.equal(P.isOutcomeUnknown(Object.assign(new Error('x'), { outcomeUnknown: true, status: 500 })), true);
 });
 
 test('writes go once (no retry on a 502); a write timeout is an unknown outcome (A8); 410 is an expired list', async t => {
@@ -363,11 +384,18 @@ test('Search reports instances that got the request but did not answer in time a
   answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }] };
   await h.P.runAutoSearch(MOVIE, handle);
   assert.deepEqual(status(), ['je-as-status je-as-status-error', 'arr_search_none_started: other: HTTP 500']);
+  // S7: an empty 2xx (a proxy's made-up success) is not "not tracked": a search may have started.
+  answer = new Response(null, { status: 200 });
+  assert.equal(await h.P.runAutoSearch(MOVIE, handle), null);
+  assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown']);
+  answer = { dispatched: [], errors: [{ instanceName: 'other', reason: 'HTTP 500', outcomeUnknown: false }] };
+  await h.P.runAutoSearch(MOVIE, handle);
+  assert.deepEqual(status(), ['je-as-status je-as-status-error', 'arr_search_none_started: other: HTTP 500']);
   // The whole request answered 504 with outcomeUnknown.
   answer = jsonResponse({ error: 'No answer', outcomeUnknown: true }, 504);
   await h.P.runAutoSearch(MOVIE, handle);
   assert.deepEqual(status(), ['je-as-status je-as-status-warning', 'arr_search_outcome_unknown']);
-  assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 5);
+  assert.equal(h.requests.filter(r => r.path === '/arr/search/auto').length, 7);
   handle.close();
   await h.wait(30);
 });
