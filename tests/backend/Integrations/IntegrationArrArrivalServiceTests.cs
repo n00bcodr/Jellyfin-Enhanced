@@ -1,0 +1,157 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
+using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
+using Microsoft.AspNetCore.WebUtilities;
+using static JE.Tests.IntegrationArrBridgeTests;
+
+namespace JE.Tests;
+
+[Collection("Plugin singleton")]
+public sealed class IntegrationArrArrivalServiceTests
+{
+    [Theory]
+    [InlineData("downloading", "downloading", "ok", 20d, "pct", 80d)]
+    [InlineData("downloading", "downloading", "warning", 20d, "busy", null)]
+    [InlineData("warning", "importBlocked", "warning", 0d, "almost", null)]
+    [InlineData("completed", "importPending", "ok", 0d, "almost", null)]
+    [InlineData("completed", "importing", "ok", 0d, "almost", null)]
+    [InlineData("downloading", "downloading", "ok", null, "busy", null)]
+    [InlineData("delay", "downloading", "ok", 20d, "busy", null)]
+    [InlineData("paused", "downloading", "ok", 20d, "busy", null)]
+    [InlineData("downloadClientUnavailable", "downloading", "ok", 20d, "busy", null)]
+    [InlineData("failed", "importPending", "warning", 20d, null, null)]
+    public void QueueMappingKeepsRawImportStateSeparateFromDownloadWarnings(
+        string status, string state, string trackedStatus, double? left, string? mode, double? pct)
+    {
+        var row = new JsonObject
+        {
+            ["status"] = status, ["trackedDownloadState"] = state, ["trackedDownloadStatus"] = trackedStatus,
+            ["size"] = 100, ["sizeleft"] = left, ["title"] = "Private release",
+        };
+        var result = ArrArrivalService.MapQueueRow(row, 1, 1, 42, null);
+        Assert.Equal((mode, pct), (result.Mode, result.Pct));
+        Assert.DoesNotContain("Private release", JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public async Task HistoryReReadsAnOverflowAtTheSameSecondAndAdmitsTheNewestPerPath()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        var series = fake.Index("/tv/Show", "series");
+        fake.AddLibrary("/tv", "tvshows");
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.RadarrInstances = "[]";
+        var now = DateTimeOffset.UtcNow;
+        var at = now.AddSeconds(-30);
+        // Include an older report of the first path, a 31-minute-old event and unordered wire rows.
+        var events = Enumerable.Range(1, 501).Select(id => History(id + 1, at, $"/tv/Show/{id:D3}.mkv"))
+            .Append(History(1, at, "/tv/Show/001.mkv"))
+            .Append(History(1000, now.AddMinutes(-31), "/tv/Show/stale.mkv"))
+            .Reverse().ToArray();
+        var requested = new List<DateTimeOffset>();
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            if (!req.RequestUri!.AbsolutePath.EndsWith("/history/since", StringComparison.Ordinal))
+                return Task.FromResult(IntegrationTransport.Response("""{"records":[],"totalRecords":0}"""));
+            var query = QueryHelpers.ParseQuery(req.RequestUri.Query);
+            Assert.Equal("true", query["includeEpisode"].ToString());
+            var since = DateTimeOffset.Parse(query["date"]!, CultureInfo.InvariantCulture);
+            requested.Add(since);
+            return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(events.Where(entry => entry.date > since))));
+        });
+
+        // Make every admitted file readable so the bridge can empty its active batch.
+        foreach (var entry in events) fake.Files[entry.data.importedPath] = (100, now.UtcDateTime);
+        fake.Discover = (_, paths) =>
+        {
+            foreach (var path in paths)
+            {
+                fake.Index(path, "episode");
+                fake.ReadBack(path, now.UtcDateTime, series: series.Id, season: Guid.NewGuid());
+            }
+        };
+        var queue = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), queue, bridge, fixture.Logger);
+        await watcher.TickAsync(config, now, default);
+        await bridge.TickAsync(now, default);
+        Assert.Equal(500, Assert.Single(fake.Refreshes).Paths.Length);
+        Assert.Equal("/tv/Show/001.mkv", fake.Refreshes[0].Paths[0]);
+        Assert.EndsWith(":2", Assert.Single(readiness.Active(), hold => hold.Path.EndsWith("/001.mkv", StringComparison.Ordinal)).Generation);
+        Assert.DoesNotContain("/tv/Show/501.mkv", fake.Refreshes[0].Paths);
+        Assert.DoesNotContain("/tv/Show/stale.mkv", fake.Refreshes[0].Paths);
+
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        await watcher.TickAsync(config, now.AddSeconds(6), default);
+        Assert.Equal(new[] { now.AddMinutes(-30).AddSeconds(-1), at.AddSeconds(-1) }, requested);
+        await bridge.TickAsync(now.AddSeconds(6), default);
+        Assert.Equal("/tv/Show/501.mkv", Assert.Single(fake.Refreshes[1].Paths));
+
+        queue.Wake(now.AddSeconds(8));
+        await watcher.TickAsync(config, now.AddSeconds(8), default);
+        await bridge.TickAsync(now.AddSeconds(8), default);
+        Assert.Equal(3, requested.Count);
+        Assert.Equal(2, fake.Refreshes.Count);
+        Assert.Empty(fake.Probes);
+    }
+
+    [Fact]
+    public async Task FailedPageKeepsQueueAndTitleCacheAndDisappearanceMakesHistoryDue()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.SonarrInstances = JsonSerializer.Serialize(new[] { new { Name = "off", Url = "http://127.0.0.1/off", ApiKey = "fixture", Enabled = false } });
+        config.DownloadsPollIntervalSeconds = 5;
+        var now = DateTimeOffset.UtcNow;
+        var urls = new List<string>();
+        var phase = 0;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var url = req.RequestUri!.PathAndQuery;
+            urls.Add(url);
+            var json = url.Contains("/movie/") ? """{"id":7,"tmdbId":42,"path":"/movies/Dune","title":"Private title"}"""
+                : url.Contains("/history/since") ? "[]"
+                : phase == 0 ? """{"page":1,"totalRecords":1,"records":[{"id":1,"movieId":7,"status":"downloading","size":100,"sizeleft":25}]}"""
+                : phase == 1 ? """{"page":1,"totalRecords":201,"records":[{"id":2,"movieId":7,"status":"downloading","size":100,"sizeleft":20}]}"""
+                : phase == 2 ? """{"page":1,"totalRecords":1,"records":[{"id":1,"movieId":7,"status":"downloading","size":100,"sizeleft":20}]}"""
+                : """{"page":1,"totalRecords":0,"records":[]}""";
+            return Task.FromResult(url.EndsWith("page=2", StringComparison.Ordinal) ? IntegrationTransport.Response(status: 502) : IntegrationTransport.Response(json));
+        });
+        var queue = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), queue, bridge, fixture.Logger);
+        var generation = Generation(config);
+        await watcher.TickAsync(config, now, default);
+        var initial = queue.Read(generation, readiness, true);
+        Assert.Equal(75, Assert.Single(Assert.Single(initial.Queues).Rows).Pct);
+        Assert.Contains(urls, url => url.Contains("includeMovie=false&pageSize=200"));
+        phase = 1;
+        await watcher.TickAsync(config, now.AddSeconds(6), default);
+        Assert.Equal(initial.Revision, queue.Read(generation, readiness, true).Revision);
+        Assert.Contains(urls, url => url.EndsWith("page=2", StringComparison.Ordinal));
+        phase = 2;
+        await watcher.TickAsync(config, now.AddSeconds(12), default);
+        Assert.Equal(80, Assert.Single(Assert.Single(queue.Read(generation, readiness, true).Queues).Rows).Pct);
+        Assert.Single(urls, url => url.Contains("/movie/7"));
+        phase = 3;
+        await watcher.TickAsync(config, now.AddSeconds(18), default);
+        Assert.Empty(Assert.Single(queue.Read(generation, readiness, true).Queues).Rows);
+        Assert.Equal(2, urls.Count(url => url.Contains("/history/since")));
+        Assert.DoesNotContain(urls, url => url.Contains("/off/"));
+        config.ArrSearchEnabled = false;
+        var calls = transport.Calls;
+        await watcher.TickAsync(config, now.AddMinutes(10), default);
+        Assert.Equal(calls, transport.Calls);
+    }
+
+    private static HistoryRow History(int id, DateTimeOffset at, string file)
+        => new(id, "downloadFolderImported", at, 1, new(file), new(42, "/tv/Show"), new(1, id));
+
+    private sealed record HistoryRow(int id, string eventType, DateTimeOffset date, int seriesId,
+        HistoryData data, HistorySeries series, HistoryEpisode episode);
+    private sealed record HistoryData(string importedPath);
+    private sealed record HistorySeries(int tvdbId, string path);
+    private sealed record HistoryEpisode(int seasonNumber, int episodeNumber);
+}
