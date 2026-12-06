@@ -412,6 +412,41 @@ public sealed class IntegrationArrBridgeTests
         Assert.False(JellyfinLibraryAccess.IsMissingTwin(file, series, twin));
     }
 
+    [Fact]
+    public void R4_2_PlayableEpisodeCheckReadsOneSeasonOfThePhysicalSeries()
+    {
+        var series = Guid.NewGuid();
+        var episodes = new List<BaseItem>
+        {
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 1, Path = "/tv/S01E01.mkv" },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 2, IndexNumberEnd = 3, Path = "/tv/S01E02-E03.mkv" },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 4, IsVirtualItem = true },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 5 },
+        };
+        var queries = new List<InternalItemsQuery>();
+        var manager = new Mock<ILibraryManager>();
+        manager.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
+        {
+            queries.Add(query);
+            return episodes.Where(item => item.ParentIndexNumber == query.ParentIndexNumber).ToList();
+        });
+        var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
+
+        Assert.True(adapter.HasPlayableEpisodes(series, 1, 1, 3));
+        Assert.True(adapter.HasPlayableEpisodes(series, 1, 3, 3));
+        Assert.False(adapter.HasPlayableEpisodes(series, 1, 3, 4));
+        Assert.False(adapter.HasPlayableEpisodes(series, 1, 5, 5));
+        Assert.False(adapter.HasPlayableEpisodes(series, 2, 1, 1));
+        Assert.False(adapter.HasPlayableEpisodes(Guid.Empty, 1, 1, 1));
+        Assert.Equal(5, queries.Count);
+        Assert.All(queries, query =>
+        {
+            Assert.Equal(series, Assert.Single(query.AncestorIds));
+            Assert.NotNull(query.ParentIndexNumber);
+            Assert.False(query.IsVirtualItem);
+        });
+    }
+
     internal static JellyfinBridge Create(CoreFixture fixture, FakeLibraryAccess library,
         out PluginConfiguration config, out BridgeImportReadiness readiness, TimeProvider? clock = null)
     {

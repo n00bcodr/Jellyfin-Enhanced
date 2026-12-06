@@ -57,7 +57,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 var title = ArrItemResolver.ResolveWithSeries(item, series);
                 if (title.Kind == ArrMediaKind.Unknown) continue;
                 var activity = Activity(item, title, series, view, holds, copies, now);
-                var upgrade = item is Video && Playable(item);
+                var upgrade = item is Video && Playable(item) && !activity.FirstIndexed;
                 if (activity.Aggregate && series != null && (activity.Rows.Count > 0 || activity.Held))
                     upgrade = AggregateUpgrade(activity, CoveredEpisodes(item, series, activity, canSee));
                 if (Compose(activity, upgrade, title.IsRadarr) is { } progress)
@@ -94,7 +94,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var activity = Activity(item, title, series, view, holds, new(), now);
         var aggregate = item is Season or Series;
         var playable = Playable(item);
-        var upgrade = item is Video && playable;
+        var upgrade = item is Video && playable && !activity.FirstIndexed;
         var (versions, fp) = VersionFacts(item);
         int? readyEpisodes = null;
         if (aggregate && series != null)
@@ -210,7 +210,10 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             }
         }
 
-        return new(rows, matchedHolds, held, recent, item is Season or Series);
+        // A movie or episode Jellyfin first indexed at a new file's path during its hold is not an upgrade.
+        var firstIndexed = item is Video && !string.IsNullOrEmpty(item.Path) && titleKey != null && holds != null
+            && holds[titleKey].Any(hold => hold.NewFile && BridgePaths.SamePath(hold.Path, item.Path));
+        return new(rows, matchedHolds, held, recent, item is Season or Series, firstIndexed);
 
         bool CopyMatches(string? arrPath)
         {
@@ -428,7 +431,8 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             && int.TryParse(value.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out number);
     }
 
-    private sealed record ItemActivity(List<ArrProgressRow> Rows, ImportReadinessEntry[] Holds, bool Held, bool Recent, bool Aggregate);
+    private sealed record ItemActivity(List<ArrProgressRow> Rows, ImportReadinessEntry[] Holds, bool Held, bool Recent, bool Aggregate,
+        bool FirstIndexed);
 
     /// <summary>Artwork progress, without upstream identity or title data.</summary>
     internal sealed record ArrProgressIndicator(string Mode, double? Pct, bool Upgrade);

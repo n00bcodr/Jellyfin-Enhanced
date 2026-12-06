@@ -866,6 +866,75 @@ public sealed class ApiArrProgressTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task R4_2_RenamedUpgradeAndNewEpisodeKeepTheirUpgradeFlagThroughTheHold(bool upgrade)
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        var season = AddSeason(series, 1);
+        AddEpisode(series, 1);
+        var old = AddEpisode(series, 2, missing: !upgrade);
+        if (upgrade) old.Path = "/tv/Show/S01E02 WEBDL-1080p.mkv";
+        // Sonarr's default naming includes the quality, so an upgrade usually gets a new file name.
+        const string file = "/tv/Show/S01E02 Bluray-2160p.mkv";
+        var now = DateTimeOffset.UtcNow;
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var folder = fake.Index(series.Path, "series");
+        if (upgrade) fake.Index(old.Path!, "episode");
+        fake.PlayableEpisodes = (id, number, first, last) => id == folder.Id && Enumerable.Range(first, last - first + 1)
+            .All(episode => _items.Values.OfType<Episode>().Any(item => item.ParentIndexNumber == number
+                && item.IndexNumber == episode && !item.IsVirtualItem && item.Path != null));
+        fake.Files[file] = (100, now.UtcDateTime);
+        TestEpisode? created = null;
+        fake.Discover = (_, _) =>
+        {
+            // Validation drops the episode whose file Sonarr deleted and adds E02 at the new path. A missing
+            // episode's virtual twin stays until the bridge has read the new one.
+            if (upgrade) _items.Remove(old.Id);
+            fake.Index(file, "episode");
+            created = AddEpisode(series, 2);
+            created.Path = file;
+        };
+        using var bridge = TestBridge(fake);
+        var imported = false;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.Contains("/series/")) return Task.FromResult(IntegrationTransport.Response(SeriesDetails()));
+            if (path.EndsWith("/queue")) return Task.FromResult(IntegrationTransport.Response(SeriesQueue("pack", "importPending", 2)));
+            var history = new[]
+            {
+                new
+                {
+                    id = 1, seriesId = 7, downloadId = "pack", date = now.AddSeconds(4), eventType = "downloadFolderImported",
+                    series = new { tvdbId = 42, path = series.Path }, episode = new { seasonNumber = 1, episodeNumber = 2 },
+                    data = new { importedPath = file },
+                },
+            };
+            return Task.FromResult(IntegrationTransport.Response(HistoryResponse(req, imported ? history : history.Take(0))));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+
+        await watcher.TickAsync(Config, now, default);
+        imported = true;
+        await watcher.TickAsync(Config, now.AddSeconds(5), default);
+        await bridge.TickAsync(now.AddSeconds(5), default);
+        await bridge.TickAsync(now.AddSeconds(9), default);
+        Assert.NotNull(created);
+        Assert.Single(_readiness.Active());
+        Assert.Equal(upgrade, !_items.ContainsKey(old.Id));
+
+        var cards = Body(Batch(season.Id.ToString(), series.Id.ToString(), created.Id.ToString())).GetProperty("items")
+            .EnumerateArray().ToArray();
+        Assert.Equal(3, cards.Length);
+        Assert.All(cards, card => Assert.Equal(upgrade, card.GetProperty("upgrade").GetBoolean()));
+        foreach (var item in new BaseItem[] { season, series, created })
+            Assert.Equal(upgrade, Body(_controller.Item(item.Id.ToString())).GetProperty("progress").GetProperty("upgrade").GetBoolean());
+    }
+
     [Fact]
     public async Task DisappearedFileStopsHoldingItsPlayableReplacementAfterTheGracePeriod()
     {

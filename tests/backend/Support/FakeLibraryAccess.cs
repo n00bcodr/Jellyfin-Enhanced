@@ -20,6 +20,7 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public Action<Guid>? InvalidateLookup { get; set; }
     public Func<CancellationToken, Task>? BeforeDiscover { get; set; }
     public Action<Guid, IReadOnlyList<string>>? Discover { get; set; }
+    public Func<Guid, int, int, int, bool>? PlayableEpisodes { get; set; }
 
     public JfPathItem AddLibrary(string path, string type)
     {
@@ -59,6 +60,9 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
         Probes.Add(itemId);
         return true;
     }
+
+    public bool HasPlayableEpisodes(Guid seriesId, int season, int first, int last)
+        => PlayableEpisodes?.Invoke(seriesId, season, first, last) ?? false;
 
     public void RemoveMissingTwins(IReadOnlyList<Guid> items) => TwinBatches.Add(items.ToArray());
     public (long Size, DateTime ModifiedUtc)? FileStamp(string path) => Files.TryGetValue(path, out var stamp) ? stamp : null;

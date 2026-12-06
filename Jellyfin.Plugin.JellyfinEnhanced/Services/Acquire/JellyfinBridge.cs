@@ -268,6 +268,7 @@ internal sealed class JellyfinBridge(
         }
         var item = library.FindByPath(file);
         if (item?.Kind != (import.Movie ? "movie" : "episode")) item = null;
+        var seriesId = Guid.Empty;
         if (item == null && !KnownTitle())
         {
             logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unknown title).");
@@ -276,7 +277,11 @@ internal sealed class JellyfinBridge(
 
         var job = new Pickup(import, file, roots, now, item != null) { Stamp = stamp };
         _active[key] = job;
-        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd, newFile: !job.Existing);
+        // A new file adds an episode unless it replaces playable ones (an upgrade Sonarr renamed). A movie is only
+        // picked up beside a known copy, so it is never a new title.
+        var newFile = !job.Existing && !import.Movie && !(import.Season is int season && import.Episode is int episode
+            && library.HasPlayableEpisodes(seriesId, season, episode, Math.Max(episode, import.EpisodeEnd ?? episode)));
+        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd, newFile);
         if (item != null) readiness.Attach(file, job.Generation, item.Id);
         return true;
 
@@ -288,7 +293,11 @@ internal sealed class JellyfinBridge(
                 for (var parent = BridgePaths.Parent(file); parent != null && BridgePaths.IsUnder(parent, location!);
                      parent = BridgePaths.Parent(parent))
                 {
-                    if (library.FindByPath(parent)?.Kind == "series") return true;
+                    if (library.FindByPath(parent) is { Kind: "series" } series)
+                    {
+                        seriesId = series.Id;
+                        return true;
+                    }
                 }
                 return false;
             }
