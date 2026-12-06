@@ -1,0 +1,308 @@
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
+using Microsoft.Extensions.Hosting;
+
+namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
+
+/// <summary>One history-confirmed import, without upstream display data or credentials.</summary>
+internal sealed record ArrImport(
+    string InstanceKey, bool Movie, long HistoryId, string ImportedPath, string? TitlePath,
+    int ProviderId, int? Season, int? Episode, int? EpisodeEnd = null);
+
+/// <summary>Picks up stable imports by refreshing just their known item or the affected folder paths.</summary>
+internal sealed class JellyfinBridge(
+    IJellyfinLibraryAccess library, BridgeImportReadiness readiness, Logger logger) : BackgroundService
+{
+    private const int Capacity = 500;
+    private readonly object _gate = new();
+    private readonly Dictionary<(string Instance, string Path), ArrImport> _pending = new();
+    private readonly Dictionary<string, Pickup> _active = new(StringComparer.Ordinal);
+    private long _activeGeneration = -1;
+    private Func<PluginConfiguration?> _configuration = () => JellyfinEnhanced.Instance?.Configuration;
+
+    /// <summary>Supplies the current config to an isolated bridge in tests.</summary>
+    internal void UseConfiguration(Func<PluginConfiguration?> configuration) => _configuration = configuration;
+
+    /// <summary>Accepts an import unless the bridge's bounded intake is full or the destination is stale.</summary>
+    internal bool Enqueue(ArrImport import, long generation)
+    {
+        lock (_gate)
+        {
+            if (!Current(generation)) return false;
+            var key = (import.InstanceKey, BridgePaths.PathKey(import.ImportedPath));
+            if (_pending.TryGetValue(key, out var queued))
+            {
+                if (queued.HistoryId < import.HistoryId) _pending[key] = import;
+                return true;
+            }
+
+            if (_pending.Count >= Capacity) return false;
+            _pending.Add(key, import);
+            return true;
+        }
+    }
+
+    /// <summary>Runs pickup once every two seconds, with serial folder validation.</summary>
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        do
+        {
+            try
+            {
+                await TickAsync(DateTimeOffset.UtcNow, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.Warning($"[Arr Arrival] Pickup failed ({ex.GetType().Name}).");
+            }
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+    }
+
+    /// <summary>Plans pending work against current mappings and advances pickup and readiness.</summary>
+    internal async Task TickAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var config = _configuration();
+        var generation = ArrProgressConfiguration.Gates(config).Arrival
+            ? ArrInstanceConfiguration.Capture(config!).Generation : -1;
+        if (_activeGeneration != generation)
+        {
+            lock (_gate)
+            {
+                if (generation < 0) _pending.Clear();
+                foreach (var pickup in _active.Values)
+                {
+                    readiness.Drop(pickup.File, pickup.Generation);
+                    if (generation < 0) continue;
+                    var key = (pickup.Import.InstanceKey, BridgePaths.PathKey(pickup.Import.ImportedPath));
+                    if (!_pending.TryGetValue(key, out var newer) || newer.HistoryId < pickup.Import.HistoryId)
+                        _pending[key] = pickup.Import;
+                }
+                _active.Clear();
+                _activeGeneration = generation;
+            }
+        }
+
+        if (generation < 0) return;
+        lock (_gate)
+        {
+            if (_pending.Count == 0 && _active.Count == 0) return;
+        }
+        if (library.LibraryScanRunning) return;
+        var stable = TimeSpan.FromSeconds(Math.Clamp(config!.ArrBridgeStableSeconds, 0, 60));
+        var maxWait = TimeSpan.FromMinutes(Math.Clamp(config.ArrBridgeMetadataWaitMinutes, 1, 120));
+        readiness.MaxHold = maxWait + TimeSpan.FromMinutes(5);
+        var imports = new List<ArrImport>();
+        lock (_gate)
+        {
+            imports.AddRange(_pending.Values.OrderBy(import => import.HistoryId).Take(Capacity - _active.Count));
+        }
+
+        if (imports.Count > 0)
+        {
+            var roots = library.Libraries();
+            var instanceMappings = config.GetEnabledRadarrInstances().Select(i => new ArrProgressDestination("radarr", i))
+                .Concat(config.GetEnabledSonarrInstances().Select(i => new ArrProgressDestination("sonarr", i)))
+                .GroupBy(instance => instance.Key)
+                .ToDictionary(group => group.Key, group => ArrPathMapping.Parse(group.First().Instance.PathMappings));
+            foreach (var import in imports)
+            {
+                if (!Current(generation)) return;
+                if (instanceMappings.TryGetValue(import.InstanceKey, out var mappings))
+                    Plan(import, mappings, roots, now);
+                lock (_gate)
+                {
+                    var key = (import.InstanceKey, BridgePaths.PathKey(import.ImportedPath));
+                    if (_pending.TryGetValue(key, out var queued) && queued == import)
+                        _pending.Remove(key);
+                }
+            }
+        }
+
+        // Look at each affected folder once per level, even when several files belong to a new season.
+        var refreshes = new List<(Pickup Job, RefreshPlan Plan)>();
+        var twins = new List<Guid>();
+        foreach (var pickup in _active.Values.ToArray())
+        {
+            if (!Current(generation)) return;
+            if (now - pickup.Began >= maxWait)
+            {
+                logger.Warning($"[Arr Arrival] Timed out reading the import at {pickup.File}.");
+                Finish(pickup, pickup.MediaRead ? "metadata pending" : null, release: pickup.MediaRead);
+                continue;
+            }
+
+            var stamp = library.FileStamp(pickup.File);
+            if (stamp != pickup.Stamp)
+            {
+                pickup.Stamp = stamp;
+                pickup.StableSince = now;
+                pickup.ProbeAttempts = 0;
+                pickup.MediaRead = false;
+            }
+
+            if (stamp == null || now - pickup.StableSince < stable) continue;
+            if (library.FindByPath(pickup.File) is { } item)
+            {
+                FollowItem(pickup, item, stamp.Value, now, twins);
+                continue;
+            }
+
+            if (pickup.NextValidation > now) continue;
+            var plan = BridgePaths.Plan(pickup.File, pickup.Roots, library.FindByPath);
+            if (plan.Outcome == RefreshOutcome.Refresh && plan.RefreshPaths.Count > 0)
+                refreshes.Add((pickup, plan));
+        }
+
+        if (twins.Count > 0 && Current(generation))
+            library.RemoveMissingTwins(twins);
+
+        foreach (var group in refreshes.GroupBy(entry => entry.Plan.AncestorId!.Value))
+        {
+            if (!Current(generation)) return;
+            if (library.LibraryScanRunning) break;
+            var paths = group.SelectMany(entry => entry.Plan.RefreshPaths).Distinct(StringComparer.Ordinal).ToArray();
+            foreach (var (job, _) in group)
+            {
+                job.Validated = true;
+                job.NextValidation = now.AddSeconds(2);
+            }
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+            // Do not validate the same folder again if Jellyfin has not made progress yet.
+            foreach (var (job, plan) in group)
+                job.NextValidation = BridgePaths.Plan(job.File, job.Roots, library.FindByPath).AncestorId == plan.AncestorId
+                    ? now.AddSeconds(15) : now;
+        }
+    }
+
+    private bool Current(long generation)
+        => generation == ArrInstanceConfiguration.Generation
+            && _configuration() is { ArrSearchEnabled: true, ArrArrivalEnabled: true };
+
+    private void Plan(ArrImport import, ArrPathMapping[] mappings, IReadOnlyList<JfLibraryRoot> roots, DateTimeOffset now)
+    {
+        if (!BridgePaths.IsAbsoluteSafe(import.ImportedPath))
+        {
+            logger.Info("[Arr Arrival] Leaving an import with an invalid path to Jellyfin's scan.");
+            return;
+        }
+
+        var file = BridgePaths.InLibraryCase(BridgePaths.Map(import.ImportedPath, mappings).Path, roots);
+        var title = import.TitlePath is { } path ? BridgePaths.Map(path, mappings).Path : null;
+        var (_, location) = BridgePaths.LibraryOf(file, roots);
+        var item = location == null ? null : library.FindByPath(file);
+        if (!BridgePaths.IsAbsoluteSafe(file) || location == null
+            || (item?.Kind != (import.Movie ? "movie" : "episode") && !KnownTitle()))
+        {
+            logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unmapped path or unknown title).");
+            return;
+        }
+
+        var key = BridgePaths.PathKey(file);
+        if (_active.TryGetValue(key, out var previous) && previous.Import.InstanceKey == import.InstanceKey
+            && previous.Import.HistoryId >= import.HistoryId) return;
+        var job = new Pickup(import, file, roots, now, item != null);
+        _active[key] = job;
+        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd);
+        if (item != null) readiness.Attach(file, job.Generation, item.Id);
+
+        bool KnownTitle()
+        {
+            if (!import.Movie)
+            {
+                // A physical series ancestor is sufficient, including newly created season folders.
+                for (var parent = BridgePaths.Parent(file); parent != null && BridgePaths.IsUnder(parent, location!);
+                     parent = BridgePaths.Parent(parent))
+                {
+                    if (library.FindByPath(parent)?.Kind == "series") return true;
+                }
+                return false;
+            }
+
+            if (import.ProviderId <= 0) return false;
+            var folder = title != null && BridgePaths.IsUnder(file, title) ? title : BridgePaths.Parent(file);
+            return folder != null && library.TitlePaths(true, import.ProviderId).Any(copy => BridgePaths.IsUnder(copy, folder));
+        }
+    }
+
+    private void FollowItem(Pickup job, JfPathItem item, (long Size, DateTime ModifiedUtc) stamp,
+        DateTimeOffset now, List<Guid> twins)
+    {
+        if (item.Kind != (job.Import.Movie ? "movie" : "episode")) return;
+        readiness.Attach(job.File, job.Generation, item.Id);
+        var facts = library.ReadFacts(item.Id);
+        var created = !job.Existing && job.Validated;
+        var judged = facts == null ? null : BridgeHydration.Judge(facts);
+        var refreshed = job.ProbeAttempts > 0 && facts?.LastRefreshed >= job.ProbeAt;
+        var currentMedia = facts is { Probed: true } && facts.Stamp == stamp && (created || refreshed);
+        var needsRead = !currentMedia || (created && judged is { Skeletal: true });
+        var firstRead = job.ProbeAttempts == 0 && (!created || judged is { Complete: false });
+        var retry = job.ProbeAttempts is > 0 and < 3 && needsRead
+            && now.UtcDateTime - job.ProbeAt >= TimeSpan.FromSeconds(job.ProbeAttempts == 1 ? 30 : 90);
+        if (firstRead || retry)
+        {
+            if (created) library.QueueHydration(item.Id, created: true);
+            else library.QueueFileRefresh(item.Id);
+            job.ProbeAttempts++;
+            job.ProbeAt = now.UtcDateTime;
+            return;
+        }
+
+        if (!currentMedia || facts == null) return;
+        job.MediaRead = true;
+
+        if (facts.Kind == "episode")
+        {
+            if (facts.Season == null || facts.Episode == null || facts.SeriesId == Guid.Empty || facts.SeasonId == Guid.Empty)
+                return;
+            if (!job.TwinsChecked)
+            {
+                twins.Add(item.Id);
+                job.TwinsChecked = true;
+            }
+        }
+
+        if (!created || judged is { Complete: true } || (judged is { OnlySoftMissing: true } && refreshed))
+            Finish(job, null, release: true);
+        else if (job.ProbeAttempts == 3 && refreshed)
+            Finish(job, judged?.Describe(), release: true);
+    }
+
+    private void Finish(Pickup job, string? missing, bool release)
+    {
+        if (release) readiness.Release(job.File, job.Generation, missing);
+        else readiness.Drop(job.File, job.Generation);
+        _active.Remove(BridgePaths.PathKey(job.File));
+    }
+
+    /// <summary>The title portion of the frozen key, shared by holds and detail responses.</summary>
+    internal static string ProviderKey(ArrImport import) => import.Movie
+        ? FormattableString.Invariant($"movie:tmdb:{import.ProviderId}")
+        : FormattableString.Invariant($"tv:tvdb:{import.ProviderId}");
+
+    private sealed class Pickup(ArrImport import, string file, IReadOnlyList<JfLibraryRoot> roots, DateTimeOffset began, bool existing)
+    {
+        public ArrImport Import { get; } = import;
+        public string File { get; } = file;
+        public string Generation { get; } = FormattableString.Invariant($"{import.InstanceKey}:{import.HistoryId}");
+        public IReadOnlyList<JfLibraryRoot> Roots { get; } = roots;
+        public DateTimeOffset Began { get; } = began;
+        public bool Existing { get; } = existing;
+        public (long Size, DateTime ModifiedUtc)? Stamp { get; set; }
+        public DateTimeOffset StableSince { get; set; } = began;
+        public DateTimeOffset NextValidation { get; set; }
+        public bool Validated { get; set; }
+        public bool MediaRead { get; set; }
+        public int ProbeAttempts { get; set; }
+        public DateTime ProbeAt { get; set; }
+        public bool TwinsChecked { get; set; }
+    }
+}

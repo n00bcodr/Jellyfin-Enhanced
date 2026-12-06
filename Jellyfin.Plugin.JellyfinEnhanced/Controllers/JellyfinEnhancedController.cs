@@ -4376,6 +4376,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private object BuildPublicConfig(PluginConfiguration config)
         {
+            var (arrProgressActive, arrArrivalActive) = Services.ArrSearch.ArrProgressConfiguration.Gates(config);
             // Expose whether TMDB is configured as a boolean so all users
             // (including non-admin) can use TMDB-dependent features like
             // Reviews and Elsewhere without leaking the actual API key.
@@ -4699,6 +4700,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // Arr Search Settings
                 config.ArrSearchEnabled,
                 config.ArrSearchManageEnabled,
+                ArrProgressActive = arrProgressActive,
+                ArrArrivalActive = arrArrivalActive,
 
                 // Arr Tags Sync Settings
                 config.ArrTagsSyncEnabled,

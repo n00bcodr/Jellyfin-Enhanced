@@ -1,0 +1,311 @@
+using System.Globalization;
+using System.Text.Json;
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Querying;
+
+namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
+
+/// <summary>Builds administrator progress and arrival responses from one in-memory snapshot and local library facts.</summary>
+public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadiness readiness, ILibraryManager library)
+{
+    /// <summary>Returns the current queue/hold revision without querying the library.</summary>
+    internal object Revision(PluginConfiguration config, bool arrival, DateTimeOffset now)
+    {
+        var view = Read(config, arrival, now);
+        return new { rev = view.Revision, next = ArrProgressConfiguration.PollSeconds(config) };
+    }
+
+    /// <summary>Returns progress for visible requested items that still have activity.</summary>
+    internal object Batch(IEnumerable<BaseItem> items, PluginConfiguration config, bool arrival, DateTimeOffset now)
+    {
+        var view = Read(config, arrival, now);
+        var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
+        var copies = new Dictionary<(bool Movie, int Provider), BaseItem[]>();
+        var result = new List<ArrProgressCard>();
+        foreach (var item in items)
+        {
+            var title = ArrItemResolver.Resolve(item, library);
+            if (title.Kind == ArrMediaKind.Unknown) continue;
+            var activity = Activity(item, title, view, holds, copies, now);
+            if (Compose(activity, item is Video && Playable(item)) is { } progress)
+                result.Add(new(item.Id.ToString("N"), progress.Mode, progress.Pct, progress.Upgrade));
+        }
+
+        var next = result.Any(entry => entry.Mode == "almost") ? 2 : ArrProgressConfiguration.PollSeconds(config);
+        return new { rev = view.Revision, next, items = result };
+    }
+
+    /// <summary>Returns the details page's readiness, version fingerprint, and optional progress.</summary>
+    internal object? Item(BaseItem item, PluginConfiguration config, bool ring, bool arrival, DateTimeOffset now,
+        Func<BaseItem, bool> canSee)
+    {
+        var view = Read(config, arrival, now);
+        var title = ArrItemResolver.Resolve(item, library);
+        if (title.Kind == ArrMediaKind.Unknown) return null;
+
+        var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
+        var activity = Activity(item, title, view, holds, new(), now);
+        var aggregate = item is Season or Series;
+        var playable = Playable(item);
+        var (versions, fp) = VersionFacts(item);
+        int? readyEpisodes = null;
+        if (aggregate)
+        {
+            var seriesId = ParentSeriesId(item);
+            var seriesPath = item is Series ? item.Path : library.GetItemById(seriesId)?.Path;
+            var titleHolds = holds?[TitleKey(title)].ToArray() ?? [];
+            readyEpisodes = Episodes(seriesId).Count(episode =>
+                (item is not Season season || episode.ParentIndexNumber == season.IndexNumber)
+                && Playable(episode) && (!arrival || (!readiness.Pending(episode.Id, episode.Path)
+                    && !titleHolds.Any(hold => EpisodeHoldMatches(hold, episode, seriesPath)))) && canSee(episode));
+        }
+
+        var progress = Compose(activity, item is Video && playable);
+        return new
+        {
+            id = item.Id.ToString("N"),
+            kind = title.Kind.ToString().ToLowerInvariant(),
+            key = Key(title),
+            parentId = FormatId(item is Movie ? item.ParentId : item is Series ? Guid.Empty : ParentSeriesId(item)),
+            ready = aggregate || (playable && !activity.Held),
+            versions,
+            fp,
+            readyEpisodes,
+            progress = ring ? progress : null,
+            next = activity.Held || progress?.Mode == "almost" ? 2
+                : progress != null ? ArrProgressConfiguration.PollSeconds(config)
+                : activity.Recent ? 3 : (int?)null,
+            rev = view.Revision,
+        };
+    }
+
+    /// <summary>Finds a uniquely visible successor under the original physical parent.</summary>
+    internal string? Successor(Guid itemId, Guid parentId, string? key, Func<BaseItem, bool> canSee)
+    {
+        if (itemId == Guid.Empty || string.IsNullOrEmpty(key)) return null;
+        var old = library.GetItemById(itemId);
+        var parts = key.Split(':');
+        if (parts is ["movie", "tmdb", _] && Positive(parts[2]) is int movieId)
+        {
+            if (old is Movie movie)
+            {
+#if JF12
+                var owner = movie.PrimaryVersionId ?? movie.OwnerId;
+                if (owner is Guid primary && primary != Guid.Empty && primary != itemId
+                    && library.GetItemById(primary) is Movie candidate && Playable(candidate) && canSee(candidate)
+                    && Key(ArrItemResolver.Resolve(candidate, library)) == key)
+                    return primary.ToString("N");
+#endif
+                return null;
+            }
+
+            if (old != null || parentId == Guid.Empty) return null;
+            return Unique(TitleCopies(true, movieId).OfType<Movie>().Where(item => item.Id != itemId
+                && item.ParentId == parentId && IsPrimary(item) && Playable(item) && canSee(item)
+                && Key(ArrItemResolver.Resolve(item, library)) == key));
+        }
+
+        if (parts is not ["tv", "tvdb", _, _, _] || Positive(parts[2]) is not int tvdb
+            || !TryNumber(parts[3], 's', out var season) || !TryNumber(parts[4], 'e', out var number)
+            || library.GetItemById(parentId) is not Series series || !canSee(series)
+            || ArrItemResolver.Resolve(series, library).SeriesTvdbId != tvdb
+            || (old != null && (old is not Episode episode || episode.SeriesId != parentId
+                || !canSee(episode) || Key(ArrItemResolver.Resolve(episode, library)) != key)))
+            return null;
+
+        return Unique(Episodes(parentId).Where(episode => episode.Id != itemId && Playable(episode)
+            && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
+    }
+
+    private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now)
+    {
+        queue.MarkInterest(now);
+        return queue.Read(ArrInstanceConfiguration.Capture(config).Generation, readiness, arrival);
+    }
+
+    private ItemActivity Activity(BaseItem item, ArrResolvedItem title, ArrProgressQueueView view,
+        ILookup<string?, ImportReadinessEntry>? holds, Dictionary<(bool Movie, int Provider), BaseItem[]> copies, DateTimeOffset now)
+    {
+        var provider = title.IsRadarr ? title.TmdbId : title.SeriesTvdbId;
+        var copyPath = title.IsRadarr || item is Series ? item.Path : library.GetItemById(ParentSeriesId(item))?.Path;
+        var titleKey = TitleKey(title);
+        var held = holds != null && (readiness.Pending(item.Id, item.Path) || titleKey != null &&
+            holds[titleKey].Any(hold => HoldMatches(hold, item, title, copyPath)));
+        var rows = new List<ArrProgressRow>();
+        var recent = false;
+        if (provider is > 0)
+        {
+            foreach (var destination in view.Queues.Where(entry => entry.Movie == title.IsRadarr))
+            {
+                foreach (var row in destination.ByTitle[provider.Value])
+                {
+                    if (Matches(title, row) && CopyMatches(row.TitlePath)) rows.Add(row);
+                }
+
+                recent |= destination.RecentByTitle[provider.Value].Any(entry => entry.Until > now
+                    && Matches(title, entry.Row) && CopyMatches(entry.Row.TitlePath));
+            }
+        }
+
+        return new(rows, held, recent, item is Season or Series);
+
+        bool CopyMatches(string? arrPath)
+        {
+            if (string.IsNullOrEmpty(arrPath)) return true;
+            if (!string.IsNullOrEmpty(copyPath) && BridgePaths.IsUnder(copyPath, arrPath)) return true;
+            var identity = (title.IsRadarr, provider!.Value);
+            if (!copies.TryGetValue(identity, out var all))
+                copies[identity] = all = TitleCopies(identity.IsRadarr, identity.Value);
+            return !all.Any(copy => !string.IsNullOrEmpty(copy.Path) && BridgePaths.IsUnder(copy.Path, arrPath));
+        }
+    }
+
+    private static bool HoldMatches(ImportReadinessEntry hold, BaseItem item, ArrResolvedItem title, string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        if (title.IsRadarr)
+            return BridgePaths.SamePath(hold.Path, path)
+                || (BridgePaths.Parent(hold.Path) is { } folder && BridgePaths.Parent(path) is { } current
+                    && BridgePaths.SamePath(current, folder));
+        if (!BridgePaths.IsUnder(hold.Path, path)) return false;
+        return item switch
+        {
+            Series => true,
+            Season => hold.Season == title.SeasonNumber,
+            Episode episode => EpisodeHoldMatches(hold, episode, path),
+            _ => false,
+        };
+    }
+
+    private static bool EpisodeHoldMatches(ImportReadinessEntry hold, Episode episode, string? seriesPath) =>
+        !string.IsNullOrEmpty(seriesPath) && BridgePaths.IsUnder(hold.Path, seriesPath) &&
+        Overlaps(episode.ParentIndexNumber, episode.IndexNumber, episode.IndexNumberEnd, hold.Season, hold.Episode, hold.EpisodeEnd);
+
+    private static bool Matches(ArrResolvedItem item, ArrProgressRow row) => item.Kind switch
+    {
+        ArrMediaKind.Movie or ArrMediaKind.Series => true,
+        ArrMediaKind.Season => row.Season.HasValue && row.Season == item.SeasonNumber,
+        ArrMediaKind.Episode => (row.EpisodeTvdbId is > 0 && row.EpisodeTvdbId == item.EpisodeTvdbId)
+            || Overlaps(item.SeasonNumber, item.EpisodeNumber, item.EpisodeNumberEnd, row.Season, row.Episode, row.EpisodeEnd),
+        _ => false,
+    };
+
+    private static bool Overlaps(int? leftSeason, int? leftStart, int? leftEnd, int? rightSeason, int? rightStart, int? rightEnd)
+        => leftSeason.HasValue && leftSeason == rightSeason && leftStart is int left && rightStart is int right
+            && right <= (leftEnd ?? left) && (rightEnd ?? right) >= left;
+
+    private static ArrProgressIndicator? Compose(ItemActivity activity, bool upgrade)
+    {
+        var rows = activity.Rows;
+        if (rows.Count >= 2) return new(rows.All(row => row.Mode == "almost") ? "almost" : "busy", null, upgrade);
+        if (activity.Held && (!activity.Aggregate || rows.All(row => row.Mode == "almost")))
+            return new("almost", null, upgrade);
+        if (rows.Count == 0) return null;
+        if (rows.Count == 1 && !activity.Held) return new(rows[0].Mode!, rows[0].Pct, upgrade);
+        return new("busy", null, upgrade);
+    }
+
+    private BaseItem[] TitleCopies(bool movie, int provider) => library.GetItemList(new InternalItemsQuery
+    {
+        HasAnyProviderId = new Dictionary<string, string> { [movie ? "Tmdb" : "Tvdb"] = provider.ToString(CultureInfo.InvariantCulture) },
+        IncludeItemTypes = [movie ? BaseItemKind.Movie : BaseItemKind.Series],
+        Recursive = true,
+        GroupByPresentationUniqueKey = false,
+        DtoOptions = new DtoOptions(false) { Fields = [ItemFields.ProviderIds] },
+    }).ToArray();
+
+    private IEnumerable<Episode> Episodes(Guid seriesId)
+    {
+        if (seriesId == Guid.Empty) return [];
+        return library.GetItemList(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Episode],
+            AncestorIds = [seriesId],
+            Recursive = true,
+            IsVirtualItem = false,
+            GroupByPresentationUniqueKey = false,
+        }).OfType<Episode>().Where(episode => episode.SeriesId == seriesId && IsPrimary(episode)).DistinctBy(episode => episode.Id);
+    }
+
+    private static bool IsPrimary(Video video)
+    {
+#if JF12
+        return (video.PrimaryVersionId ?? video.OwnerId) == Guid.Empty;
+#else
+        return string.IsNullOrEmpty(video.PrimaryVersionId);
+#endif
+    }
+
+    private (int Count, string Fingerprint) VersionFacts(BaseItem item)
+    {
+        if (item is not Video) return (0, ArrInstanceConfiguration.Hash(string.Empty));
+        var sources = item.GetMediaSources(false);
+        var facts = sources.Select(source =>
+        {
+            var id = Guid.TryParse(source.Id, out var parsed) ? parsed : Guid.Empty;
+            var version = id == item.Id ? item : id != Guid.Empty ? library.GetItemById(id) : null;
+            if (version == null && !string.IsNullOrEmpty(source.Path))
+                version = BridgePaths.SamePath(item.Path ?? string.Empty, source.Path) ? item : library.FindByPath(source.Path, false);
+            return new { id = source.Id, source.Path, size = version?.Size ?? source.Size, modified = version?.DateModified.Ticks };
+        }).OrderBy(source => source.id, StringComparer.Ordinal).ThenBy(source => source.Path, StringComparer.Ordinal);
+        return (sources.Count, ArrInstanceConfiguration.Hash(JsonSerializer.Serialize(facts)));
+    }
+
+    private static string? TitleKey(ArrResolvedItem item) => item.Kind switch
+    {
+        ArrMediaKind.Movie when item.TmdbId is int tmdb => FormattableString.Invariant($"movie:tmdb:{tmdb}"),
+        ArrMediaKind.Series or ArrMediaKind.Season or ArrMediaKind.Episode when item.SeriesTvdbId is int tvdb
+            => FormattableString.Invariant($"tv:tvdb:{tvdb}"),
+        _ => null,
+    };
+
+    private static string? Key(ArrResolvedItem item)
+    {
+        var key = TitleKey(item);
+        if (item.Kind is ArrMediaKind.Movie or ArrMediaKind.Series || key == null) return key;
+        if (item.SeasonNumber is not int season) return null;
+        var seasonKey = FormattableString.Invariant($"{key}:s{season}");
+        return item.Kind == ArrMediaKind.Season ? seasonKey
+            : item.EpisodeNumber is int episode ? FormattableString.Invariant($"{seasonKey}:e{episode}") : null;
+    }
+
+    private static Guid ParentSeriesId(BaseItem item) => item switch
+    {
+        Series series => series.Id,
+        Episode episode => episode.SeriesId,
+        Season season => season.SeriesId,
+        _ => Guid.Empty,
+    };
+
+    private static string? Unique(IEnumerable<BaseItem> candidates)
+    {
+        var ids = candidates.Select(candidate => candidate.Id).Distinct().Take(2).ToArray();
+        return ids.Length == 1 ? ids[0].ToString("N") : null;
+    }
+
+    private static bool Playable(BaseItem item) => !item.IsVirtualItem && !string.IsNullOrWhiteSpace(item.Path);
+    private static string? FormatId(Guid id) => id == Guid.Empty ? null : id.ToString("N");
+    private static int? Positive(string value) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
+    private static bool TryNumber(string value, char prefix, out int number)
+    {
+        number = default;
+        return value.Length > 1 && value[0] == prefix
+            && int.TryParse(value.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out number);
+    }
+
+    private sealed record ItemActivity(List<ArrProgressRow> Rows, bool Held, bool Recent, bool Aggregate);
+
+    /// <summary>Artwork progress, without upstream identity or title data.</summary>
+    internal sealed record ArrProgressIndicator(string Mode, double? Pct, bool Upgrade);
+
+    /// <summary>One requested item with active artwork progress.</summary>
+    internal sealed record ArrProgressCard(string Id, string Mode, double? Pct, bool Upgrade);
+}

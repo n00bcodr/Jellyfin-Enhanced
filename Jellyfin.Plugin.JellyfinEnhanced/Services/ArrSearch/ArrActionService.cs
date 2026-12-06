@@ -32,7 +32,14 @@ public sealed class ArrActionService
     private readonly object _monitorGate = new();
     private readonly Dictionary<(string Url, int SeriesId), SeriesMonitorLock> _monitorLocks = new();
 
-    public ArrActionService(IHttpClientFactory http, Logger logger) : this(http, logger, TimeProvider.System) { }
+    private readonly ArrQueueSnapshot? _progressQueue;
+
+    /// <summary>Creates the arr actions service and connects successful writes to the progress watcher.</summary>
+    public ArrActionService(IHttpClientFactory http, Logger logger, ArrQueueSnapshot? progressQueue = null)
+        : this(http, logger, TimeProvider.System)
+    {
+        _progressQueue = progressQueue;
+    }
 
     internal ArrActionService(IHttpClientFactory http, Logger logger, TimeProvider clock)
     {
@@ -720,6 +727,7 @@ public sealed class ArrActionService
     private void InvalidateQueue()
     {
         _queue.Invalidate();
+        _progressQueue?.Wake(_clock.GetUtcNow());
         JellyfinEnhancedController.InvalidateArrQueueCache();
     }
 }

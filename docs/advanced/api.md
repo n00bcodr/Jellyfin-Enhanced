@@ -1762,6 +1762,27 @@ Automatic search allows up to 45 seconds overall including resolution. Under tha
 
 JE serializes its series, season and episode monitoring writes for the same Sonarr destination and series ID. Host case, trailing DNS dots and explicit default ports share a lock and the same series-list invalidation. A season write reads the full series inside that lock and then replaces it. A request that waits more than 5 seconds for the lock, or arrives for a new series while 64 series have active locks or unresolved writes, fails with a retry reason and sends no write. Edits by an external writer, such as the Sonarr web interface, can still race the read and write. After a sent series, season or episode monitoring write ends with an unknown outcome, JE refuses further monitoring writes for that destination and series ID for two minutes or until settings are saved. This lets the earlier write settle before JE tries another change. Sonarr monitoring and Add invalidate the instance’s TMDB/IMDb identity cache after a successful or uncertain write. JE also invalidates it after reading back an upstream `500` on Add or a season or episode monitoring change. A list read already in flight cannot repopulate the invalidated entry.
 
+### Arr progress and arrival
+
+These routes use the `JellyfinEnhanced` prefix, require administrator elevation and return camel-case JSON with `Cache-Control: no-store`. Item IDs accept the dashed or 32-hex form and are returned as 32 hex digits. Payloads contain no titles, release names, instance names, URLs or file paths.
+
+| Method | Path | Request and response |
+|---|---|---|
+| POST | `arr/progress` | Send `{ids}` with 1–200 item IDs. Returns `{rev,next,items}`. Each active entry has `{id,mode,pct,upgrade}`. Unknown, inaccessible and idle items are omitted. Invalid IDs or counts return `400` with `{error}`. |
+| GET | `arr/progress/rev` | Returns `{rev,next}` from the in-memory snapshot. Re-read visible cards and any open detail item when `rev` changes. |
+| GET | `arr/progress/item/{id}` | Returns `{id,kind,key,parentId,ready,versions,fp,readyEpisodes,progress,next,rev}`. `kind` is `movie`, `series`, `season` or `episode`. `progress` is `{mode,pct,upgrade}` or null. |
+| GET | `arr/progress/arrival` | Send `itemId`, `parentId` and `key` from the previous detail read. Returns `{openItemId}`, where null means no unique visible successor. |
+
+`arr/progress` requires `ArrProgressActive` and `arr/progress/arrival` requires `ArrArrivalActive`. Revision and detail reads require either. The public config derives these booleans from `ArrSearchEnabled`, an enabled Sonarr or Radarr instance and the corresponding feature switch. Feature gates return HTTP `404` with `{error,code:"disabled"}`. An unknown or inaccessible detail item returns HTTP `404` with `{error,code:"gone"}`. Non-admins receive HTTP `403`.
+
+`mode` is `pct` for a download with a known percentage, `busy` for other transfers and `almost` for imports or readiness holds. `pct` is a number from 0 to 100 rounded to one decimal in `pct` mode and null otherwise. `upgrade` indicates an existing playable file. Multiple queue rows roll up to `busy` unless every row is `almost`. A row matches the Jellyfin copy under its mapped arr title path. If no copy matches that path, all copies with the same provider identity can show the row.
+
+`rev` changes with queue progress, holds and settings generation. `next` is in seconds. The normal interval is `DownloadsPollIntervalSeconds` clamped to 5–300. A batch with an `almost` item uses 2 seconds. Details use 2 seconds while held or almost, the normal interval while active, 3 seconds during the two minutes after a matching queue row leaves and null while idle.
+
+Detail keys are `movie:tmdb:<id>`, `tv:tvdb:<id>`, or a TV key followed by `:s<season>` for seasons and `:s<season>:e<episode>` for episodes. Items without sufficient provider or numbering information have a null key. `parentId` identifies the physical series for season and episode detail, or the parent folder for a movie. `fp` fingerprints each version's ID, path, size and modification date. Movies and episodes are ready when physical, pathed and free of holds. Series and seasons are ready and report the count of ready episodes. Other items have null `readyEpisodes`. Successors stay within the original physical series for episodes. For movies, the route follows the primary of an owned alternate on Jellyfin 12 or looks for a unique replacement in the original parent folder after the old item is deleted.
+
+`ArrStatusArtworkProgressEnabled` and `ArrArrivalEnabled` default to true under Search &amp; Manage, which defaults to off. `ArrBridgeStableSeconds` defaults to 3 (0–60) and `ArrBridgeMetadataWaitMinutes` defaults to 10 (1–120). Per-instance `PathMappings` accepts newline-separated `jellyfin_path|arr_path` pairs, with the longest matching arr prefix applied first. Unmapped paths must already be inside a Jellyfin library. Pickup covers known movies and series, including new seasons in known series. Jellyfin's normal scan handles new titles and imports older than the 30-minute startup replay window.
+
 ### Calendar
 
 Read upcoming events from configured sources, then use user-data to retrieve favorite and watched flags for event references.

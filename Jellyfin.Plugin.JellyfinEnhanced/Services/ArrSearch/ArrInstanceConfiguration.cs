@@ -35,7 +35,9 @@ internal static class ArrInstanceConfiguration
             var badRadarr = config.IsRadarrInstancesCorrupt();
             var enabled = config.ArrSearchEnabled;
             var manageEnabled = config.ArrSearchManageEnabled;
-            var fingerprint = Hash(JsonSerializer.Serialize(new { sonarr, radarr, badSonarr, badRadarr, enabled, manageEnabled }));
+            var fingerprint = Hash(JsonSerializer.Serialize(new { sonarr, radarr, badSonarr, badRadarr, enabled, manageEnabled,
+                config.ArrStatusArtworkProgressEnabled, config.ArrArrivalEnabled,
+                config.ArrBridgeStableSeconds, config.ArrBridgeMetadataWaitMinutes }));
             if (_fingerprint != fingerprint)
             {
                 _fingerprint = fingerprint;
