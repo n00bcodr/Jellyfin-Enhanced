@@ -500,6 +500,84 @@ public sealed class IntegrationArrBridgeTests
             && line.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task R5_1_FolderValidationAlsoRefreshesTheFoldersOtherNewEpisodeFiles()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var series = fake.Index("/tv/Show", "series");
+        const string folder = "/tv/Show/Season 01";
+        var season = fake.Index(folder, "season");
+        const string indexed = folder + "/Show - S01E00.mkv";
+        const string first = folder + "/Show - S01E01.mkv";
+        const string second = folder + "/Show - S01E02.mkv";
+        fake.Index(indexed, "episode");
+        var now = DateTimeOffset.UtcNow;
+        // A season pack landing across two history reads: E02 is on disk, its import record is not read yet.
+        foreach (var path in new[] { indexed, first, second, folder + "/Show - S01E02.nfo", folder + "/Extras/Show - Extra.mkv" })
+            fake.Files[path] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out _);
+        config.ArrBridgeStableSeconds = 3;
+        Assert.True(bridge.Enqueue(Import(config, 1, first), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        await bridge.TickAsync(now.AddSeconds(4), default);
+
+        var validation = Assert.Single(fake.Refreshes);
+        Assert.Equal(season.Id, validation.Folder);
+        // Jellyfin creates every new child it finds, but reads metadata only for the refresh paths.
+        Assert.Equal(new[] { first, second }, validation.Paths);
+        Assert.NotEqual(series.Id, validation.Folder);
+    }
+
+    [Fact]
+    public async Task R5_1_NewSiblingsAreCappedAtTwoHundred()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index("/tv/Show", "series");
+        const string folder = "/tv/Show/Season 01";
+        fake.Index(folder, "season");
+        var now = DateTimeOffset.UtcNow;
+        const string first = folder + "/Show - S01E001.mkv";
+        for (var number = 1; number <= 300; number++)
+            fake.Files[FormattableString.Invariant($"{folder}/Show - S01E{number:D3}.mkv")] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out _);
+        Assert.True(bridge.Enqueue(Import(config, 1, first), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+
+        var paths = Assert.Single(fake.Refreshes).Paths;
+        Assert.Equal(first, paths[0]);
+        Assert.Equal(200, paths.Length);
+        Assert.Equal(paths.Length, paths.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void R5_1_TheFolderListingHasOnlyVideoFilesDirectlyInside()
+    {
+        var root = Directory.CreateTempSubdirectory("je-r5-1-").FullName;
+        try
+        {
+            foreach (var name in new[] { "Show - S01E01.mkv", "Show - S01E02.MP4", "Show - S01E02.nfo", "Show - S01E02.en.srt", ".Show - S01E03.mkv" })
+                File.WriteAllText(Path.Combine(root, name), string.Empty);
+            Directory.CreateDirectory(Path.Combine(root, "Extras.mkv"));
+            File.WriteAllText(Path.Combine(root, "Extras.mkv", "Show - Extra.mkv"), string.Empty);
+            var adapter = new JellyfinLibraryAccess(Mock.Of<ILibraryManager>(), Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
+
+            var folder = root.Replace('\\', '/');
+            Assert.Equal(new[] { folder + "/Show - S01E01.mkv", folder + "/Show - S01E02.MP4" },
+                adapter.MediaFiles(folder).Order(StringComparer.Ordinal));
+            Assert.Empty(adapter.MediaFiles(folder + "/Missing"));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     private static string[] LogLines(CoreFixture fixture)
         => Directory.GetFiles(fixture.Root, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines).ToArray();
 

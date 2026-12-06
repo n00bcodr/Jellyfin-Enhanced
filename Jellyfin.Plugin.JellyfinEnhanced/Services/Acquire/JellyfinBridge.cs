@@ -216,7 +216,8 @@ internal sealed class JellyfinBridge(
             if (library.LibraryScanRunning) break;
             var retry = _validationBackoff.GetValueOrDefault(group.Key);
             if (retry.RetryAt > now + _clock.GetElapsedTime(tickStarted)) continue;
-            var paths = group.SelectMany(entry => entry.Plan.RefreshPaths).Distinct(StringComparer.Ordinal).ToArray();
+            var paths = group.SelectMany(entry => entry.Plan.RefreshPaths).Concat(NewSiblings(group.First().Plan))
+                .Distinct(StringComparer.Ordinal).ToArray();
             foreach (var (job, _) in group) job.Validated = true;
 
             using var budget = new CancellationTokenSource(ValidationBudget, _clock);
@@ -247,6 +248,17 @@ internal sealed class JellyfinBridge(
             var completed = now + _clock.GetElapsedTime(tickStarted);
             _validationBackoff[group.Key] = (Math.Min(retry.Attempts + 1, 2), completed + (delay < maxWait ? delay : maxWait));
         }
+    }
+
+    /// <summary>
+    /// The folder's other new video files (at most 200). Jellyfin's validation creates every new child it finds there,
+    /// but reads metadata only for the refresh paths: a file whose import is not read yet would be added without it.
+    /// </summary>
+    private IEnumerable<string> NewSiblings(RefreshPlan plan)
+    {
+        if (plan.Ancestor == null) return [];
+        return library.MediaFiles(plan.Ancestor).Select(BridgePaths.Norm)
+            .Where(path => library.FindByPath(path) == null).Take(200).ToList();
     }
 
     private bool Current(long generation)

@@ -86,15 +86,17 @@ public sealed class IntegrationArrArrivalServiceTests
         Assert.Equal(500, Assert.Single(fake.Refreshes).Paths.Length);
         Assert.Equal("/tv/Show/001.mkv", fake.Refreshes[0].Paths[0]);
         Assert.EndsWith(":2", Assert.Single(readiness.Active(), hold => hold.Path.EndsWith("/001.mkv", StringComparison.Ordinal)).Generation);
-        Assert.DoesNotContain("/tv/Show/501.mkv", fake.Refreshes[0].Paths);
-        Assert.DoesNotContain("/tv/Show/stale.mkv", fake.Refreshes[0].Paths);
+        // Admission is what the bridge holds; the folder's validation also lists its other new files (R5-1).
+        Assert.Equal(500, readiness.Active().Count);
+        Assert.DoesNotContain(readiness.Active(), hold => hold.Path is "/tv/Show/501.mkv" or "/tv/Show/stale.mkv");
 
         await bridge.TickAsync(now.AddSeconds(2), default);
         await watcher.TickAsync(config, now.AddSeconds(6), default);
         Assert.Equal(new[] { 1, 2, 3 }, requested);
         Assert.Equal(at.AddSeconds(-1), Assert.Single(incremental));
         await bridge.TickAsync(now.AddSeconds(6), default);
-        Assert.Equal("/tv/Show/501.mkv", Assert.Single(fake.Refreshes[1].Paths));
+        Assert.Equal("/tv/Show/501.mkv", fake.Refreshes[1].Paths[0]);
+        Assert.Equal("/tv/Show/501.mkv", Assert.Single(readiness.Active()).Path);
 
         queue.Wake(now.AddSeconds(8));
         await watcher.TickAsync(config, now.AddSeconds(8), default);
@@ -362,7 +364,9 @@ public sealed class IntegrationArrArrivalServiceTests
         Assert.Equal(new[] { -2, 289, 589 }.Select(offset => now.AddSeconds(offset)), watermarks);
         await bridge.TickAsync(now.AddSeconds(905), default);
         Assert.Equal(new[] { latest.data.importedPath, overlap.data.importedPath },
-            Assert.Single(fake.Refreshes).Paths.Order(StringComparer.Ordinal));
+            Assert.Single(fake.Refreshes).Paths.Take(2).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { latest.data.importedPath, overlap.data.importedPath },
+            readiness.Active().Select(hold => hold.Path).Order(StringComparer.Ordinal));
         Assert.False(readiness.Pending(Guid.Empty, stale.data.importedPath));
     }
 
@@ -487,7 +491,10 @@ public sealed class IntegrationArrArrivalServiceTests
         await watcher.TickAsync(config, now, default);
         await bridge.TickAsync(now, default);
         if (!empty)
-            Assert.Equal(replay.data.importedPath, Assert.Single(Assert.Single(fake.Refreshes).Paths));
+        {
+            Assert.Equal(replay.data.importedPath, Assert.Single(fake.Refreshes).Paths[0]);
+            Assert.Equal(replay.data.importedPath, Assert.Single(readiness.Active()).Path);
+        }
 
         history.Add(latest);
         await watcher.TickAsync(config, now.AddSeconds(300), default);

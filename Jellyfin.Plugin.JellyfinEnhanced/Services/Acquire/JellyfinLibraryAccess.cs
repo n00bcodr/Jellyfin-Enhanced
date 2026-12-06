@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Naming.Common;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using MediaBrowser.Controller.Dto;
@@ -141,6 +142,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// </summary>
         bool QueueFileRefresh(Guid itemId);
 
+        /// <summary>
+        /// The video files directly inside a folder, as Jellyfin's process sees them (empty when unreadable): the
+        /// files a folder validation may add as movies or episodes.
+        /// </summary>
+        IReadOnlyList<string> MediaFiles(string folder);
+
         /// <summary>Removes pathless virtual twins for the indexed files, grouped by physical series.</summary>
         void RemoveMissingTwins(IReadOnlyList<Guid> itemIds);
 
@@ -164,6 +171,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
     public sealed class JellyfinLibraryAccess : IJellyfinLibraryAccess, IDisposable
     {
         private const string LibraryScanTaskKey = "RefreshLibrary";
+        private static readonly NamingOptions Naming = new();
         private readonly ILibraryManager _libraryManager;
         private readonly IProviderManager _providerManager;
         private readonly IFileSystem _fileSystem;
@@ -326,6 +334,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 RefreshPaths = refreshPaths.Select(Native).ToArray(),
             };
             await folder.ValidateChildren(new Progress<double>(), options, recursive: false, allowRemoveRoot: false, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<string> MediaFiles(string folder)
+        {
+            try
+            {
+                return Directory.EnumerateFiles(Native(folder)).Take(2000)
+                    .Where(path => !Path.GetFileName(path).StartsWith('.')
+                        && Naming.VideoFileExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                    .Select(path => path.Replace('\\', '/')).ToList();
+            }
+            catch (Exception)
+            {
+                return Array.Empty<string>();
+            }
         }
 
         /// <inheritdoc />
