@@ -226,10 +226,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             /// <param name="shokoSeriesId">The Shoko series id, when known.</param>
             /// <param name="itemEpisodeId">The episode's library item, when known.</param>
             /// <param name="episodeTvdbId">The episode's own TVDB id, when known.</param>
+            /// <param name="itemSeriesId">The series' library item, when known.</param>
             /// <returns>True when the title must not be shown.</returns>
-            public bool HidesEpisodeTitle(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId)
+            public bool HidesEpisodeTitle(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId, Guid? itemSeriesId = null)
                 => BuildPolicy(_scope, true).ReplaceTitle
-                    && IsHidden(tmdbId, tvdbId, shokoSeriesId, itemEpisodeId, episodeTvdbId, reveal => reveal.Title);
+                    && IsHidden(tmdbId, tvdbId, shokoSeriesId, itemEpisodeId, episodeTvdbId, reveal => reveal.Title, itemSeriesId);
 
             /// <summary>Whether an episode's description is hidden from this caller.</summary>
             /// <param name="tmdbId">The series' TMDB id, when known.</param>
@@ -242,9 +243,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 => BuildPolicy(_scope, true).SeasonOverview
                     && IsHidden(tmdbId, tvdbId, shokoSeriesId, itemEpisodeId, episodeTvdbId, reveal => reveal.Overview);
 
-            private bool IsHidden(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId, Func<SpoilerFieldStripFilter.CategoryReveal, bool> revealed)
+            private bool IsHidden(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId,
+                Func<SpoilerFieldStripFilter.CategoryReveal, bool> revealed, Guid? itemSeriesId = null)
             {
-                var match = _owner.MatchTokens(_scope, true, tmdbId, RowTokens(tvdbId, shokoSeriesId, null));
+                var match = _owner.MatchTokens(_scope, true, tmdbId, RowTokens(tvdbId, shokoSeriesId, itemSeriesId?.ToString()));
                 if (match == null) return false;
 
                 var progress = _progress.GetOrAdd(string.Join(',', match.ItemIds), _ => _owner.LoadProgress(_scope, match.ItemIds));

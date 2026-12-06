@@ -581,7 +581,7 @@ JEAdmin.define({
                 T('downloadsPagePollingEnabled', 'DownloadsPagePollingEnabled', 'Enable Auto-Refresh',
                     'Periodically refresh the Requests page so download progress updates without manual reload.', { default: true }),
                 { id: 'downloadsPollIntervalSeconds', prop: 'DownloadsPollIntervalSeconds', type: 'number', min: 30, max: 300, default: 30, label: 'Poll Interval (seconds)',
-                  desc: 'How often to refresh download status automatically. Minimum is 30 seconds and applies only when auto-refresh is enabled.',
+                  desc: 'How often the Requests page refreshes download status while auto-refresh is on. It also sets how often the download ring and import pickup (under Search &amp; Manage) check Sonarr/Radarr, with or without auto-refresh. Minimum is 30 seconds.',
                   showIf: 'downloadsPagePollingEnabled',
                   toConfig: (v) => { const n = Math.floor(Number(v)); return n >= 30 ? n : 30; } }
             ]
@@ -1119,6 +1119,24 @@ JEAdmin.define({
               desc: 'Render the *arr links as plain text labels instead of icon buttons.' },
             { id: 'arrLinksShowStatusSingle', prop: 'ArrLinksShowStatusSingle', type: 'toggle', label: 'Show status badge for single-instance',
               desc: 'When off (default), a single matching Sonarr/Radarr instance renders as a plain icon/text.<br/>When on, it also shows the episode count (e.g. 22/41) and a colored left border indicating download status. Multi-instance dropdowns always show this detail.' }
+        ]
+    },
+    'arr-search': {
+        title: 'Search & Manage', icon: 'search',
+        items: [
+            { id: 'arrSearchEnabled', prop: 'ArrSearchEnabled', type: 'toggle', main: true, label: 'Enable Search in the item menu',
+              desc: 'Adds <strong>Search in Sonarr/Radarr</strong> and <strong>Interactive Search</strong> to the item menu for administrators. Automatic search works for movies, series, seasons and episodes. Interactive Search lets you pick a release for a movie, season or episode. Reload the web client after saving.' },
+            { id: 'arrSearchManageEnabled', prop: 'ArrSearchManageEnabled', type: 'toggle', label: 'Enable Manage (monitor and add)',
+              desc: 'Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads.' },
+            { id: 'arrStatusArtworkProgressEnabled', prop: 'ArrStatusArtworkProgressEnabled', type: 'toggle', default: true, label: 'Show download progress on artwork',
+              desc: 'While a title is in a Sonarr/Radarr download queue, its poster on the details page and its library cards show a ring with the percentage (a spinning ring when the percentage is unknown, a full pulsing ring while it is being imported). A better copy of a title you already have shows the ring without darkening the artwork. Administrators only. Needs Search to be on and an enabled Sonarr or Radarr instance.' },
+            { id: 'arrArrivalEnabled', prop: 'ArrArrivalEnabled', type: 'toggle', default: true, label: 'Pick up Sonarr/Radarr imports right away and refresh open pages',
+              desc: 'When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes itself (a season or series page once per visit). Never while you are playing, typing or have a dialog open. Brand-new movies and series are still left to the library scan. If Jellyfin sees your media under different folders than Sonarr/Radarr, add <strong>Path mappings</strong> on each instance above. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Needs Search to be on and an enabled Sonarr or Radarr instance.' },
+            // A linked copy of the Requests card's Poll Interval (jeAdmin.js keeps the two in step; the original saves it), so
+            // the setting stays reachable while the ring or pickup uses it with that page or its auto-refresh off.
+            { id: 'downloadsPollIntervalSeconds--mirror', type: 'number', manual: true, min: 30, max: 300, label: 'Poll Interval (seconds)',
+              desc: 'How often the download ring and import pickup check Sonarr/Radarr (more often while a download is moving and a page shows its progress). The same setting as <strong>Poll Interval</strong> under Requests Page, which also sets how often that page auto-refreshes. Minimum is 30 seconds.',
+              showIf: { anyOf: ['arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] } }
         ]
     },
     'arr-tags': {

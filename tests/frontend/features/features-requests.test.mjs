@@ -14,13 +14,13 @@ test('download grouping collapses packs, preserves singles and separates instanc
 });
 test('download statuses count collapsed packs once',t=>{
  const h=setup(t,[episode(1),episode(2),episode(3),episode(5,{status:'Queued',progress:0})]);
- assert.deepEqual(Array.from(h.api.getDownloadStatuses(),pair=>Array.from(pair)),[['Downloading',1],['Queued',1]]);
+ assert.deepEqual(Array.from(h.api.getDownloadStatuses(),pair=>Array.from(pair)),[['downloading',1],['queued',1]]); // canonical (lower-case) keys, whatever case the arr sends
 });
 test('request filtering applies hidden policy before status and case-insensitive search',t=>{
  const h=setup(t,[{title:'Hidden',status:'Downloading'},{title:'Movie',subtitle:'Special EDITION',status:'Downloading'},{title:'Other',instanceName:'Remote',status:'Queued'}]);
  h.JE.hiddenContent={filterRequestItems:items=>items.filter(item=>item.title!=='Hidden')};
  assert.equal(h.api.getFilteredDownloads().length,2);
- h.state.downloadsActiveTab='Downloading';h.state.downloadsSearchQuery='edition';
+ h.state.downloadsActiveTab=h.api.statusKey('Downloading');h.state.downloadsSearchQuery='edition';
  assert.deepEqual(Array.from(h.api.getFilteredDownloads(),x=>x.title),['Movie']);
  h.state.downloadsActiveTab='all';h.state.downloadsSearchQuery='REMOTE';
  assert.deepEqual(Array.from(h.api.getFilteredDownloads(),x=>x.title),['Other']);

@@ -282,6 +282,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         }
 
         /// <summary>
+        /// Captures the Arr Search switches, the Sonarr and Radarr instances and their configuration generation as
+        /// one snapshot. It runs inside the configuration write lock, so a save cannot land between reading the
+        /// configuration and stamping it with a generation.
+        /// </summary>
+        internal Services.ArrSearch.ArrSearchConfiguration CaptureArrSearchConfiguration()
+        {
+            lock (AnalyticsCredentialLock)
+                return Services.ArrSearch.ArrInstanceConfiguration.Capture(Configuration);
+        }
+
+        /// <summary>
         /// Saves the configuration <paramref name="build"/> makes from the stored one. <paramref name="build"/> runs
         /// inside the configuration write lock, the critical section every configuration write in the plugin goes
         /// through (a full save from the configuration page, the Media Tags tab's field patch, and the server's own
@@ -337,6 +348,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
 
                 if (!fullSave)
                 {
+                    Services.ArrSearch.ArrInstanceConfiguration.Invalidate();
                     base.UpdateConfiguration(configuration);
                     if (Configuration is PluginConfiguration written) saved?.Invoke(written);
                     return true;
@@ -397,6 +409,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     _logger.Warning($"Jellyfin Enhanced: Tag Styles not saved ({styleError}); keeping the current styles.");
                 }
 
+                Services.ArrSearch.ArrInstanceConfiguration.Invalidate();
                 base.UpdateConfiguration(configuration);
                 if (Configuration is PluginConfiguration normalised) saved?.Invoke(normalised);
             }

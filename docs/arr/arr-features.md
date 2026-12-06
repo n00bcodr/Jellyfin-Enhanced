@@ -1,11 +1,11 @@
 # *arr Features
 
-Connect Sonarr and Radarr for item links, metadata tags, upcoming releases, and download monitoring. Bazarr adds subtitle-management links; Shoko adds anime events to **Calendar**.
+Connect Sonarr and Radarr for item links, metadata tags, upcoming releases, and download monitoring. Administrators can also search for, monitor, and add titles from Jellyfin's item menu. Bazarr adds subtitle-management links; Shoko adds anime events to **Calendar**.
 
 ## Features
 
 !!! note "Who can use these features"
-    Service links are available to Jellyfin administrators. Signed-in viewers can use tag links and enabled **Calendar** and **Requests** pages. What they see depends on library access, request ownership, section settings, and Seerr permissions.
+    Service links and the item-menu **Search and Manage** actions are available to Jellyfin administrators. Signed-in viewers can use tag links and enabled **Calendar** and **Requests** pages. What they see depends on library access, request ownership, section settings, and Seerr permissions.
 
 Configure connections under **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr). Configure the pages under **Pages**. See [*arr settings](arr-settings.md) for every control and its default, or [troubleshooting](troubleshooting-support.md) if results are missing.
 
@@ -104,6 +104,133 @@ Keep a configuration backup if you may need to restore an earlier setup.
     An explicitly empty instance list can fall back to the legacy connection fields. Saving cards copies the first complete card into the legacy URL, API key, and mappings, even if that card is disabled. Removing all cards and saving clears the legacy fields.
 
     An unreadable instance list does not fall back to legacy fields; see [instance recovery](troubleshooting-support.md#connection-errors-and-instance-recovery).
+
+## Search and Manage
+
+Start a Sonarr or Radarr search, pick a release yourself, or change what an instance monitors, straight from Jellyfin's item menu. These are administrator tools and are off by default.
+
+### Setup
+
+1. Configure at least one enabled, named Sonarr (TV) or Radarr (movies) instance under [**\*arr**](../open-in-jellyfin.md?tab=arr).
+2. In [**Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**.
+3. Optionally turn on **Enable Manage (monitor and add)**.
+4. Click **Save Settings**, then reload the Jellyfin web client.
+
+### Usage
+
+1. Sign in as an administrator.
+2. Open the **⋮** menu of a movie, series, season, or episode: on a card, a list row, or the details page's **More** button.
+3. Choose one of the rows JE adds:
+
+| Row | What it does |
+|---|---|
+| **Search in Sonarr** / **Search in Radarr** | Asks every instance that has the title to search its indexers, as the arr's own automatic search does. A message says how many instances started. |
+| **Interactive Search** | Movies, seasons, and episodes only. Opens a list of releases to choose from; see below. |
+| **Manage in Sonarr** / **Manage in Radarr** | Needs **Enable Manage (monitor and add)**. Opens the Manage dialog; see below. |
+
+The rows appear whether or not an instance has the title yet. The dialog tells you what the tracking check found. Movies need an enabled Radarr instance and TV items an enabled Sonarr instance. Menus for several selected items don't get these rows.
+
+### Interactive Search
+
+Interactive Search lists the releases one instance's indexers return for the movie, season, or episode, so you can choose the one to download.
+
+1. Choose **Interactive Search**. Searching indexers often takes a minute and can take up to 90 seconds; after 5 seconds a hint and **Cancel** appear. A reverse proxy in front of Jellyfin may need a longer timeout; see [troubleshooting](troubleshooting-support.md#search-and-manage-not-working).
+2. With more than one instance tracking the title, choose it under **Instance**.
+3. Narrow the list with **Filter releases…** and **Sort** (**Best match**, **Size**, **Age**, **Seeders**, or **Format score**).
+4. Click a release's download button to grab it. Sonarr or Radarr sends it to its download client, and the button turns into a check mark.
+
+Each release shows its title, quality, size, age, indexer, seeders and leechers (torrents), release group, custom format score, and languages. **Hide rejected** is on by default; when it hides every release, **Show** brings them back. Rejected releases show the arr's reasons and can still be grabbed, as in the arr's own interface. Long lists show 100 releases at a time; use **Show more** for the rest. JE lists at most 2,000 releases; when the indexers return more, a notice says so, and the count, filter, and sort cover only the listed ones.
+
+??? info "When a release list expires"
+    JE keeps each release list on the server for 30 minutes. A list also expires after many newer searches, when you save JE's settings, or when the arr no longer has the release. Grabbing from an expired list shows **This release list has expired.** with **Search again**; nothing reloads by itself. A grab result that arrives after you switch to another instance or search again names the instance it came from and offers no **Search again**.
+
+### Manage
+
+Manage shows what each instance has for the title and lets you change it.
+
+- **Tracked in** lists each instance that has the title: **Downloaded** for a movie or episode with a file, or how many episodes it has for a series or season (for example **8 of 16 episodes**). Its switch (**Monitor this movie**, **Monitor this series**, and so on) turns monitoring on or off in that instance. Manage reloads the tracking check when it detects a destination or tracking change, even with an empty download queue. If a switch still points to an old destination, JE refuses the change and reloads the tracking check.
+- **Add to** lists the instances that don't have a movie or series yet. **Add** opens a form with **Quality profile**, **Root folder** (with its free space), **Minimum availability** (Radarr; **Released** by default), **Series type** (Sonarr; **Automatic** keeps the type Sonarr's lookup suggests), **Monitored**, and **Search on add**. Add a season or episode from its series’ menu. If the selected instance’s destination changed while the form was open, JE refuses the add and reloads the options.
+- **Downloads** lists the title's rows in the tracking instances' download queues, with status, quality, progress, time left, and instance. Three or more episodes of one season-pack download show as one **Season N · k episodes** row; episodes queued separately stay separate rows. When two rows would read the same, such as two releases of one season pack, each also shows its release title. The instances and switches show as soon as they are read; **Checking the download queue…** shows until the queue is read. When an instance's queue can't be read, its earlier rows for the same destination stay, dimmed and marked **Last known**, beside **Some Sonarr or Radarr instances couldn't be read.**
+- **Search now** starts the same automatic search as **Search in Sonarr/Radarr**. **View in Downloads** opens the [Downloads page](#downloads-page) when it is on and the queue has rows.
+
+JE gives the tracking check up to 15 seconds. Manage shows the instances it found alongside errors for unfinished checks. When Manage finds no tracking targets and could not finish checking the instances, choose **Try again** to reload the tracking check. Manage also retries the check while its refresh window is active.
+
+Manage reads additional queue pages for the title within a ten-second budget and up to 1,000 records per instance. If a read stops early, Manage shows the rows already fetched and reports the incomplete read. Queue rows refresh every 10 seconds for about 10 minutes after the dialog opens, after **Search now**, or after an add, and pause while the browser tab is hidden. After **Search now**, or an add with **Search on add**, **Sent. Waiting for Sonarr or Radarr to pick it up…** shows until a row appears or three refreshes pass.
+
+| Status | Meaning |
+|---|---|
+| **Downloading**, **Queued**, **Paused**, **Delayed** | The transfer is running, waiting for the download client, paused, or held by a delay profile. |
+| **Fallback** | The arr is holding a release because the preferred download client is unavailable. |
+| **Waiting for import** | The transfer has finished and is awaiting import. |
+| **Importing** | The arr is importing the file. |
+| **Import needs attention** | The import is blocked or reported a warning or error. Check the arr's queue. |
+| **Failed**, **Download client unavailable**, **Unknown** | The download failed, the arr can't reach its download client, or the arr reported another state. |
+
+??? info "Messages, phones, and TV"
+    While a dialog is open, results appear in its status line. **Search in Sonarr/Radarr** reports with a toast, or a Jellyfin alert when toasts are off. A result that arrives after you close the dialog appears as a toast.
+
+    If the server or an instance doesn't answer in time after the request was sent, or drops the connection before answering, or a reverse proxy or CDN answers that it stopped waiting or lost the server (HTTP 408, 502, 504, or Cloudflare's 520 or 524), or the connection to Jellyfin fails with no answer, a search, grab, add, or monitoring change may still have gone through, so JE warns instead of reporting a failure. JE’s grab and add failure responses include `outcomeUnknown: false` on HTTP 502. The warning says to check Downloads before retrying:
+
+    - A grab or add shows **Couldn't confirm the result. The action may still have gone through — check Downloads before retrying.** That release's download button stays off until the list is searched again.
+    - A search names the instances it couldn't confirm: **Couldn't confirm the search on {instance}. It may still have started there…**
+    - A monitoring change keeps the switch and reads the instance again, so the switch shows what the instance reports.
+
+    After an HTTP 500 on **Add** or a Sonarr season or episode monitoring change, JE checks the upstream state. It reports success if the title or the requested flags are present. When a season flag still shows its old value, JE also checks that season’s episodes. Episodes showing the requested flag, conflicting episode flags, or a failed episode check leave the outcome unknown.
+
+    On a phone the dialogs fill the screen and the Back button closes them. On the TV layout, a remote's menu button or the details page's **More** button opens the item menu; a dialog opens with its first control focused so the arrow keys move between controls, drop-down lists open as a list inside the dialog, and Back closes it.
+
+??? info "How titles are matched"
+    Radarr matches a movie by its TMDB id. Sonarr matches a series by its TVDB id and, when the series has none, by its TMDB id and then its IMDb id. TVDB is a separate plugin since Jellyfin 10.9, so TMDB-only libraries use this fallback. JE remembers the fallback identity match for up to a minute and reads the series from Sonarr each time it checks monitoring and episode counts. Seasons and episodes use Jellyfin's season and episode numbers; an episode with its own TVDB id matches by that id.
+
+    A file holding several episodes (S01E01-E02) searches and monitors the resolved range. Interactive Search uses the first resolved episode. If Sonarr’s TVDB match for the first episode has a different season or episode number from Jellyfin, use Sonarr directly for that file. A season can be searched or monitored only if it exists in Sonarr. Changing a season's monitoring saves the whole series. JE applies its own series and season changes one at a time for that series, but an edit made in the Sonarr interface at the same moment can be overwritten. If a series or season monitoring change has an unknown outcome, JE waits up to two minutes before allowing another series or season change for that title on the same Sonarr instance.
+
+    Instances are picked by name. Each must have a name that no other instance of the same service uses; instances that don't are skipped and named in the dialog's errors.
+
+??? info "Privacy"
+    Search, Interactive Search, and Manage run on the server: their answers never contain Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. (JE's settings page and arr links still load instance addresses in an administrator's browser.) Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for the administrator who listed the releases, this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden: Interactive Search lists them, and Manage shows a download's release title when two of its rows would otherwise read the same, such as two downloads of one season pack.
+
+## Download progress and import pickup
+
+While Sonarr or Radarr downloads something an administrator can see in Jellyfin, JE draws its progress on the artwork, and when the file is imported JE brings the open page up to date without a reload. Both are administrator-only and part of [Search and Manage](#search-and-manage): they work once **Enable Search in the item menu** is on and at least one Sonarr or Radarr instance is enabled. Each has its own switch, on by default; see [settings](arr-settings.md#search-manage).
+
+### Download progress on artwork
+
+A ring sits over the poster of a movie, series, season, or episode that is in a download queue, on cards and on the details page.
+
+| Ring | Meaning |
+|---|---|
+| A ring that fills, with **Downloading N%** | One download has a known percentage, including a season pack or a file that covers multiple episodes. |
+| A spinning ring, **Downloading** | The download has no percentage yet, or several downloads cover the item (a series or season with episodes queued separately). |
+| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. An import Sonarr or Radarr has blocked shows this ring only for movies or episodes that are still missing. |
+
+The artwork is dimmed behind the ring, except when the item already has a playable file, such as an upgrade or a re-download: then only the ring shows. A series also counts an upgrade as playable when Sonarr numbers the episode differently from Jellyfin, for example with absolute anime numbering, as long as both have the same TVDB episode. The ring goes away when the download leaves the queue. A season or series rolls up its episodes' downloads. With two copies of a title, for example an HD and a 4K library, the ring shows on the copy whose folder matches the download, using the instance's [Path Mappings](arr-settings.md#path-mappings-per-instance); without a match it shows on every copy.
+
+??? info "How often the ring updates"
+    Cards are checked only while they are on screen, at most 200 at a time. JE checks for changes every 3 seconds while a download is moving or Jellyfin is taking in a file. Otherwise it uses **Poll Interval (seconds)** under [Requests Page Settings](arr-settings.md#requests-page-settings). Visible cards are re-read when something changes. A details page checks every 2 seconds during pickup and up to every 5 seconds during a moving download. Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, JE re-reads the affected item right away and checks every 3 seconds for a minute. Animations stop off screen and follow the system's reduced-motion setting.
+
+### Import pickup and page refresh
+
+When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan. Other new video files that are already in the same folder are read in with full metadata at the same time. If that title's details page is open, JE refreshes it in place: the play button, versions, and episode list appear without a reload.
+
+- A movie or episode page redraws when the item becomes playable, gains a version, or its file is replaced. A season or series page redraws once per visit when its count of playable episodes changes, or when Jellyfin removes one of its episodes, such as the old file of an upgrade Sonarr renamed; open the page again, or come back to it, to pick up later episodes. A page you return to with Back catches up once on what arrived or was removed while you were away.
+- When the import replaces the item with a new one, so the open item no longer exists, JE moves to its successor: the episode with the same number in the same series, or the movie in the same folder (on Jellyfin 12, the movie that now groups it as a version). With no single successor the page stays as it is.
+- JE waits while you are typing, tapping, or clicking, while a menu or dialog is open, and while something is playing, and refreshes once you are done. Scroll position and focus are kept, including focus on an episode, season, cast member, or "More like this" entry that the refresh draws again, even when the refresh adds an entry before it. If you move focus yourself meanwhile, including by pointing at another entry with a pointer remote or mouse on the TV layout, it stays where you put it.
+- Brand-new movies and series are still left to Jellyfin's library scan or real-time monitoring. So is an import whose folder Jellyfin doesn't track on its own, such as a movie in a mixed-content library or a file directly in a library's top folder: JE never refreshes a whole library.
+- When Jellyfin and Sonarr or Radarr see your media under different folders, add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so the import can be found.
+
+??? info "How often JE asks Sonarr and Radarr"
+    Background reads require Search and Manage, at least one enabled Sonarr or Radarr instance, and either **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages**.
+
+    The server reads each enabled instance's queue on this schedule:
+
+    - Every 3 seconds for a minute after a search or grab from Search and Manage.
+    - Every 5 seconds while a download is moving and an administrator's tab is checking progress.
+    - Once per **Poll Interval (seconds)** when either a download is moving or an administrator's tab is checking progress.
+    - Every 5 minutes otherwise.
+
+    History is read only with import pickup enabled. The server reads history every 5 seconds while an import is due, for up to two minutes after a queue row disappears, or while finishing a catch-up. It reads history every 15 seconds while a download is moving and every 5 minutes otherwise. A search or grab prompts one extra history read. The initial replay reads pages of recent history. Subsequent polls ask for changes since the last ARR history record, with a one-second overlap.
+
+    At the default 30-second poll interval with both features enabled, the baseline is 0.4 requests per minute with stuck downloads and no administrator tab checking progress, or 2.2 with the tab open. With a moving download it is 6 without a tab and 16 while a tab checks progress. These rates are per instance and assume one request per queue or history read. Extra queue pages, newly seen titles and imports can add requests. While pickup's intake is full, for example after a large pack is imported during a library scan, the refused imports keep history at 5 seconds. Each refused import's episode and series is looked up once. An episode Sonarr can't resolve is looked up again after one minute and after five more. While a tab checks progress, each title in the queue is also looked up again every ten minutes, which adds one request a minute for every ten queued titles. With no tab open, a cached title is looked up again only when an import needs it.
 
 ## ARR Tags
 
@@ -342,9 +469,9 @@ Download cards show title, progress, downloaded/total size, ETA where available,
 
 1. Open **Requests** from your configured entry point.
 2. Check the cards under **Downloads**.
-3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The search toggle appears only in this multiple-status layout.
+3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The tabs and search toggle appear when several statuses are present, when a status is picked, or while search is open.
 
-Statuses include **Downloading**, **Queued**, **Paused**, **Importing**, **Completed**, **Warning**, **Failed**, and **Unknown**.
+Statuses include **Downloading**, **Queued**, **Paused**, **Delayed**, **Importing**, **Completed**, **Warning**, **Failed**, **Download client unavailable**, **Fallback**, and **Unknown**. A selected tab stays selected after a refresh, even when the queue is empty; if its rows have moved on it shows a count of 0 next to **All** until you pick another tab. On an empty queue the search toggle shows only if search is already open.
 
 ### Downloads settings
 
@@ -353,9 +480,9 @@ Admin (server) section and refresh settings; every option and default is in [*ar
 ??? info "Card details, status priority, and queue limits"
     Hover the source icon on an ordinary card to see the instance name. Grouped **Season** cards show only **Sonarr**. Cards do not show quality.
 
-    An upstream tracked warning takes priority. Tracked import/failure states override transfer status. A completed transfer can still be importing or require intervention before Jellyfin can show it.
+    A tracked failure (failed or failing) shows **Failed**. Otherwise a tracked warning or error, or an import Sonarr/Radarr has blocked, shows **Warning**. Then import states show **Importing**, and anything else shows the transfer status. A completed transfer can still be importing or require intervention before Jellyfin can show it.
 
-    Three or more Sonarr entries sharing title, season, progress, and instance name collapse into a **Season** card. Grouped entries may still be separate downloads. Sizes are counted once only if every grouped entry has identical total and remaining sizes; otherwise they are summed. JE reads one queue page of up to 1,000 records per instance.
+    Three or more Sonarr entries sharing title, season, progress, instance name and status collapse into a **Season** card, labelled with their episodes (gaps shown, for example `E01-E03, E05`). Grouped entries may still be separate downloads. Sizes are counted once only if every grouped entry has identical total and remaining sizes; otherwise they are summed. JE reads one queue page of up to 1,000 records per instance.
 
 ### Download History
 

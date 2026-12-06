@@ -938,8 +938,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             lock (_seerrStatusCacheLock) { _seerrStatusCache = null; }
             // Arr instance URLs/keys may have just changed too — drop the merged
             // queue/history caches rather than waiting out their TTL.
-            lock (_arrQueueCacheLock) { _arrQueueCache = null; }
-            lock (_arrHistoryCacheLock) { _arrHistoryCache = null; }
+            InvalidateArrQueueCache();
+            InvalidateArrHistoryCache();
+        }
+
+        internal static void InvalidateArrQueueCache()
+        {
+            lock (_arrQueueCacheLock)
+            {
+                _arrQueueGeneration++;
+                _arrQueueCache = null;
+            }
+        }
+
+        // The generation stops a history read already waiting on the arrs from
+        // storing what it read after this cleared the cache.
+        internal static void InvalidateArrHistoryCache()
+        {
+            lock (_arrHistoryCacheLock)
+            {
+                _arrHistoryGeneration++;
+                _arrHistoryCache = null;
+            }
         }
 
         /// <summary>
@@ -4356,6 +4376,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private object BuildPublicConfig(PluginConfiguration config)
         {
+            var (arrProgressActive, arrArrivalActive) = Services.ArrSearch.ArrProgressConfiguration.Gates(config);
             // Expose whether TMDB is configured as a boolean so all users
             // (including non-admin) can use TMDB-dependent features like
             // Reviews and Elsewhere without leaking the actual API key.
@@ -4675,6 +4696,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.ArrLinksEnabled,
                 config.ShowArrLinksAsText,
                 config.ArrLinksShowStatusSingle,
+
+                // Arr Search Settings
+                config.ArrSearchEnabled,
+                config.ArrSearchManageEnabled,
+                ArrProgressActive = arrProgressActive,
+                ArrArrivalActive = arrArrivalActive,
 
                 // Arr Tags Sync Settings
                 config.ArrTagsSyncEnabled,
@@ -12838,8 +12865,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         // user-specific is ever stored in these caches.
         private static (List<object> Items, List<object> Errors, DateTime CachedAt)? _arrQueueCache;
         private static readonly object _arrQueueCacheLock = new();
+        private static long _arrQueueGeneration;
         private static (List<dynamic> Items, DateTime CachedAt)? _arrHistoryCache;
         private static readonly object _arrHistoryCacheLock = new();
+        private static long _arrHistoryGeneration;
 
         private static TimeSpan GetArrPollCacheTtl(PluginConfiguration config)
         {
@@ -12878,6 +12907,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [Authorize]
         public async Task<IActionResult> GetDownloadQueue()
         {
+            // Configuration saves replace the configuration before invalidating this cache.
+            long generation;
+            lock (_arrQueueCacheLock)
+                generation = _arrQueueGeneration;
+
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
                 return StatusCode(500, "Plugin configuration not available");
@@ -12908,8 +12942,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var sonarrTasks = sonarrInstances.Select(i => FetchSonarrQueue(i, ct)).ToList();
                 var radarrTasks = radarrInstances.Select(i => FetchRadarrQueue(i, ct)).ToList();
 
-                var sonarrResults = await Task.WhenAll(sonarrTasks);
-                var radarrResults = await Task.WhenAll(radarrTasks);
+                (List<object> Items, string? Error)[] sonarrResults;
+                (List<object> Items, string? Error)[] radarrResults;
+                try
+                {
+                    sonarrResults = await Task.WhenAll(sonarrTasks);
+                    radarrResults = await Task.WhenAll(radarrTasks);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return StatusCode(499); // browser went away; nothing was cached
+                }
 
                 rawItems = new List<object>();
                 errors = new List<object>();
@@ -12936,7 +12979,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 lock (_arrQueueCacheLock)
                 {
-                    _arrQueueCache = (rawItems, errors, DateTime.UtcNow);
+                    if (generation == _arrQueueGeneration)
+                        _arrQueueCache = (rawItems, errors, DateTime.UtcNow);
                 }
             }
 
@@ -13141,18 +13185,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private static string ResolveQueueStatus(string? status, string? trackedDownloadState, string? trackedDownloadStatus)
         {
-            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase))
+            // An explicit failure wins: Sonarr/Radarr mark a failed download "error" + failedPending/failed.
+            var state = trackedDownloadState?.ToLowerInvariant();
+            if (state is "failedpending" or "failed")
+                return "failed";
+
+            // "error" (Sonarr v4 / Radarr v5) and an import the arr has blocked both need the admin's attention;
+            // left to the raw status they show as "Completed" although nothing was imported.
+            if (string.Equals(trackedDownloadStatus, "warning", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trackedDownloadStatus, "error", StringComparison.OrdinalIgnoreCase)
+                || state == "importblocked")
                 return "warning";
 
-            switch (trackedDownloadState?.ToLowerInvariant())
-            {
-                case "importpending":
-                case "importing":
-                    return "importing";
-                case "failedpending":
-                case "failed":
-                    return "failed";
-            }
+            if (state is "importpending" or "importing")
+                return "importing";
 
             return status ?? "Unknown";
         }
@@ -13167,6 +13213,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         {
             take = Math.Clamp(take, 1, 50);
             skip = Math.Max(0, skip);
+
+            // Configuration saves replace the configuration before invalidating this cache.
+            long generation;
+            lock (_arrHistoryCacheLock)
+                generation = _arrHistoryGeneration;
 
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null)
@@ -13199,8 +13250,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 var sonarrTasks = sonarrInstances.Select(i => FetchSonarrHistory(i, ct)).ToList();
                 var radarrTasks = radarrInstances.Select(i => FetchRadarrHistory(i, ct)).ToList();
 
-                var sonarrResults = await Task.WhenAll(sonarrTasks);
-                var radarrResults = await Task.WhenAll(radarrTasks);
+                (List<dynamic> Items, string? Error)[] sonarrResults;
+                (List<dynamic> Items, string? Error)[] radarrResults;
+                try
+                {
+                    sonarrResults = await Task.WhenAll(sonarrTasks);
+                    radarrResults = await Task.WhenAll(radarrTasks);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return StatusCode(499); // browser went away; nothing was cached
+                }
 
                 var merged = new List<dynamic>();
                 foreach (var result in sonarrResults) merged.AddRange(result.Items);
@@ -13213,7 +13273,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 lock (_arrHistoryCacheLock)
                 {
-                    _arrHistoryCache = (rawItems, DateTime.UtcNow);
+                    if (generation == _arrHistoryGeneration)
+                        _arrHistoryCache = (rawItems, DateTime.UtcNow);
                 }
             }
 
