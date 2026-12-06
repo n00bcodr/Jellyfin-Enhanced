@@ -217,6 +217,8 @@
             input.spellcheck = false;
             input.placeholder = placeholder;
             input.setAttribute('aria-label', `${group}: ${placeholder}`);
+            // On a TV, typed in once OK is pressed on it (see JE.discoveryMenu).
+            input.readOnly = document.documentElement.classList.contains('layout-tv');
             return input;
         };
         // (A line's words keep their own direction where they are in another language than the page's.)
@@ -919,6 +921,7 @@
                 field.autocomplete = 'off';
                 field.placeholder = say('discovery_filter_profile_name', 'Name these filters');
                 field.setAttribute('aria-label', field.placeholder);
+                field.readOnly = document.documentElement.classList.contains('layout-tv');
                 const save = document.createElement('button');
                 save.type = 'button';
                 save.className = 'jellyseerr-menu-profile-save emby-button raised';

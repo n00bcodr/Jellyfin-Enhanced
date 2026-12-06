@@ -885,7 +885,7 @@ test('all / any chosen before anything is ticked is kept; the keys and a remote 
   assert.equal(body.querySelector('.jellyseerr-menu-match').hidden, true);
 });
 
-test('on a TV a range is one stop: left and right move along it, and in a field from its edge', { skip: !hasMenu && 'the menu module is not there yet' }, t => {
+test('on a TV a range is one stop: left and right move along it, OK opens a field to type in, and only then the caret has the keys', { skip: !hasMenu && 'the menu module is not there yet' }, t => {
   for (const tv of [true, false]) {
     const h = setup(t, { lists: FILTER_LISTS, genres: COMEDY });
     if (tv) h.document.documentElement.classList.add('layout-tv');
@@ -893,6 +893,7 @@ test('on a TV a range is one stop: left and right move along it, and in a field 
     s.button.click();
     const [low, high] = bodyOf(h, 'score').querySelectorAll('.jellyseerr-menu-input');
     const press = key => h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert.equal(low.readOnly, tv, 'focus alone brings up no keyboard');
     low.focus();
     press('ArrowRight');
     assert.equal(h.document.activeElement, tv ? high : low);
@@ -907,14 +908,46 @@ test('on a TV a range is one stop: left and right move along it, and in a field 
     assert.ok(!low.parentElement.contains(h.document.activeElement), 'down passes the row');
     press('ArrowUp');
     assert.equal(h.document.activeElement, low, 'up enters it at its start');
-    // The caret has left and right until it is at the field's edge.
+    // OK opens the field (and takes nothing); the caret has left and right until it is at the field's edge.
     low.value = '7';
+    press('Enter');
+    assert.equal(low.readOnly, false);
+    assert.equal(h.document.activeElement, low);
+    assert.equal(plain(h.F.selectionOf('network')).score, undefined);
     low.setSelectionRange(1, 1);
     press('ArrowLeft');
     assert.equal(h.document.activeElement, low, 'the caret moves');
+    low.dispatchEvent(new h.window.FocusEvent('blur'));
+    assert.equal(low.readOnly, false, 'the window losing focus (to the keyboard) keeps the field open');
     press('ArrowRight');
     assert.equal(h.document.activeElement, high);
+    assert.equal(low.readOnly, true, 'read-only again once left');
+    // A TV's pointer opens a field as OK does.
+    high.click();
+    assert.equal(high.readOnly, false);
   }
+});
+
+test("on a TV a saved filter's name is typed in once OK is pressed on it, as the other fields are", { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
+  const h = setup(t, { genres: COMEDY });
+  h.document.documentElement.classList.add('layout-tv');
+  h.load('jellyseerr/discovery/discovery-address.js');
+  let calls = 0;
+  h.window.ApiClient.ajax = async () => { calls++; return { max: 30, profiles: [] }; };
+  const header = h.document.createElement('div');
+  h.document.body.appendChild(header);
+  const button = h.F.createFiltersControl(header, 'network', 'feed', () => {}, undefined, undefined, [], { read: () => 'jeScore=7..', apply() {} });
+  h.document.body.appendChild(button);
+  button.click();
+  const field = bodyOf(h, 'profiles').querySelector('.jellyseerr-menu-profile-form input');
+  assert.equal(field.readOnly, true);
+  field.focus();
+  field.value = 'Mine';
+  const before = calls;
+  h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal(field.readOnly, false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(calls, before, 'OK saves nothing');
 });
 
 test("a list its page matches by all of them (a tag's keywords) takes no 'any' from a link or a saved set", { skip: !hasMenu && 'the menu module is not there yet' }, t => {
