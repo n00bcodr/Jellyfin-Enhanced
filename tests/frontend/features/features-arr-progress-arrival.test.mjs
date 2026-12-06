@@ -248,7 +248,7 @@ test('arrived-list: a season gaining episodes gets ONE redraw per view visit; la
   for (ready = 3; ready <= 6; ready++) await h.D.update(true);
   await h.sleep(40);
   assert.equal(h.host.shows.length, 1);
-  assert.equal(h.A.state().base.count, 6, 'what it counts as drawn advances without a redraw');
+  assert.equal(h.A.state().base.count, 6, 'what this visit compares with advances without a redraw (what the view drew stays: R3-2)');
 });
 
 test('arrived-list: a 20 s trickle of a season pack (scaled) still makes exactly one series redraw per view', async t => {
@@ -659,4 +659,27 @@ test('regression R2-7: a movie view restored with Back redraws once when its fil
   await h.D.update(true);
   await h.sleep(40);
   assert.equal(h.host.shows.length, 1);
+});
+
+test('regression R3-2: a season view restored with Back after its one redraw catches up on the episodes that arrived after that redraw', async t => {
+  let ready = 2;
+  const hash = `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  await h.D.update(false);
+  ready = 3;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the visit\'s one redraw');
+  // E04 lands during the same visit: no second redraw (one per visit), and the page still shows 3.
+  ready = 4;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+  // The viewer opens E01 and comes back with Back: the restored view still shows what it drew (3).
+  await awayAndBack(h, hash);
+  assert.ok(await h.until(() => h.host.shows.length === 2), 'the restored view redraws once for E04');
+  assert.equal(h.host.shows[1].bubbles, false);
+  ready = 5;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 2, 'still one redraw for that visit');
 });

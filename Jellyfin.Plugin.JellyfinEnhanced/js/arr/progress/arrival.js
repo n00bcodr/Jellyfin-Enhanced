@@ -609,8 +609,9 @@
     /**
      * Sets what the page is to do (moving to another item wins over a redraw) and tries it. A
      * season or series page waits for its arrivals to settle, and after its one redraw only
-     * advances what it counts as drawn. A replace for the target already pending keeps the
-     * pending action (its destination check is not restarted).
+     * advances what this visit compares with (no second redraw); what the view was drawn with
+     * stays, so the view restored with Back later catches up on them. A replace for the target
+     * already pending keeps the pending action (its destination check is not restarted).
      * @param {Object} state Page state.
      * @param {{kind: 'replace'|'reload', target?: string, base?: Object}} action Action.
      * @returns {void}
@@ -623,7 +624,6 @@
         if (action.kind === 'reload' && state.abandoned && same(action.base, state.abandoned)) return;
         if (action.kind === 'reload' && state.refreshed && listPage(state)) {
             state.base = higher(state.base, action.base);
-            drew(state);
             return;
         }
         if (action.kind === 'reload' && prior?.kind === 'replace') return;
