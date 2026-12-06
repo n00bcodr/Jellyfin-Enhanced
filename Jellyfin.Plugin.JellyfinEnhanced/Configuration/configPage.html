@@ -2326,9 +2326,14 @@
         }
 
         // A Sonarr/Radarr instance's Path Mappings (PathMappings, read by download progress and import pickup):
-        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share) and
-        // without a ".." segment. Returns one message per line the server would ignore (blank lines are fine).
+        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share), with
+        // no control character inside and no "." or ".." folder. These are the rules of the server's
+        // ArrPathMapping.Parse and BridgePaths.IsAbsoluteSafe, applied to the line as it is saved. Returns one
+        // message per line the server would ignore (blank lines are fine).
         function pathMappingProblems(text) {
+            // What .NET's Trim() strips around each side (char.IsWhiteSpace): JavaScript's \s without U+FEFF, plus U+0085.
+            var serverTrim = /^(?:[^\S\uFEFF]|\u0085)+|(?:[^\S\uFEFF]|\u0085)+$/g;
+            var segmentsOf = function(side) { return side.replace(/\\/g, '/').split('/'); };
             var problems = [];
             String(text || '').split(/\r?\n/).forEach(function(raw, index) {
                 var line = raw.trim();
@@ -2339,7 +2344,7 @@
                     problems.push(where + ': put exactly one | between the Jellyfin path and the Sonarr/Radarr path.');
                     return;
                 }
-                var sides = [parts[0].trim(), parts[1].trim()];
+                var sides = [parts[0].replace(serverTrim, ''), parts[1].replace(serverTrim, '')];
                 if (!sides[0] || !sides[1]) {
                     problems.push(where + ': both paths are needed, jellyfin_path|arr_path.');
                     return;
@@ -2348,8 +2353,16 @@
                     problems.push(where + ': both paths must be absolute, such as /data/tv or D:\\Media.');
                     return;
                 }
-                if (sides.some(function(side) { return /(^|[\\/])\.\.([\\/]|$)/.test(side); })) {
+                if (sides.some(function(side) { return /[\u0000-\u001F\u007F-\u009F]/.test(side); })) {
+                    problems.push(where + ': a path may not contain control characters such as a tab.');
+                    return;
+                }
+                if (sides.some(function(side) { return segmentsOf(side).indexOf('..') !== -1; })) {
                     problems.push(where + ': a path may not contain "..".');
+                    return;
+                }
+                if (sides.some(function(side) { return segmentsOf(side).indexOf('.') !== -1; })) {
+                    problems.push(where + ': a path may not contain "." as a folder name.');
                 }
             });
             return problems;

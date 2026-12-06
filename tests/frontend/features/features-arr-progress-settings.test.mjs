@@ -163,3 +163,32 @@ test('Path Mappings are checked as they are typed and on Save: one |, both paths
   type('<img src=x onerror=alert(1)>|/x');
   assert.equal(error.querySelector('img'), null);
 });
+
+test('regression R1-10: Path Mappings flag every line the server\'s parse drops, "." segments included, before saving', async t => {
+  const h = await bootPage(t, { SonarrInstances: JSON.stringify([instance()]) });
+  const card = h.document.querySelector('#sonarrInstancesList .arr-instance-card');
+  const area = card.querySelector('.arr-instance-pathmappings');
+  const error = card.querySelector('.arr-instance-pathmappings-error');
+  const type = value => { area.value = value; area.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+  // Kept by ArrPathMapping.Parse: dot-prefixed folder names, trailing separators.
+  type('/media/.hidden|/data/..tv\n/media/tv/|/data/tv/\nD:\\Media\\TV.|/tv');
+  assert.equal(error.style.display, 'none', 'names that merely start or end with dots are folders');
+  // Dropped by BridgePaths.IsAbsoluteSafe: a "." segment anywhere, a control character inside a path, and a side
+  // the server's Trim() leaves non-absolute (U+FEFF is not whitespace to .NET).
+  const dropped = ['/mnt/media/./tv|/data/tv', '/media/tv|/data/tv/.', 'D:\\Media\\.\\TV|/tv', '/media/t\tv|/data/tv', '/media/tv|\uFEFF/data/tv'];
+  type(dropped.join('\n'));
+  const lines = error.textContent.split('\n');
+  assert.equal(lines.length, dropped.length, 'one warning per dropped line');
+  assert.match(lines[0], /^Line 1 \(\/mnt\/media\/\.\/tv\|\/data\/tv\): a path may not contain "\." as a folder name\.$/);
+  assert.match(lines[1], /^Line 2 .*: a path may not contain "\." as a folder name\.$/);
+  assert.match(lines[2], /^Line 3 .*: a path may not contain "\." as a folder name\.$/);
+  assert.match(lines[3], /^Line 4 .*: a path may not contain control characters such as a tab\.$/);
+  assert.match(lines[4], /^Line 5 .*: both paths must be absolute/);
+  assert.equal(area.getAttribute('aria-invalid'), 'true');
+  // On Save the administrator is told, as for "..".
+  type('/mnt/media/./tv|/data/tv');
+  await h.save();
+  const shown = h.dialogs();
+  assert.equal(shown.length, 1);
+  assert.match(shown[0].message, /Sonarr instance "TV", Path Mappings: Line 1 \(\/mnt\/media\/\.\/tv\|\/data\/tv\): a path may not contain "\." as a folder name\..* ignore that line until it is fixed\./);
+});
