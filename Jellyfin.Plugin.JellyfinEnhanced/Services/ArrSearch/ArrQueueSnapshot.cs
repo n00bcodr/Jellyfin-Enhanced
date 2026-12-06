@@ -9,6 +9,7 @@ internal sealed record ArrProgressRow(long Id, int ArrId, int ProviderId, string
 {
     internal string? DownloadId { get; init; }
     internal bool Live { get; init; }
+    internal (string? Status, string? State, string? TrackedStatus) TransferState { get; init; }
 }
 
 /// <summary>Rows keyed by destination and provider identity, plus a short record of disappeared rows.</summary>
@@ -70,7 +71,7 @@ public sealed class ArrQueueSnapshot
             _queues[destination.Key] = new ArrProgressQueue(destination.Key, destination.Movie, rows, recent);
             var parts = _queues.Values.OrderBy(queue => queue.InstanceKey, StringComparer.Ordinal)
                 .SelectMany(queue => queue.Rows.OrderBy(row => row.Id).Select(row => string.Create(CultureInfo.InvariantCulture,
-                    $"{queue.InstanceKey}:{row.Id}:{row.ProviderId}:{row.TitlePath}:{row.Season}:{row.Episode}:{row.EpisodeEnd}:{row.EpisodeTvdbId}:{row.Mode}:{row.Pct}")));
+                    $"{queue.InstanceKey}:{row.Id}:{row.ProviderId}:{row.TitlePath}:{row.Season}:{row.Episode}:{row.EpisodeEnd}:{row.EpisodeTvdbId}:{row.Mode}:{row.Pct}:{row.Live}:{row.ImportDue}")));
             _queueRevision = ArrInstanceConfiguration.Hash(string.Join('\n', parts));
         }
     }

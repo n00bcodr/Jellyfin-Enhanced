@@ -27,6 +27,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -323,7 +324,7 @@ public sealed class ApiArrProgressTests : IDisposable
     [InlineData("downloading", 5, 3, 5)]
     [InlineData("queued", 30, 30, 30)]
     [InlineData("warning", 30, 30, 30)]
-    [InlineData("importBlocked", 2, 30, 2)]
+    [InlineData("importBlocked", 30, 30, 30)]
     [InlineData("importPending", 2, 3, 2)]
     [InlineData("importing", 2, 3, 2)]
     public async Task ProgressNextReflectsLiveRowsAndRecentModeChanges(string? state, int grid, int revision, int? item)
@@ -355,6 +356,26 @@ public sealed class ApiArrProgressTests : IDisposable
         currentState = null;
         await watcher.TickAsync(Config, now.AddSeconds(40), default);
         AssertNext(movie.Id, 30, 30, 3);
+    }
+
+    [Theory]
+    [InlineData("importBlocked", 0)]
+    [InlineData("importPending", 600)]
+    public async Task StuckRowsUseNormalNextOnAllProgressRoutes(string state, int elapsed)
+    {
+        Config.SonarrInstances = "[]";
+        Config.ArrArrivalEnabled = false;
+        Config.DownloadsPollIntervalSeconds = 30;
+        var movie = AddMovie("/movies/Dune/main.mkv", _root.Id);
+        var now = DateTimeOffset.UtcNow.AddSeconds(-elapsed);
+        using var transport = new IntegrationTransport((req, _) => Task.FromResult(IntegrationTransport.Response(
+            req.RequestUri!.AbsolutePath.EndsWith("/queue") ? MovieQueue(state) : MovieDetails(7))));
+        using var bridge = TestBridge(new FakeLibraryAccess());
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+        await watcher.TickAsync(Config, now, default);
+        if (elapsed > 0) await watcher.TickAsync(Config, now.AddSeconds(elapsed), default);
+        Assert.Equal("almost", Body(_controller.Item(movie.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+        AssertNext(movie.Id, 30, 30, 30);
     }
 
     [Fact]
@@ -410,9 +431,9 @@ public sealed class ApiArrProgressTests : IDisposable
                 }
                 return IntegrationTransport.Response(json);
             }
-            if (path.EndsWith("/history/since"))
+            if (path.EndsWith("/history"))
             {
-                if (++historyReads == 1) return IntegrationTransport.Response("[]");
+                if (++historyReads == 1) return IntegrationTransport.Response(HistoryPage(req, Array.Empty<object>()));
                 var record = new Dictionary<string, object>
                 {
                     ["id"] = 54, ["movieId"] = 7, ["eventType"] = "downloadFolderImported",
@@ -420,7 +441,7 @@ public sealed class ApiArrProgressTests : IDisposable
                     ["data"] = new { importedPath = movie.Path },
                 };
                 if (hasDownloadId) record["downloadId"] = "407aBcD";
-                return IntegrationTransport.Response(JsonSerializer.Serialize(new[] { record }));
+                return IntegrationTransport.Response(HistoryPage(req, new[] { record }));
             }
             return IntegrationTransport.Response(MovieDetails(path.EndsWith("/7") ? 7 : 8));
         });
@@ -481,6 +502,114 @@ public sealed class ApiArrProgressTests : IDisposable
         Assert.Equal("busy", Body(_controller.Item(movie.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
     }
 
+    [Theory]
+    [InlineData(1, 1, 1, 1, 101)]
+    [InlineData(1, 2, 1, 2, 101)]
+    [InlineData(1, 1, null, null, 101)]
+    public async Task SonarrPackAdmissionKeepsOtherEpisodesInProgress(
+        int importedStart, int importedEnd, int? queuedStart, int? queuedEnd, int tvdb)
+    {
+        Config.RadarrInstances = "[]";
+        Config.ArrBridgeStableSeconds = 0;
+        var series = AddSeries("/tv/Show");
+        var imported = AddEpisode(series, importedStart);
+        var remainingNumber = importedEnd + 1;
+        var remaining = AddEpisode(series, remainingNumber);
+        var now = DateTimeOffset.UtcNow;
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index(series.Path, "series");
+        using var bridge = TestBridge(fake);
+        var queueReads = 0;
+        object QueueRow(int id, int? start, int? end, int episodeTvdb) => new
+        {
+            id, seriesId = 7, downloadId = "sharedPack", status = "completed",
+            trackedDownloadState = "importPending", trackedDownloadStatus = "ok", size = 100, sizeleft = 0,
+            episode = new { seasonNumber = 1, episodeNumber = start, episodeNumberEnd = end, tvdbId = episodeTvdb },
+        };
+        var imports = Enumerable.Range(importedStart, importedEnd - importedStart + 1).Select(number => new
+        {
+            id = number, seriesId = 7, downloadId = "SHAREDPACK", date = now.AddMilliseconds(number),
+            eventType = "downloadFolderImported", series = new { tvdbId = 42, path = series.Path },
+            episode = new { seasonNumber = 1, episodeNumber = number, tvdbId = 100 + number },
+            data = new { importedPath = imported.Path, fileId = "21" },
+        }).ToArray();
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/queue"))
+            {
+                var records = ++queueReads == 1
+                    ? new[] { QueueRow(1, queuedStart, queuedEnd, tvdb), QueueRow(3, remainingNumber, remainingNumber, 100 + remainingNumber) }
+                    : new[] { QueueRow(3, remainingNumber, remainingNumber, 100 + remainingNumber) };
+                return Task.FromResult(IntegrationTransport.Response(
+                    JsonSerializer.Serialize(new { page = 1, pageSize = 1000, totalRecords = records.Length, records })));
+            }
+            if (path.EndsWith("/history"))
+                return Task.FromResult(IntegrationTransport.Response(HistoryPage(req, imports)));
+            return Task.FromResult(IntegrationTransport.Response("""{"id":7,"tvdbId":42,"path":"/tv/Show"}"""));
+        });
+
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+        foreach (var second in new[] { 0, 1 })
+        {
+            await watcher.TickAsync(Config, now.AddSeconds(second), default);
+            var row = Assert.Single(Assert.Single(_queue.Read(Generation(Config), _readiness, true).Queues).Rows);
+            Assert.Equal(remainingNumber, row.Episode);
+            var card = Assert.Single(Body(Batch(imported.Id.ToString(), remaining.Id.ToString())).GetProperty("items").EnumerateArray());
+            Assert.Equal(remaining.Id.ToString("N"), card.GetProperty("id").GetString());
+            Assert.Equal("almost", card.GetProperty("mode").GetString());
+            Assert.Equal("almost", Body(_controller.Item(remaining.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+        }
+        Assert.Equal(2, queueReads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoviePathRefreshKeepsTheOtherPhysicalCopyIdle(bool leavesQueue)
+    {
+        Config.SonarrInstances = "[]";
+        Config.ArrArrivalEnabled = false;
+        var hd = AddMovie("/hd/Dune/main.mkv", _root.Id);
+        var uhd = AddMovie("/uhd/Dune/main.mkv", _root.Id);
+        using var bridge = TestBridge(new FakeLibraryAccess());
+        var now = DateTimeOffset.UtcNow;
+        var path = "/hd/Dune";
+        var listed = true;
+        var lookups = 0;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/queue"))
+                return Task.FromResult(IntegrationTransport.Response(MovieQueue(listed ? "downloading" : null, secondMatch: true)));
+            lookups++;
+            return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 7, tmdbId = 42, path })));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+        await watcher.TickAsync(Config, now, default);
+        Assert.Equal(1, lookups);
+        AssertOnlyHdRings();
+
+        if (leavesQueue)
+        {
+            listed = false;
+            await watcher.TickAsync(Config, now.AddSeconds(30), default);
+            Assert.Empty(Body(Batch(hd.Id.ToString(), uhd.Id.ToString())).GetProperty("items").EnumerateArray());
+            listed = true;
+        }
+        path = "/moved/Dune";
+        hd.Path = path + "/main.mkv";
+        await watcher.TickAsync(Config, now.AddSeconds(leavesQueue ? 60 : 600), default);
+        AssertOnlyHdRings();
+        Assert.Equal(2, lookups);
+
+        void AssertOnlyHdRings()
+        {
+            var item = Assert.Single(Body(Batch(hd.Id.ToString(), uhd.Id.ToString())).GetProperty("items").EnumerateArray());
+            Assert.Equal(hd.Id.ToString("N"), item.GetProperty("id").GetString());
+        }
+    }
+
     private JellyfinBridge TestBridge(FakeLibraryAccess fake)
     {
         var bridge = new JellyfinBridge(fake, _readiness, _fixture.Core.Logger);
@@ -531,14 +660,34 @@ public sealed class ApiArrProgressTests : IDisposable
 
 #if JF12
     [Fact]
-    public void OwnedVersionMovesToThePrimaryOnJellyfin12()
+    public async Task OwnedVersionReturnsGoneAndArrivalMovesToTheVisiblePrimary()
     {
         var primary = AddMovie("/movies/Dune/main.mkv", _root.Id);
         var owned = AddMovie("/movies/Dune/other.mkv", _root.Id);
+        await using var app = await StartAppAsync();
+        using var client = AdminClient(app);
+        var route = $"/JellyfinEnhanced/arr/progress/item/{owned.Id:N}";
+        var previous = await client.GetFromJsonAsync<JsonElement>(route);
+        Assert.Equal(owned.Id.ToString("N"), previous.GetProperty("id").GetString());
+
         owned.OwnerId = primary.Id;
         owned.PrimaryVersionId = primary.Id;
-        Assert.Equal(primary.Id.ToString("N"), Open(owned.Id, _root.Id, "movie:tmdb:42"));
-        Assert.Null(Open(primary.Id, _root.Id, "movie:tmdb:42"));
+        Assert.True(owned.IsVisibleStandalone(_viewer));
+        using var gone = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+        Assert.Equal("gone", (await gone.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        var arrival = await client.GetFromJsonAsync<JsonElement>(QueryHelpers.AddQueryString(
+            "/JellyfinEnhanced/arr/progress/arrival", new Dictionary<string, string?>
+            {
+                ["itemId"] = owned.Id.ToString("N"),
+                ["parentId"] = previous.GetProperty("parentId").GetString(),
+                ["key"] = previous.GetProperty("key").GetString(),
+            }));
+        Assert.Equal(primary.Id.ToString("N"), arrival.GetProperty("openItemId").GetString());
+
+        _items.Remove(primary.Id);
+        using var standalone = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, standalone.StatusCode);
     }
 #endif
 

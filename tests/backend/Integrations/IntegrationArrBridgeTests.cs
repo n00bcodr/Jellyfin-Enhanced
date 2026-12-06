@@ -101,6 +101,38 @@ public sealed class IntegrationArrBridgeTests
     }
 
     [Fact]
+    public async Task FailedFolderValidationBacksOffAndHealthyFolderReachesReadiness()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var broken = fake.Index("/tv/Broken", "series");
+        var healthy = fake.Index("/tv/Healthy", "series");
+        const string brokenFile = "/tv/Broken/S01E01.mkv";
+        const string healthyFile = "/tv/Healthy/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[brokenFile] = fake.Files[healthyFile] = (100, now.UtcDateTime);
+        fake.Discover = (folder, _) =>
+        {
+            if (folder == broken.Id) throw new IOException("Cannot read folder");
+            fake.Index(healthyFile, "episode");
+            fake.ReadBack(healthyFile, now.UtcDateTime, series: healthy.Id, season: Guid.NewGuid());
+        };
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, brokenFile), Generation(config)));
+        Assert.True(bridge.Enqueue(Import(config, 2, healthyFile), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Equal(new[] { broken.Id, healthy.Id }, fake.Refreshes.Select(call => call.Folder));
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        Assert.True(readiness.Pending(Guid.Empty, brokenFile));
+        Assert.False(readiness.Pending(Guid.Empty, healthyFile));
+        Assert.Equal(2, fake.Refreshes.Count);
+        await bridge.TickAsync(now.AddSeconds(60), default);
+        Assert.Equal(broken.Id, fake.Refreshes[2].Folder);
+    }
+
+    [Fact]
     public async Task QueuedFileUsesCurrentMappingsAndWaitsForAStableStamp()
     {
         using var fixture = new CoreFixture();
