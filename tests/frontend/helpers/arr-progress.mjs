@@ -145,9 +145,9 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
   });
   for (const m of MODULES) h.load(m);
   const P = h.JE.arrProgress;
-  Object.assign(P.timing, { minNext: 1, fallbackNext: 60, revRetry: [10, 20, 30] });
+  Object.assign(P.timing, { minNext: 1, fallbackNext: 60, revRetry: [10, 20, 30], hurryNext: 10, hurryFor: 120 });
   const C = h.JE.internals.arrProgressCards;
-  Object.assign(C.timing, { start: 0, flush: 1, touched: 10, retry: [10, 20, 30] });
+  Object.assign(C.timing, { start: 0, flush: 1, retry: [10, 20, 30] });
   const D = h.JE.internals.arrProgressDetails;
   Object.assign(D.timing, { startDelay: 0, retry: [10, 20, 30] });
   const A = h.JE.internals.arrProgressArrival;

@@ -35,7 +35,10 @@
         minNext: 2000,
         maxNext: 300000,
         /** Pauses before asking `rev` again after a failed read (the last one repeats). */
-        revRetry: [5000, 15000, 60000]
+        revRetry: [5000, 15000, 60000],
+        /** After an item-menu write, `rev` is asked this often (ms) for `hurryFor` ms: the arr lists a new grab within seconds. */
+        hurryNext: 3000,
+        hurryFor: 60000
     };
 
     /**
@@ -253,6 +256,7 @@
     let revFailures = 0;
     let revReading = false;
     let visibilityBound = false;
+    let hurryUntil = 0;
 
     /**
      * Remembers the first `rev` read in this sign-in (R1/R3 answers): reads made later are all
@@ -319,7 +323,10 @@
                     try { if (listener.wanted()) listener.changed(rev); } catch (err) { console.warn(LOG, 'a surface failed to follow a change:', err); }
                 }
             }
-            if (revWanted()) scheduleRev(nextMs(answer.data.next) ?? timing.fallbackNext);
+            if (revWanted()) {
+                const wait = nextMs(answer.data.next) ?? timing.fallbackNext;
+                scheduleRev(Date.now() < hurryUntil ? Math.min(wait, timing.hurryNext) : wait);
+            }
             return;
         }
         if (answer.outcome !== 'unavailable') return; // disabled: everything stopped
@@ -349,6 +356,16 @@
      */
     function kickRev(wait) {
         if (active()) scheduleRev(wait ?? timing.fallbackNext);
+    }
+
+    /**
+     * An item-menu write may have started a download: `rev` is asked every `hurryNext` ms for
+     * the next `hurryFor` ms, sooner than the answers' `next`.
+     * @returns {void}
+     */
+    function hurry() {
+        hurryUntil = Date.now() + timing.hurryFor;
+        kickRev(timing.hurryNext);
     }
 
     // ── The artwork ring (D95) ────────────────────────────────────────────────
@@ -535,6 +552,7 @@
         clearTimeout(revTimer);
         revTimer = null;
         revDue = 0;
+        hurryUntil = 0;
     }
 
     JE.session?.onUserChange?.('arr-progress-core', reset);
@@ -542,7 +560,7 @@
     JE.arrProgress = {
         timing, norm, libraryId, isAdmin, ringOn, arrivalOn, active, onOff, markOff, responseGuard,
         fetchProgress, fetchRev, fetchItem, fetchArrival, nextMs,
-        watchRev, kickRev, readRev, lastRev: () => lastRev,
+        watchRev, kickRev, hurry, readRev, lastRev: () => lastRev,
         tr, el, icon, artworkSpec, buildArtworkProgress, paintArtwork, reset
     };
 })(window.JellyfinEnhanced);

@@ -25,8 +25,6 @@
         batch: 200,
         /** An answer is reused this long for a card scrolled back to. */
         ttl: 60000,
-        /** After a write from the item menu, how soon `rev` is asked (the server reads the queue at once). */
-        touched: 5000,
         /** Pauses before asking again for the cards of a failed batch (the last one repeats). */
         retry: [5000, 15000, 60000]
     };
@@ -234,7 +232,7 @@
 
     /**
      * An item-menu write (Search, grab, add, monitor) for an item succeeded: its answer is
-     * dropped and read again, and `rev` is asked soon.
+     * dropped and read again, and `rev` is asked every few seconds for a minute.
      * @param {string} itemId Item id.
      * @returns {void}
      */
@@ -246,7 +244,7 @@
             queued.add(id);
             if (!flushTimer) flushTimer = setTimeout(flush, timing.flush);
         }
-        JE.arrProgress.kickRev(timing.touched);
+        JE.arrProgress.hurry();
     }
 
     /**

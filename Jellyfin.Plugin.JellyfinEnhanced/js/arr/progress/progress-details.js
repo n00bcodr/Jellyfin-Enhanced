@@ -249,12 +249,15 @@
     }
 
     /**
-     * An item-menu write succeeded: the page reads its item again when it is the one shown, and `rev` is asked soon.
+     * An item-menu write succeeded: the page reads its item again when it is the one shown, and `rev` is asked
+     * every few seconds for a minute (the arr lists a new grab within seconds; the answers' `next` is slower).
      * @param {string} itemId Item id.
      * @returns {void}
      */
     function touched(itemId) {
-        if (!started || !current) return;
+        if (!started) return;
+        JE.arrProgress.hurry();
+        if (!current) return;
         if (JE.arrProgress.libraryId(itemId) === current.id) update(true);
     }
 

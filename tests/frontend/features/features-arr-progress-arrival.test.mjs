@@ -429,6 +429,15 @@ test('an item-menu write for the page\'s item reads it again at once', async t =
   assert.ok(await h.until(() => h.server.count('item') === reads + 1));
 });
 
+test('regression pf1-F2: an item-menu write on a details page also hurries rev, so a new download shows within seconds', async t => {
+  const h = details(t, { body: () => episode(true) });
+  await h.D.update(false);
+  await h.sleep(30);
+  const idle = h.server.count('rev');
+  h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched', { detail: { itemId: OLD } }));
+  assert.ok(await h.until(() => h.server.count('rev') >= idle + 3), 'rev asked repeatedly although next is 30 s');
+});
+
 test('back on a page whose item was deleted meanwhile, it still finds its successor by the key it read before', async t => {
   const server = fakeServer();
   server.arrival.set(OLD, NEW);

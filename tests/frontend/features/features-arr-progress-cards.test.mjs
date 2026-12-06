@@ -146,6 +146,26 @@ test('a successful Search, grab, add or monitor from the item menu drops that ca
   assert.ok(await h.until(() => h.server.count('rev') >= 1), 'and rev is asked soon after');
 });
 
+test('regression pf1-F2: after an item-menu write, rev is asked every few seconds for a minute, then at the server\'s pace', async t => {
+  // The server answers next=30 s; before pf1 the grab's row (listed by the arr seconds later) waited a whole `next`.
+  const server = fakeServer({ next: 30 });
+  const { h, ids } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => h.server.count('progress') === 1));
+  await h.sleep(30);
+  const idle = h.server.count('rev');
+  await h.sleep(60);
+  assert.equal(h.server.count('rev'), idle, 'nothing written: next=30 s is followed');
+  h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched', { detail: { itemId: ids[0] } }));
+  assert.ok(await h.until(() => h.server.count('rev') >= idle + 4), 'asked again and again inside the window');
+  server.progress.set(ids[0], { mode: 'pct', pct: 3 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '3%'), 'the new row shows without waiting for next');
+  await h.sleep(160);
+  const after = h.server.count('rev');
+  await h.sleep(80);
+  assert.ok(h.server.count('rev') <= after + 1, 'the window ended: back to the server\'s next');
+});
+
 test('arr-search-core announces its successful writes, never a failed one', async t => {
   const server = fakeServer();
   const touched = [];
