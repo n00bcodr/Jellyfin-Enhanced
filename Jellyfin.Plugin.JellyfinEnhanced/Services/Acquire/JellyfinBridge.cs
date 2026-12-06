@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
@@ -175,7 +176,18 @@ internal sealed class JellyfinBridge(
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                var retry = now + Stopwatch.GetElapsedTime(started) + TimeSpan.FromSeconds(15);
+                foreach (var (job, _) in group) job.NextValidation = retry;
+                logger.Warning($"[Arr Arrival] Folder validation failed ({ex.GetType().Name}).");
+                continue;
+            }
             // Do not validate the same folder again if Jellyfin has not made progress yet.
             foreach (var (job, plan) in group)
                 job.NextValidation = BridgePaths.Plan(job.File, job.Roots, library.FindByPath).AncestorId == plan.AncestorId

@@ -40,6 +40,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var copies = new Dictionary<(bool Movie, int Provider), BaseItem[]>();
         var result = new List<ArrProgressCard>();
         var live = false;
+        var finishing = false;
         foreach (var id in ids)
         {
             if (id == Guid.Empty) continue;
@@ -59,6 +60,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 if (Compose(activity, item is Video && Playable(item)) is { } progress)
                 {
                     live |= activity.Rows.Any(row => row.Live);
+                    finishing |= progress.Mode == "almost" && (activity.Held || activity.Rows.Any(row => row.ImportDue));
                     result.Add(new(item.Id.ToString("N"), progress.Mode, progress.Pct, progress.Upgrade));
                 }
             }
@@ -69,7 +71,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         }
 
         var poll = ArrProgressConfiguration.PollSeconds(config);
-        var next = result.Any(entry => entry.Mode == "almost") ? 2 : live ? ArrProgressConfiguration.LivePollSeconds(poll) : poll;
+        var next = finishing ? 2 : live ? ArrProgressConfiguration.LivePollSeconds(poll) : poll;
         return new { rev = view.Revision, next, items = result };
     }
 
@@ -81,6 +83,9 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var series = LibrarySeriesResolver.FindSeries(item, library);
         var title = ArrItemResolver.ResolveWithSeries(item, series);
         if (title.Kind == ArrMediaKind.Unknown) return null;
+#if JF12
+        if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
+#endif
 
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
         var activity = Activity(item, title, series, view, holds, new(), now);
@@ -110,7 +115,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             fp,
             readyEpisodes,
             progress = ring ? progress : null,
-            next = activity.Held || progress?.Mode == "almost" ? 2
+            next = activity.Held || (progress?.Mode == "almost" && activity.Rows.Any(row => row.ImportDue)) ? 2
                 : progress != null ? (activity.Rows.Any(row => row.Live) ? ArrProgressConfiguration.LivePollSeconds(poll) : poll)
                 : activity.Recent ? 3 : (int?)null,
             rev = view.Revision,
@@ -128,13 +133,10 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             if (old is Movie movie)
             {
 #if JF12
-                var owner = movie.PrimaryVersionId ?? movie.OwnerId;
-                if (owner is Guid primary && primary != Guid.Empty && primary != itemId
-                    && library.GetItemById(primary) is Movie candidate && Playable(candidate) && canSee(candidate)
-                    && Key(ArrItemResolver.Resolve(candidate, library)) == key)
-                    return primary.ToString("N");
-#endif
+                return OwnedMoviePrimary(movie, key, canSee)?.Id.ToString("N");
+#else
                 return null;
+#endif
             }
 
             if (old != null || parentId == Guid.Empty) return null;
@@ -154,6 +156,16 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         return Unique(Episodes(parentId).Where(episode => episode.Id != itemId && Playable(episode)
             && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
     }
+
+#if JF12
+    private Movie? OwnedMoviePrimary(Movie movie, string? key, Func<BaseItem, bool> canSee)
+    {
+        var owner = movie.PrimaryVersionId ?? movie.OwnerId;
+        return key != null && owner is Guid id && id != Guid.Empty && id != movie.Id
+            && library.GetItemById(id) is Movie primary && IsPrimary(primary) && Playable(primary) && canSee(primary)
+            && Key(ArrItemResolver.Resolve(primary, library)) == key ? primary : null;
+    }
+#endif
 
     private void LogSkipped(Guid id, Exception? exception = null)
     {
