@@ -692,7 +692,6 @@ public class TagCacheIdleTests
         var before = File.ReadAllBytes(SnapshotPath(server));
         var written = File.GetLastWriteTimeUtc(SnapshotPath(server));
         var cache = server.Start();
-        cache.IdleGrace = TimeSpan.FromMilliseconds(100);
         Assert.True(cache.IsIdle);
 
         // Nothing was saved while idle: the wake changes nothing and writes nothing.
@@ -705,9 +704,13 @@ public class TagCacheIdleTests
         AssertSameEntries(server.FreshBuild(), Entries(cache));
 
         // Idle again; an episode is remuxed. The next wake reconciles from the marker the snapshot kept.
+        // The grace is only short from here: building the fresh cache above can outlast it.
+        cache.IdleGrace = TimeSpan.FromMilliseconds(100);
+        await cache.EnsureLiveForReadAsync(CancellationToken.None);
         await Until(() => cache.IsIdle, "idle after the grace");
         await TransitionsDone(cache);
         Assert.Equal(before, File.ReadAllBytes(SnapshotPath(server)));
+        cache.IdleGrace = TimeSpan.FromMinutes(10);
         library.Finale.Sources = Tracks("eng", "ger");
         library.Finale.DateLastSaved = DateTime.UtcNow;
         var wake = DateTime.UtcNow;
@@ -820,7 +823,9 @@ public class TagCacheIdleTests
         Assert.True(cache.TryStartManualFullRebuild());
         Assert.False(cache.IsIdle);
         await cache.EnsureLiveForReadAsync(CancellationToken.None);
-        AssertSameEntries(server.FreshBuild(), Entries(cache));
+        // Read before the fresh build, which can outlast the grace and leave nothing to compare.
+        var rebuilt = Entries(cache);
+        AssertSameEntries(server.FreshBuild(), rebuilt);
 
         // Nothing reads it: idle again after the grace that starts when the rebuild ends.
         await Until(() => cache.IsIdle, "idle again after the rebuild's grace");

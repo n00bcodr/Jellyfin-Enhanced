@@ -39,17 +39,32 @@ public class PosterEdgeSpacingTests
         }
     }
 
-    [Fact]
-    public void Flush_top_center_uses_indicator_gap_and_falls_back_only_for_a_wide_first_chip()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Flush_top_center_keeps_a_wide_chip_on_the_edge_whatever_the_indicator(bool indicator)
     {
         using var renderer = new PosterTagRenderer();
         var layout = new PosterTagLayout([new(PosterTagGroup.Quality, PosterTagCorner.TopCenter,
-            [new QualityTag("WWWWWWWWWW", "audioInfo")])], true, false) { EdgeInset = 0 };
-        var plan = renderer.Plan(180, 270, layout);
-        var item = Assert.Single(Assert.Single(plan.Groups).Items);
+            [new QualityTag("WWWWWWWWWW", "audioInfo")])], indicator, false) { EdgeInset = 0 };
+        var item = Assert.Single(Assert.Single(renderer.Plan(180, 270, layout).Groups).Items);
         Assert.False(item.Hidden);
-        Assert.True(item.Y > 0);
-        Assert.False(item.FlushEdges.HasFlag(FlushEdges.Top));
+        Assert.Equal(0, item.Y);
+        Assert.True(item.FlushEdges.HasFlag(FlushEdges.Top));
+    }
+
+    [Fact]
+    public void Flush_top_center_still_moves_a_wide_chip_below_a_corner_tag()
+    {
+        using var renderer = new PosterTagRenderer();
+        var layout = new PosterTagLayout([
+            new(PosterTagGroup.Rating, PosterTagCorner.TopLeft, [new RatingTag(PosterRatingSource.Community, "8.1", false)]),
+            new(PosterTagGroup.Quality, PosterTagCorner.TopCenter, [new QualityTag("WWWWWWWWWW", "audioInfo")])], true, false) { EdgeInset = 0 };
+        var groups = renderer.Plan(180, 270, layout).Groups;
+        var corner = groups.Single(g => g.Corner == PosterTagCorner.TopLeft);
+        var centre = Assert.Single(groups.Single(g => g.Corner == PosterTagCorner.TopCenter).Items);
+        Assert.False(centre.Hidden);
+        Assert.True(groups.Single(g => g.Corner == PosterTagCorner.TopCenter).Y + centre.Y >= corner.Y + corner.Height);
     }
 
     [Fact]

@@ -23,7 +23,8 @@
         "mystery": "psychology_alt", "romance": "favorite", "science fiction": "science", "sci-fi": "science",
         "tv movie": "tv", "thriller": "psychology", "war": "military_tech", "western": "landscape",
         "superhero": "domino_mask", "musical": "music_video", "biography": "menu_book", "sport": "sports_soccer",
-        "game-show": "quiz", "reality-tv": "live_tv",
+        "game-show": "quiz", "reality-tv": "live_tv", "action & adventure": "sports_martial_arts",
+        "sci-fi & fantasy": "science", "war & politics": "military_tech",
 
         // French (fr)
         "aventure": "explore", "comédie": "mood", "drame": "theater_comedy", "fantastique": "auto_awesome",
@@ -76,7 +77,12 @@
         "семейный": "family_restroom", "фэнтези": "auto_awesome", "история": "history_edu", "ужасы": "skull",
         "музыка": "music_note", "детектив": "psychology_alt", "мелодрама": "favorite", "фантастика": "science",
         "НФ и Фэнтези": "science", "телевизионный фильм": "tv", "триллер": "psychology", "военный": "military_tech",
-        "вестерн": "landscape", "реалити-шоу": "live_tv"
+        "вестерн": "landscape", "реалити-шоу": "live_tv",
+
+        // Dutch (nl)
+        "actie": "sports_martial_arts", "avontuur": "explore", "animatie": "animation", "misdaad": "local_police",
+        "documentaire": "article", "fantasie": "auto_awesome", "historisch": "history_edu", "muziek": "music_note",
+        "romantiek": "favorite", "sciencefiction": "science", "oorlog": "military_tech", "biografie": "menu_book"
     };
 
     // Tag Styles label of each glyph (the canonical English genre); anything else is Other.

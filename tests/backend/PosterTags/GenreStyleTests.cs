@@ -76,7 +76,7 @@ public class GenreStyleTests(ITestOutputHelper output)
             }
         }
 
-        Assert.Equal(155, count);
+        Assert.Equal(170, count);
         Assert.Equal("science fiction", TagStyleCatalog.GenreKey("Sci-Fi"));
         Assert.Equal("comedy", TagStyleCatalog.GenreKey("Comédie"));
         Assert.Equal("horror", TagStyleCatalog.GenreKey("Ужасы"));

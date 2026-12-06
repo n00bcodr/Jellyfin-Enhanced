@@ -18,7 +18,7 @@ for (const [file, tabsSource] of [
 ]) {
   test(`every Media Tags tab in ${file.split('/').pop()} links to an existing user-guide heading`, () => {
     const source = read(file);
-    assert.match(source, /const DOCS_URL = 'https:\/\/n00bcodr\.github\.io\/Jellyfin-Enhanced\/enhanced\/tags\/';/);
+    assert.match(source, /const DOCS_URL = 'https:\/\/n00bcodr\.github\.io\/Jellyfin-Enhanced\/latest\/enhanced\/tags\/';/);
     const map = Object.fromEntries([...source.match(/const DOCS_ANCHORS = \{([^}]*)\}/)[1].matchAll(/(\w+): '([^']+)'/g)].map(m => [m[1], m[2]]));
     const ids = [...source.match(tabsSource)[1].matchAll(/id: '(\w+)'/g)].map(m => m[1]);
     assert.ok(ids.length >= 6);
