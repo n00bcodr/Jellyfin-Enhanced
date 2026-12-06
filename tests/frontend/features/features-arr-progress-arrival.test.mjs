@@ -612,3 +612,51 @@ test('regression R2-16: unrelated rev changes never use up a gone page\'s look-u
   assert.ok(await h.until(() => h.id() === NEW), 'the page moves to the successor');
   assert.equal(h.server.count('arrival'), asked + 1, 'one look-up for the message');
 });
+
+/**
+ * The viewer leaves the details view for another page and comes back with Back: jellyfin-web restores the same
+ * view element as it was drawn (no new show for the host, no read of its item) and announces the view page.
+ */
+async function awayAndBack(h, hash, whileAway = () => {}) {
+  h.view.dispatchEvent(new h.window.CustomEvent('viewbeforehide', { detail: { isRestored: false } }));
+  h.view.classList.add('hide');
+  h.navigate('#/home');
+  await h.sleep(20);
+  await whileAway();
+  h.view.classList.remove('hide');
+  h.window.location.hash = hash;
+  for (const fn of h.views) fn();
+}
+
+test('regression R2-7: a season view restored with Back catches up once on the episodes that arrived meanwhile', async t => {
+  let ready = 3;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  await h.D.update(false);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 0);
+  await awayAndBack(h, `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`, () => { ready = 4; });
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'one redraw of the restored view');
+  assert.equal(h.host.shows[0].detail.isRestored, false);
+  assert.equal(h.host.shows[0].bubbles, false);
+  assert.equal(h.host.bubbled, 0);
+  // Still one redraw for that visit.
+  ready = 5;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+});
+
+test('regression R2-7: a movie view restored with Back redraws once when its file was replaced meanwhile, and not when nothing changed', async t => {
+  let fp = 'a';
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(1, { fp }) });
+  const hash = `#/details?id=${OLD}&serverId=${SERVER_ID}&context=movies`;
+  await h.D.update(false);
+  await awayAndBack(h, hash);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 0, 'unchanged: no redraw');
+  await awayAndBack(h, hash, () => { fp = 'b'; });
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the replaced file: one redraw');
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+});

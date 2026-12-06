@@ -212,7 +212,7 @@ The artwork is dimmed behind the ring, except when the item already has a playab
 
 When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan. If that title's details page is open, JE refreshes it in place: the play button, versions, and episode list appear without a reload.
 
-- A movie or episode page redraws when the item becomes playable, gains a version, or its file is replaced. A season or series page redraws once per visit when its count of playable episodes changes; open the page again to pick up later episodes.
+- A movie or episode page redraws when the item becomes playable, gains a version, or its file is replaced. A season or series page redraws once per visit when its count of playable episodes changes; open the page again, or come back to it, to pick up later episodes. A page you return to with Back catches up once on what arrived while you were away.
 - When the import replaces the item with a new one, so the open item no longer exists, JE moves to its successor: the episode with the same number in the same series, or the movie in the same folder (on Jellyfin 12, the movie that now groups it as a version). With no single successor the page stays as it is.
 - JE waits while you are typing, tapping, or clicking, while a menu or dialog is open, and while something is playing, and refreshes once you are done. Scroll position and focus are kept.
 - Brand-new movies and series are still left to Jellyfin's library scan or real-time monitoring.
