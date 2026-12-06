@@ -64,7 +64,13 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public bool HasPlayableEpisodes(Guid seriesId, int season, int first, int last)
         => PlayableEpisodes?.Invoke(seriesId, season, first, last) ?? false;
 
-    public void RemoveMissingTwins(IReadOnlyList<Guid> items) => TwinBatches.Add(items.ToArray());
+    public Action<IReadOnlyList<Guid>>? OnRemoveTwins { get; set; }
+
+    public void RemoveMissingTwins(IReadOnlyList<Guid> items)
+    {
+        TwinBatches.Add(items.ToArray());
+        OnRemoveTwins?.Invoke(items);
+    }
     public (long Size, DateTime ModifiedUtc)? FileStamp(string path) => Files.TryGetValue(path, out var stamp) ? stamp : null;
     public JfItemFacts? ReadFacts(Guid id) => Facts.GetValueOrDefault(id);
 

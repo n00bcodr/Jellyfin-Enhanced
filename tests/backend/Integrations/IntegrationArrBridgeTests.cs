@@ -459,6 +459,47 @@ public sealed class IntegrationArrBridgeTests
         Assert.Contains(LogLines(fixture), line => line.Contains(file, StringComparison.Ordinal) && line.Contains("Jellyfin's scan", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task R4_9_AFailedTwinCleanupIsLoggedAndOtherSeriesContinue()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var first = fake.Index("/tv/A", "series");
+        var second = fake.Index("/tv/B", "series");
+        const string firstFile = "/tv/A/S01E01.mkv";
+        const string secondFile = "/tv/B/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[firstFile] = fake.Files[secondFile] = (100, now.UtcDateTime);
+        fake.Discover = (folder, paths) =>
+        {
+            foreach (var path in paths)
+            {
+                fake.Index(path, "episode");
+                fake.ReadBack(path, now.UtcDateTime, series: folder, season: Guid.NewGuid());
+            }
+        };
+        // SQLite reports "database is locked" while Jellyfin's refresh queue is busy.
+        fake.OnRemoveTwins = items =>
+        {
+            if (items.Contains(fake.Items[firstFile].Id)) throw new InvalidOperationException("database is locked");
+        };
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, firstFile), Generation(config)));
+        Assert.True(bridge.Enqueue(Import(config, 2, secondFile), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        await bridge.TickAsync(now.AddSeconds(4), default);
+
+        Assert.Equal(new[] { first.Id, second.Id }, fake.Refreshes.Select(call => call.Folder));
+        Assert.Contains(fake.TwinBatches, batch => batch.SequenceEqual(new[] { fake.Items[secondFile].Id }));
+        Assert.Contains(fake.TwinBatches, batch => batch.SequenceEqual(new[] { fake.Items[firstFile].Id }));
+        Assert.Empty(readiness.Active());
+        Assert.Contains(LogLines(fixture), line => line.Contains("missing episodes", StringComparison.Ordinal)
+            && line.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+    }
+
     private static string[] LogLines(CoreFixture fixture)
         => Directory.GetFiles(fixture.Root, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines).ToArray();
 

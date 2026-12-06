@@ -143,7 +143,7 @@ internal sealed class JellyfinBridge(
 
         // Look at each affected folder once per level, even when several files belong to a new season.
         var refreshes = new List<(Pickup Job, RefreshPlan Plan)>();
-        var twins = new List<Guid>();
+        var twins = new List<(Guid Series, Guid Item)>();
         foreach (var pickup in _active.Values.ToArray())
         {
             if (!Current(generation)) return;
@@ -192,8 +192,19 @@ internal sealed class JellyfinBridge(
             }
         }
 
-        if (twins.Count > 0 && Current(generation))
-            library.RemoveMissingTwins(twins);
+        // One physical series at a time: a failure is logged and the other series' twins are still removed.
+        foreach (var series in twins.GroupBy(twin => twin.Series))
+        {
+            if (!Current(generation)) break;
+            try
+            {
+                library.RemoveMissingTwins(series.Select(twin => twin.Item).ToArray());
+            }
+            catch (Exception ex)
+            {
+                logger.Warning($"[Arr Arrival] Removing missing episodes the import fills failed ({ex.GetType().Name}).");
+            }
+        }
 
         var folders = refreshes.ToLookup(entry => entry.Plan.AncestorId!.Value);
         foreach (var idle in _validationBackoff.Keys.Where(id => !folders.Contains(id)).ToArray())
@@ -322,7 +333,7 @@ internal sealed class JellyfinBridge(
     }
 
     private void FollowItem(Pickup job, JfPathItem item, (long Size, DateTime ModifiedUtc) stamp,
-        DateTimeOffset now, List<Guid> twins)
+        DateTimeOffset now, List<(Guid Series, Guid Item)> twins)
     {
         if (item.Kind != (job.Import.Movie ? "movie" : "episode")) return;
         readiness.Attach(job.File, job.Generation, item.Id);
@@ -353,7 +364,7 @@ internal sealed class JellyfinBridge(
                 return;
             if (!job.TwinsChecked)
             {
-                twins.Add(item.Id);
+                twins.Add((facts.SeriesId, item.Id));
                 job.TwinsChecked = true;
             }
         }
