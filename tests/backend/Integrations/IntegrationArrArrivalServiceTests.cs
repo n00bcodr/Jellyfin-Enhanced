@@ -942,6 +942,129 @@ public sealed class IntegrationArrArrivalServiceTests
     }
 
     [Fact]
+    public async Task R4_1_RefusedLeanImportsAreLookedUpOnceWhileTheBridgeIsFull()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        var series = fake.Index("/tv/Show", "series");
+        fake.AddLibrary("/tv", "tvshows");
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.RadarrInstances = "[]";
+        config.DownloadsPollIntervalSeconds = 5;
+        // A full bridge refuses every new import.
+        for (var id = 1; id <= 500; id++)
+            Assert.True(bridge.Enqueue(Import(config, 10_000 + id, $"/elsewhere/{id}.mkv"), Generation(config)));
+        var now = DateTimeOffset.UtcNow;
+        var grabbed = new { id = 1, date = now.AddSeconds(-20), eventType = "grabbed", seriesId = 7 };
+        var imports = Enumerable.Range(1, 20).Select(number => new
+        {
+            id = 100 + number, date = now.AddSeconds(-10), eventType = "downloadFolderImported", seriesId = 7,
+            episodeId = number, downloadId = $"grab{number}", data = new { importedPath = $"/tv/Show/S01E{number:D2}.mkv" },
+        }).ToArray();
+        var episodeLookups = new List<int>();
+        var seriesLookups = 0;
+        var queueReads = 0;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/queue"))
+            {
+                queueReads++;
+                return Task.FromResult(IntegrationTransport.Response("""{"page":1,"pageSize":1000,"totalRecords":0,"records":[]}"""));
+            }
+            // Paged reads embed the episode (includeEpisode=true); history/since has the includes off.
+            if (path.EndsWith("/history"))
+                return Task.FromResult(IntegrationTransport.Response(HistoryPage(req, imports.Select(entry => Embedded(entry, entry.episodeId))
+                    .Prepend(JsonSerializer.SerializeToNode(grabbed)!))));
+            if (path.EndsWith("/history/since")) return Task.FromResult(IntegrationTransport.Response(HistoryResponse(req, imports)));
+            if (path.Contains("/episode/"))
+            {
+                var number = int.Parse(path.Split('/')[^1], CultureInfo.InvariantCulture);
+                episodeLookups.Add(number);
+                return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new
+                {
+                    id = number, seriesId = 7, seasonNumber = 1, episodeNumber = number, tvdbId = 1000 + number,
+                })));
+            }
+            seriesLookups++;
+            return Task.FromResult(IntegrationTransport.Response("""{"id":7,"tvdbId":42,"path":"/tv/Show"}"""));
+        });
+        var snapshot = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+        for (var second = 0; second <= 60; second += 5)
+        {
+            // An open grid keeps complete (empty) queue reads going, which prune unused titles.
+            snapshot.MarkInterest(now.AddSeconds(second));
+            await watcher.TickAsync(config, now.AddSeconds(second), default);
+        }
+
+        Assert.True(queueReads >= 10, $"queue reads: {queueReads}");
+        Assert.Equal(Enumerable.Range(1, 20), episodeLookups.Order());
+        Assert.Equal(1, seriesLookups);
+
+        // Room in the bridge admits every refused import with the numbers already resolved.
+        await bridge.TickAsync(now.AddSeconds(61), default);
+        foreach (var entry in imports) fake.Files[entry.data.importedPath] = (100, now.UtcDateTime);
+        await watcher.TickAsync(config, now.AddSeconds(65), default);
+        await bridge.TickAsync(now.AddSeconds(66), default);
+        Assert.Equal(20, episodeLookups.Count);
+        Assert.Equal(Enumerable.Range(1, 20), readiness.Active().Select(hold => hold.Episode ?? 0).Order());
+        Assert.All(readiness.Active(), hold => Assert.Equal(1, hold.Season));
+        Assert.Equal(series.Id, fake.Refreshes.Select(call => call.Folder).Distinct().Single());
+    }
+
+    [Fact]
+    public async Task R4_1_UnresolvableRefusedEpisodeLookupsBackOffThenWaitForANewRecord()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        using var bridge = Create(fixture, fake, out var config, out _);
+        config.RadarrInstances = "[]";
+        for (var id = 1; id <= 500; id++)
+            Assert.True(bridge.Enqueue(Import(config, 10_000 + id, $"/elsewhere/{id}.mkv"), Generation(config)));
+        var now = DateTimeOffset.UtcNow;
+        var grabbed = new { id = 1, date = now.AddSeconds(-20), eventType = "grabbed", seriesId = 7 };
+        var record = new
+        {
+            id = 101, date = now.AddSeconds(-10), eventType = "downloadFolderImported", seriesId = 7, episodeId = 5,
+            downloadId = "grab", data = new { importedPath = "/tv/Show/S01E05.mkv" },
+        };
+        var history = new List<object> { record };
+        var lookups = new List<int>();
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/queue"))
+                return Task.FromResult(IntegrationTransport.Response("""{"page":1,"pageSize":1000,"totalRecords":0,"records":[]}"""));
+            if (path.EndsWith("/history"))
+                return Task.FromResult(IntegrationTransport.Response(HistoryPage(req, new[] { JsonSerializer.SerializeToNode(grabbed)!, Embedded(record, 5) })));
+            if (path.EndsWith("/history/since")) return Task.FromResult(IntegrationTransport.Response(HistoryResponse(req, history)));
+            if (path.Contains("/episode/"))
+            {
+                lookups.Add(5);
+                return Task.FromResult(IntegrationTransport.Response(status: 404));
+            }
+            return Task.FromResult(IntegrationTransport.Response("""{"id":7,"tvdbId":42,"path":"/tv/Show"}"""));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), new(), bridge, fixture.Logger);
+        var fetchedAt = new List<int>();
+        for (var second = 0; second <= 900; second += 5)
+        {
+            var before = lookups.Count;
+            await watcher.TickAsync(config, now.AddSeconds(second), default);
+            if (lookups.Count > before) fetchedAt.Add(second);
+            if (second == 600)
+            {
+                // Sonarr reports the file again (a new history record for the same path).
+                history.Add(record with { id = 102, date = now.AddSeconds(590) });
+            }
+        }
+
+        // First read, then one retry after a minute and one after five more; a new record starts over.
+        Assert.Equal(new[] { 5, 65, 365, 605, 665 }, fetchedAt);
+    }
+
+    [Fact]
     public async Task BackgroundReadGatesAndHistoryCadenceAreIndependentOfQueueInterest()
     {
         using var fixture = new CoreFixture();
@@ -1050,6 +1173,13 @@ public sealed class IntegrationArrArrivalServiceTests
             size = state == "unknownSize" ? 0 : 100,
             sizeleft = sizeLeft ?? (state is "importPending" or "importing" or "importBlocked" ? 0 : 25),
         };
+    }
+
+    private static JsonNode Embedded<T>(T record, int number)
+    {
+        var node = JsonSerializer.SerializeToNode(record)!;
+        node["episode"] = new JsonObject { ["id"] = number, ["seasonNumber"] = 1, ["episodeNumber"] = number, ["tvdbId"] = 1000 + number };
+        return node;
     }
 
     private static HistoryRow History(int id, DateTimeOffset at, string file)
