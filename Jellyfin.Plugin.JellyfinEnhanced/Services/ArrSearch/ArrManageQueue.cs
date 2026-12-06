@@ -189,7 +189,8 @@ internal sealed class ArrManageQueue(ArrHttp http)
         };
     }
 
-    private static string? Canonical(string? value) => value?.Trim().Replace("_", "").Replace("-", "").ToLowerInvariant();
+    /// <summary>Normalizes raw arr state spelling without reclassifying it.</summary>
+    internal static string? Canonical(string? value) => value?.Trim().Replace("_", "").Replace("-", "").ToLowerInvariant();
 
     /// <summary>One instance's queue rows and the reason a read was incomplete, if any.</summary>
     private sealed record QueueSnapshot(QueueRow[] Rows, string? Error);

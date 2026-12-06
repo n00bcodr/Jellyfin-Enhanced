@@ -1,0 +1,93 @@
+using System.Globalization;
+using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
+
+namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
+
+/// <summary>One arr queue row reduced to routing identity and progress.</summary>
+internal sealed record ArrProgressRow(long Id, int ArrId, int ProviderId, string? TitlePath,
+    int? Season, int? Episode, int? EpisodeEnd, int? EpisodeTvdbId, string? Mode, double? Pct, bool ImportDue);
+
+/// <summary>Rows keyed by destination and provider identity, plus a short record of disappeared rows.</summary>
+internal sealed record ArrProgressQueue(string InstanceKey, bool Movie, ArrProgressRow[] Rows,
+    (ArrProgressRow Row, DateTimeOffset Until)[] Recent)
+{
+    /// <summary>Provider-indexed current rows.</summary>
+    internal ILookup<int, ArrProgressRow> ByTitle { get; } = Rows.Where(row => row.Mode != null).ToLookup(row => row.ProviderId);
+
+    /// <summary>Provider-indexed recently removed rows.</summary>
+    internal ILookup<int, (ArrProgressRow Row, DateTimeOffset Until)> RecentByTitle { get; } = Recent.ToLookup(entry => entry.Row.ProviderId);
+}
+
+/// <summary>An immutable queue view for one request.</summary>
+internal sealed record ArrProgressQueueView(ArrProgressQueue[] Queues, string Revision);
+
+/// <summary>Publishes complete instance reads and tracks progress consumer interest.</summary>
+public sealed class ArrQueueSnapshot
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, ArrProgressQueue> _queues = new(StringComparer.Ordinal);
+    private long _generation = -1;
+    private long _interestTicks;
+    private long _writeTicks;
+    private string _queueRevision = string.Empty;
+
+    /// <summary>Records a progress or revision read.</summary>
+    internal void MarkInterest(DateTimeOffset now) => Interlocked.Exchange(ref _interestTicks, now.UtcTicks);
+
+    /// <summary>Records a successful or uncertain JE write that could have started a download.</summary>
+    internal void Wake(DateTimeOffset now) => Interlocked.Exchange(ref _writeTicks, now.UtcTicks);
+
+    /// <summary>The last write that should expedite watcher reads.</summary>
+    internal long WriteTicks => Interlocked.Read(ref _writeTicks);
+
+    /// <summary>Whether request interest or a write warrants the active cadence.</summary>
+    internal bool HasInterest(DateTimeOffset now) =>
+        now.UtcTicks - Interlocked.Read(ref _interestTicks) < TimeSpan.FromMinutes(2).Ticks
+        || now.UtcTicks - WriteTicks < TimeSpan.FromMinutes(10).Ticks;
+
+    /// <summary>Replaces one destination only after a complete read.</summary>
+    internal void Publish(long generation, ArrProgressDestination destination, ArrProgressRow[] rows, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (generation != ArrInstanceConfiguration.Generation) return;
+            Reset(generation);
+            var ids = rows.Select(row => row.Id).ToHashSet();
+            var recent = _queues.TryGetValue(destination.Key, out var old)
+                ? old.Recent.Where(entry => entry.Until > now && !ids.Contains(entry.Row.Id))
+                    .Concat(old.Rows.Where(row => row.Mode != null && !ids.Contains(row.Id))
+                        .Select(row => (row, now.AddMinutes(2)))).ToArray()
+                : [];
+            _queues[destination.Key] = new ArrProgressQueue(destination.Key, destination.Movie, rows, recent);
+            var parts = _queues.Values.OrderBy(queue => queue.InstanceKey, StringComparer.Ordinal)
+                .SelectMany(queue => queue.Rows.OrderBy(row => row.Id).Select(row => string.Create(CultureInfo.InvariantCulture,
+                    $"{queue.InstanceKey}:{row.Id}:{row.ProviderId}:{row.TitlePath}:{row.Season}:{row.Episode}:{row.EpisodeEnd}:{row.EpisodeTvdbId}:{row.Mode}:{row.Pct}")));
+            _queueRevision = ArrInstanceConfiguration.Hash(string.Join('\n', parts));
+        }
+    }
+
+    /// <summary>Reads the current generation and combines queue and hold revisions without any I/O.</summary>
+    internal ArrProgressQueueView Read(long generation, BridgeImportReadiness readiness, bool arrival)
+    {
+        lock (_gate)
+        {
+            // A request that overlapped a settings save must never clear a newer snapshot.
+            var current = _generation == generation;
+            var revision = ArrInstanceConfiguration.Hash(FormattableString.Invariant(
+                $"{generation}:{(current ? _queueRevision : string.Empty)}:{(arrival ? readiness.Revision : 0)}"));
+            return new(current ? _queues.Values.ToArray() : [], revision);
+        }
+    }
+
+    /// <summary>Discards destination state after a settings generation changes.</summary>
+    internal void Reset(long generation)
+    {
+        lock (_gate)
+        {
+            if (_generation == generation) return;
+            _queues.Clear();
+            _queueRevision = string.Empty;
+            _generation = generation;
+        }
+    }
+}
