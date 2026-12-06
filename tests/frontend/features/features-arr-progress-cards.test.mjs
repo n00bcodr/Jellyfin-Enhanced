@@ -4,7 +4,7 @@
 // scrolled; an item-menu write drops that item's answer; a percentage change updates the ring in place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
 
 const page = cards => `<div class="page libraryPage">${cards}</div>`;
 
@@ -400,4 +400,47 @@ test('regression R2-15: the rev poller survives a poll that finds no card in vie
   const after = h.server.count('rev');
   assert.ok(after > before, 'rev is asked again');
   assert.ok(await h.until(() => h.server.count('rev') > after, 500), 'and keeps being asked');
+});
+
+test('regression R3-6: the first rev of a sign-in is not taken from a newer answer when an older one lands after it', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const [m, n] = [hex(1), hex(2)];
+  server.progress.set(m, { mode: 'almost' });
+  const h = setupProgress(t, { html: page(cardHtml(m) + cardHtml(n)), server });
+  assert.ok(await h.until(() => h.io.observed().length === 2));
+  h.switchUser();
+  assert.ok(await h.until(() => h.io.observed().length === 2), 'watched again for the new sign-in');
+  // M's batch is read at r1 (M almost ready) and held in transit.
+  const held = holdNext(server, 'progress');
+  h.io.intersect([h.cards()[0]]);
+  assert.ok(await h.until(held.asked));
+  // The import finishes: rev moves to r2, and N's small batch, read at r2, lands first.
+  server.progress.delete(m);
+  server.rev = 'r2';
+  h.io.intersect([h.cards()[1]]);
+  assert.ok(await h.until(() => h.server.count('progress') === 2 && h.P.lastRev() === 'r2'));
+  const asked = h.server.count('progress');
+  held.release();
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])), 'M\'s older answer is painted');
+  // The server stays at r2 from here on.
+  assert.ok(await h.until(() => !h.ring(h.cards()[0]), 500), 'M is read again and its stale ring goes');
+  assert.ok(h.server.count('progress') > asked, 'a re-read was made');
+});
+
+test('regression R3-6: an idle details read made at an older rev, landing after a card set the first rev, is read again', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const id = '9dbfb432fc735d2d804ec29ba1bc8d7b';
+  server.items.set(id, () => ({ kind: 'movie', key: 'movie:tmdb:1', parentId: null, ready: false, versions: 0, fp: null, readyEpisodes: null, next: null }));
+  const html = detailsHtml('Movie', id).replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
+  const held = holdNext(server, 'item');
+  const h = setupProgress(t, { html, hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=movies`, server });
+  assert.ok(await h.until(held.asked), 'the page\'s first read (r1, idle) is in transit');
+  server.progress.set(id, { mode: 'busy' });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.P.lastRev() === 'r2'), 'the card\'s read set the first rev');
+  held.release();
+  assert.ok(await h.until(() => h.server.count('item') >= 2, 500), 'the page reads its item again');
+  assert.ok(await h.until(() => h.document.querySelectorAll('.detailImageContainer .je-arr-art-busy').length === 2), 'and shows the download');
 });
