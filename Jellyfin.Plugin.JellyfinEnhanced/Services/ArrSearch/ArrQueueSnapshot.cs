@@ -5,12 +5,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 
 /// <summary>One arr queue row reduced to routing identity and progress.</summary>
 internal sealed record ArrProgressRow(long Id, int ArrId, int ProviderId, string? TitlePath,
-    int? Season, int? Episode, int? EpisodeEnd, int? EpisodeTvdbId, string? Mode, double? Pct, bool ImportDue);
+    int? Season, int? Episode, int? EpisodeEnd, int? EpisodeTvdbId, string? Mode, double? Pct, bool ImportDue)
+{
+    internal string? DownloadId { get; init; }
+    internal bool Live { get; init; }
+}
 
 /// <summary>Rows keyed by destination and provider identity, plus a short record of disappeared rows.</summary>
 internal sealed record ArrProgressQueue(string InstanceKey, bool Movie, ArrProgressRow[] Rows,
     (ArrProgressRow Row, DateTimeOffset Until)[] Recent)
 {
+    internal bool HasLiveRows { get; } = Rows.Any(row => row.Live);
+
     /// <summary>Provider-indexed current rows.</summary>
     internal ILookup<int, ArrProgressRow> ByTitle { get; } = Rows.Where(row => row.Mode != null).ToLookup(row => row.ProviderId);
 
@@ -40,12 +46,15 @@ public sealed class ArrQueueSnapshot
     /// <summary>The last write that should expedite watcher reads.</summary>
     internal long WriteTicks => Interlocked.Read(ref _writeTicks);
 
-    /// <summary>Whether request interest or a write warrants the active cadence.</summary>
+    /// <summary>Whether a progress route has been read in the last two minutes.</summary>
     internal bool HasInterest(DateTimeOffset now) =>
-        now.UtcTicks - Interlocked.Read(ref _interestTicks) < TimeSpan.FromMinutes(2).Ticks
-        || now.UtcTicks - WriteTicks < TimeSpan.FromMinutes(10).Ticks;
+        now.UtcTicks - Interlocked.Read(ref _interestTicks) < TimeSpan.FromMinutes(2).Ticks;
 
-    /// <summary>Replaces one destination only after a complete read.</summary>
+    /// <summary>Whether a JE write started the fast queue window.</summary>
+    internal static bool HasRecentWrite(DateTimeOffset now, long writeTicks) =>
+        now.UtcTicks - writeTicks < TimeSpan.FromSeconds(60).Ticks;
+
+    /// <summary>Publishes one destination’s current visible rows.</summary>
     internal void Publish(long generation, ArrProgressDestination destination, ArrProgressRow[] rows, DateTimeOffset now)
     {
         lock (_gate)

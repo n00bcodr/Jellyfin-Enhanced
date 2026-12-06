@@ -22,6 +22,9 @@ internal static class ArrProgressConfiguration
 
     /// <summary>The configured active queue cadence, in seconds.</summary>
     internal static int PollSeconds(PluginConfiguration config) => Math.Clamp(config.DownloadsPollIntervalSeconds, 5, 300);
+
+    /// <summary>The maximum interval while tracking live rows.</summary>
+    internal static int LivePollSeconds(int poll) => Math.Min(poll, 5);
 }
 
 /// <summary>The enabled destination and the mappings captured for a watcher pass.</summary>

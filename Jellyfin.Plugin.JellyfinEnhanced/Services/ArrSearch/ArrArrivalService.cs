@@ -18,7 +18,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private readonly Dictionary<string, DestinationState> _state = new(StringComparer.Ordinal);
     private long _generation = -1;
 
-    /// <summary>Runs the watcher every two seconds.</summary>
+    /// <summary>Runs the watcher on a one-second tick while enabled to honor odd-second cadences.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
@@ -26,7 +26,9 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         {
             try
             {
-                await TickAsync(JellyfinEnhanced.Instance?.Configuration, DateTimeOffset.UtcNow, stoppingToken).ConfigureAwait(false);
+                var enabled = await TickAsync(JellyfinEnhanced.Instance?.Configuration, DateTimeOffset.UtcNow, stoppingToken).ConfigureAwait(false);
+                var period = TimeSpan.FromSeconds(enabled ? 1 : 2);
+                if (timer.Period != period) timer.Period = period;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -40,8 +42,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
-    /// <summary>Reads due destinations in parallel, with at most one read in progress per destination.</summary>
-    internal async Task TickAsync(PluginConfiguration? config, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Reads due destinations in parallel. The hosted loop awaits each tick before starting another.</summary>
+    internal async Task<bool> TickAsync(PluginConfiguration? config, DateTimeOffset now, CancellationToken ct)
     {
         var (ring, arrival) = ArrProgressConfiguration.Gates(config);
         if (!ring && !arrival)
@@ -49,7 +51,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             _state.Clear();
             snapshot.Reset(-1);
             _generation = -1;
-            return;
+            return false;
         }
 
         var captured = ArrInstanceConfiguration.Capture(config!);
@@ -73,6 +75,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         }
 
         await Task.WhenAll(reads).ConfigureAwait(false);
+        return true;
     }
 
     private async Task ReadDestinationAsync(ArrProgressDestination destination, DestinationState state, long generation,
@@ -81,26 +84,53 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var write = snapshot.WriteTicks;
         var wake = state.WriteTicks < write;
         state.WriteTicks = write;
-        var active = state.Rows.Length > 0 || snapshot.HasInterest(now);
-        if (wake || now >= state.QueueAt.AddSeconds(active ? poll : 300))
+        var watching = snapshot.HasInterest(now);
+        var queueSeconds = ArrQueueSnapshot.HasRecentWrite(now, write) ? 3
+            : watching && state.HasLiveRows ? ArrProgressConfiguration.LivePollSeconds(poll)
+            : watching || state.Rows.Length > 0 ? poll : 300;
+        // Queue publication precedes history admission for this destination. A read begun before
+        // admission cannot publish afterward, and every subsequent read applies the suppression.
+        var publish = false;
+        if (wake || now >= state.QueueAt.AddSeconds(queueSeconds))
         {
             state.QueueAt = now;
-            var rows = await ReadQueueAsync(destination, state, generation, ct).ConfigureAwait(false);
-            if (rows != null && generation == ArrInstanceConfiguration.Generation)
+            var result = await ReadQueueAsync(destination, state, generation, ct).ConfigureAwait(false);
+            if (result is { } read && generation == ArrInstanceConfiguration.Generation)
             {
-                var ids = rows.Select(row => row.Id).ToHashSet();
+                var previous = state.Rows.ToDictionary(row => row.Id);
+                var ids = read.Rows.Select(row => row.Id).ToHashSet();
                 foreach (var gone in state.Rows.Where(row => !ids.Contains(row.Id)))
                 {
-                    state.Disappeared[gone.ArrId] = now.AddMinutes(2);
+                    if (gone.DownloadId == null || !state.HiddenDownloads.ContainsKey(gone.DownloadId))
+                        state.Disappeared[gone.ArrId] = now.AddMinutes(2);
                     state.HistoryAt = DateTimeOffset.MinValue;
                 }
 
-                if (rows.Any(row => row.ImportDue) && !state.Rows.Any(row => row.ImportDue))
+                if (read.Complete && state.HiddenDownloads.Count > 0)
+                {
+                    var listed = read.Rows.Select(row => row.DownloadId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var gone in state.HiddenDownloads.Keys.Where(id => !listed.Contains(id)).ToArray())
+                    {
+                        state.HiddenDownloads.Remove(gone);
+                        state.HistoryAt = DateTimeOffset.MinValue;
+                    }
+                }
+
+                if (read.Rows.Any(row => row.ImportDue) && !state.Rows.Any(row => row.ImportDue))
                     state.HistoryAt = DateTimeOffset.MinValue;
-                state.Rows = rows;
-                snapshot.Publish(generation, destination, rows, now);
+                state.Rows = read.Rows.Select(row => previous.TryGetValue(row.Id, out var old)
+                    && (row.Mode != old.Mode || row.Pct != old.Pct) ? row with { Live = true } : row).ToArray();
+                publish = true;
             }
         }
+
+        foreach (var expired in state.HiddenDownloads.Where(pair => pair.Value <= now).ToArray())
+        {
+            state.HiddenDownloads.Remove(expired.Key);
+            publish = true;
+        }
+
+        if (publish) PublishQueue(destination, state, generation, now);
 
         if (!arrival || generation != ArrInstanceConfiguration.Generation) return;
         foreach (var expired in state.Disappeared.Where(pair => pair.Value <= now).ToArray())
@@ -110,11 +140,18 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         if (wake || now >= state.HistoryAt.AddSeconds(historySeconds))
         {
             state.HistoryAt = now;
-            await ReadHistoryAsync(destination, state, generation, ct).ConfigureAwait(false);
+            await ReadHistoryAsync(destination, state, generation, now, ct).ConfigureAwait(false);
         }
     }
 
-    private async Task<ArrProgressRow[]?> ReadQueueAsync(ArrProgressDestination destination, DestinationState state,
+    private void PublishQueue(ArrProgressDestination destination, DestinationState state, long generation, DateTimeOffset now)
+    {
+        var visible = state.Rows.Where(row => row.DownloadId == null || !state.HiddenDownloads.ContainsKey(row.DownloadId)).ToArray();
+        state.HasLiveRows = visible.Any(row => row.Live);
+        snapshot.Publish(generation, destination, visible, now);
+    }
+
+    private async Task<(ArrProgressRow[] Rows, bool Complete)?> ReadQueueAsync(ArrProgressDestination destination, DestinationState state,
         long generation, CancellationToken ct)
     {
         var include = destination.Movie ? "includeMovie=false&pageSize=200"
@@ -169,7 +206,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         if (records.Count != rows.Count) return null; // A queue changed under pagination.
         // An incomplete listing may update known rows but cannot evict one that was not read.
         if (truncated && state.Rows.Any(old => !rows.ContainsKey(old.Id))) return null;
-        return rows.Values.ToArray();
+        return (rows.Values.ToArray(), !truncated);
     }
 
     /// <summary>Classifies raw arr state without turning a warned download into an import hold.</summary>
@@ -195,11 +232,16 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var episode = row["episode"] as JsonObject;
         return new(id, arrId, provider, path, IntN(episode?["seasonNumber"] ?? row["seasonNumber"]),
             IntN(episode?["episodeNumber"] ?? row["episodeNumber"]), IntN(episode?["episodeNumberEnd"] ?? row["episodeNumberEnd"]),
-            IntN(episode?["tvdbId"]), mode, mode == "pct" ? pct : null, mode != null && (mode == "almost" || pct == 100));
+            IntN(episode?["tvdbId"]), mode, mode == "pct" ? pct : null, mode != null && (mode == "almost" || pct == 100))
+        {
+            DownloadId = Str(row["downloadId"]),
+            Live = mode == "pct" || (mode == "almost" && rawStatus != "importblocked"
+                && normalized is "importpending" or "importing"),
+        };
     }
 
     private async Task ReadHistoryAsync(ArrProgressDestination destination, DestinationState state, long generation,
-        CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct)
     {
         var since = Uri.EscapeDataString(state.Watermark.AddSeconds(-1).ToString("o", CultureInfo.InvariantCulture));
         var include = destination.Movie ? "includeMovie=true" : "includeSeries=true&includeEpisode=true";
@@ -224,6 +266,14 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             {
                 refused = refused == null || entry.Date < refused ? entry.Date : refused;
                 continue;
+            }
+
+            state.QueueAt = DateTimeOffset.MinValue;
+            if (entry.DownloadId is { Length: > 0 } downloadId)
+            {
+                state.HiddenDownloads[downloadId] = now.AddMinutes(2);
+                if (state.Rows.Any(row => string.Equals(row.DownloadId, downloadId, StringComparison.OrdinalIgnoreCase)))
+                    PublishQueue(destination, state, generation, now);
             }
 
             state.Seen[key] = entry;
@@ -261,10 +311,10 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var episode = record["episode"] as JsonObject;
         var import = new ArrImport(destination.Key, destination.Movie, id, path, Str(title?["path"]),
             Int(title?[destination.Movie ? "tmdbId" : "tvdbId"]), IntN(episode?["seasonNumber"]), IntN(episode?["episodeNumber"]));
-        return new(import, date, Int(record[destination.Movie ? "movieId" : "seriesId"]));
+        return new(import, date, Int(record[destination.Movie ? "movieId" : "seriesId"]), Str(record["downloadId"]));
     }
 
-    private sealed record HistoryImport(ArrImport Import, DateTimeOffset Date, int ArrId);
+    private sealed record HistoryImport(ArrImport Import, DateTimeOffset Date, int ArrId, string? DownloadId);
 
     private sealed class DestinationState(DateTimeOffset replayStart)
     {
@@ -275,7 +325,9 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         public DateTimeOffset HistoryAt { get; set; } = DateTimeOffset.MinValue;
         public long WriteTicks { get; set; }
         public bool Refused { get; set; }
+        public bool HasLiveRows { get; set; }
         public ArrProgressRow[] Rows { get; set; } = [];
+        public Dictionary<string, DateTimeOffset> HiddenDownloads { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<int, DateTimeOffset> Disappeared { get; } = new();
         public Dictionary<int, (int Provider, string? Path)> Titles { get; } = new();
         public Dictionary<string, HistoryImport> Seen { get; } = new(StringComparer.Ordinal);

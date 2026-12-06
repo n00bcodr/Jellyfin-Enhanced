@@ -243,6 +243,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
             }
         }
 
+        /// <summary>Whether any import still has an active hold.</summary>
+        internal bool HasActive
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    var now = _now();
+                    return _byPath.Values.Any(e => Holds(e, now));
+                }
+            }
+        }
+
         /// <summary>Returns active holds for a response snapshot.</summary>
         internal IReadOnlyList<ImportReadinessEntry> Active()
         {

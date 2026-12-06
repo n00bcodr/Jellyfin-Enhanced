@@ -20,7 +20,9 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     internal object Revision(PluginConfiguration config, bool arrival, DateTimeOffset now)
     {
         var view = Read(config, arrival, now);
-        return new { rev = view.Revision, next = ArrProgressConfiguration.PollSeconds(config) };
+        var fast = view.Queues.Any(destination => destination.HasLiveRows) || (arrival && readiness.HasActive)
+            || ArrQueueSnapshot.HasRecentWrite(now, queue.WriteTicks);
+        return new { rev = view.Revision, next = fast ? 3 : ArrProgressConfiguration.PollSeconds(config) };
     }
 
     /// <summary>Returns progress for visible requested items that still have activity.</summary>
@@ -30,16 +32,21 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
         var copies = new Dictionary<(bool Movie, int Provider), BaseItem[]>();
         var result = new List<ArrProgressCard>();
+        var live = false;
         foreach (var item in items)
         {
             var title = ArrItemResolver.Resolve(item, library);
             if (title.Kind == ArrMediaKind.Unknown) continue;
             var activity = Activity(item, title, view, holds, copies, now);
             if (Compose(activity, item is Video && Playable(item)) is { } progress)
+            {
+                live |= activity.Rows.Any(row => row.Live);
                 result.Add(new(item.Id.ToString("N"), progress.Mode, progress.Pct, progress.Upgrade));
+            }
         }
 
-        var next = result.Any(entry => entry.Mode == "almost") ? 2 : ArrProgressConfiguration.PollSeconds(config);
+        var poll = ArrProgressConfiguration.PollSeconds(config);
+        var next = result.Any(entry => entry.Mode == "almost") ? 2 : live ? ArrProgressConfiguration.LivePollSeconds(poll) : poll;
         return new { rev = view.Revision, next, items = result };
     }
 
@@ -69,6 +76,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         }
 
         var progress = Compose(activity, item is Video && playable);
+        var poll = ArrProgressConfiguration.PollSeconds(config);
         return new
         {
             id = item.Id.ToString("N"),
@@ -81,7 +89,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             readyEpisodes,
             progress = ring ? progress : null,
             next = activity.Held || progress?.Mode == "almost" ? 2
-                : progress != null ? ArrProgressConfiguration.PollSeconds(config)
+                : progress != null ? (activity.Rows.Any(row => row.Live) ? ArrProgressConfiguration.LivePollSeconds(poll) : poll)
                 : activity.Recent ? 3 : (int?)null,
             rev = view.Revision,
         };

@@ -146,6 +146,117 @@ public sealed class IntegrationArrArrivalServiceTests
         Assert.Equal(calls, transport.Calls);
     }
 
+    [Theory]
+    [InlineData("downloading", true, false, 5)]
+    [InlineData("downloading", false, false, 30)]
+    [InlineData("importPending", true, false, 5)]
+    [InlineData("importing", true, false, 5)]
+    [InlineData("importBlocked", true, false, 30)]
+    [InlineData("queued", true, false, 30)]
+    [InlineData("paused", true, false, 30)]
+    [InlineData("delay", true, false, 30)]
+    [InlineData("downloadClientUnavailable", true, false, 30)]
+    [InlineData("warning", true, false, 30)]
+    [InlineData("unknownSize", true, false, 30)]
+    [InlineData(null, true, false, 30)]
+    [InlineData(null, false, false, 300)]
+    [InlineData(null, false, true, 3)]
+    public async Task QueueCadenceUsesWriteWindowLiveRowsAndInterest(string? state, bool watching, bool wake, int interval)
+    {
+        using var fixture = new CoreFixture();
+        using var bridge = Create(fixture, new FakeLibraryAccess(), out var config, out var readiness);
+        config.SonarrInstances = "[]";
+        config.DownloadsPollIntervalSeconds = 30;
+        var now = DateTimeOffset.UtcNow;
+        var queueReads = 0;
+        var historyReads = 0;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/queue"))
+            {
+                queueReads++;
+                return Task.FromResult(IntegrationTransport.Response(MovieQueue(state)));
+            }
+            if (path.EndsWith("/history/since"))
+            {
+                historyReads++;
+                return Task.FromResult(IntegrationTransport.Response("[]"));
+            }
+            return Task.FromResult(IntegrationTransport.Response(MovieDetails(7)));
+        });
+        var snapshot = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+
+        await watcher.TickAsync(config, now.AddSeconds(-1), default);
+        if (watching) snapshot.MarkInterest(now);
+        if (wake)
+        {
+            snapshot.Wake(now);
+            await watcher.TickAsync(config, now, default);
+            Assert.Equal(2, historyReads);
+        }
+        else
+        {
+            now = now.AddSeconds(-1);
+        }
+
+        var initial = wake ? 2 : 1;
+        Assert.Equal(initial, queueReads);
+        await watcher.TickAsync(config, now.AddSeconds(interval - 1), default);
+        Assert.Equal(initial, queueReads);
+        await watcher.TickAsync(config, now.AddSeconds(interval), default);
+        Assert.Equal(initial + 1, queueReads);
+
+        if (wake)
+        {
+            await watcher.TickAsync(config, now.AddSeconds(59), default);
+            Assert.Equal(4, queueReads);
+            await watcher.TickAsync(config, now.AddSeconds(358), default);
+            Assert.Equal(4, queueReads);
+            await watcher.TickAsync(config, now.AddSeconds(359), default);
+            Assert.Equal(5, queueReads);
+        }
+
+        var calls = transport.Calls;
+        config.ArrStatusArtworkProgressEnabled = config.ArrArrivalEnabled = false;
+        snapshot.Wake(now.AddMinutes(10));
+        await watcher.TickAsync(config, now.AddMinutes(10), default);
+        Assert.Equal(calls, transport.Calls);
+        Assert.Empty(snapshot.Read(Generation(config), readiness, false).Queues);
+    }
+
+    internal static string MovieDetails(int id) => JsonSerializer.Serialize(new
+    {
+        id, tmdbId = id == 7 ? 42 : 43, path = id == 7 ? "/movies/Dune" : "/movies/Other", title = "Private title",
+    });
+
+    internal static string MovieQueue(string? state, bool matching = true, bool secondMatch = false, bool unrelated = false)
+    {
+        if (state == null) return """{"page":1,"pageSize":200,"totalRecords":0,"records":[]}""";
+        var rows = new List<object>();
+        if (matching) rows.Add(Row(100, 7, "407ABCD"));
+        if (secondMatch) rows.Add(Row(101, 7, "407abcd"));
+        if (unrelated) rows.Add(Row(102, 8, "42FEDC"));
+        return JsonSerializer.Serialize(new { page = 1, pageSize = 200, totalRecords = rows.Count, records = rows });
+
+        object Row(int id, int movieId, string downloadId) => new
+        {
+            id, movieId, downloadId, title = "Private release",
+            status = state switch
+            {
+                "importPending" or "importing" => "completed",
+                "importBlocked" => "warning",
+                "warning" or "unknownSize" => "downloading",
+                _ => state,
+            },
+            trackedDownloadState = state is "importPending" or "importing" or "importBlocked" ? state : "downloading",
+            trackedDownloadStatus = state is "warning" or "importBlocked" ? "warning" : "ok",
+            size = state == "unknownSize" ? 0 : 100,
+            sizeleft = state is "importPending" or "importing" or "importBlocked" ? 0 : 25,
+        };
+    }
+
     private static HistoryRow History(int id, DateTimeOffset at, string file)
         => new(id, "downloadFolderImported", at, 1, new(file), new(42, "/tv/Show"), new(1, id));
 
