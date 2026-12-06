@@ -13,7 +13,9 @@
 //     its successor, which the page moves to in the same history entry, after
 //     checking the viewer can open it; none: the page stays as it is.
 //   - Season or series: ONE coalesced redraw per view visit once more episodes are
-//     ready (a burst waits to settle, never past a cap), never another on that visit.
+//     ready, or once Jellyfin removed one of its rows (the episode a renamed upgrade
+//     replaced, with as many ready); a burst waits to settle, never past a cap, and
+//     there is never another on that visit.
 // Triggers: each R3 read progress-details.js hands over, and Jellyfin's own
 // LibraryChanged message about the page's item, season or series. A change
 // waits while the viewer types, plays, presses or has a dialog open, is checked
@@ -81,12 +83,20 @@
      */
     const keys = new Map();
     /**
-     * What each details view was last drawn with (view -> {id, base, reloadedAt}). Jellyfin restores a
+     * What each details view was last drawn with (view -> {id, base, reloadedAt, removed}). Jellyfin restores a
      * view it showed before as it was drawn, without reading its item again (Back from an episode to its
      * season): that view's first read is compared with this, not taken as what it shows.
-     * @type {WeakMap<HTMLElement, {id: string, base: Object, reloadedAt: number}>}
+     * @type {WeakMap<HTMLElement, {id: string, base: Object, reloadedAt: number, removed: number}>}
      */
     let drawn = new WeakMap();
+    /**
+     * The last time Jellyfin removed something from each folder (folder id -> a running number, the most
+     * recent 50): a season or series view drawn before its folder's last removal still shows the row
+     * Jellyfin removed (an episode a renamed upgrade replaced), even with as many episodes ready.
+     * @type {Map<string, number>}
+     */
+    const removals = new Map();
+    let removalCount = 0;
 
     /**
      * Normalised item id.
@@ -281,12 +291,13 @@
         const known = keys.get(norm(itemId));
         const last = drawn.get(view);
         const shownBefore = last && last.id === itemId ? last : null;
+        const removedSince = !!shownBefore && (removals.get(norm(itemId)) || 0) > (shownBefore.removed || 0);
         const state = {
             view, id: itemId, key: known?.key || null, parent: known?.parent || null, kind: null,
             base: shownBefore?.base || null, pending: null, timer: null, probeTimer: null, lostTimer: null, lostTries: 0, libraryDue: false, checking: false,
             reloadedAt: shownBefore?.reloadedAt || 0, tried: new Set(), parents: new Set([norm(itemId)]), refreshed: false, truth: null,
             drawing: null, failures: null, abandoned: null, latest: null, pickerSeen: false,
-            settleTimer: null, endSettle: null, refreshing: false, epoch: JE.session?.getEpoch?.()
+            settleTimer: null, endSettle: null, refreshing: false, epoch: JE.session?.getEpoch?.(), removedSince
         };
         page = state;
         trackInteraction();
@@ -331,12 +342,29 @@
     }
 
     /**
-     * Records what the page is drawn with now (for when Jellyfin restores its view).
+     * Records what the page is drawn with now (for when Jellyfin restores its view), with the last
+     * removal from its item it shows.
      * @param {Object} state Page state.
      * @returns {void}
      */
     function drew(state) {
-        drawn.set(state.view, { id: state.id, base: state.base, reloadedAt: state.reloadedAt });
+        drawn.set(state.view, { id: state.id, base: state.base, reloadedAt: state.reloadedAt, removed: removals.get(norm(state.id)) || 0 });
+    }
+
+    /**
+     * Notes the folders Jellyfin removed something from (and not removed themselves) in a LibraryChanged message.
+     * @param {Object} data Message data.
+     * @returns {Set<string>} Their ids.
+     */
+    function noteRemovals(data) {
+        const gone = new Set((data.ItemsRemoved || []).map(norm));
+        const folders = new Set((data.FoldersRemovedFrom || []).map(norm).filter(id => id && !gone.has(id)));
+        for (const id of folders) {
+            removals.delete(id);
+            removals.set(id, ++removalCount);
+            if (removals.size > KEYS_KEPT) removals.delete(removals.keys().next().value);
+        }
+        return folders;
     }
 
     /**
@@ -519,13 +547,18 @@
      * Jellyfin's LibraryChanged message: when it names the page's item, season, series or parent,
      * the page's item is read again (once for messages close together). A page whose item is gone
      * asks for its successor on that read even after its own look-ups ran out: the message may be
-     * Jellyfin adding it.
+     * Jellyfin adding it. A season or series page Jellyfin removed a row from (the episode a renamed
+     * upgrade replaced: its count need not rise) gets its one redraw too; a view that isn't followed
+     * now gets it when Jellyfin restores it with Back.
      * @param {Object} data Message data.
      * @returns {void}
      */
     function onLibrary(data) {
+        if (!data || !JE.arrProgress.arrivalOn()) return;
+        const removedFrom = noteRemovals(data);
         const state = page;
-        if (!state || !data || !JE.arrProgress.arrivalOn()) return;
+        if (!state) return;
+        if (removedFrom.has(norm(state.id)) && state.base && listPage(state)) plan(state, { kind: 'reload', base: state.base, listed: true });
         const ids = [].concat(data.ItemsAdded || [], data.ItemsUpdated || [], data.ItemsRemoved || [], data.FoldersAddedTo || [], data.FoldersRemovedFrom || []);
         if (!ids.some(id => state.parents.has(norm(id)))) return;
         if (state.probeTimer) return;
@@ -578,6 +611,11 @@
             return;
         }
         if (!listPage(state)) track(state, now);
+        // A restored season or series view still shows a row Jellyfin removed while the viewer was away.
+        if (state.removedSince) {
+            state.removedSince = false;
+            if (listPage(state)) plan(state, { kind: 'reload', base: state.base, listed: true });
+        }
         if (differs(now, expected(state))) plan(state, { kind: 'reload', base: now });
     }
 
@@ -629,9 +667,10 @@
      * season or series page waits for its arrivals to settle, and after its one redraw only
      * advances what this visit compares with (no second redraw); what the view was drawn with
      * stays, so the view restored with Back later catches up on them. A replace for the target
-     * already pending keeps the pending action (its destination check is not restarted).
+     * already pending keeps the pending action (its destination check is not restarted). A `listed`
+     * redraw (Jellyfin removed a row from the page) counts as a change although its count didn't rise.
      * @param {Object} state Page state.
-     * @param {{kind: 'replace'|'reload', target?: string, base?: Object}} action Action.
+     * @param {{kind: 'replace'|'reload', target?: string, base?: Object, listed?: boolean}} action Action.
      * @returns {void}
      */
     function plan(state, action) {
@@ -656,7 +695,7 @@
             ? { kind: 'reload', base: listPage(state) ? higher(waiting.base, action.base) : action.base, since: waiting.since }
             : { kind: 'reload', base: action.base, since: now };
         state.pending = next;
-        const changed = !waiting || differs(next.base, waiting.base);
+        const changed = !waiting || action.listed || differs(next.base, waiting.base);
         if (!changed && (state.timer || state.checking)) return;
         schedule(state, Math.min(timing.batch, next.since + timing.batchMax - now));
     }
@@ -957,6 +996,7 @@
         drop();
         unlisten();
         keys.clear();
+        removals.clear();
         drawn = new WeakMap();
     });
 
