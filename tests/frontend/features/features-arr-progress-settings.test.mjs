@@ -211,3 +211,17 @@ test('regression R2-19: Path Mappings accept exactly the absolute paths the serv
     assert.match(error.textContent, /both paths must be absolute/, bad);
   }
 });
+
+test('regression R2-20: the Path Mappings docs name every rule the form and the server apply', () => {
+  const docs = resolve(jsRoot, '../../docs/arr');
+  const settings = readFileSync(join(docs, 'arr-settings.md'), 'utf8');
+  const rules = settings.slice(settings.indexOf('??? info "Path mapping rules"'));
+  const rulesText = rules.slice(0, rules.indexOf('\n\n'));
+  const trouble = readFileSync(join(docs, 'troubleshooting-support.md'), 'utf8').split('\n').find(line => line.includes('**Path Mappings** shows a line in red'));
+  for (const [name, text] of [['arr-settings.md', rulesText], ['troubleshooting-support.md', trouble]]) {
+    assert.match(text, /`\.`/, `${name}: "." as a folder name`);
+    assert.match(text, /`\.\.`/, `${name}: ".." as a folder name`);
+    assert.match(text, /control character/, `${name}: control characters`);
+  }
+  assert.match(rulesText, /`\\media\\tv`/, 'arr-settings.md: a root-relative backslash path is absolute too');
+});

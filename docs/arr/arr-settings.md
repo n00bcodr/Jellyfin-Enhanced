@@ -128,7 +128,7 @@ For example:
 ```
 
 ??? info "Path mapping rules"
-    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not contain `..`. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Save Settings** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
+    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv` or `\media\tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not have `.` or `..` as a folder name (`/media/./tv`, `/media/../tv`) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Save Settings** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
 
 ## Link Behaviour
 
