@@ -23,13 +23,13 @@
         flush: 300,
         /** Ids per request (the route takes at most 200). */
         batch: 200,
-        /** An answer is reused this long for a card scrolled back to. */
+        /** An answer is reused this long for a card scrolled back to (and only while `rev` has not moved since). */
         ttl: 60000,
         /** Pauses before asking again for the cards of a failed batch (the last one repeats). */
         retry: [5000, 15000, 60000]
     };
 
-    /** @type {Map<string, {progress: Object|null, at: number}>} item id -> last answer */
+    /** @type {Map<string, {progress: Object|null, at: number, rev: string|null}>} item id -> last answer, and the `rev` it was read at */
     const cache = new Map();
     const queued = new Set();
     const inFlight = new Set();
@@ -167,7 +167,8 @@
                 if (id) answered.set(id, { mode: item.mode, pct: item.pct ?? null, upgrade: item.upgrade === true });
             }
             const now = Date.now();
-            for (const id of valid) cache.set(id, { progress: answered.get(id) || null, at: now });
+            const rev = typeof answer.data.rev === 'string' ? answer.data.rev : null;
+            for (const id of valid) cache.set(id, { progress: answered.get(id) || null, at: now, rev });
             paintAll(new Set(valid));
             JE.arrProgress.kickRev(JE.arrProgress.nextMs(answer.data.next));
         }
@@ -203,17 +204,30 @@
     }
 
     /**
-     * Queues a card's item for the next batch, or paints it from a fresh answer.
+     * Whether a cached answer still stands: younger than the TTL and read at the `rev` the
+     * poller holds now. A card that was out of view when `rev` moved was not read again then,
+     * so its answer may show a download that has since finished.
+     * @param {{at: number, rev: string|null}|undefined} entry Cached answer.
+     * @returns {boolean} Reusable.
+     */
+    function fresh(entry) {
+        return !!entry && Date.now() - entry.at < timing.ttl && entry.rev !== null && entry.rev === JE.arrProgress.lastRev();
+    }
+
+    /**
+     * Queues a card's item for the next batch, or paints it from a fresh answer. A stale one
+     * is dropped and read again; its ring stays until the new answer.
      * @param {Element} card Card.
      * @param {string} id Item id.
      * @returns {void}
      */
     function want(card, id) {
         const entry = cache.get(id);
-        if (entry && Date.now() - entry.at < timing.ttl) {
+        if (fresh(entry)) {
             paint(card, entry.progress);
             return;
         }
+        if (entry) forget(id);
         queued.add(id);
         if (!flushTimer) flushTimer = setTimeout(flush, timing.flush);
     }

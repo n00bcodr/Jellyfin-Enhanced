@@ -309,3 +309,22 @@ test('regression R1-7: a "disabled" R4 reply from the previous session never swi
   assert.equal(h.P.ringOn(), true);
 });
 
+test('regression R1-8: a card scrolled back after rev changed while it was away is read again, and its finished ring goes', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 99 });
+  const { h } = await grid(t, 2, { server });
+  const [a, b] = h.cards();
+  assert.ok(await h.until(() => h.ring(a)?.textContent === '99%'));
+  // A leaves the observer margin; B stays in view and keeps rev followed.
+  h.io.intersect([a], false);
+  // The import finishes: rev moves, only B (in view) is read again.
+  server.progress.delete(hex(1));
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.server.count('progress') === 2 && h.P.lastRev() === 'r2'));
+  assert.deepEqual([...h.server.of('progress')[1].options.body.ids], [hex(2)]);
+  // A comes back within the cache TTL; rev stays put.
+  h.io.intersect([a]);
+  assert.ok(await h.until(() => !h.ring(a)), 'the 99% ring is not reused once rev changed');
+  assert.ok(h.server.of('progress').some((c, i) => i >= 2 && c.options.body.ids.includes(hex(1))), 'A was read again');
+  assert.equal(h.ring(b), null);
+});
