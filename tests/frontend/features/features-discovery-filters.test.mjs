@@ -885,6 +885,38 @@ test('all / any chosen before anything is ticked is kept; the keys and a remote 
   assert.equal(body.querySelector('.jellyseerr-menu-match').hidden, true);
 });
 
+test('on a TV a range is one stop: left and right move along it, and in a field from its edge', { skip: !hasMenu && 'the menu module is not there yet' }, t => {
+  for (const tv of [true, false]) {
+    const h = setup(t, { lists: FILTER_LISTS, genres: COMEDY });
+    if (tv) h.document.documentElement.classList.add('layout-tv');
+    const s = section(h, { name: 'network' });
+    s.button.click();
+    const [low, high] = bodyOf(h, 'score').querySelectorAll('.jellyseerr-menu-input');
+    const press = key => h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    low.focus();
+    press('ArrowRight');
+    assert.equal(h.document.activeElement, tv ? high : low);
+    if (!tv) {
+      press('ArrowDown');
+      assert.equal(h.document.activeElement, high, 'elsewhere the fields are stops of their own');
+      continue;
+    }
+    press('ArrowLeft');
+    assert.equal(h.document.activeElement, low);
+    press('ArrowDown');
+    assert.ok(!low.parentElement.contains(h.document.activeElement), 'down passes the row');
+    press('ArrowUp');
+    assert.equal(h.document.activeElement, low, 'up enters it at its start');
+    // The caret has left and right until it is at the field's edge.
+    low.value = '7';
+    low.setSelectionRange(1, 1);
+    press('ArrowLeft');
+    assert.equal(h.document.activeElement, low, 'the caret moves');
+    press('ArrowRight');
+    assert.equal(h.document.activeElement, high);
+  }
+});
+
 test("a list its page matches by all of them (a tag's keywords) takes no 'any' from a link or a saved set", { skip: !hasMenu && 'the menu module is not there yet' }, t => {
   const h = setup(t, { genres: COMEDY });
   const header = h.document.createElement('div');
