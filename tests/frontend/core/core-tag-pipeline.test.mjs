@@ -188,12 +188,16 @@ test('with no server tag data to wait for, cards that draw nothing are gone thro
  // The server cache is off and the local caches are cold: every card is a miss, queued for the batch fetch, which
  // starts once the whole page has been scanned. Those slices cost next to nothing and are sized for it.
  const ids=Array.from({length:120},(_,i)=>i.toString(16).padStart(32,'0'));
+ // The clock is fixed: slices are sized from the time a card measured, so on a slow runner the same slices
+ // cost real milliseconds and the scan took more of them than this asserts. Zero cost is the case under test.
  const idle=[],timers=[],calls=[];
  const h=createHarness({html:ids.map(id=>card.replace('AA-BB',id)).join(''),
   globals:{requestIdleCallback:fn=>{idle.push(fn);return idle.length;},setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout(){}},
   apiClient:{ajax:async options=>{calls.push(options);return {Items:[]};}},
   JE:{pluginConfig:{TagCacheServerMode:false},currentSettings:{qualityTagsEnabled:true},helpers:{onBodyMutation(){},onNavigate(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}}}});
- t.after(()=>h.close());h.load('tags/tag-pipeline.js');
+ t.after(()=>h.close());
+ Object.defineProperty(h.window,'performance',{configurable:true,value:{now:()=>0}});
+ h.load('tags/tag-pipeline.js');
  h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,render(){},renderFromCache:()=>false});
  h.JE.tagPipeline.scheduleScan();
  let slices=0;
