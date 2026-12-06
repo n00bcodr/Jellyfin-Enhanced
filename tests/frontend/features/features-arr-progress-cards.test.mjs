@@ -4,7 +4,7 @@
 // scrolled; an item-menu write drops that item's answer; a percentage change updates the ring in place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, queueNext, setupProgress } from '../helpers/arr-progress.mjs';
 
 const page = cards => `<div class="page libraryPage">${cards}</div>`;
 
@@ -441,6 +441,50 @@ test('regression R3-6: an idle details read made at an older rev, landing after 
   h.io.intersect(h.cards());
   assert.ok(await h.until(() => h.P.lastRev() === 'r2'), 'the card\'s read set the first rev');
   held.release();
+  assert.ok(await h.until(() => h.server.count('item') >= 2, 500), 'the page reads its item again');
+  assert.ok(await h.until(() => h.document.querySelectorAll('.detailImageContainer .je-arr-art-busy').length === 2), 'and shows the download');
+});
+
+test('regression R4-5: a card read queued behind later ones, answered at a newer rev, does not hide that change from rev', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const [m, n] = [hex(1), hex(2)];
+  server.progress.set(n, { mode: 'almost' });
+  const h = setupProgress(t, { html: page(cardHtml(m) + cardHtml(n)), server });
+  assert.ok(await h.until(() => h.io.observed().length === 2));
+  // M's batch is made first but waits in api-client's low lane (demoted on a navigation): the server has not read it.
+  const queued = queueNext(server, 'progress');
+  h.io.intersect([h.cards()[0]]);
+  assert.ok(await h.until(queued.asked));
+  // N's batch, made later, goes out at once and answers r1: N is almost ready; rev is followed at r1.
+  h.io.intersect([h.cards()[1]]);
+  assert.ok(await h.until(() => h.ring(h.cards()[1])?.classList.contains('je-arr-art-almost')));
+  assert.ok(await h.until(() => h.server.count('rev') >= 1 && h.P.lastRev() === 'r1'));
+  // N's import finishes: the server moves to r2 and stays there. Then M's queued batch reaches it and answers r2.
+  server.progress.delete(n);
+  server.rev = 'r2';
+  const asked = h.server.count('progress');
+  queued.release();
+  assert.ok(await h.until(() => h.server.count('progress') > asked), 'M\'s batch is answered');
+  assert.ok(await h.until(() => !h.ring(h.cards()[1]), 500), 'rev\'s change reaches N: it is read again and its ring goes');
+  assert.ok(h.server.of('progress').some((c, i) => i > asked && c.options.body.ids.includes(n)), 'N was read again');
+});
+
+test('regression R4-5: at boot, a page read answered at r1 is not superseded by an earlier-made card read answered later at r2', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const id = '9dbfb432fc735d2d804ec29ba1bc8d7b';
+  server.items.set(id, () => ({ kind: 'movie', key: 'movie:tmdb:1', parentId: null, ready: false, versions: 0, fp: null, readyEpisodes: null, next: null }));
+  const h = setupProgress(t, { html: detailsHtml('Movie', id), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=movies`, server, start: false });
+  // A card batch is made first and waits in the low lane; the page's R3, made after it, is served first at r1 (idle).
+  const queued = queueNext(server, 'progress');
+  const card = h.P.fetchProgress([hex(1)]);
+  assert.ok(await h.until(queued.asked));
+  h.JE.initializeArrProgress();
+  assert.ok(await h.until(() => h.server.count('item') === 1 && h.P.lastRev() === 'r1'), 'the page read set the first rev');
+  // A grab starts: the server moves to r2. The queued card batch then reaches it and answers r2.
+  server.progress.set(id, { mode: 'busy' });
+  server.rev = 'r2';
+  queued.release();
+  assert.equal((await card).data.rev, 'r2');
   assert.ok(await h.until(() => h.server.count('item') >= 2, 500), 'the page reads its item again');
   assert.ok(await h.until(() => h.document.querySelectorAll('.detailImageContainer .je-arr-art-busy').length === 2), 'and shows the download');
 });

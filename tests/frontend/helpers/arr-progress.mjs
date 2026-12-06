@@ -231,3 +231,31 @@ export function holdNext(server, route, error) {
   };
   return { asked: () => asked, release: () => release() };
 }
+
+/**
+ * Holds the next call to `route` of a fake server BEFORE the server reads its answer, as api-client's lanes do
+ * when they queue or demote a request (a low request waits behind normal ones, or behind the next page's): the
+ * request was made in one order and reaches the server in another, so it answers with the server's state at
+ * release time.
+ * @param {ReturnType<typeof fakeServer>} server Fake server.
+ * @param {string} route 'progress' | 'rev' | 'item' | 'arrival'.
+ * @returns {{asked: () => boolean, release: () => void}} Control.
+ */
+export function queueNext(server, route) {
+  const plugin = server.plugin;
+  const routeOf = path => path === '/arr/progress' ? 'progress' : path === '/arr/progress/rev' ? 'rev'
+    : path.startsWith('/arr/progress/item/') ? 'item' : path.startsWith('/arr/progress/arrival') ? 'arrival' : path;
+  let armed = true;
+  let asked = false;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  server.plugin = async (path, options) => {
+    if (armed && routeOf(path) === route) {
+      armed = false;
+      asked = true;
+      await gate;
+    }
+    return plugin(path, options);
+  };
+  return { asked: () => asked, release: () => release() };
+}

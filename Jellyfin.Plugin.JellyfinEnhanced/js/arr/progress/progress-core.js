@@ -50,8 +50,6 @@
     const offListeners = new Map();
     /** Bumped on a user switch: answers asked for before are dropped. */
     let generation = 0;
-    /** Counts the progress requests sent (their order: an answer to an earlier one may land later). */
-    let sent = 0;
 
     /**
      * An item id in one form (32 hex, lower case, no dashes), or ''.
@@ -197,21 +195,20 @@
      * One call to a progress route on behalf of the session that asked. An answer that lands
      * after a user or server switch changes nothing kept for the session after it: it neither
      * switches features off nor touches `rev`, and comes back as "aborted" (every caller drops it).
-     * An R1/R3 answer is checked against the `rev` held (noteRev); the R2 poller handles its own.
+     * The `rev` an R1/R3 answer was drawn at is noted (noteRev); the R2 poller handles its own.
      * @param {string} path Path under /JellyfinEnhanced.
      * @param {Object} options Options for call().
      * @param {{ring?: boolean, arrival?: boolean}} offWhenDisabled Features a "disabled" answer switches off.
      * @param {boolean} [ownRev] The answer is R2's (readRev records its `rev`).
-     * @returns {Promise<{outcome: string, data: *, seq: number}>} Answer, and the order its request was sent in.
+     * @returns {Promise<{outcome: string, data: *}>} Answer.
      */
     async function sessionCall(path, options, offWhenDisabled, ownRev) {
         const current = responseGuard();
-        const seq = ++sent;
         const answer = await call(path, options);
-        if (!current()) return { outcome: 'aborted', data: null, seq };
+        if (!current()) return { outcome: 'aborted', data: null };
         if (answer.outcome === 'disabled') markOff(offWhenDisabled);
-        if (answer.outcome === 'ok' && !ownRev) noteRev(answer.data.rev, seq);
-        return { ...answer, seq };
+        if (answer.outcome === 'ok' && !ownRev) noteRev(answer.data.rev);
+        return answer;
     }
 
     /**
@@ -260,12 +257,12 @@
     /** Surfaces following `rev`: name -> { wanted(): boolean, busy?(): boolean, changed(rev): void }. */
     const revListeners = new Map();
     /**
-     * The `rev` every read since the last change was made at or after (null: none yet). A
-     * change of it means something may differ from what a surface drew.
+     * The `rev` the last R2 read answered, or before the first one the first R1/R3 answer's
+     * (null: none yet). A change of it means something may differ from what a surface drew.
      */
     let lastRev = null;
-    /** The order of the request whose answer `lastRev` came from (0: none). */
-    let lastRevSeq = 0;
+    /** The `rev`s R1/R3 answers were drawn at since the last R2 answer (the next one is checked against each). */
+    const drawnRevs = new Set();
     let revTimer = null;
     let revDue = 0;
     let revFailures = 0;
@@ -276,22 +273,20 @@
     let hurryUntil = 0;
 
     /**
-     * Checks an R1/R3 answer's `rev` against the one held. The first one of a sign-in is held;
-     * after that, an answer to a request sent before the one `lastRev` came from, with another
-     * `rev`, may be older and was drawn as it is: `lastRev` goes back to it, so the next R2 read
-     * sees a change and every surface reads again (requests overlap, and `rev` is opaque, so
-     * the order they were sent in is what tells an older answer). Answers to later requests
-     * change nothing: a newer `rev` they carry is R2's to notice.
+     * Notes the `rev` an R1/R3 answer was drawn at; the first one of a sign-in is held until R2
+     * answers. Neither the order requests were made in nor the order answers land in tells
+     * which of two `rev`s is newer: api-client's lanes reorder requests before they go out (a
+     * normal one before low ones, the current page's before an earlier page's), the server reads
+     * `rev` when it serves each, and `rev` is opaque. So the next R2 answer is compared with
+     * every `rev` drawn since the last one: whichever was older, a surface drew something that
+     * may differ from the server's state, and every surface reads again (see readRev).
      * @param {*} rev Rev.
-     * @param {number} seq The order its request was sent in.
      * @returns {void}
      */
-    function noteRev(rev, seq) {
+    function noteRev(rev) {
         if (typeof rev !== 'string' || !rev) return;
-        if (lastRev === null || (rev !== lastRev && seq < lastRevSeq)) {
-            lastRev = rev;
-            lastRevSeq = seq;
-        }
+        if (lastRev === null) lastRev = rev;
+        drawnRevs.add(rev);
     }
 
     /**
@@ -327,9 +322,10 @@
 
     /**
      * Reads `rev` (only while a surface wants it, or has a read of its own out, and the tab is
-     * shown) and tells every surface
-     * when it changed: the ones following it, and the ones with a read of their own still out
-     * (its answer may have been made before the change, and this change is not seen again).
+     * shown) and tells every surface when it changed, or when an R1/R3 answer since the last
+     * read was drawn at another `rev` (noteRev): the ones following it, and the ones with a read
+     * of their own still out (its answer may have been made before the change, and this change
+     * is not seen again).
      * @returns {Promise<void>}
      */
     async function readRev() {
@@ -349,9 +345,10 @@
         if (answer.outcome === 'ok' && typeof answer.data.rev === 'string') {
             revFailures = 0;
             const rev = answer.data.rev;
-            const changed = lastRev !== null && rev !== lastRev;
+            // A change since the last R2 answer, or an R1/R3 answer drawn at another rev since.
+            const changed = lastRev !== null && (rev !== lastRev || [...drawnRevs].some(drawn => drawn !== rev));
             lastRev = rev;
-            lastRevSeq = answer.seq;
+            drawnRevs.clear();
             revEvery = nextMs(answer.data.next);
             if (changed) {
                 for (const listener of [...revListeners.values()]) {
@@ -588,7 +585,7 @@
         off.ring = false;
         off.arrival = false;
         lastRev = null;
-        lastRevSeq = 0;
+        drawnRevs.clear();
         revReading = false;
         revFailures = 0;
         revEvery = null;
