@@ -1070,6 +1070,108 @@ public sealed class ApiArrProgressTests : IDisposable
         Assert.InRange(queries.Length, 0, 1);
     }
 
+    [Fact]
+    public void R5_3_ASeriesCardFindsAPlayableEpisodeSonarrNumbersDifferentlyByItsTvdbId()
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        // Jellyfin indexed the file as S01E25 (absolute numbering, no season 2); Sonarr upgrades it as S02E01.
+        var playable = AddEpisode(series, 25);
+        playable.ProviderIds["Tvdb"] = "9025";
+        Publish("sonarr", new ArrProgressRow(1, 7, 42, series.Path, 2, 1, null, 9025, "pct", 40, false));
+
+        Assert.True(Body(_controller.Item(series.Id.ToString())).GetProperty("progress").GetProperty("upgrade").GetBoolean());
+        _manager.Invocations.Clear();
+        var card = Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        Assert.True(card.GetProperty("upgrade").GetBoolean());
+        // One season query, then one series-wide provider-id lookup for the row the season did not find.
+        var queries = EpisodeQueries();
+        Assert.True(Body(Batch(playable.Id.ToString())).GetProperty("items")[0].GetProperty("upgrade").GetBoolean());
+        Assert.Equal(2, queries.Length);
+        Assert.Equal(2, queries[0].ParentIndexNumber);
+        Assert.Null(queries[1].ParentIndexNumber);
+        Assert.Equal("9025", queries[1].HasAnyProviderId?["Tvdb"]);
+    }
+
+    [Fact]
+    public void R5_3_SeveralMisnumberedRowsShareOneProviderLookupPerCard()
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        for (var number = 25; number <= 27; number++)
+            AddEpisode(series, number).ProviderIds["Tvdb"] = (9000 + number).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Separate upgrade grabs, numbered by Sonarr in seasons 2 and 3.
+        Publish("sonarr",
+            new ArrProgressRow(1, 7, 42, series.Path, 2, 1, null, 9025, "pct", 40, false) { DownloadId = "a" },
+            new ArrProgressRow(2, 7, 42, series.Path, 2, 2, null, 9026, "pct", 40, false) { DownloadId = "b" },
+            new ArrProgressRow(3, 7, 42, series.Path, 3, 1, null, 9027, "pct", 40, false) { DownloadId = "c" });
+
+        var card = Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        Assert.True(card.GetProperty("upgrade").GetBoolean());
+        var queries = EpisodeQueries();
+        Assert.Equal(new int?[] { 2, 3, null }, queries.Select(query => query.ParentIndexNumber));
+        Assert.Null(queries[2].HasAnyProviderId);
+    }
+
+    [Fact]
+    public void R5_3_AMissingEpisodeStillDimsTheSeriesCardAfterTheProviderLookup()
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        AddEpisode(series, 1).ProviderIds["Tvdb"] = "9001";
+        Publish("sonarr", new ArrProgressRow(1, 7, 42, series.Path, 1, 2, null, 9002, "pct", 40, false));
+
+        var card = Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        Assert.False(card.GetProperty("upgrade").GetBoolean());
+        Assert.Equal(2, EpisodeQueries().Length);
+    }
+
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("boxset")]
+    [InlineData("album")]
+    [InlineData("artist")]
+    [InlineData("playlist")]
+    [InlineData("video")]
+    [InlineData("person")]
+    public void R5_4_AVisibleItemOfAnUntrackedKindAnswersAnEmptyReadWithoutRenewingQueueInterest(string kind)
+    {
+        BaseItem item = kind switch
+        {
+            "folder" => new Folder(),
+            "boxset" => new MediaBrowser.Controller.Entities.Movies.BoxSet(),
+            "album" => new MediaBrowser.Controller.Entities.Audio.MusicAlbum(),
+            "artist" => new MediaBrowser.Controller.Entities.Audio.MusicArtist(),
+            "playlist" => new MediaBrowser.Controller.Playlists.Playlist(),
+            "video" => new TestVideo { Path = "/home/Clip.mkv" },
+            _ => new Person(),
+        };
+        item.Id = Guid.NewGuid();
+        item.Name = "Private title";
+        item.ParentId = _root.Id;
+        _items.Add(item.Id, item);
+        var now = DateTimeOffset.UtcNow;
+        Assert.False(_queue.HasInterest(now));
+
+        var result = _controller.Item(item.Id.ToString("N"));
+
+        // Looking at a person or collection keeps the watcher's slow queue cadence.
+        Assert.False(_queue.HasInterest(DateTimeOffset.UtcNow));
+        var read = Body(result);
+        Assert.Equal(item.Id.ToString("N"), read.GetProperty("id").GetString());
+        foreach (var empty in new[] { "kind", "key", "parentId", "readyEpisodes", "progress", "next" })
+            Assert.Equal(JsonValueKind.Null, read.GetProperty(empty).ValueKind);
+        Assert.False(read.GetProperty("ready").GetBoolean());
+        Assert.Equal(0, read.GetProperty("versions").GetInt32());
+        Assert.Equal(JsonValueKind.String, read.GetProperty("rev").ValueKind);
+        AssertNoTitlesOrPaths(read);
+    }
+
+    private InternalItemsQuery[] EpisodeQueries() => _manager.Invocations
+        .Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+        .Select(call => (InternalItemsQuery)call.Arguments[0])
+        .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+
     [Theory]
     [InlineData(true, false, "pct")]
     [InlineData(false, false, "busy")]
@@ -1434,6 +1536,11 @@ public sealed class ApiArrProgressTests : IDisposable
 
         public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
             => [new() { Id = Id.ToString("N"), Path = Path, Size = Size }];
+    }
+
+    private sealed class TestVideo : Video
+    {
+        public override SourceType SourceType => SourceType.Library;
     }
 
     private sealed class TestEpisode : Episode

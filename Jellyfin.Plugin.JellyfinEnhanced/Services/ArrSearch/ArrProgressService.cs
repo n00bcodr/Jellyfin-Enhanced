@@ -78,14 +78,35 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         return new { rev = view.Revision, next, items = result };
     }
 
-    /// <summary>Returns the details page's readiness, version fingerprint, and optional progress.</summary>
+    /// <summary>
+    /// Returns the details page's readiness, version fingerprint, and optional progress; null when the page is gone.
+    /// </summary>
     internal object? Item(BaseItem item, PluginConfiguration config, bool ring, bool arrival, DateTimeOffset now,
         Func<BaseItem, bool> canSee)
     {
+        // A kind JE does not follow (a person, collection, album, folder, plain video) gets an empty read: never "gone",
+        // and it does not renew the queue's interest.
+        if (ArrItemResolver.ResolveWithSeries(item, null).Kind == ArrMediaKind.Unknown)
+        {
+            return new
+            {
+                id = item.Id.ToString("N"),
+                kind = (string?)null,
+                key = (string?)null,
+                parentId = (string?)null,
+                ready = false,
+                versions = 0,
+                fp = ArrInstanceConfiguration.Hash(string.Empty),
+                readyEpisodes = (int?)null,
+                progress = (ArrProgressIndicator?)null,
+                next = (int?)null,
+                rev = Read(config, arrival, now, interest: false).Revision,
+            };
+        }
+
         var view = Read(config, arrival, now);
         var series = LibrarySeriesResolver.FindSeries(item, library);
         var title = ArrItemResolver.ResolveWithSeries(item, series);
-        if (title.Kind == ArrMediaKind.Unknown) return null;
 #if JF12
         if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
 #endif
@@ -184,9 +205,9 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             logger.LogDebug(exception, "Could not resolve arr progress for item {ItemId}", id);
     }
 
-    private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now)
+    private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now, bool interest = true)
     {
-        queue.MarkInterest(now);
+        if (interest) queue.MarkInterest(now);
         return queue.Read(ArrInstanceConfiguration.Capture(config).Generation, readiness, arrival, config);
     }
 
@@ -277,9 +298,13 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     {
         if (item is Season) return PlayableEpisodes(item, series, activity.Rows, canSee);
 
-        // Numbered rows and holds are answered by their seasons. A Sonarr row can have an episode provider ID
-        // without usable numbering; those share one lookup per series card.
-        var unnumbered = activity.Rows.Where(row => row.EpisodeTvdbId is > 0 && (row.Season == null || row.Episode == null)
+        // Numbered rows and holds are answered by their seasons. A Sonarr row's episode provider ID that its season did
+        // not find (no usable numbering, or Sonarr numbers the episode differently from Jellyfin) shares one lookup per
+        // series card. A season pack's rows never do: a pack the season does not have is new episodes.
+        var packs = activity.Rows.Where(row => row.Season != null && !string.IsNullOrEmpty(row.DownloadId))
+            .GroupBy(row => (row.Season, Download: row.DownloadId!.ToUpperInvariant()))
+            .Where(download => download.Count() > 1).SelectMany(download => download).ToHashSet();
+        var unmatched = activity.Rows.Where(row => row.EpisodeTvdbId is > 0 && !packs.Contains(row)
                 && row.EpisodeEnd.GetValueOrDefault() <= row.Episode.GetValueOrDefault())
             .Select(row => row.EpisodeTvdbId!.Value).ToHashSet();
         var seasons = activity.Rows.Select(row => row.Season).Concat(activity.Holds.Select(hold => hold.Season))
@@ -287,12 +312,12 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var episodes = seasons.SelectMany(season => Episodes(series.Id, season, activity.Rows.Any(row => row.EpisodeTvdbId is > 0)))
             .Where(episode => Playable(episode) && canSee(episode)).ToList();
         foreach (var episode in episodes)
-            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) unnumbered.Remove(id);
+            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) unmatched.Remove(id);
 
-        if (unnumbered.Count > 0)
+        if (unmatched.Count > 0)
         {
-            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: unnumbered.Count == 1 ? unnumbered.Single() : null)
-                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") is int id && unnumbered.Contains(id)
+            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: unmatched.Count == 1 ? unmatched.Single() : null)
+                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") is int id && unmatched.Contains(id)
                     && Playable(episode) && canSee(episode)));
         }
         return episodes;

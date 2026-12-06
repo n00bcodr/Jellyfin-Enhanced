@@ -71,6 +71,11 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
         TwinBatches.Add(items.ToArray());
         OnRemoveTwins?.Invoke(items);
     }
+    /// <summary>Video files directly inside a folder, from <see cref="Files"/>.</summary>
+    public IReadOnlyList<string> MediaFiles(string folder)
+        => Files.Keys.Where(path => BridgePaths.Parent(path) is { } parent && BridgePaths.SamePath(parent, folder)
+            && Path.GetExtension(path) is ".mkv" or ".mp4" or ".avi").Order(StringComparer.Ordinal).ToArray();
+
     public (long Size, DateTime ModifiedUtc)? FileStamp(string path) => Files.TryGetValue(path, out var stamp) ? stamp : null;
     public JfItemFacts? ReadFacts(Guid id) => Facts.GetValueOrDefault(id);
 
