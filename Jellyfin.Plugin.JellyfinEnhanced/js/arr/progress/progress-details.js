@@ -27,8 +27,9 @@
     };
 
     /**
-     * The page followed now: { page, itemId, epoch, userId, serverId, controller, loading, dirty,
-     * retries, timer, last, quiet }. `last` is the last good read of this page view.
+     * The page followed now: { page, itemId, epoch, userId, serverId, controller, loading, fetching,
+     * dirty, retries, timer, last, quiet }. `last` is the last good read of this page view;
+     * `fetching` is true while its R3 request is out.
      * @type {Object|null}
      */
     let current = null;
@@ -175,11 +176,12 @@
         const state = {
             page, itemId: itemIdFromHash(), id: itemId, controller: new AbortController(),
             epoch: JE.session?.getEpoch?.(), userId: window.ApiClient?.getCurrentUserId?.(), serverId: serverIdentity(),
-            loading: true, dirty: false, retries: previous?.retries || 0, timer: null, last: previous?.last || null, quiet: false
+            loading: true, fetching: true, dirty: false, retries: previous?.retries || 0, timer: null, last: previous?.last || null, quiet: false
         };
         current = state;
         try {
             const answer = await JE.arrProgress.fetchItem(itemId, state.controller.signal);
+            state.fetching = false;
             if (current !== state || answer.outcome === 'aborted') return;
             if (!sameContext(state)) {
                 stop();
@@ -219,6 +221,7 @@
             if (current === state) follow(state, data.next);
         } finally {
             state.loading = false;
+            state.fetching = false;
             if (current === state) {
                 if (!sameContext(state)) stop();
                 else if (state.dirty) update(true);
@@ -288,6 +291,9 @@
         }
         JE.arrProgress.watchRev('details', {
             wanted: () => !!current && !current.timer && !current.loading && !current.quiet && sameContext(current),
+            // A change seen while the page's read is out marks it for one trailing read: that
+            // answer may predate the change, and an idle page would otherwise wait for the next one.
+            busy: () => !!current && current.fetching && sameContext(current),
             changed: () => update(true)
         });
         setTimeout(look, timing.startDelay);

@@ -7,7 +7,7 @@
 // Ported from #939's features-arr-arrival cases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SERVER_ID, detailsHtml, fakeServer, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
 
 const OLD = '9dbfb432fc735d2d804ec29ba1bc8d7b';
 const NEW = '11864b571daf8f01b9b76a0a24db20e8';
@@ -476,4 +476,29 @@ test('a non-administrator gets nothing: no reads, no styles, no listeners', asyn
   assert.deepEqual(h.server.calls, []);
   assert.equal(h.document.getElementById('je-arr-progress-styles'), null);
   assert.equal(h.navigations.length, 1, 'only arrival.js\'s own module-level navigation hook');
+});
+
+test('regression R1-9: an idle read still in transit when the card poller sees rev move is followed by another read', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.items.set(OLD, () => movie(1, { next: null }));
+  // A card on the same page keeps rev followed while the details read is out.
+  const html = detailsHtml('Movie').replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
+  const h = setupProgress(t, { html, hash: `#/details?id=${OLD}&serverId=${SERVER_ID}&context=movies`, server });
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.server.count('progress') === 1 && h.server.count('rev') >= 1));
+  // The page reads again (an item-menu write); that answer, made at r1 and idle, is held in transit.
+  const held = holdNext(server, 'item');
+  h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched', { detail: { itemId: OLD } }));
+  assert.ok(await h.until(held.asked));
+  // Meanwhile a grab elsewhere (paused in the client: no library message) moves rev, and the card poller sees it.
+  server.progress.set(OLD, { mode: 'busy' });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.P.lastRev() === 'r2'));
+  const reads = h.server.count('item');
+  held.release();
+  // rev holds at r2 from here on.
+  assert.ok(await h.until(() => h.server.count('item') > reads), 'the page reads its item again');
+  assert.ok(await h.until(() => posters(h).length === 2 && posters(h).every(a => a.classList.contains('je-arr-art-busy'))), 'and shows the download');
 });

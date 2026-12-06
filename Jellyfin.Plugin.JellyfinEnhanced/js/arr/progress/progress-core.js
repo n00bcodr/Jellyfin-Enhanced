@@ -252,7 +252,7 @@
 
     // ── The shared `rev` poller ───────────────────────────────────────────────
 
-    /** Surfaces following `rev`: name -> { wanted(): boolean, changed(rev): void }. */
+    /** Surfaces following `rev`: name -> { wanted(): boolean, busy?(): boolean, changed(rev): void }. */
     const revListeners = new Map();
     /**
      * The `rev` every read since the last change was made at or after (null: none yet). A
@@ -306,7 +306,8 @@
 
     /**
      * Reads `rev` (only while a surface wants it and the tab is shown) and tells every surface
-     * when it changed.
+     * when it changed: the ones following it, and the ones with a read of their own still out
+     * (its answer may have been made before the change, and this change is not seen again).
      * @returns {Promise<void>}
      */
     async function readRev() {
@@ -330,7 +331,7 @@
             lastRev = rev;
             if (changed) {
                 for (const listener of [...revListeners.values()]) {
-                    try { if (listener.wanted()) listener.changed(rev); } catch (err) { console.warn(LOG, 'a surface failed to follow a change:', err); }
+                    try { if (listener.wanted() || listener.busy?.()) listener.changed(rev); } catch (err) { console.warn(LOG, 'a surface failed to follow a change:', err); }
                 }
             }
             if (revWanted()) {
@@ -345,9 +346,11 @@
     }
 
     /**
-     * Follows `rev` for a surface. The first read happens after `wait` ms (an answer's `next`).
+     * Follows `rev` for a surface. `wanted` says whether it follows `rev` now (it keeps the poller
+     * running); `busy`, when given, whether a read of its own is out, so a change seen meanwhile
+     * still reaches it.
      * @param {string} name Surface name.
-     * @param {{wanted: () => boolean, changed: (rev: string) => void}} listener Listener.
+     * @param {{wanted: () => boolean, busy?: () => boolean, changed: (rev: string) => void}} listener Listener.
      * @returns {void}
      */
     function watchRev(name, listener) {
