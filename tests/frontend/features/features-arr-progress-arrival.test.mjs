@@ -502,3 +502,14 @@ test('regression R1-9: an idle read still in transit when the card poller sees r
   assert.ok(await h.until(() => h.server.count('item') > reads), 'the page reads its item again');
   assert.ok(await h.until(() => posters(h).length === 2 && posters(h).every(a => a.classList.contains('je-arr-art-busy'))), 'and shows the download');
 });
+
+test('regression R2-4: a details page loaded for a non-administrator is followed once an administrator signs in', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'pct', pct: 30 });
+  const h = details(t, { server, admin: false, body: () => episode(false) });
+  await h.sleep(20);
+  assert.deepEqual(h.server.calls, []);
+  h.state.admin = true;
+  h.switchUser();
+  assert.ok(await h.until(() => posters(h).length === 2 && posters(h)[0].textContent === '30%'), 'the poster rings without a reload');
+});

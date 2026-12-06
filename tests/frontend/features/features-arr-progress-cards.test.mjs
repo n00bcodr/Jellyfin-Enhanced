@@ -328,3 +328,54 @@ test('regression R1-8: a card scrolled back after rev changed while it was away 
   assert.ok(h.server.of('progress').some((c, i) => i >= 2 && c.options.body.ids.includes(hex(1))), 'A was read again');
   assert.equal(h.ring(b), null);
 });
+
+test('regression R2-4: card rings come back after a sign-out and sign-in without a reload', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'pct', pct: 50 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '50%'));
+  // Sign-out: every reset handler runs (the plugin's global reset last); nobody signs in.
+  h.switchUser({ signedOut: true });
+  assert.equal(h.ring(h.cards()[0]), null);
+  // Sign-in: the reset runs again before the incoming administrator's settings have loaded.
+  h.switchUser({ loaded: false });
+  h.userDataLoaded();
+  const asked = h.server.count('progress');
+  assert.ok(await h.until(() => h.io.observed().length === 1), 'the cards are watched again');
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.server.count('progress') > asked), 'and read');
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '50%'), 'and ring');
+});
+
+test('regression R2-4: administrator, then a non-administrator, then an administrator: the rings come back', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'pct', pct: 50 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  h.state.admin = false;
+  h.switchUser();
+  const asked = h.server.calls.length;
+  h.io.intersect(h.cards());
+  await h.sleep(30);
+  assert.equal(h.server.calls.length, asked, 'nothing read for the non-administrator');
+  assert.equal(h.ring(h.cards()[0]), null);
+  h.state.admin = true;
+  h.switchUser();
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '50%'));
+});
+
+test('regression R2-4: a page loaded for a non-administrator starts every surface once an administrator signs in', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'pct', pct: 50 });
+  const h = setupProgress(t, { html: page(cardHtml(hex(1))), admin: false, server });
+  await h.sleep(20);
+  assert.equal(h.io.observed().length, 0);
+  h.state.admin = true;
+  h.switchUser();
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '50%'));
+  assert.ok(h.document.getElementById('je-arr-progress-styles'), 'the ring\'s styles are injected');
+});

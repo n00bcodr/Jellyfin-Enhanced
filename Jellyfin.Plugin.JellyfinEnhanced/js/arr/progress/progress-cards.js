@@ -8,7 +8,8 @@
 // read again, so an idle grid notices a download someone started elsewhere
 // without being scrolled. A successful Search, grab, add or monitor change
 // from the item menu drops that item's answer and reads it again. Leaving a
-// page drops what only it showed; a user switch drops everything.
+// page drops what only it showed; a user switch drops everything, and the
+// cards start again once the incoming user's settings have loaded.
 (function (JE) {
     'use strict';
 
@@ -338,13 +339,14 @@
     }
 
     /**
-     * A user switch: everything kept goes; the surface starts again only for an administrator with the ring on.
+     * A user switch: everything kept goes. The settings still live now are the outgoing user's (or
+     * none, after a sign-out), so the surface starts again only once the incoming user's have loaded
+     * (je:user-data-loaded, through JE.initializeArrProgress), for an administrator with the ring on.
      * @returns {void}
      */
     function onUserChange() {
         if (started) stop();
         else clearAll();
-        initialize();
     }
 
     /**

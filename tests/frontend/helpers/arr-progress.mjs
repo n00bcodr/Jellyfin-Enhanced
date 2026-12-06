@@ -110,6 +110,7 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
   const views = [];
   const bodyMutations = [];
   const session = { epoch: 0 };
+  // The next signed-in user's role: what their settings say once je:user-data-loaded fires.
   const state = { admin };
   const h = createHarness({
     html,
@@ -121,7 +122,8 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
       currentSettings: { isAdmin: admin },
       t: englishT,
       helpers: {
-        isAdmin: () => state.admin,
+        // As enhanced/helpers.js: the signed-in user's server-computed settings, which plugin.js clears on a switch.
+        isAdmin: () => h.JE.currentSettings?.isAdmin === true,
         debounce: fn => fn,
         getItemCached: (id, options) => { itemReads.push({ id, options: options || {} }); return Promise.resolve(items[id] || null); },
       },
@@ -144,6 +146,8 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
     h.close();
   });
   for (const m of MODULES) h.load(m);
+  // plugin.js registers its global reset after the group's modules (core/session.js runs them in that order).
+  userChange.set('plugin-globals', () => { h.JE.currentSettings = {}; });
   const P = h.JE.arrProgress;
   Object.assign(P.timing, { minNext: 1, fallbackNext: 60, revRetry: [10, 20, 30], hurryNext: 10, hurryFor: 120 });
   const C = h.JE.internals.arrProgressCards;
@@ -172,8 +176,22 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
     cards: () => [...h.document.querySelectorAll('.card[data-id]')].filter(c => !c.closest('.detailImageContainer')),
     ring: el => el.querySelector('.cardImageContainer > .je-arr-art'),
     id: () => new URLSearchParams(h.window.location.hash.split('?')[1] || '').get('id'),
-    /** A user switch as core/session.js announces it. */
-    switchUser() { session.epoch++; for (const fn of userChange.values()) fn(); },
+    /**
+     * A user switch as core/session.js and plugin.js make it: every reset handler in registration order (the
+     * plugin's global reset last), then, for a sign-in, the user's settings and je:user-data-loaded.
+     * @param {{signedOut?: boolean, loaded?: boolean}} [options] signedOut: nobody signs in; loaded false: stop
+     *   before the incoming user's settings arrive (a spec calls `userDataLoaded()` itself).
+     */
+    switchUser({ signedOut = false, loaded = true } = {}) {
+      session.epoch++;
+      for (const fn of userChange.values()) fn();
+      if (!signedOut && loaded) this.userDataLoaded();
+    },
+    /** plugin.js's re-bootstrap finished: the incoming user's settings are live and je:user-data-loaded fires. */
+    userDataLoaded() {
+      h.JE.currentSettings = { isAdmin: state.admin };
+      h.document.dispatchEvent(new h.window.CustomEvent('je:user-data-loaded', { detail: { epoch: session.epoch } }));
+    },
     /** A navigation as core/navigation.js announces it. */
     navigate(to) { h.window.location.hash = to; for (const fn of navigations) fn(); },
   };
