@@ -224,6 +224,24 @@
   }
 
   /**
+   * On the TV layout, makes a category tile a remote stop, opened by OK as by a click. Jellyfin's remote
+   * navigation only lands on links, buttons, form fields and `.focusable`; `show-focus` gives the tile
+   * Jellyfin's own card focus ring, as Jellyfin's cards have on a TV.
+   * @param {HTMLElement} tile - The tile's `.card`
+   * @param {() => void} open - Opens the tile's category page
+   */
+  function makeTileFocusable(tile, open) {
+    if (!JE.core.ui.isTvLayout()) return;
+    tile.classList.add('focusable', 'show-focus');
+    tile.tabIndex = 0;
+    tile.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      open();
+    });
+  }
+
+  /**
    * Builds a horizontal row of studio/network tiles that link into the
    * category page for that studio or network. Renders the entry's TMDB logo
    * (matching Seerr's own Studios/Networks rows), falling back to a plain
@@ -276,9 +294,9 @@
       const imageContainer = tile.querySelector('.je-tile-image');
       imageContainer.style.backgroundColor = '#fff';
       imageContainer.style.cursor = 'pointer';
-      imageContainer.addEventListener('click', () => {
-        showCategoryPage(`${kind}-${item.id}`);
-      });
+      const open = () => showCategoryPage(`${kind}-${item.id}`);
+      imageContainer.addEventListener('click', open);
+      makeTileFocusable(tile, open);
 
       if (item.logo) {
         const fallbackText = imageContainer.querySelector('.je-tile-fallback-text');
@@ -393,9 +411,9 @@
 
       const imageContainer = tile.querySelector('.je-genre-tile-image');
       imageContainer.style.cursor = 'pointer';
-      imageContainer.addEventListener('click', () => {
-        showCategoryPage(`genre-${mediaType}-${genre.id}`);
-      });
+      const open = () => showCategoryPage(`genre-${mediaType}-${genre.id}`);
+      imageContainer.addEventListener('click', open);
+      makeTileFocusable(tile, open);
 
       itemsContainer.appendChild(tile);
     });

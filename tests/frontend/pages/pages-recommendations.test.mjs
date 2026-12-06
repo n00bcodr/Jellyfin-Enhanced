@@ -9,12 +9,13 @@ function setup(t, fetch, genre = async()=>[]) {
 function setupTiles(t, fetch) {
   const h=setup(t,fetch);
   h.JE.escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  h.load('jellyseerr/recommendations/recommendations-catalog.js');h.load('jellyseerr/recommendations/recommendations-render.js');
+  h.load('core/ui-kit.js');h.load('jellyseerr/recommendations/recommendations-catalog.js');h.load('jellyseerr/recommendations/recommendations-render.js');
   return h;
 }
 
-function setupCategoryRow(t, kind = 'movie') {
+function setupCategoryRow(t, kind = 'movie', tv = false) {
   const h = setupTiles(t, async () => ({}));
+  if (tv) h.document.documentElement.classList.add('layout-tv');
   const opened = [];
   h.P.showCategoryPage = key => opened.push(key);
   const items = [{id: 1, name: 'First'}, {id: 2, name: 'Second'}];
@@ -60,6 +61,22 @@ test('category rows preserve small mouse movements, subsequent clicks and keyboa
   click(tiles[1]);
   click(tiles[0], {detail: 0});
   assert.deepEqual(opened, ['genre-movie-1', 'genre-movie-2', 'genre-movie-1']);
+});
+
+test('on the TV layout category tiles are remote stops opened by OK; elsewhere they gain no Tab stop', t => {
+  for (const kind of ['movie', 'studio']) {
+    const {opened, document} = setupCategoryRow(t, kind, true);
+    const cards = document.querySelectorAll('.card');
+    assert.ok([...cards].every(card => card.matches('.focusable.show-focus') && card.tabIndex === 0));
+    cards[1].dispatchEvent(new document.defaultView.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    cards[0].dispatchEvent(new document.defaultView.KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
+    assert.deepEqual(opened, [kind === 'movie' ? 'genre-movie-2' : 'studio-2']);
+  }
+  const {opened, document} = setupCategoryRow(t);
+  const card = document.querySelector('.card');
+  assert.equal(card.matches('.focusable, .show-focus, [tabindex]'), false);
+  card.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+  assert.deepEqual(opened, []);
 });
 
 test('category rows leave touch clicks alone and discard cancelled mouse gestures', t => {
