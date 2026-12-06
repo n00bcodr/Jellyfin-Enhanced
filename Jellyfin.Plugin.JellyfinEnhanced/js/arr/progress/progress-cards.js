@@ -8,12 +8,15 @@
 // read again, so an idle grid notices a download someone started elsewhere
 // without being scrolled. A successful Search, grab, add or monitor change
 // from the item menu drops that item's answer and reads it again. Leaving a
-// page drops what only it showed; a user switch drops everything.
+// page drops what only it showed; a user switch drops everything, and the
+// cards start again once the incoming user's settings have loaded.
 (function (JE) {
     'use strict';
 
     const CARD_TYPES = new Set(['Movie', 'Series', 'Season', 'Episode']);
     const HIDDEN = '.page.hide, .view.hide, [hidden]';
+    /** The details page's poster (progress-details.js rings it). */
+    const POSTER = '.detailImageContainer';
 
     /** Pauses and limits (tests shorten them). */
     const timing = {
@@ -66,14 +69,15 @@
     }
 
     /**
-     * Cards in shown views only (Jellyfin keeps hidden pages in the document for Back).
+     * Cards in shown views only (Jellyfin keeps hidden pages in the document for Back), never the
+     * details page's poster.
      * @param {string} [selector] Card selector.
      * @returns {Element[]} Cards.
      */
     function visibleCards(selector = '.card[data-id]') {
         const pages = [...document.querySelectorAll('.page:not(.hide)')];
         const roots = pages.length ? pages : [document];
-        return roots.flatMap(root => [...root.querySelectorAll(selector)]).filter(card => !card.closest(HIDDEN));
+        return roots.flatMap(root => [...root.querySelectorAll(selector)]).filter(card => !card.closest(HIDDEN) && !card.closest(POSTER));
     }
 
     /**
@@ -216,7 +220,9 @@
 
     /**
      * Queues a card's item for the next batch, or paints it from a fresh answer. A stale one
-     * is dropped and read again; its ring stays until the new answer.
+     * is dropped and read again; its ring stays until the new answer. A card painted from the
+     * cache is followed through `rev` again: the poller stops when a poll finds no card in view
+     * (between a navigation or re-render and the observer's answer), and no read restarts it.
      * @param {Element} card Card.
      * @param {string} id Item id.
      * @returns {void}
@@ -225,6 +231,7 @@
         const entry = cache.get(id);
         if (fresh(entry)) {
             paint(card, entry.progress);
+            JE.arrProgress.kickRev();
             return;
         }
         if (entry) forget(id);
@@ -273,7 +280,10 @@
     }
 
     /**
-     * Starts watching cards that appeared since the last scan.
+     * Starts watching cards that appeared since the last scan. The details page's poster is a
+     * cardBuilder card too, but its ring is progress-details.js's (read with R3, which can see
+     * the title ready before `rev` moves): a cached card answer would repaint a stale one, so
+     * visibleCards() leaves it out.
      * @returns {void}
      */
     function scan() {
@@ -338,13 +348,14 @@
     }
 
     /**
-     * A user switch: everything kept goes; the surface starts again only for an administrator with the ring on.
+     * A user switch: everything kept goes. The settings still live now are the outgoing user's (or
+     * none, after a sign-out), so the surface starts again only once the incoming user's have loaded
+     * (je:user-data-loaded, through JE.initializeArrProgress), for an administrator with the ring on.
      * @returns {void}
      */
     function onUserChange() {
         if (started) stop();
         else clearAll();
-        initialize();
     }
 
     /**

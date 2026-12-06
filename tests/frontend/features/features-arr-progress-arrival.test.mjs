@@ -7,7 +7,7 @@
 // Ported from #939's features-arr-arrival cases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { SERVER_ID, cardHtml, detailsHtml, posterHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
 
 const OLD = '9dbfb432fc735d2d804ec29ba1bc8d7b';
 const NEW = '11864b571daf8f01b9b76a0a24db20e8';
@@ -28,7 +28,7 @@ function details(t, { id = OLD, type = 'Episode', body, server = fakeServer(), c
     let reads = 0;
     server.items.set(id, () => (typeof body === 'function' ? body(++reads, server) : body));
   }
-  return setupProgress(t, { html: detailsHtml(type), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=${context}`, server, ...rest });
+  return setupProgress(t, { html: detailsHtml(type, id), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=${context}`, server, ...rest });
 }
 
 /** Jellyfin's open dialog over the page; returns a function that closes it. */
@@ -444,7 +444,7 @@ test('back on a page whose item was deleted meanwhile, it still finds its succes
   let deleted = false;
   server.items.set(SERIES, season(4, { kind: 'series' }));
   server.items.set(OLD, () => (deleted ? httpError(404, 'gone') : episode(false)));
-  const h = setupProgress(t, { server, html: detailsHtml('Episode'), hash: `#/details?id=${OLD}&serverId=${SERVER_ID}` });
+  const h = setupProgress(t, { server, html: detailsHtml('Episode', OLD), hash: `#/details?id=${OLD}&serverId=${SERVER_ID}` });
   await h.D.update(false);
   h.navigate(`#/details?id=${SERIES}&serverId=${SERVER_ID}`);
   await h.D.update(false);
@@ -482,7 +482,7 @@ test('regression R1-9: an idle read still in transit when the card poller sees r
   const server = fakeServer({ next: 0.02 });
   server.items.set(OLD, () => movie(1, { next: null }));
   // A card on the same page keeps rev followed while the details read is out.
-  const html = detailsHtml('Movie').replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
+  const html = detailsHtml('Movie', OLD).replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
   const h = setupProgress(t, { html, hash: `#/details?id=${OLD}&serverId=${SERVER_ID}&context=movies`, server });
   await h.D.update(false);
   assert.ok(await h.until(() => h.io.observed().length === 1));
@@ -501,4 +501,162 @@ test('regression R1-9: an idle read still in transit when the card poller sees r
   // rev holds at r2 from here on.
   assert.ok(await h.until(() => h.server.count('item') > reads), 'the page reads its item again');
   assert.ok(await h.until(() => posters(h).length === 2 && posters(h).every(a => a.classList.contains('je-arr-art-busy'))), 'and shows the download');
+});
+
+test('regression R2-4: a details page loaded for a non-administrator is followed once an administrator signs in', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'pct', pct: 30 });
+  const h = details(t, { server, admin: false, body: () => episode(false) });
+  await h.sleep(20);
+  assert.deepEqual(h.server.calls, []);
+  h.state.admin = true;
+  h.switchUser();
+  assert.ok(await h.until(() => posters(h).length === 2 && posters(h)[0].textContent === '30%'), 'the poster rings without a reload');
+});
+
+test('regression R2-17: the details poster is not a library card, so a cached card answer never repaints it after a redraw', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'almost' });
+  const h = details(t, { server, type: 'Movie', context: 'movies', body: () => movie(server.progress.has(OLD) ? 0 : 1) });
+  await h.D.update(false);
+  assert.ok(await h.until(() => posters(h).length === 2 && posters(h).every(a => a.classList.contains('je-arr-art-almost'))));
+  // The cards surface has had its look at the page; the poster is in view.
+  await h.sleep(20);
+  const poster = () => h.document.querySelector('.detailImageContainer .card');
+  h.io.intersect([poster()]);
+  await h.sleep(20);
+  // The import lands: R3 says ready before R2 has seen rev move.
+  server.progress.delete(OLD);
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 0), 'the page drops its ring');
+  // Jellyfin redraws its poster in place; the cards surface hears the mutation and the observer.
+  const box = h.document.querySelector('.detailImageContainer');
+  box.innerHTML = posterHtml(OLD, 'Movie');
+  h.bodyMutations.forEach(fn => fn([{ target: box, addedNodes: [poster()] }]));
+  await h.sleep(10);
+  h.io.intersect([poster()]);
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0, 'no stale ring on the redrawn poster');
+  assert.ok(!h.io.observed().includes(poster()), 'the poster is the details surface\'s alone');
+});
+
+test('regression R2-8: the details page stops reading its item while the tab is hidden and reads it once when shown again', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'pct', pct: 10 });
+  let next = 0.02;
+  const h = details(t, { server, body: () => episode(false, { next }) });
+  const hide = hidden => {
+    Object.defineProperty(h.document, 'hidden', { configurable: true, get: () => hidden });
+    h.document.dispatchEvent(new h.window.Event('visibilitychange'));
+  };
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.server.count('item') >= 3), 'polled every `next` while shown');
+  hide(true);
+  // A read already out when the tab was hidden may still land.
+  await h.sleep(30);
+  const asked = h.server.count('item');
+  await h.sleep(200);
+  assert.equal(h.server.count('item'), asked, 'no reads while hidden');
+  next = 5;
+  hide(false);
+  assert.ok(await h.until(() => h.server.count('item') === asked + 1, 50), 'one read as soon as it is shown');
+  await h.sleep(60);
+  assert.equal(h.server.count('item'), asked + 1, 'then at the answer\'s pace');
+  assert.equal(posters(h)[0]?.textContent, '10%');
+});
+
+test('regression R2-15: a page looking for its gone item keeps rev followed after a change it read on', async t => {
+  const server = fakeServer({ revNext: 0.005 });
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+  Object.assign(h.A.timing, { lost: [400, 400] });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') === 1));
+  h.P.kickRev(0);
+  assert.ok(await h.until(() => h.server.count('rev') >= 2), 'rev followed while the page looks');
+  // rev moves: the page reads its item again (gone again) while that poll is answered.
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.server.count('arrival') === 2));
+  const asked = h.server.count('rev');
+  assert.ok(await h.until(() => h.server.count('rev') >= asked + 2, 200), 'and rev is still followed after it');
+});
+
+test('regression R2-16: unrelated rev changes never use up a gone page\'s look-ups, and the LibraryChanged adding its successor still moves it', async t => {
+  const server = fakeServer({ revNext: 0.005 });
+  const handlers = [];
+  const h = details(t, {
+    server,
+    body: n => (n === 1 ? episode(false) : httpError(404, 'gone')),
+    items: { [OLD]: { Id: OLD, Type: 'Episode', SeriesId: SERIES, SeasonId: SEASON } },
+    apiClient: { subscribe: (types, fn) => { handlers.push(fn); return () => {}; } },
+  });
+  Object.assign(h.A.timing, { lost: [150, 150], probe: 5 });
+  await h.D.update(false);
+  // The episode is deleted by the import; the successor is not in Jellyfin yet.
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') === 1));
+  // Another download is running: rev is polled every few seconds and moves on most reads.
+  h.P.kickRev(0);
+  for (let i = 2; i <= 6; i++) {
+    server.rev = `r${i}`;
+    await h.sleep(15);
+  }
+  assert.equal(h.id(), OLD);
+  assert.ok(!h.D.state()?.quiet, 'still looking: the rev changes used no look-up');
+  // The page gives up after its own schedule.
+  assert.ok(await h.until(() => h.D.state()?.quiet === true, 1500), 'then stops quietly');
+  const asked = h.server.count('arrival');
+  // Jellyfin adds the successor to the season.
+  server.arrival.set(OLD, NEW);
+  handlers.forEach(fn => fn({ MessageType: 'LibraryChanged', Data: { ItemsAdded: [NEW], FoldersAddedTo: [SEASON] } }));
+  assert.ok(await h.until(() => h.id() === NEW), 'the page moves to the successor');
+  assert.equal(h.server.count('arrival'), asked + 1, 'one look-up for the message');
+});
+
+/**
+ * The viewer leaves the details view for another page and comes back with Back: jellyfin-web restores the same
+ * view element as it was drawn (no new show for the host, no read of its item) and announces the view page.
+ */
+async function awayAndBack(h, hash, whileAway = () => {}) {
+  h.view.dispatchEvent(new h.window.CustomEvent('viewbeforehide', { detail: { isRestored: false } }));
+  h.view.classList.add('hide');
+  h.navigate('#/home');
+  await h.sleep(20);
+  await whileAway();
+  h.view.classList.remove('hide');
+  h.window.location.hash = hash;
+  for (const fn of h.views) fn();
+}
+
+test('regression R2-7: a season view restored with Back catches up once on the episodes that arrived meanwhile', async t => {
+  let ready = 3;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  await h.D.update(false);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 0);
+  await awayAndBack(h, `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`, () => { ready = 4; });
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'one redraw of the restored view');
+  assert.equal(h.host.shows[0].detail.isRestored, false);
+  assert.equal(h.host.shows[0].bubbles, false);
+  assert.equal(h.host.bubbled, 0);
+  // Still one redraw for that visit.
+  ready = 5;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+});
+
+test('regression R2-7: a movie view restored with Back redraws once when its file was replaced meanwhile, and not when nothing changed', async t => {
+  let fp = 'a';
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(1, { fp }) });
+  const hash = `#/details?id=${OLD}&serverId=${SERVER_ID}&context=movies`;
+  await h.D.update(false);
+  await awayAndBack(h, hash);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 0, 'unchanged: no redraw');
+  await awayAndBack(h, hash, () => { fp = 'b'; });
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the replaced file: one redraw');
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
 });

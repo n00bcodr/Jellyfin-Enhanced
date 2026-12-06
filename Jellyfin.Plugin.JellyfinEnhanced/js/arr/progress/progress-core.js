@@ -262,6 +262,8 @@
     let revTimer = null;
     let revDue = 0;
     let revFailures = 0;
+    /** The pace the last good R2 answer asked for (ms), or null before one. */
+    let revEvery = null;
     let revReading = false;
     let visibilityBound = false;
     let hurryUntil = 0;
@@ -277,13 +279,16 @@
     }
 
     /**
-     * True when a surface wants `rev` followed now.
+     * True when a surface wants `rev` followed now; with `orBusy`, also when a surface has a read
+     * of its own out (it may want `rev` again once that read is answered, and nothing else would
+     * restart the poller then).
+     * @param {boolean} [orBusy] Count a surface whose read is out.
      * @returns {boolean} Wanted.
      */
-    function revWanted() {
+    function revWanted(orBusy) {
         if (!active()) return false;
         for (const listener of revListeners.values()) {
-            try { if (listener.wanted()) return true; } catch { /* a broken surface wants nothing */ }
+            try { if (listener.wanted() || (orBusy && listener.busy?.())) return true; } catch { /* a broken surface wants nothing */ }
         }
         return false;
     }
@@ -305,13 +310,14 @@
     }
 
     /**
-     * Reads `rev` (only while a surface wants it and the tab is shown) and tells every surface
+     * Reads `rev` (only while a surface wants it, or has a read of its own out, and the tab is
+     * shown) and tells every surface
      * when it changed: the ones following it, and the ones with a read of their own still out
      * (its answer may have been made before the change, and this change is not seen again).
      * @returns {Promise<void>}
      */
     async function readRev() {
-        if (revReading || !revWanted()) return;
+        if (revReading || !revWanted(true)) return;
         if (document.hidden) return; // visibilitychange asks again
         revReading = true;
         const at = generation;
@@ -329,12 +335,14 @@
             const rev = answer.data.rev;
             const changed = lastRev !== null && rev !== lastRev;
             lastRev = rev;
+            revEvery = nextMs(answer.data.next);
             if (changed) {
                 for (const listener of [...revListeners.values()]) {
                     try { if (listener.wanted() || listener.busy?.()) listener.changed(rev); } catch (err) { console.warn(LOG, 'a surface failed to follow a change:', err); }
                 }
             }
-            if (revWanted()) {
+            // A change usually starts a surface's own read, so it wants nothing at this moment.
+            if (revWanted(true)) {
                 const wait = nextMs(answer.data.next) ?? timing.fallbackNext;
                 scheduleRev(Date.now() < hurryUntil ? Math.min(wait, timing.hurryNext) : wait);
             }
@@ -342,7 +350,7 @@
         }
         if (answer.outcome !== 'unavailable') return; // disabled: everything stopped
         revFailures++;
-        if (revWanted()) scheduleRev(timing.revRetry[Math.min(revFailures, timing.revRetry.length) - 1]);
+        if (revWanted(true)) scheduleRev(timing.revRetry[Math.min(revFailures, timing.revRetry.length) - 1]);
     }
 
     /**
@@ -363,12 +371,14 @@
 
     /**
      * A surface has something to follow now: `rev` is asked within `wait` ms (whether anyone
-     * still wants it is checked then, so a surface may call this before it settles).
-     * @param {number|null} [wait] Ms (the poll interval when omitted).
+     * still wants it is checked then, so a surface may call this before it settles). A poll
+     * that found nobody wanting `rev` stopped the poller, so a surface that starts following
+     * again calls this (a card repainted from a cached answer included).
+     * @param {number|null} [wait] Ms (when omitted: the pace of the last `rev` answer, else the fallback).
      * @returns {void}
      */
     function kickRev(wait) {
-        if (active()) scheduleRev(wait ?? timing.fallbackNext);
+        if (active()) scheduleRev(wait ?? revEvery ?? timing.fallbackNext);
     }
 
     /**
@@ -563,6 +573,7 @@
         lastRev = null;
         revReading = false;
         revFailures = 0;
+        revEvery = null;
         clearTimeout(revTimer);
         revTimer = null;
         revDue = 0;

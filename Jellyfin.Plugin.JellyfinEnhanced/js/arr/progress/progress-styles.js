@@ -2,10 +2,11 @@
 //
 // Download progress on artwork (D95): the ring's styles, and the group's start-up
 // (JE.initializeArrProgress, called from plugin.js's stage 6 for administrators
-// when the server has the ring or arrival pickup on). The ring sits over the
-// image, out of the layout (nothing moves), never takes a click, stands still
-// for viewers who ask for reduced motion, and pauses its animation while its
-// card is off screen.
+// when the server has the ring or arrival pickup on, and again once a user's
+// settings have loaded after a sign-in or switch without a reload). The ring
+// sits over the image, out of the layout (nothing moves), never takes a click,
+// stands still for viewers who ask for reduced motion, and pauses its animation
+// while its card is off screen.
 (function (JE) {
     'use strict';
 
@@ -57,6 +58,11 @@
         if (JE.arrProgress.ringOn() && typeof JE.initializeArrProgressCards === 'function') JE.initializeArrProgressCards();
         if (typeof JE.initializeArrProgressDetails === 'function') JE.initializeArrProgressDetails();
     }
+
+    // A sign-in or user switch without a reload: the group stays loaded, so plugin.js's stage 6
+    // does not run again. The surfaces start once the incoming user's settings are live (an
+    // administrator after a sign-out, or after a non-administrator); each start is idempotent.
+    document.addEventListener('je:user-data-loaded', () => initializeArrProgress());
 
     JE.internals = JE.internals || {};
     JE.internals.arrProgressStyles = { ensure, CSS };

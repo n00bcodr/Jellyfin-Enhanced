@@ -18,7 +18,10 @@
 // LibraryChanged message about the page's item, season or series. A change
 // waits while the viewer types, plays, presses or has a dialog open, is checked
 // again right before it happens, and is dropped when the viewer leaves the page
-// or the user changes. The baseline is the first read of each view visit.
+// or the user changes. The baseline is what the view was last drawn with: the
+// first read of a new view, or, for a view Jellyfin restores with Back (drawn
+// as it was, without reading its item again), what JE recorded for it, so a
+// restored view catches up once on what arrived while the viewer was away.
 (function (JE) {
     'use strict';
 
@@ -49,7 +52,7 @@
 
     /**
      * The page followed now: { view, id, key, parent, kind, base, pending, timer, probeTimer, lostTimer,
-     * lostTries, checking, reloadedAt, tried, parents, refreshed, truth, drawing, failures, abandoned,
+     * lostTries, libraryDue, checking, reloadedAt, tried, parents, refreshed, truth, drawing, failures, abandoned,
      * latest, pickerSeen, settleTimer, endSettle, refreshing, epoch }.
      * @type {Object|null}
      */
@@ -69,6 +72,13 @@
      * @type {Map<string, {key: string|null, parent: string|null}>}
      */
     const keys = new Map();
+    /**
+     * What each details view was last drawn with (view -> {id, base, reloadedAt}). Jellyfin restores a
+     * view it showed before as it was drawn, without reading its item again (Back from an episode to its
+     * season): that view's first read is compared with this, not taken as what it shows.
+     * @type {WeakMap<HTMLElement, {id: string, base: Object, reloadedAt: number}>}
+     */
+    let drawn = new WeakMap();
 
     /**
      * Normalised item id.
@@ -243,7 +253,8 @@
 
     /**
      * The page state for a details view and its item: the one followed now, or a new one (the old
-     * one, with whatever it was waiting to do, is dropped).
+     * one, with whatever it was waiting to do, is dropped). A new one for a view drawn before with
+     * the same item starts from what it was drawn with (a view Jellyfin restored).
      * @param {HTMLElement} view Details page.
      * @param {string} itemId Its item id.
      * @returns {Object|null} Page state.
@@ -253,10 +264,12 @@
         if (page && page.view === view && page.id === itemId) return page;
         drop();
         const known = keys.get(norm(itemId));
+        const last = drawn.get(view);
+        const shownBefore = last && last.id === itemId ? last : null;
         const state = {
             view, id: itemId, key: known?.key || null, parent: known?.parent || null, kind: null,
-            base: null, pending: null, timer: null, probeTimer: null, lostTimer: null, lostTries: 0, checking: false,
-            reloadedAt: 0, tried: new Set(), parents: new Set([norm(itemId)]), refreshed: false, truth: null,
+            base: shownBefore?.base || null, pending: null, timer: null, probeTimer: null, lostTimer: null, lostTries: 0, libraryDue: false, checking: false,
+            reloadedAt: shownBefore?.reloadedAt || 0, tried: new Set(), parents: new Set([norm(itemId)]), refreshed: false, truth: null,
             drawing: null, failures: null, abandoned: null, latest: null, pickerSeen: false,
             settleTimer: null, endSettle: null, refreshing: false, epoch: JE.session?.getEpoch?.()
         };
@@ -300,6 +313,15 @@
         keys.delete(id);
         keys.set(id, { key: state.key, parent: state.parent });
         if (keys.size > KEYS_KEPT) keys.delete(keys.keys().next().value);
+    }
+
+    /**
+     * Records what the page is drawn with now (for when Jellyfin restores its view).
+     * @param {Object} state Page state.
+     * @returns {void}
+     */
+    function drew(state) {
+        drawn.set(state.view, { id: state.id, base: state.base, reloadedAt: state.reloadedAt });
     }
 
     /**
@@ -364,6 +386,7 @@
         // Down to one version (a removal): the page starts over as freshly drawn with it.
         if (now.versions === 1 && state.base?.versions > 1) {
             Object.assign(state, { base: now, drawing: null, failures: null, abandoned: null, refreshed: false });
+            drew(state);
             if (state.pending?.kind === 'reload') state.pending = null;
             return;
         }
@@ -389,6 +412,7 @@
         state.base = base;
         state.failures = null;
         state.abandoned = null;
+        drew(state);
     }
 
     /**
@@ -475,7 +499,9 @@
 
     /**
      * Jellyfin's LibraryChanged message: when it names the page's item, season, series or parent,
-     * the page's item is read again (once for messages close together).
+     * the page's item is read again (once for messages close together). A page whose item is gone
+     * asks for its successor on that read even after its own look-ups ran out: the message may be
+     * Jellyfin adding it.
      * @param {Object} data Message data.
      * @returns {void}
      */
@@ -487,7 +513,9 @@
         if (state.probeTimer) return;
         state.probeTimer = setTimeout(() => {
             state.probeTimer = null;
-            if (page === state) JE.internals?.arrProgressDetails?.update?.(true);
+            if (page !== state) return;
+            state.libraryDue = true;
+            JE.internals?.arrProgressDetails?.update?.(true);
         }, timing.probe);
     }
 
@@ -501,8 +529,9 @@
     }
 
     /**
-     * progress-details.js read the page's item (each good read). The first read of the view visit
-     * is what the page was drawn with; a later read with more of the title redraws Jellyfin's page.
+     * progress-details.js read the page's item (each good read). The first read of a view is what
+     * the page was drawn with, unless Jellyfin restored a view drawn before (then what JE recorded
+     * for it is); a later read with more of the title redraws Jellyfin's page.
      * @param {HTMLElement} view Details page.
      * @param {string} itemId Its item id.
      * @param {Object} read R3 answer.
@@ -512,6 +541,8 @@
         if (!read || !JE.arrProgress.arrivalOn()) return;
         const state = follow(view, itemId);
         if (!state) return;
+        // A LibraryChanged read that found the item still here asks for no successor later.
+        state.libraryDue = false;
         if (read.key) state.key = read.key;
         if (read.parentId) {
             state.parent = norm(read.parentId);
@@ -523,6 +554,7 @@
         if (!listPage(state) && state.view.querySelector('select.selectSource')) state.pickerSeen = true;
         if (!state.base) {
             state.base = now;
+            drew(state);
             // A page Jellyfin restored with its missing badge although the episode is ready now.
             if (now.ready && state.kind === 'episode' && missingShown(view)) plan(state, { kind: 'reload', base: now });
             return;
@@ -535,6 +567,9 @@
      * progress-details.js found the page's item gone (R3 404 "gone"): the arrival route names the
      * item that took its place. Jellyfin may add it a moment after it drops the old one, so with
      * none yet the page is read again after a pause, a few times, before it gives up quietly.
+     * Only that schedule spends the look-ups: a read for any other reason (a `rev` change made by
+     * another download) asks too, but neither counts nor restarts it; and a LibraryChanged message
+     * about the page always gets one look-up, even after they ran out.
      * @param {HTMLElement} view Details page.
      * @param {string} itemId Its item id.
      * @returns {Promise<boolean>} True while a successor is opening or still looked for.
@@ -546,7 +581,9 @@
         if (!followed && !keys.get(norm(itemId))?.key) return false;
         const state = follow(view, itemId);
         if (!state?.key) return false;
-        if (state.lostTries > timing.lost.length) return false;
+        const library = state.libraryDue;
+        state.libraryDue = false;
+        if (state.lostTries > timing.lost.length && !library) return false;
         const epoch = JE.session?.getEpoch?.();
         const answer = await JE.arrProgress.fetchArrival(norm(state.id), state.parent, state.key);
         if (page !== state || epoch !== JE.session?.getEpoch?.()) return false;
@@ -556,11 +593,12 @@
             plan(state, { kind: 'replace', target });
             return true;
         }
+        // The schedule is still running: this read was for another reason.
+        if (state.lostTimer) return true;
         if (state.lostTries >= timing.lost.length) {
             state.lostTries = timing.lost.length + 1;
             return false;
         }
-        clearTimeout(state.lostTimer);
         state.lostTimer = setTimeout(() => {
             state.lostTimer = null;
             if (page === state) JE.internals?.arrProgressDetails?.update?.(true);
@@ -585,6 +623,7 @@
         if (action.kind === 'reload' && state.abandoned && same(action.base, state.abandoned)) return;
         if (action.kind === 'reload' && state.refreshed && listPage(state)) {
             state.base = higher(state.base, action.base);
+            drew(state);
             return;
         }
         if (action.kind === 'reload' && prior?.kind === 'replace') return;
@@ -767,6 +806,7 @@
         if (!list && state.view.querySelector('select.selectSource')) state.pickerSeen = true;
         state.refreshed = true;
         state.reloadedAt = Date.now();
+        if (list) drew(state);
         const scroller = document.scrollingElement || document.documentElement;
         const top = scroller.scrollTop;
         const focused = document.activeElement && document.activeElement !== document.body && state.view.contains(document.activeElement) ? document.activeElement : null;
@@ -818,6 +858,7 @@
         drop();
         unlisten();
         keys.clear();
+        drawn = new WeakMap();
     });
 
     JE.internals = JE.internals || {};

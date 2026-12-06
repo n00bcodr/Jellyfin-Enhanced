@@ -12,7 +12,8 @@
 //     then at the `next` of the last good read; what is shown stays;
 //   - disabled (404 "disabled"): everything stops and the rings go.
 // A read is dropped when the viewer left the page, the user changed or the
-// server switched (re-checked after every await).
+// server switched (re-checked after every await). Nothing is read while the
+// tab is hidden; a read that came due meanwhile is made once it is shown.
 (function (JE) {
     'use strict';
 
@@ -34,6 +35,8 @@
      */
     let current = null;
     let started = false;
+    /** A read came due while the tab was hidden: it is made once the tab is shown again. */
+    let resumeOnShow = false;
     /** Whether a poster host was statically positioned before the ring needed it relative. */
     const posterPositions = new WeakMap();
 
@@ -166,6 +169,11 @@
             return;
         }
         if (current && !sameContext(current)) stop();
+        if (document.hidden) {
+            // Nothing is read for a hidden tab (each read keeps the server's arr-queue cadence fast).
+            resumeOnShow = true;
+            return;
+        }
         if (current?.loading) {
             if (force) current.dirty = true;
             return;
@@ -244,7 +252,10 @@
      * @returns {void}
      */
     function stop(keepArrival) {
-        if (!keepArrival) JE.internals?.arrProgressArrival?.drop?.();
+        if (!keepArrival) {
+            JE.internals?.arrProgressArrival?.drop?.();
+            resumeOnShow = false;
+        }
         if (!current) return;
         current.controller.abort();
         clearTimeout(current.timer);
@@ -299,6 +310,17 @@
         setTimeout(look, timing.startDelay);
     }
 
+    /**
+     * The tab is shown again: the read that came due while it was hidden is made now (once).
+     * @returns {void}
+     */
+    function onVisibility() {
+        if (document.hidden || !resumeOnShow) return;
+        resumeOnShow = false;
+        if (started) update(true);
+    }
+
+    document.addEventListener('visibilitychange', onVisibility);
     JE.arrProgress.onOff('details', (state) => {
         if (state.ring) clear();
         if (state.arrival) JE.internals?.arrProgressArrival?.drop?.();
