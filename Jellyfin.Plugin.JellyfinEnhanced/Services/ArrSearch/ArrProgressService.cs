@@ -270,21 +270,23 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     {
         if (item is Season) return PlayableEpisodes(item, series, activity.Rows, canSee);
 
-        var providerIds = activity.Rows.Where(row => row.EpisodeTvdbId is > 0
+        // Numbered rows and holds are answered by their seasons. A Sonarr row can have an episode provider ID
+        // without usable numbering; those share one lookup per series card.
+        var unnumbered = activity.Rows.Where(row => row.EpisodeTvdbId is > 0 && (row.Season == null || row.Episode == null)
                 && row.EpisodeEnd.GetValueOrDefault() <= row.Episode.GetValueOrDefault())
             .Select(row => row.EpisodeTvdbId!.Value).ToHashSet();
         var seasons = activity.Rows.Select(row => row.Season).Concat(activity.Holds.Select(hold => hold.Season))
             .OfType<int>().Distinct();
-        var episodes = seasons.SelectMany(season => Episodes(series.Id, season, providerIds.Count > 0))
+        var episodes = seasons.SelectMany(season => Episodes(series.Id, season, activity.Rows.Any(row => row.EpisodeTvdbId is > 0)))
             .Where(episode => Playable(episode) && canSee(episode)).ToList();
         foreach (var episode in episodes)
-            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) providerIds.Remove(id);
+            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) unnumbered.Remove(id);
 
-        // A Sonarr row can have an episode provider ID without usable numbering.
-        foreach (var id in providerIds)
+        if (unnumbered.Count > 0)
         {
-            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: id)
-                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") == id && Playable(episode) && canSee(episode)));
+            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: unnumbered.Count == 1 ? unnumbered.Single() : null)
+                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") is int id && unnumbered.Contains(id)
+                    && Playable(episode) && canSee(episode)));
         }
         return episodes;
     }

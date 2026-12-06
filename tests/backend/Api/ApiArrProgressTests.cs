@@ -997,6 +997,43 @@ public sealed class ApiArrProgressTests : IDisposable
         });
     }
 
+    [Fact]
+    public void R4_3_SeriesCardsQueryOnlyTheQueuedSeasonForMissingEpisodes()
+    {
+        var series = AddSeries("/tv/Show");
+        AddSeason(series, 3);
+        AddEpisode(series, 1);
+        // A new season pack: Sonarr's queue rows carry the episode's TVDB id (includeEpisode=true).
+        Publish("sonarr", Enumerable.Range(1, 10).Select(number => new ArrProgressRow(number, 7, 42, series.Path, 3, number,
+            null, 9000 + number, "pct", 40, false) { DownloadId = "pack" }).ToArray());
+
+        var card = Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        Assert.False(card.GetProperty("upgrade").GetBoolean());
+        Assert.Equal("pct", card.GetProperty("mode").GetString());
+        var queries = _manager.Invocations.Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+            .Select(call => (InternalItemsQuery)call.Arguments[0])
+            .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+        var query = Assert.Single(queries);
+        Assert.Equal(3, query.ParentIndexNumber);
+        Assert.Null(query.HasAnyProviderId);
+    }
+
+    [Fact]
+    public void R4_3_UnnumberedRowsShareOneProviderLookupPerSeries()
+    {
+        var series = AddSeries("/tv/Show");
+        var playable = AddEpisode(series, 4);
+        playable.ProviderIds["Tvdb"] = "9004";
+        Publish("sonarr", Enumerable.Range(1, 5).Select(number => new ArrProgressRow(number, 7, 42, series.Path, null, null,
+            null, 9000 + number, "pct", 40, false)).ToArray());
+
+        Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        var queries = _manager.Invocations.Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+            .Select(call => (InternalItemsQuery)call.Arguments[0])
+            .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+        Assert.InRange(queries.Length, 0, 1);
+    }
+
     [Theory]
     [InlineData(true, false, "pct")]
     [InlineData(false, false, "busy")]
