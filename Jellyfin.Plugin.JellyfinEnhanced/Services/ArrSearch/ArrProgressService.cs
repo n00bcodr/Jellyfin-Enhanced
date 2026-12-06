@@ -89,6 +89,13 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
 #if JF12
         if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
 #endif
+        // Jellyfin keeps a missing episode until a series refresh, even once its file is indexed as another item. Such a
+        // page is gone, so the client asks the arrival route, which opens the playable twin. A twin the bridge is still
+        // reading is not opened yet: the bridge removes the missing episode once it is ready.
+        if (item is Episode && !Playable(item) && series != null
+            && Successor(item.Id, series.Id, Key(title), canSee) is { } successor && Guid.TryParse(successor, out var twinId)
+            && !(arrival && library.GetItemById(twinId) is { } twin && readiness.Pending(twin.Id, twin.Path)))
+            return null;
 
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
         var activity = Activity(item, title, series, view, holds, new(), now);
@@ -157,7 +164,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 || !canSee(episode) || Key(ArrItemResolver.ResolveWithSeries(episode, series)) != key)))
             return null;
 
-        return Unique(Episodes(parentId).Where(episode => episode.Id != itemId && Playable(episode)
+        return Unique(Episodes(parentId, season).Where(episode => episode.Id != itemId && Playable(episode)
             && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
     }
 

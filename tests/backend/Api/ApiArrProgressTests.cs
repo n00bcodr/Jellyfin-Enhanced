@@ -1203,6 +1203,51 @@ public sealed class ApiArrProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task R4_8_AMissingEpisodePageIsGoneOnceItsPlayableTwinExistsAndArrivalOpensTheTwin()
+    {
+        var series = AddSeries("/tv/Show");
+        var copy = AddSeries("/tv4k/Show");
+        var missing = AddEpisode(series, 5, missing: true);
+        await using var app = await StartAppAsync();
+        using var client = AdminClient(app);
+        var route = $"/JellyfinEnhanced/arr/progress/item/{missing.Id:N}";
+        var previous = await client.GetFromJsonAsync<JsonElement>(route);
+        Assert.False(previous.GetProperty("ready").GetBoolean());
+        Assert.Equal("tv:tvdb:42:s1:e5", previous.GetProperty("key").GetString());
+
+        // Another library copy's episode is not this page's successor.
+        AddEpisode(copy, 5);
+        using (var stillMissing = await client.GetAsync(route))
+            Assert.Equal(HttpStatusCode.OK, stillMissing.StatusCode);
+
+        // While the bridge reads the new file it removes the twin itself afterwards: the page waits.
+        var twin = AddEpisode(series, 5);
+        _readiness.Begin(twin.Path!, "sonarr:1", "tv:tvdb:42", 1, 5, 5);
+        _readiness.Attach(twin.Path!, "sonarr:1", twin.Id);
+        using (var held = await client.GetAsync(route))
+            Assert.Equal(HttpStatusCode.OK, held.StatusCode);
+        _readiness.Drop(twin.Path!, "sonarr:1");
+
+        // Jellyfin's real-time monitor adds the file; the virtual twin stays until a series refresh.
+        using var gone = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+        Assert.Equal("gone", (await gone.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        var arrival = await client.GetFromJsonAsync<JsonElement>(QueryHelpers.AddQueryString(
+            "/JellyfinEnhanced/arr/progress/arrival", new Dictionary<string, string?>
+            {
+                ["itemId"] = missing.Id.ToString("N"),
+                ["parentId"] = previous.GetProperty("parentId").GetString(),
+                ["key"] = previous.GetProperty("key").GetString(),
+            }));
+        Assert.Equal(twin.Id.ToString("N"), arrival.GetProperty("openItemId").GetString());
+
+        // Two playable candidates: no single successor, so the page keeps answering.
+        AddEpisode(series, 5);
+        using var ambiguous = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, ambiguous.StatusCode);
+    }
+
+    [Fact]
     public void DeletedMovieSuccessorRequiresUniqueCandidateInTheOldParent()
     {
         var deleted = Guid.NewGuid();
