@@ -35,11 +35,17 @@ test('optional player buttons follow their settings, are added once and run thei
 });
 test('the Audio Menu shortcut does nothing until assigned, then opens the audio menu once',t=>{
  const state={activeShortcuts:{AudioMenu:''}};let opened=0;
- const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/events.js');
+ const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/player/playback.js');h.load('enhanced/events.js');
  h.document.querySelector('.btnAudio').addEventListener('click',()=>opened++);
  const press=()=>h.JE.keyListener(new h.window.KeyboardEvent('keydown',{key:'u'}));
  press();assert.equal(opened,0);state.activeShortcuts.AudioMenu='U';press();assert.equal(opened,1);
  h.document.body.insertAdjacentHTML('beforeend','<div class="actionSheet"></div>');press();assert.equal(opened,1);
+});
+test('a track menu opened while the controls are hidden shows them until the sheet is up',async t=>{
+ let sheetUp;const h=createHarness({html:'<div class="videoOsdBottom videoOsdBottom-hidden hide"><button class="btnAudio"></button></div>',JE:{currentSettings:{},t:key=>key,core:{dom:{waitForElement:()=>new Promise(done=>{sheetUp=done;})}}}});t.after(()=>h.close());h.load('enhanced/player/playback.js');
+ const osd=h.document.querySelector('.videoOsdBottom');let shownAtClick;h.document.querySelector('.btnAudio').addEventListener('click',()=>{shownAtClick=osd.className;});
+ h.JE.openTrackMenu('button.btnAudio','toast_no_audio_tracks_found');assert.equal(shownAtClick,'videoOsdBottom');
+ sheetUp();await new Promise(done=>setTimeout(done,0));assert.deepEqual([...osd.classList].sort(),['hide','videoOsdBottom','videoOsdBottom-hidden']);
 });
 test('disabling Jump to % keeps number keys from jellyfin-web; enabled, they pass through',t=>{
  const state={activeShortcuts:{JumpToPercentage:'0-9'}};const jumps=[],host=[];

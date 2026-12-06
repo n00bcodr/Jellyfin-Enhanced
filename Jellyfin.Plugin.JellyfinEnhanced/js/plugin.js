@@ -1495,7 +1495,7 @@
             needed: playerWanted,
             // The player shortcuts (enhanced/events.js): one pressed while the
             // group is still arriving is carried out when it has.
-            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
+            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'openTrackMenu', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
                 'skipIntroOutro', 'frameStep', 'adjustSubtitleOffset', 'jumpToLastPosition', 'jumpToPercentage', 'toggleSubtitleSync']
         },
         // Listens for the first "playing" event, which can come before the video page.
