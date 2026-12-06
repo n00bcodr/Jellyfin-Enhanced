@@ -16,6 +16,7 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Tasks;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
 {
@@ -122,6 +123,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <summary>The item Jellyfin has at exactly this path, or null.</summary>
         JfPathItem? FindByPath(string path);
 
+        /// <summary>Invalidates any cached path lookups after validating a folder's children.</summary>
+        void InvalidatePathLookup(Guid folderId);
+
         /// <summary>Known physical copies of a provider title.</summary>
         IReadOnlyList<string> TitlePaths(bool movie, int providerId);
 
@@ -151,7 +155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
     }
 
     /// <summary><see cref="IJellyfinLibraryAccess"/> over the real library, provider and task managers.</summary>
-    public sealed class JellyfinLibraryAccess : IJellyfinLibraryAccess
+    public sealed class JellyfinLibraryAccess : IJellyfinLibraryAccess, IDisposable
     {
         private const string LibraryScanTaskKey = "RefreshLibrary";
         private readonly ILibraryManager _libraryManager;
@@ -159,6 +163,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         private readonly IFileSystem _fileSystem;
         private readonly ITaskManager _taskManager;
         private readonly char _separator;
+        private readonly MemoryCache _windowsChildren = new(new MemoryCacheOptions { SizeLimit = 64 });
 
         /// <summary>Creates the access (DI).</summary>
         public JellyfinLibraryAccess(ILibraryManager libraryManager, IProviderManager providerManager, IFileSystem fileSystem, ITaskManager taskManager)
@@ -227,28 +232,55 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
             }
 
             // A movie can be a direct child of the library even when its path has an extra folder.
-            // Follow only the indexed folders whose paths lead to this file.
+            // Reuse child listings across a batch of pickups and across ticks during validation backoff.
             while (folder != null)
             {
-                var children = _libraryManager.GetItemList(new InternalItemsQuery
-                {
-                    ParentId = folder.Id,
-                    Recursive = false,
-                    GroupByPresentationUniqueKey = false,
-                    IsVirtualItem = false,
-                    DtoOptions = new DtoOptions(false),
-                });
-                var match = children.FirstOrDefault(item => item.Path is { Length: > 0 } child && BridgePaths.SamePath(path, child));
-                if (match != null) return match;
+                var children = WindowsChildren(folder.Id);
+                var key = BridgePaths.PathKey(path);
+                if (children.TryGetValue(key, out var match)) return match;
 
-                var folderPath = BridgePaths.Norm(folder.Path);
-                folder = children.OfType<Folder>()
-                    .Where(child => child.Path is { Length: > 0 } childPath && BridgePaths.IsUnder(path, childPath)
-                        && !BridgePaths.SamePath(childPath, folderPath) && BridgePaths.IsUnder(childPath, folderPath))
-                    .MaxBy(child => BridgePaths.Norm(child.Path).Length);
+                var folderKey = BridgePaths.PathKey(folder.Path);
+                folder = null;
+                for (var parent = BridgePaths.Parent(key); parent != null && parent != folderKey; parent = BridgePaths.Parent(parent))
+                {
+                    if (children.GetValueOrDefault(parent) is not Folder child) continue;
+                    folder = child;
+                    break;
+                }
             }
 
             return null;
+        }
+
+        /// <inheritdoc />
+        public void InvalidatePathLookup(Guid folderId) => _windowsChildren.Remove(folderId);
+
+        /// <inheritdoc />
+        public void Dispose() => _windowsChildren.Dispose();
+
+        private Dictionary<string, BaseItem> WindowsChildren(Guid id)
+        {
+            if (_windowsChildren.TryGetValue<Dictionary<string, BaseItem>>(id, out var cached) && cached != null)
+                return cached;
+
+            var children = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
+            foreach (var item in _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                ParentId = id,
+                Recursive = false,
+                GroupByPresentationUniqueKey = false,
+                IsVirtualItem = false,
+                DtoOptions = new DtoOptions(false),
+            }))
+            {
+                if (item.Path is { Length: > 0 } path) children.TryAdd(BridgePaths.PathKey(path), item);
+            }
+            _windowsChildren.Set(id, children, new MemoryCacheEntryOptions
+            {
+                Size = 1,
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2),
+            });
+            return children;
         }
 
         private static string KindOf(BaseItem item) => item switch

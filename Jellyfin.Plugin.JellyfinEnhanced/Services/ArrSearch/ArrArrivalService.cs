@@ -24,6 +24,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private readonly Dictionary<string, DestinationState> _state = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _reads = new(StringComparer.Ordinal);
     private long _generation = -1;
+    private bool _arrival;
 
     /// <summary>Runs the watcher on a one-second tick while enabled to honor odd-second cadences.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -67,17 +68,22 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var destinations = config == null ? [] : ArrProgressConfiguration.Destinations(config).ToArray();
         if (_generation != generation)
         {
-            foreach (var key in _state.Keys.Except(destinations.Select(destination => destination.Key)).ToArray())
+            if ((!ring && !arrival) || (arrival && !_arrival)) _state.Clear();
+            var retained = destinations.Select(destination => destination.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var key in _state.Keys.Where(key => !retained.Contains(key)).ToArray())
                 _state.Remove(key);
             foreach (var destination in destinations)
             {
+                if (!_state.TryGetValue(destination.Key, out var state)) continue;
                 var mappings = ArrPathMapping.Parse(destination.Instance.PathMappings);
-                if (_state.TryGetValue(destination.Key, out var state) && !state.Mappings.SequenceEqual(mappings))
+                if (!state.Mappings.SequenceEqual(mappings))
                     _state.Remove(destination.Key);
             }
 
             _generation = generation;
-            snapshot.Reset(ring || arrival ? generation : -1, _state.Keys.ToHashSet());
+            _arrival = arrival;
+            if (ring || arrival) snapshot.Reset(generation, retained);
+            else snapshot.Reset(-1);
         }
         if (!ring && !arrival) return false;
 
@@ -85,7 +91,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         foreach (var destination in destinations)
         {
             if (!_state.TryGetValue(destination.Key, out var state))
-                _state[destination.Key] = state = new DestinationState(ArrPathMapping.Parse(destination.Instance.PathMappings));
+                _state[destination.Key] = state = new DestinationState(destination.Instance.ApiKey, ArrPathMapping.Parse(destination.Instance.PathMappings));
             if (!_reads.ContainsKey(destination.Key))
                 _reads[destination.Key] = RunDestinationAsync(destination, state, generation, arrival, poll, now, ct);
         }
@@ -113,6 +119,14 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private async Task ReadDestinationAsync(ArrProgressDestination destination, DestinationState state, long generation,
         bool arrival, int poll, DateTimeOffset now, CancellationToken ct)
     {
+        if (state.ApiKey != destination.Instance.ApiKey)
+        {
+            state.ApiKey = destination.Instance.ApiKey;
+            state.QueueBackoff = new();
+            state.HistoryBackoff = new();
+            state.QueueAt = state.HistoryAt = DateTimeOffset.MinValue;
+        }
+
         var write = snapshot.WriteTicks;
         var wake = state.WriteTicks < write;
         state.WriteTicks = write;
@@ -127,7 +141,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         if (state.QueueBackoff.Due(now, wake || now >= state.QueueAt.AddSeconds(queueSeconds)))
         {
             var started = Stopwatch.GetTimestamp();
-            var result = await ReadQueueAsync(destination, state, generation, now, ct).ConfigureAwait(false);
+            var result = await ReadQueueAsync(destination, state, generation, now, watching, ct).ConfigureAwait(false);
             if (generation != ArrInstanceConfiguration.Generation) return;
             state.QueueAt = now;
             state.QueueBackoff.Record(result.HasValue, now + Stopwatch.GetElapsedTime(started), queueCadence);
@@ -256,7 +270,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     }
 
     private async Task<(ArrProgressRow[] Rows, bool Complete)?> ReadQueueAsync(ArrProgressDestination destination, DestinationState state,
-        long generation, DateTimeOffset now, CancellationToken ct)
+        long generation, DateTimeOffset now, bool watching, CancellationToken ct)
     {
         var include = destination.Movie ? "includeMovie=false&pageSize=200"
             : "includeSeries=false&includeEpisode=true&pageSize=1000";
@@ -299,10 +313,10 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             foreach (var id in state.Titles.Keys.Where(id => !titles.ContainsKey(id)).ToArray())
                 state.Titles.Remove(id);
 
-        var lookups = titles.Keys.Where(id => !state.Titles.TryGetValue(id, out var title) || title.Expires <= now).ToArray();
+        var lookups = titles.Keys.Where(id => !state.Titles.TryGetValue(id, out var title) || (watching && title.Expires <= now)).ToHashSet();
         var resolved = new ConcurrentDictionary<int, (JsonNode? Node, string? Error)>();
         var options = new ParallelOptions { MaxDegreeOfParallelism = ConcurrentTitleLookups, CancellationToken = ct };
-        if (lookups.Length > 0)
+        if (lookups.Count > 0)
         {
             await Parallel.ForEachAsync(lookups, options, async (id, token) =>
             {
@@ -320,7 +334,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var previous = state.Rows.ToDictionary(row => row.Id);
         foreach (var (arrId, entries) in titles)
         {
-            if (!state.Titles.TryGetValue(arrId, out var title) || title.Expires <= now)
+            if (lookups.Contains(arrId))
             {
                 var result = resolved.GetValueOrDefault(arrId);
                 if (result.Error == "HTTP 404")
@@ -336,10 +350,10 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                     continue;
                 }
 
-                title = new(Int(entity[destination.Movie ? "tmdbId" : "tvdbId"]), Str(entity["path"]), now + TitleLifetime);
-                state.Titles[arrId] = title;
+                state.Titles[arrId] = new(Int(entity[destination.Movie ? "tmdbId" : "tvdbId"]), Str(entity["path"]), now + TitleLifetime);
             }
 
+            var title = state.Titles[arrId];
             var titlePath = title.Path is { } path && BridgePaths.IsAbsoluteSafe(path) ? BridgePaths.Map(path, state.Mappings).Path : null;
             foreach (var (id, record) in entries)
                 rows.Add(MapQueueRow(record, id, arrId, title.Provider, titlePath));
@@ -368,14 +382,16 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var left = DblN(row["sizeleft"] ?? row["sizeLeft"]);
         var pct = size is > 0 and < double.PositiveInfinity && left is >= 0 and < double.PositiveInfinity
             ? Math.Round(Math.Clamp((1 - left.Value / size.Value) * 100, 0, 100), 1) : (double?)null;
+        var tracked = ArrManageQueue.Canonical(trackedStatus);
+        var importBlocked = raw == "importblocked" || rawStatus == "importblocked"
+            || (rawStatus == "completed" && tracked == "warning") || (rawStatus == "warning" && left == 0);
         string? mode = normalized == "failed" ? null
-            : raw is "importpending" or "importing" or "importblocked" || rawStatus is "importpending" or "importing" or "importblocked" ? "almost"
+            : importBlocked || raw is "importpending" or "importing" || rawStatus is "importpending" or "importing" ? "almost"
             : normalized == "importblocked" ? "busy"
             : rawStatus is "queued" or "delay" or "paused" or "downloadclientunavailable"
                 || raw is "queued" or "delay" or "paused" or "downloadclientunavailable" ? "busy"
             : normalized is "importpending" or "importing" ? "almost"
             : normalized == "downloading" && pct.HasValue ? "pct" : "busy";
-        var tracked = ArrManageQueue.Canonical(trackedStatus);
         var blocked = tracked is "warning" or "error" || raw is "importblocked" or "failed" or "failedpending"
             or "paused" or "queued" or "delay" or "warning" or "downloadclientunavailable"
             || rawStatus is "importblocked" or "failed" or "failedpending"
@@ -388,6 +404,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             IntN(episode?["tvdbId"]), mode, mode == "pct" ? pct : null, importing || (downloading && left == 0))
         {
             DownloadId = Str(row["downloadId"]),
+            ArrEpisodeId = IntN(episode?["id"] ?? row["episodeId"]),
+            ImportBlocked = importBlocked,
             Live = downloading || importing,
             TransferState = (rawStatus, raw, tracked),
         };
@@ -396,8 +414,125 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private async Task<bool> ReadHistoryAsync(ArrProgressDestination destination, DestinationState state, long generation,
         DateTimeOffset now, CancellationToken ct)
     {
-        // Arr's /history/since returns an unbounded array. Read date-sorted pages until
-        // reaching the overlapped watermark. Carry an unfinished scan into the next tick.
+        if (state.History is { Incremental: true } pending)
+            return await CompleteIncrementalHistoryAsync(destination, state, generation, now, pending, ct).ConfigureAwait(false);
+
+        if (state.History == null && state.Watermark is { } watermark)
+        {
+            var include = destination.Movie ? "includeMovie=false" : "includeSeries=false&includeEpisode=false";
+            var since = watermark.AddSeconds(-1);
+            var date = Uri.EscapeDataString(since.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+            var result = await http.SendAsync(destination.Instance, HttpMethod.Get,
+                $"/api/v3/history/since?date={date}&{include}", null, ArrHttp.LookupTimeout, ct,
+                generation: generation).ConfigureAwait(false);
+            if (generation != ArrInstanceConfiguration.Generation) return false;
+            if (result.Error is "response too large" or "HTTP 502")
+            {
+                // A large catch-up window may exceed the proxy or transport response limit.
+                return await ReadHistoryPagesAsync(destination, state, generation, now, ct).ConfigureAwait(false);
+            }
+            if (result.Error != null || result.Node is not JsonArray records) return false;
+
+            var scan = new HistoryRead(since, state.ReplayStart) { Incremental = true };
+            foreach (var record in records)
+            {
+                if (record is not JsonObject row || !TryHistoryDate(row, out var at)) return false;
+                if (at < since || at < scan.ReplayStart) continue;
+                if (scan.Newest == null || at > scan.Newest) scan.Newest = at;
+                if (ParseImport(destination, row, at) is { } entry) scan.Imports.Add(entry);
+            }
+
+            // Retain older siblings of a newly reported multi-episode file for merging, but
+            // avoid resolving identities again for paths whose records were already admitted.
+            var newPaths = scan.Imports.Where(entry => !state.Seen.TryGetValue(ImportPath(entry), out var seen)
+                    || entry.Import.HistoryId > seen.Import.HistoryId)
+                .Select(ImportPath).ToHashSet(StringComparer.Ordinal);
+            if (newPaths.Count == 0)
+            {
+                scan.Imports.Clear();
+                AdmitHistory(destination, state, generation, now, scan);
+                return true;
+            }
+            scan.Imports.RemoveAll(entry => !newPaths.Contains(ImportPath(entry)));
+            state.History = scan;
+            return await CompleteIncrementalHistoryAsync(destination, state, generation, now, scan, ct).ConfigureAwait(false);
+        }
+
+        return await ReadHistoryPagesAsync(destination, state, generation, now, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> CompleteIncrementalHistoryAsync(ArrProgressDestination destination, DestinationState state,
+        long generation, DateTimeOffset now, HistoryRead scan, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var cachedEpisodes = state.Rows.Where(row => row.ArrEpisodeId is > 0 && row.Season.HasValue && row.Episode.HasValue)
+            .GroupBy(row => row.ArrEpisodeId!.Value).ToDictionary(group => group.Key, group => group.First());
+        for (; scan.NextImport < scan.Imports.Count; scan.NextImport++)
+        {
+            var entry = scan.Imports[scan.NextImport];
+            var import = entry.Import;
+            if ((import.TitlePath == null || import.ProviderId <= 0) && entry.ArrId > 0)
+            {
+                if (!state.Titles.TryGetValue(entry.ArrId, out var title) || title.Expires <= now)
+                {
+                    var result = await GetIdentityAsync(destination.Movie ? "movie" : "series", entry.ArrId).ConfigureAwait(false);
+                    if (result.Error != null && result.Error != "HTTP 404") return false;
+                    if (result.Error == "HTTP 404")
+                    {
+                        state.Titles.Remove(entry.ArrId);
+                        title = null;
+                    }
+                    else
+                    {
+                        if (result.Node is not JsonObject entity) return false;
+                        title = new(Int(entity[destination.Movie ? "tmdbId" : "tvdbId"]), Str(entity["path"]), now + TitleLifetime);
+                        if (state.Titles.Count < TitleCacheLimit || state.Titles.ContainsKey(entry.ArrId))
+                            state.Titles[entry.ArrId] = title;
+                    }
+                }
+                if (title != null) import = import with { TitlePath = title.Path, ProviderId = title.Provider };
+            }
+
+            if (entry.EpisodeId is > 0 && (import.Season == null || import.Episode == null))
+            {
+                if (!scan.Episodes.TryGetValue(entry.EpisodeId.Value, out var episode))
+                {
+                    if (cachedEpisodes.TryGetValue(entry.EpisodeId.Value, out var queued))
+                        episode = new(queued.Season, queued.Episode, queued.EpisodeEnd, queued.EpisodeTvdbId);
+                    else
+                    {
+                        var result = await GetIdentityAsync("episode", entry.EpisodeId.Value).ConfigureAwait(false);
+                        if (result.Error != null && result.Error != "HTTP 404") return false;
+                        episode = EpisodeNumbers(result.Node as JsonObject);
+                    }
+                    scan.Episodes[entry.EpisodeId.Value] = episode;
+                }
+                import = import with { Season = episode.Season, Episode = episode.Start, EpisodeEnd = episode.End };
+                entry = entry with { Episodes = [episode] };
+            }
+
+            scan.Imports[scan.NextImport] = entry with { Import = import };
+        }
+
+        if (generation != ArrInstanceConfiguration.Generation) return false;
+        state.History = null;
+        AdmitHistory(destination, state, generation, now, scan);
+        return true;
+
+        async Task<(JsonNode? Node, string? Error)> GetIdentityAsync(string resource, int id)
+        {
+            var remaining = ArrHttp.LookupTimeout - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) return (null, "timeout");
+            var result = await http.SendAsync(destination.Instance, HttpMethod.Get, $"/api/v3/{resource}/{id}", null,
+                remaining, ct, generation: generation).ConfigureAwait(false);
+            return generation == ArrInstanceConfiguration.Generation ? result : (null, ArrInstanceConfiguration.ConfigurationChanged);
+        }
+    }
+
+    private async Task<bool> ReadHistoryPagesAsync(ArrProgressDestination destination, DestinationState state, long generation,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        // Read date-sorted pages until the replay bound or overlap is reached. Resume across ticks.
         var scan = state.History ?? new HistoryRead(state.Watermark?.AddSeconds(-1), state.ReplayStart);
         var include = destination.Movie ? "includeMovie=true" : "includeSeries=true&includeEpisode=true";
         var started = Stopwatch.GetTimestamp();
@@ -421,8 +556,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             var replayStart = scan.ReplayStart;
             foreach (var record in records)
             {
-                if (record is not JsonObject row || !DateTimeOffset.TryParse(Str(row["date"]),
-                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) return false;
+                if (record is not JsonObject row || !TryHistoryDate(row, out var date)) return false;
                 newest = newest is { } previous && previous > date ? previous : date;
                 // The first date of a descending scan anchors replay to the destination's clock.
                 replayStart ??= date.AddMinutes(-30);
@@ -454,7 +588,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private void AdmitHistory(ArrProgressDestination destination, DestinationState state, long generation,
         DateTimeOffset now, HistoryRead scan)
     {
-        var history = scan.Imports.GroupBy(entry => BridgePaths.PathKey(entry.Import.ImportedPath))
+        var history = scan.Imports.GroupBy(ImportPath, StringComparer.Ordinal)
             .Select(MergeFileHistory)
             .OrderBy(entry => entry.Import.HistoryId);
         DateTimeOffset? refused = null;
@@ -462,7 +596,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         foreach (var entry in history)
         {
             var id = entry.Import.HistoryId;
-            var key = BridgePaths.PathKey(entry.Import.ImportedPath);
+            var key = ImportPath(entry);
             if (state.Seen.TryGetValue(key, out var admitted) && admitted.Import.HistoryId >= id) continue;
             if (!bridge.Enqueue(entry.Import, generation))
             {
@@ -489,6 +623,19 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                     state.Disappeared.Remove(rowId);
         }
 
+        // A truncated queue can't confirm departures. Bound retained imports, evicting the oldest first.
+        var overflow = scan.Imports.Count > 0 ? state.HiddenDownloads.Values.Sum(entries => entries.Count) - MaxRows : 0;
+        if (overflow > 0)
+        {
+            foreach (var (id, entry) in state.HiddenDownloads.SelectMany(pair => pair.Value.Select(entry => (pair.Key, entry)))
+                .OrderBy(pair => pair.entry.Import.Date).ThenBy(pair => pair.entry.Import.Import.HistoryId).Take(overflow).ToArray())
+            {
+                var hidden = state.HiddenDownloads[id];
+                hidden.Remove(entry);
+                if (hidden.Count == 0) state.HiddenDownloads.Remove(id);
+            }
+            publish = true;
+        }
         if (publish) PublishQueue(destination, state, generation, now);
         state.Refused = refused.HasValue;
         if (scan.Newest is not { } newest) return;
@@ -534,11 +681,20 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var import = new ArrImport(destination.Key, destination.Movie, id, path, Str(title?["path"]),
             Int(title?[destination.Movie ? "tmdbId" : "tvdbId"]), number.Season, number.Start, number.End);
         return new(import, date, Int(record[destination.Movie ? "movieId" : "seriesId"]), Str(record["downloadId"]),
-            Str(data?["fileId"]), destination.Movie ? [] : [number]);
+            Str(data?["fileId"]), destination.Movie ? null : IntN(record["episodeId"] ?? episode?["id"]),
+            destination.Movie ? [] : [number]);
     }
 
+    private static bool TryHistoryDate(JsonObject row, out DateTimeOffset date) =>
+        DateTimeOffset.TryParse(Str(row["date"]), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out date);
+
+    private static string ImportPath(HistoryImport entry) => BridgePaths.PathKey(entry.Import.ImportedPath);
+
+    private static ImportedEpisode EpisodeNumbers(JsonObject? episode) =>
+        new(IntN(episode?["seasonNumber"]), IntN(episode?["episodeNumber"]), IntN(episode?["episodeNumberEnd"]), IntN(episode?["tvdbId"]));
+
     private sealed record HistoryImport(ArrImport Import, DateTimeOffset Date, int ArrId, string? DownloadId,
-        string? FileId, ImportedEpisode[] Episodes);
+        string? FileId, int? EpisodeId, ImportedEpisode[] Episodes);
     private sealed record ImportedEpisode(int? Season, int? Start, int? End, int? TvdbId);
     private sealed record HiddenImport(HistoryImport Import, DateTimeOffset? Until);
     private sealed record TitleIdentity(int Provider, string? Path, DateTimeOffset Expires);
@@ -550,6 +706,9 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         public DateTimeOffset? ReplayStart { get; set; } = replayStart;
         public DateTimeOffset? Newest { get; set; }
         public int Page { get; set; } = 1;
+        public bool Incremental { get; init; }
+        public int NextImport { get; set; }
+        public Dictionary<int, ImportedEpisode> Episodes { get; } = [];
         public List<HistoryImport> Imports { get; } = [];
     }
 
@@ -580,16 +739,17 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         }
     }
 
-    private sealed class DestinationState(ArrPathMapping[] mappings)
+    private sealed class DestinationState(string apiKey, ArrPathMapping[] mappings)
     {
+        public string ApiKey { get; set; } = apiKey;
         public ArrPathMapping[] Mappings { get; } = mappings;
         public DateTimeOffset? ReplayStart { get; set; }
         public DateTimeOffset? Watermark { get; set; }
         public HistoryRead? History { get; set; }
         public DateTimeOffset QueueAt { get; set; } = DateTimeOffset.MinValue;
         public DateTimeOffset HistoryAt { get; set; } = DateTimeOffset.MinValue;
-        public PollBackoff QueueBackoff { get; } = new();
-        public PollBackoff HistoryBackoff { get; } = new();
+        public PollBackoff QueueBackoff { get; set; } = new();
+        public PollBackoff HistoryBackoff { get; set; } = new();
         public long WriteTicks { get; set; }
         public bool Refused { get; set; }
         public DateTimeOffset NextStallAt { get; set; } = DateTimeOffset.MaxValue;
