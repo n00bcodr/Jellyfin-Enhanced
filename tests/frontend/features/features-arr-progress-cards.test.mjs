@@ -1,0 +1,235 @@
+// Download progress on artwork (D95), administrators only: the ring on library cards. Cards are read once
+// they come into view, in batches of at most 200 ids (R1); the cards in view follow the server's `rev` (R2)
+// and are read again when it changes, so an idle grid notices a download started elsewhere without being
+// scrolled; an item-menu write drops that item's answer; a percentage change updates the ring in place.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cardHtml, fakeServer, hex, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+
+const page = cards => `<div class="page libraryPage">${cards}</div>`;
+
+/** A grid of `n` movie cards with all of them in view. */
+async function grid(t, n, options = {}) {
+  const ids = Array.from({ length: n }, (_, i) => hex(i + 1));
+  const h = setupProgress(t, { html: page(ids.map(id => cardHtml(id, options.type || 'Movie')).join('')), ...options });
+  assert.ok(await h.until(() => h.io.observed().length === n), 'every card is watched');
+  h.io.intersect(h.cards());
+  return { h, ids };
+}
+
+test('D95: a card shows the percentage, a spinner when unknown, a full ring while almost ready, nothing when ready', async t => {
+  const server = fakeServer();
+  const ids = [hex(1), hex(2), hex(3), hex(4), hex(5)];
+  server.progress.set(ids[0], { mode: 'pct', pct: 41.6 });
+  server.progress.set(ids[1], { mode: 'busy' });
+  server.progress.set(ids[2], { mode: 'almost' });
+  server.progress.set(ids[4], { mode: 'pct', pct: 12, upgrade: true });
+  const { h } = await grid(t, 5, { server });
+  assert.ok(await h.until(() => h.server.count('progress') === 1 && !!h.ring(h.cards()[0])));
+  const [pct, busy, almost, ready, upgrade] = h.cards().map(h.ring);
+  assert.equal(pct.querySelector('.je-arr-art-text').textContent, '42%');
+  assert.equal(pct.getAttribute('aria-label'), 'Downloading 42%');
+  assert.equal(pct.getAttribute('role'), 'img');
+  assert.ok(busy.classList.contains('je-arr-art-busy'));
+  assert.equal(busy.querySelector('.je-arr-art-text').textContent, 'download');
+  assert.equal(busy.getAttribute('aria-label'), 'Downloading');
+  assert.ok(almost.classList.contains('je-arr-art-almost'));
+  assert.equal(almost.getAttribute('aria-label'), 'Almost ready');
+  assert.equal(almost.querySelector('.je-arr-art-bar').getAttribute('stroke-dasharray').split(' ')[0], almost.querySelector('.je-arr-art-bar').getAttribute('stroke-dasharray').split(' ')[1], 'a full ring');
+  assert.equal(ready, null, 'nothing in flight: no ring');
+  assert.ok(upgrade.classList.contains('je-arr-art-upgrade'), 'a better copy of a title already here: the same ring');
+  assert.ok(!pct.classList.contains('je-arr-art-upgrade'));
+  const css = h.document.getElementById('je-arr-progress-styles').textContent;
+  assert.match(css, /\.je-arr-art \{ position: absolute; inset: 0;[^}]*pointer-events: none;/, 'over the image, out of the flow, never takes a click');
+  assert.match(css, /\.je-arr-art\.je-arr-art-upgrade \{ background: transparent; \}/, 'an upgrade does not dim the artwork');
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.je-arr-art-busy svg, \.je-arr-art-almost \.je-arr-art-ring \{ animation: none; \}/);
+  assert.match(css, /\.je-arr-art\[data-je-arr-paused\] svg[^{]*\{ animation-play-state: paused; \}/, 'off-screen rings stand still');
+});
+
+test('regression F3: a percentage change updates the same ring in place and makes no new nodes', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'pct', pct: 10 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  const art = h.ring(h.cards()[0]);
+  const svg = art.querySelector('svg');
+  const text = art.querySelector('.je-arr-art-text').firstChild;
+  let created = 0;
+  const { document } = h;
+  const make = document.createElement.bind(document);
+  const makeNS = document.createElementNS.bind(document);
+  document.createElement = (...a) => { created++; return make(...a); };
+  document.createElementNS = (...a) => { created++; return makeNS(...a); };
+  const added = [];
+  const watcher = new h.window.MutationObserver(records => records.forEach(r => added.push(...r.addedNodes)));
+  watcher.observe(art, { childList: true, subtree: true });
+  h.P.paintArtwork(art.parentElement, { mode: 'pct', pct: 72 });
+  await Promise.resolve();
+  watcher.disconnect();
+  assert.equal(h.ring(h.cards()[0]), art);
+  assert.equal(art.querySelector('svg'), svg);
+  assert.equal(art.querySelector('.je-arr-art-text').firstChild, text, 'the same text node');
+  assert.equal(art.dataset.jeArrArt, 'pct:72');
+  assert.equal(art.querySelector('.je-arr-art-text').textContent, '72%');
+  assert.equal(created, 0, 'no candidate overlay is allocated then discarded');
+  assert.deepEqual(added, [], 'no node is added');
+  // The same state again touches nothing; ready removes it.
+  assert.equal(h.P.paintArtwork(art.parentElement, { mode: 'pct', pct: 72.2 }), true);
+  assert.equal(h.P.paintArtwork(art.parentElement, null), false);
+  assert.equal(h.ring(h.cards()[0]), null);
+});
+
+test('cards in view are read in one low-priority batch per burst of at most 200 ids', async t => {
+  const { h } = await grid(t, 250);
+  assert.ok(await h.until(() => h.server.count('progress') === 2));
+  const sizes = h.server.of('progress').map(c => c.options.body.ids.length).sort((a, b) => b - a);
+  assert.deepEqual(sizes, [200, 50]);
+  assert.ok(h.server.of('progress').every(c => c.options.method === 'POST' && c.options.priority === 'low'));
+  // Scrolling back to cards read a moment ago costs nothing.
+  h.io.intersect(h.cards(), false);
+  h.io.intersect(h.cards());
+  await h.sleep(20);
+  assert.equal(h.server.count('progress'), 2);
+});
+
+test('an idle grid notices a grab made elsewhere through rev, without scrolling', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const { h, ids } = await grid(t, 3, { server });
+  assert.ok(await h.until(() => h.server.count('progress') === 1));
+  assert.ok(await h.until(() => h.server.count('rev') >= 2), 'rev is asked every `next`');
+  assert.equal(h.server.count('progress'), 1, 'an unchanged rev reads nothing');
+  assert.equal(h.cards().filter(h.ring).length, 0);
+  // Someone grabs a release in Sonarr's own UI: the server's rev moves.
+  server.progress.set(ids[1], { mode: 'pct', pct: 3 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => !!h.ring(h.cards()[1])), 'the card shows the download');
+  const reread = h.server.of('progress')[1].options.body.ids;
+  assert.deepEqual([...reread].sort(), [...ids].sort(), 'every card in view is read again');
+  assert.equal(h.ring(h.cards()[1]).textContent, '3%');
+  // It moves along, then is ready.
+  server.progress.set(ids[1], { mode: 'pct', pct: 64 });
+  server.rev = 'r3';
+  assert.ok(await h.until(() => h.ring(h.cards()[1])?.textContent === '64%'));
+  server.progress.delete(ids[1]);
+  server.rev = 'r4';
+  assert.ok(await h.until(() => !h.ring(h.cards()[1])), 'gone once ready');
+});
+
+test('rev is not followed with no card in view, and stops for a hidden tab', async t => {
+  const server = fakeServer({ next: 0.02 });
+  const { h } = await grid(t, 2, { server });
+  assert.ok(await h.until(() => h.server.count('rev') >= 1));
+  h.io.intersect(h.cards(), false);
+  await h.sleep(40);
+  const asked = h.server.count('rev');
+  await h.sleep(60);
+  assert.equal(h.server.count('rev'), asked, 'nothing in view: no polling');
+  // Back in view, but the tab is hidden: still nothing until it is shown again.
+  Object.defineProperty(h.document, 'hidden', { configurable: true, get: () => true });
+  h.io.intersect(h.cards());
+  h.P.kickRev(0);
+  await h.sleep(60);
+  assert.equal(h.server.count('rev'), asked, 'a hidden tab does not poll');
+  Object.defineProperty(h.document, 'hidden', { configurable: true, get: () => false });
+  h.document.dispatchEvent(new h.window.Event('visibilitychange'));
+  assert.ok(await h.until(() => h.server.count('rev') > asked), 'shown again: asks at once');
+});
+
+test('a successful Search, grab, add or monitor from the item menu drops that card\'s answer and reads it again', async t => {
+  const server = fakeServer();
+  const { h, ids } = await grid(t, 2, { server });
+  assert.ok(await h.until(() => h.server.count('progress') === 1));
+  server.progress.set(ids[0], { mode: 'busy' });
+  h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched', { detail: { itemId: ids[0] } }));
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  assert.deepEqual([...h.server.of('progress')[1].options.body.ids], [ids[0]], 'only that item');
+  assert.ok(await h.until(() => h.server.count('rev') >= 1), 'and rev is asked soon after');
+});
+
+test('arr-search-core announces its successful writes, never a failed one', async t => {
+  const server = fakeServer();
+  const touched = [];
+  server.extra['/arr/search/grab'] = () => ({ ok: true });
+  server.extra['/arr/search/auto'] = () => ({ dispatched: [{ instanceName: 'tv', commandName: 'x' }], errors: [] });
+  server.extra['/arr/search/monitor'] = () => ({ dispatched: [], errors: [{ instanceName: 'tv', reason: 'no' }] });
+  server.extra['/arr/search/add'] = () => ({ ok: true });
+  const h = setupProgress(t, { server });
+  h.document.addEventListener('je-arr-touched', e => touched.push(e.detail.itemId));
+  h.load('arr/search/arr-search-core.js');
+  const S = h.JE.internals.arrSearch;
+  await S.grab(hex(1), 'k');
+  await S.autoSearch(hex(2));
+  await S.setMonitored(hex(3), true, 'tv');
+  await S.addItem({ itemId: hex(4), instanceName: 'tv', qualityProfileId: 1, rootFolderPath: '/tv' });
+  assert.deepEqual(touched, [hex(1), hex(2), hex(4)], 'a monitor change no instance took is not a write');
+});
+
+test('R1 answering "disabled" removes every ring and stops reading cards', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 50 });
+  const { h } = await grid(t, 2, { server });
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  server.fail.progress = httpError(404, 'disabled');
+  server.rev = 'r2';
+  assert.ok(await h.until(() => !h.ring(h.cards()[0])), 'the ring goes');
+  const asked = h.server.calls.length;
+  h.io.intersect(h.cards());
+  await h.sleep(60);
+  assert.equal(h.server.calls.length, asked, 'nothing more is asked');
+  assert.equal(h.P.ringOn(), false);
+});
+
+test('a failed batch is asked again after a pause; the ring it showed stays meanwhile', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 20 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  server.fail.progress = httpError(503);
+  server.progress.set(hex(1), { mode: 'pct', pct: 30 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.server.count('progress') >= 2));
+  assert.equal(h.ring(h.cards()[0]).textContent, '20%', 'unavailable is never "nothing in flight"');
+  delete server.fail.progress;
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '30%'));
+});
+
+test('a user switch drops every ring and answer; a non-administrator gets nothing read', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'pct', pct: 50 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => !!h.ring(h.cards()[0])));
+  h.state.admin = false;
+  h.switchUser();
+  assert.equal(h.ring(h.cards()[0]), null);
+  const asked = h.server.calls.length;
+  h.io.intersect(h.cards());
+  await h.sleep(30);
+  assert.equal(h.server.calls.length, asked);
+
+  const other = setupProgress(t, { html: page(cardHtml(hex(1))), admin: false, server: fakeServer() });
+  await other.sleep(20);
+  assert.equal(other.io.observed().length, 0, 'not started for a non-administrator');
+  assert.equal(other.document.getElementById('je-arr-progress-styles'), null);
+  assert.deepEqual(other.server.calls, []);
+});
+
+test('with the ring off on the server, cards are never read (arrival alone runs on details pages)', async t => {
+  const h = setupProgress(t, { html: page(cardHtml(hex(1))), config: { ArrProgressActive: false, ArrArrivalActive: true } });
+  await h.sleep(20);
+  assert.equal(h.io.observed().length, 0);
+  assert.deepEqual(h.server.calls, []);
+});
+
+test('leaving a page drops what only it showed; season and episode cards ring too, other types never', async t => {
+  const server = fakeServer();
+  server.progress.set(hex(1), { mode: 'busy' });
+  server.progress.set(hex(2), { mode: 'almost' });
+  const h = setupProgress(t, { server, html: page(cardHtml(hex(1), 'Season') + cardHtml(hex(2), 'Episode') + cardHtml(hex(3), 'BoxSet')) });
+  assert.ok(await h.until(() => h.io.observed().length === 2), 'a BoxSet card is not watched');
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.cards().filter(h.ring).length === 2));
+  assert.equal(h.C.cache.size, 2);
+  h.document.querySelector('.page').innerHTML = cardHtml(hex(9));
+  h.navigate('#/movies');
+  assert.equal(h.C.cache.size, 0);
+});

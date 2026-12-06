@@ -1,0 +1,470 @@
+// Arrival pickup on an open details page, and the details poster's ring (administrators only), against the
+// frozen contract's outcome table: the page reads its item (R3) every `next`; an unchanged read is steady; a
+// movie or episode that became ready, gained a version or had its file replaced gets one same-id redraw of
+// Jellyfin's own page; a season or series gets ONE redraw per view visit; a gone item moves to the successor
+// the arrival route (R4) names, once the viewer can open it; unavailable reads are retried and never treated
+// as gone; "disabled" stops everything. Never while the viewer is busy; dropped on navigation or user change.
+// Ported from #939's features-arr-arrival cases.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SERVER_ID, detailsHtml, fakeServer, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+
+const OLD = '9dbfb432fc735d2d804ec29ba1bc8d7b';
+const NEW = '11864b571daf8f01b9b76a0a24db20e8';
+const SEASON = 'e699ee5ee84ca95d39a9d80fbde44392';
+const SERIES = '9a6d71cc6ad01dba7ebb73a2b3593501';
+const PARENT = SERIES;
+const EP_KEY = 'tv:tvdb:75932:s1:e3';
+const MOVIE_KEY = 'movie:tmdb:45745';
+const FOLDER = '5aa1b0b5a4a54d6b9f1d2c3b4a5f6e7d';
+
+const episode = (ready, extra = {}) => ({ kind: 'episode', key: EP_KEY, parentId: PARENT, ready, versions: ready ? 1 : 0, fp: ready ? 'f1' : 'f0', readyEpisodes: null, next: null, ...extra });
+const movie = (versions, extra = {}) => ({ kind: 'movie', key: MOVIE_KEY, parentId: FOLDER, ready: versions > 0, versions, fp: `v${versions}`, readyEpisodes: null, next: null, ...extra });
+const season = (readyEpisodes, extra = {}) => ({ kind: 'season', key: 'tv:tvdb:75932:s1', parentId: SERIES, ready: true, versions: 0, fp: 'x', readyEpisodes, next: null, ...extra });
+
+/** A details page for `id` with the server answering `body` (a function of the read count, or a fixed body). */
+function details(t, { id = OLD, type = 'Episode', body, server = fakeServer(), context = 'tvshows', ...rest } = {}) {
+  if (body) {
+    let reads = 0;
+    server.items.set(id, () => (typeof body === 'function' ? body(++reads, server) : body));
+  }
+  return setupProgress(t, { html: detailsHtml(type), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=${context}`, server, ...rest });
+}
+
+/** Jellyfin's open dialog over the page; returns a function that closes it. */
+function openDialog(h) {
+  const box = h.document.createElement('div');
+  box.className = 'dialogContainer';
+  box.innerHTML = '<div class="dialog opened"></div>';
+  h.document.body.appendChild(box);
+  return () => box.remove();
+}
+
+const posters = h => [...h.document.querySelectorAll('.detailImageContainer .cardImageContainer > .je-arr-art')];
+
+test('the poster ring: both posters, updated in place every `next`, gone once ready', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'pct', pct: 11 });
+  const h = details(t, { server, body: (n, s) => episode(false, { next: s.progress.has(OLD) ? 0.02 : null }) });
+  await h.D.update(false);
+  assert.deepEqual(posters(h).map(a => a.textContent), ['11%', '11%'], 'desktop/TV and phone posters');
+  assert.ok(posters(h).every(a => a.dataset.jeArrSurface === 'details'));
+  const first = posters(h)[0];
+  server.progress.set(OLD, { mode: 'pct', pct: 50 });
+  assert.ok(await h.until(() => posters(h)[0]?.textContent === '50%'), 'read again at `next`');
+  assert.equal(posters(h)[0], first, 'the same ring, updated in place');
+  assert.equal(h.document.querySelectorAll('.je-arr-art').length, 2, 'one per poster, never piled up');
+  server.progress.set(OLD, { mode: 'almost' });
+  assert.ok(await h.until(() => posters(h)[0]?.classList.contains('je-arr-art-almost')));
+  server.progress.delete(OLD);
+  assert.ok(await h.until(() => posters(h).length === 0), 'ready: nothing on the poster');
+});
+
+test('steady: an unchanged read follows `next` and never redraws; idle (`next` null) follows rev', async t => {
+  const server = fakeServer({ next: 0.02 });
+  let next = 0.01;
+  const h = details(t, { server, body: () => episode(true, { next }) });
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.server.count('item') >= 4), 'polled per `next`');
+  next = null;
+  const reads = h.server.count('item');
+  await h.sleep(40);
+  assert.ok(h.server.count('item') <= reads + 1, 'nothing in flight: no item polling');
+  assert.ok(await h.until(() => h.server.count('rev') >= 1), 'rev followed instead');
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.server.count('item') > reads + 1), 'a rev change reads the page again');
+  assert.equal(h.host.shows.length, 0, 'never redrawn');
+});
+
+test('arrived-same: the episode becoming ready redraws Jellyfin\'s own page once, keeping scroll, and JE replays its handlers', async t => {
+  const h = details(t, { body: n => episode(n > 1) });
+  await h.D.update(false);
+  const scroller = h.document.documentElement;
+  scroller.scrollTop = 400;
+  h.view.addEventListener('viewshow', () => { scroller.scrollTop = 0; });
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  assert.equal(h.host.hides.length, 1, 'the host releases what its last show subscribed first');
+  assert.equal(h.host.shows[0].detail.isRestored, false, 'a fresh show: Jellyfin reads its item again');
+  assert.equal(h.host.shows[0].bubbles, false, 'only the page hears it');
+  assert.equal(h.host.bubbled, 0);
+  assert.ok(h.itemReads.some(r => r.id === OLD && r.options.forceRefresh), 'JE\'s item cache is refreshed for the page');
+  assert.ok(await h.until(() => h.replays.length === 1), 'the view handlers run again on the redrawn page');
+  assert.equal(scroller.scrollTop, 400, 'the viewer stays where they were');
+  for (let i = 0; i < 3; i++) await h.D.update(true);
+  await h.sleep(30);
+  assert.equal(h.host.shows.length, 1, 'once per change');
+  assert.equal(h.id(), OLD, 'the same item: no move');
+});
+
+test('arrived-same: a same-path replacement (fp changes, one version) redraws once', async t => {
+  let fp = 'a';
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(1, { fp }) });
+  await h.D.update(false);
+  await h.D.update(true);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 0, 'the same file read again: nothing');
+  fp = 'b';
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  await h.D.update(true);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 1);
+});
+
+test('version move: a version Jellyfin adds redraws once and counts only once the version picker lists it; fewer never redraw', async t => {
+  let versions = 1;
+  const source = i => String(i).repeat(32);
+  // JE's own read of the item after the redraw: the versions Jellyfin's picker must list.
+  const items = { get [OLD]() { return { Id: OLD, MediaSources: Array.from({ length: versions }, (_, i) => ({ Id: source(i) })) }; } };
+  const h = details(t, { type: 'Movie', context: 'movies', items, body: () => movie(versions) });
+  const picker = n => {
+    h.view.querySelector('select.selectSource')?.remove();
+    const select = h.document.createElement('select');
+    select.className = 'selectSource';
+    select.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${source(i)}">v${i}</option>`).join('');
+    h.view.querySelector('.detailSection').appendChild(select);
+  };
+  await h.D.update(false);
+  versions = 2;
+  // Jellyfin's redraw draws the picker with both versions.
+  h.view.addEventListener('viewshow', () => picker(versions));
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  assert.ok(await h.until(() => h.A.state()?.base?.versions === 2), 'counted drawn once the picker shows it');
+  await h.D.update(true);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 1);
+  versions = 1;
+  await h.D.update(true);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 1, 'a version going away is no arrival');
+  assert.equal(h.id(), OLD, 'the page never moves for a version');
+});
+
+test('version move: a redraw the picker does not reflect is tried again a bounded number of times', async t => {
+  let versions = 1;
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(versions) });
+  h.view.querySelector('.detailSection').innerHTML = '<select class="selectSource"><option value="a">a</option></select>';
+  await h.D.update(false);
+  versions = 2;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 3, 2000), 'tried three times');
+  for (let i = 0; i < 3; i++) await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 3, 'then left alone until a newer change');
+});
+
+test('gone → successor: the arrival route names the new item, which opens in the same history entry once the viewer can open it', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  const gets = [];
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')), apiClient: { getItem: async (user, id) => { gets.push(id); return { Id: id }; } } });
+  await h.D.update(false);
+  const length = h.window.history.length;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.id() === NEW));
+  const [arrival] = h.server.of('arrival');
+  assert.equal(arrival.path, `/arr/progress/arrival?itemId=${OLD}&parentId=${PARENT}&key=${encodeURIComponent(EP_KEY)}`, 'old id, parent and key from the last good read');
+  assert.equal(h.window.location.hash, `#/details?id=${NEW}&serverId=${SERVER_ID}&context=tvshows`, 'server and context kept');
+  assert.equal(h.window.history.length, length, 'no new history entry');
+  assert.deepEqual(gets, [NEW], 'the destination is read as the viewer right before');
+  assert.equal(h.host.shows.length, 0, 'moved, not redrawn');
+});
+
+test('gone → successor for a movie whose file became a version of another item (12.x grouping)', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  const h = details(t, { server, type: 'Movie', context: 'movies', body: n => (n === 1 ? movie(1) : httpError(404, 'gone')) });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.id() === NEW));
+  assert.match(h.server.of('arrival')[0].path, new RegExp(`parentId=${FOLDER}&key=${encodeURIComponent(MOVIE_KEY)}`));
+});
+
+test('gone → null: the page looks again a few times, then stops quietly where it is', async t => {
+  const h = details(t, { body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') === 3), 'asked once, then once per pause');
+  await h.sleep(60);
+  assert.equal(h.server.count('arrival'), 3, 'then it gives up');
+  assert.equal(h.server.count('item'), 4, 'the page read, the change, one read per pause: nothing more');
+  assert.equal(h.id(), OLD);
+  assert.equal(h.host.shows.length, 0);
+});
+
+test('a successor the viewer can no longer open is never opened', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')), apiClient: { getItem: async () => { throw httpError(404); } } });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') >= 1));
+  await h.sleep(40);
+  assert.equal(h.id(), OLD);
+});
+
+test('unavailable: 5xx, network errors and timeouts are retried at 5/15/60 s (shortened) and never treated as gone', async t => {
+  const server = fakeServer();
+  const answers = [episode(false), httpError(502), new Error('Failed to fetch'), Object.assign(new Error('timeout'), { name: 'AbortError' }), episode(true)];
+  const h = details(t, { server, body: n => answers[Math.min(n, answers.length) - 1] });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('item') === 5, 1500), 'asked again after each failure');
+  assert.equal(h.server.count('arrival'), 0, 'never the successor route');
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the next good read is acted on');
+});
+
+test('unavailable after three retries follows the last good read\'s `next`', async t => {
+  const server = fakeServer();
+  let failing = false;
+  const h = details(t, { server, body: () => (failing ? httpError(500) : episode(false, { next: 0.05 })) });
+  await h.D.update(false);
+  failing = true;
+  assert.ok(await h.until(() => h.server.count('item') >= 7, 2000), 'keeps asking at the last good pace');
+});
+
+test('disabled: R3 answering "disabled" stops all polling for the view and removes the rings', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(OLD, { mode: 'pct', pct: 40 });
+  const h = details(t, { server, body: n => (n === 1 ? episode(false, { next: 0.01 }) : httpError(404, 'disabled')) });
+  await h.D.update(false);
+  assert.equal(posters(h).length, 2);
+  assert.ok(await h.until(() => posters(h).length === 0));
+  const asked = h.server.calls.length;
+  await h.sleep(60);
+  assert.equal(h.server.calls.length, asked, 'nothing more is asked');
+  assert.equal(h.P.active(), false);
+});
+
+test('arrived-list: a season gaining episodes gets ONE redraw per view visit; later arrivals never redraw it again', async t => {
+  let ready = 1;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  await h.D.update(false);
+  ready = 2;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  for (ready = 3; ready <= 6; ready++) await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+  assert.equal(h.A.state().base.count, 6, 'what it counts as drawn advances without a redraw');
+});
+
+test('arrived-list: a 20 s trickle of a season pack (scaled) still makes exactly one series redraw per view', async t => {
+  let ready = 0;
+  const h = details(t, { id: SERIES, type: 'Series', body: () => season(ready, { kind: 'series', key: 'tv:tvdb:75932', parentId: null }) });
+  Object.assign(h.A.timing, { batch: 30, batchMax: 120 });
+  await h.D.update(false);
+  // Six episodes, one every 20 "seconds" (20 ms), each read as it lands.
+  for (let i = 0; i < 6; i++) {
+    ready++;
+    await h.D.update(true);
+    await h.sleep(20);
+  }
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 1, 'one redraw for the whole pack');
+  assert.equal(h.replays.length, 1);
+});
+
+test('a season waits for its burst to settle before its one redraw', async t => {
+  let ready = 1;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  Object.assign(h.A.timing, { batch: 60, batchMax: 1000 });
+  await h.D.update(false);
+  for (ready = 2; ready <= 4; ready++) {
+    await h.D.update(true);
+    await h.sleep(25);
+  }
+  assert.equal(h.host.shows.length, 0, 'not while it keeps changing');
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+});
+
+test('an open dialog, a sheet, typing, a press or playback holds the change until it ends; it is checked again right before', async t => {
+  for (const kind of ['dialog', 'sheet', 'typing', 'playing', 'interaction']) {
+    await t.test(kind, async st => {
+      const server = fakeServer();
+      server.arrival.set(OLD, NEW);
+      const h = details(st, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+      await h.D.update(false);
+      let end;
+      if (kind === 'dialog') end = openDialog(h);
+      else if (kind === 'sheet') {
+        const sheet = h.document.createElement('div');
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-modal', 'true');
+        h.document.body.appendChild(sheet);
+        end = () => sheet.remove();
+      } else if (kind === 'typing') {
+        const input = h.document.createElement('input');
+        input.type = 'text';
+        h.document.body.appendChild(input);
+        input.focus();
+        end = () => input.blur();
+      } else if (kind === 'playing') {
+        const bar = h.document.createElement('div');
+        bar.className = 'nowPlayingBar';
+        h.document.body.appendChild(bar);
+        end = () => bar.classList.add('hide', 'nowPlayingBar-hidden');
+      } else {
+        h.window.dispatchEvent(new h.window.Event('touchstart'));
+        end = () => h.window.dispatchEvent(new h.window.Event('touchend'));
+      }
+      assert.equal(h.A.busy(), kind === 'sheet' ? 'dialog' : kind);
+      await h.D.update(true);
+      await h.sleep(60);
+      assert.equal(h.id(), OLD, `held while ${kind}`);
+      end();
+      assert.ok(await h.until(() => h.id() === NEW), `goes once the ${kind} ends`);
+    });
+  }
+});
+
+test('a same-id redraw is held while a dialog is open too', async t => {
+  const h = details(t, { body: n => episode(n > 1) });
+  await h.D.update(false);
+  const close = openDialog(h);
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 0);
+  close();
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+});
+
+test('leaving the page or switching user while a change waits cancels it', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+  await h.D.update(false);
+  const close = openDialog(h);
+  await h.D.update(true);
+  await h.sleep(30);
+  h.navigate(`#/details?id=${SERIES}&serverId=${SERVER_ID}`);
+  close();
+  await h.sleep(60);
+  assert.equal(h.id(), SERIES, 'never sent back to the old page\'s successor');
+  assert.equal(h.A.state(), null, 'the old page is forgotten');
+
+  const u = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+  await u.D.update(false);
+  const input = u.document.createElement('input');
+  u.document.body.appendChild(input);
+  input.focus();
+  await u.D.update(true);
+  await u.sleep(30);
+  u.switchUser();
+  input.blur();
+  await u.sleep(60);
+  assert.equal(u.id(), OLD);
+  assert.equal(u.A.state(), null);
+});
+
+test('a destination check that answers after the user changed or the viewer left never moves the page', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  let release;
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')), apiClient: { getItem: (user, id) => new Promise(r => { release = () => r({ Id: id }); }) } });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => typeof release === 'function'));
+  h.switchUser();
+  release();
+  await h.sleep(40);
+  assert.equal(h.id(), OLD);
+});
+
+test('a read that answers after the viewer left is dropped', async t => {
+  const server = fakeServer();
+  let release;
+  server.items.set(OLD, () => new Promise(r => { release = () => r(episode(true)); }));
+  const plugin = server.plugin;
+  server.plugin = async (path, options) => {
+    if (path.startsWith('/arr/progress/item/')) {
+      server.calls.push({ route: 'item', path, options });
+      return new Promise(r => { release = () => r({ id: OLD, rev: 'r1', progress: { mode: 'pct', pct: 5 }, ...episode(false) }); });
+    }
+    return plugin(path, options);
+  };
+  const h = details(t, { server });
+  const pending = h.D.update(false);
+  assert.ok(await h.until(() => typeof release === 'function'));
+  h.navigate('#/home');
+  release();
+  await pending;
+  assert.equal(posters(h).length, 0, 'nothing painted on a page the viewer left');
+  assert.equal(h.A.state(), null);
+});
+
+test('Jellyfin\'s LibraryChanged message for the page\'s item or its parents reads it again (12.x subscribe and 10.11 message event)', async t => {
+  const handlers = [];
+  const h = details(t, {
+    body: () => episode(false),
+    items: { [OLD]: { Id: OLD, Type: 'Episode', SeriesId: SERIES, SeasonId: SEASON } },
+    apiClient: { subscribe: (types, fn) => { handlers.push([types, fn]); return () => {}; } },
+  });
+  await h.D.update(false);
+  assert.ok(await h.until(() => handlers.length === 1));
+  assert.deepEqual([...handlers[0][0]], ['LibraryChanged']);
+  const reads = h.server.count('item');
+  handlers[0][1]({ MessageType: 'LibraryChanged', Data: { ItemsAdded: ['ffffffffffffffffffffffffffffffff'] } });
+  await h.sleep(20);
+  assert.equal(h.server.count('item'), reads, 'an unrelated item: nothing');
+  handlers[0][1]({ MessageType: 'LibraryChanged', Data: { FoldersAddedTo: [SEASON] } });
+  handlers[0][1]({ MessageType: 'LibraryChanged', Data: { ItemsUpdated: [OLD] } });
+  assert.ok(await h.until(() => h.server.count('item') === reads + 1), 'one read for messages close together');
+
+  const callbacks = {};
+  const old = details(t, { body: () => episode(false), apiClient: { _callbacks: callbacks } });
+  await old.D.update(false);
+  const before = old.server.count('item');
+  callbacks.message.forEach(fn => fn({}, { MessageType: 'LibraryChanged', Data: { ItemsRemoved: [OLD] } }));
+  assert.ok(await old.until(() => old.server.count('item') === before + 1));
+});
+
+test('an item-menu write for the page\'s item reads it again at once', async t => {
+  const h = details(t, { body: () => episode(false) });
+  await h.D.update(false);
+  const reads = h.server.count('item');
+  h.document.dispatchEvent(new h.window.CustomEvent('je-arr-touched', { detail: { itemId: OLD } }));
+  assert.ok(await h.until(() => h.server.count('item') === reads + 1));
+});
+
+test('back on a page whose item was deleted meanwhile, it still finds its successor by the key it read before', async t => {
+  const server = fakeServer();
+  server.arrival.set(OLD, NEW);
+  let deleted = false;
+  server.items.set(SERIES, season(4, { kind: 'series' }));
+  server.items.set(OLD, () => (deleted ? httpError(404, 'gone') : episode(false)));
+  const h = setupProgress(t, { server, html: detailsHtml('Episode'), hash: `#/details?id=${OLD}&serverId=${SERVER_ID}` });
+  await h.D.update(false);
+  h.navigate(`#/details?id=${SERIES}&serverId=${SERVER_ID}`);
+  await h.D.update(false);
+  deleted = true;
+  h.navigate(`#/details?id=${OLD}&serverId=${SERVER_ID}`);
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.id() === NEW));
+});
+
+test('with arrival off on the server, the ring still runs but the page never redraws or moves', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'busy' });
+  server.arrival.set(OLD, NEW);
+  const h = details(t, { server, config: { ArrArrivalActive: false }, body: n => (n === 1 ? episode(false) : n === 2 ? episode(true) : httpError(404, 'gone')) });
+  await h.D.update(false);
+  assert.equal(posters(h).length, 2);
+  await h.D.update(true);
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 0);
+  assert.equal(h.server.count('arrival'), 0);
+  assert.equal(h.id(), OLD);
+});
+
+test('a non-administrator gets nothing: no reads, no styles, no listeners', async t => {
+  const h = details(t, { admin: false, body: () => episode(false) });
+  await h.D.update(false);
+  await h.sleep(20);
+  assert.deepEqual(h.server.calls, []);
+  assert.equal(h.document.getElementById('je-arr-progress-styles'), null);
+  assert.equal(h.navigations.length, 1, 'only arrival.js\'s own module-level navigation hook');
+});
