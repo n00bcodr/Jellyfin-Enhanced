@@ -486,6 +486,33 @@
                 event.preventDefault(); event.stopPropagation(); keyed = true; beside.focus();
                 return;
             }
+            // On a TV a row of controls side by side (From and To, a saved filter's name and Save) is one stop on the way
+            // up or down, entered at its start; left and right move along it (in a field being typed in, from its edge).
+            const rowOf = (/** @type {Element|undefined} */ item) => tv ? item?.closest('.jellyseerr-menu-range') : null;
+            const row = rowOf(active);
+            if (row && active && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+                const forward = event.key === towardsEnd;
+                const typing = active instanceof HTMLInputElement;
+                const atEdge = !typing || (forward ? active.selectionEnd === active.value.length : active.selectionStart === 0);
+                const controls = list.filter(item => row.contains(item));
+                const along = atEdge ? controls[controls.indexOf(active) + (forward ? 1 : -1)] : null;
+                if (along) {
+                    event.preventDefault(); event.stopPropagation(); keyed = true; along.focus();
+                    return;
+                }
+            }
+            /**
+             * The stop after `from`, `step` one way.
+             * @param {number} from
+             * @param {number} step
+             * @returns {number}
+             */
+            const stop = (from, step) => {
+                let to = from + step;
+                while (row && rowOf(list[to]) === row) to += step;
+                const there = rowOf(list[(to + list.length) % list.length]);
+                return there ? list.findIndex(item => there.contains(item)) : to;
+            };
             if (event.key === out && body && head && !(active instanceof HTMLInputElement && (active.selectionStart ?? 0) > 0)) {
                 event.preventDefault(); event.stopPropagation(); keyed = true; keyWay = -1; focusInPlace(head); cutAgain();
                 return;
@@ -496,8 +523,8 @@
                 event.preventDefault(); event.stopImmediatePropagation();
                 if (tv && head) { toggle(head, false); place(); head.focus(); } else close();
             }
-            else if (event.key === 'ArrowDown') move(index + 1);
-            else if (event.key === 'ArrowUp') move(index < 0 ? list.length - 1 : index - 1);
+            else if (event.key === 'ArrowDown') move(stop(index, 1));
+            else if (event.key === 'ArrowUp') move(index < 0 ? list.length - 1 : stop(index, -1));
             else if (event.key === 'Home') move(0);
             else if (event.key === 'End') move(list.length - 1);
             else if (event.key === 'Tab') move(index + (event.shiftKey ? -1 : 1));
