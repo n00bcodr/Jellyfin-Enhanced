@@ -705,3 +705,22 @@ test('regression R3-14: a version picker Jellyfin empties on purpose (no PlayMed
   await h.sleep(150);
   assert.equal(h.host.shows.length, 2);
 });
+
+test('regression R3-15: a button losing focus to a held mouse press does not end the press; the window losing focus does', async t => {
+  const h = details(t, { body: n => episode(n > 1) });
+  await h.D.update(false);
+  const button = h.view.querySelector('.btnPlay');
+  button.focus();
+  // The viewer presses on the overview text and drags to select it: focus leaves the button.
+  const overview = h.view.querySelector('.detailSection');
+  overview.dispatchEvent(new h.window.MouseEvent('pointerdown', { bubbles: true }));
+  overview.dispatchEvent(new h.window.MouseEvent('mousedown', { bubbles: true }));
+  button.blur();
+  await h.D.update(true);
+  await h.sleep(450);
+  assert.equal(h.A.busy(), 'interaction', 'still pressing');
+  assert.equal(h.host.shows.length, 0, 'never redrawn mid-press');
+  // The window itself loses focus (another app): no mouseup will come, so the press ends.
+  h.window.dispatchEvent(new h.window.FocusEvent('blur'));
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'redrawn once the press is over');
+});

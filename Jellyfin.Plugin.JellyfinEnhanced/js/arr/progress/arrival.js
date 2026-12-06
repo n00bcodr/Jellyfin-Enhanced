@@ -90,7 +90,9 @@
     }
 
     /**
-     * Records pointer, touch and scroll activity (passively; nothing is cancelled).
+     * Records pointer, touch and scroll activity (passively; nothing is cancelled). Only the window
+     * losing focus ends a press (its release goes elsewhere); an element losing focus to a press,
+     * which the capture listener hears too, does not.
      * @returns {void}
      */
     function trackInteraction() {
@@ -108,7 +110,12 @@
         bind('mousedown', () => { pressed.add('mouse'); });
         bind('mouseup', () => { pressed.delete('mouse'); quiet(); });
         for (const type of ['scroll', 'wheel']) bind(type, quiet);
-        bind('blur', () => { pressed.clear(); touching = false; quiet(); });
+        bind('blur', (e) => {
+            if (e.target !== window) return;
+            pressed.clear();
+            touching = false;
+            quiet();
+        });
         stopInteraction = () => {
             for (const [type, fn] of bindings) window.removeEventListener(type, fn, { capture: true });
             stopInteraction = null;
