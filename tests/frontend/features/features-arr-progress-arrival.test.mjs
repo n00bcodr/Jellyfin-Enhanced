@@ -539,3 +539,28 @@ test('regression R2-17: the details poster is not a library card, so a cached ca
   assert.equal(posters(h).length, 0, 'no stale ring on the redrawn poster');
   assert.ok(!h.io.observed().includes(poster()), 'the poster is the details surface\'s alone');
 });
+
+test('regression R2-8: the details page stops reading its item while the tab is hidden and reads it once when shown again', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'pct', pct: 10 });
+  let next = 0.02;
+  const h = details(t, { server, body: () => episode(false, { next }) });
+  const hide = hidden => {
+    Object.defineProperty(h.document, 'hidden', { configurable: true, get: () => hidden });
+    h.document.dispatchEvent(new h.window.Event('visibilitychange'));
+  };
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.server.count('item') >= 3), 'polled every `next` while shown');
+  hide(true);
+  // A read already out when the tab was hidden may still land.
+  await h.sleep(30);
+  const asked = h.server.count('item');
+  await h.sleep(200);
+  assert.equal(h.server.count('item'), asked, 'no reads while hidden');
+  next = 5;
+  hide(false);
+  assert.ok(await h.until(() => h.server.count('item') === asked + 1, 50), 'one read as soon as it is shown');
+  await h.sleep(60);
+  assert.equal(h.server.count('item'), asked + 1, 'then at the answer\'s pace');
+  assert.equal(posters(h)[0]?.textContent, '10%');
+});
