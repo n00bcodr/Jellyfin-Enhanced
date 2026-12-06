@@ -60,6 +60,7 @@ Use a distinct name to recognize each server in links and pages. The checkbox be
 | **URL** | Empty | Required with the key to save a card. Server-side API address, including the service base path if needed. |
 | **API Key** | Empty | Required with the URL. Get it from the service's **Settings** → **General** → **Security** → **API Key**. |
 | **URL Mappings (optional)** | Empty | Maps Jellyfin access addresses to this instance's browser address. |
+| **Path Mappings (optional)** | Empty | Maps Jellyfin library folders to this instance's folders when the two see your media under different paths. See [Path Mappings](#path-mappings-per-instance). |
 
 ??? info "Instance defaults and connection testing"
     Both instance lists default to empty (`[]`). Saving a blank name substitutes **Sonarr** or **Radarr**. The summary checkbox's accessible label is `Enable <name> instance`.
@@ -110,6 +111,24 @@ http://192.168.1.10:8096|http://sonarr:8989
     The left side must match the Jellyfin server address used by the client, including the base path. Matching ignores case and trailing slashes; the first match wins. If nothing matches, the instance's **URL** becomes the browser address. Mappings are independent per instance, with no inherited global mapping.
 
     The server continues using **URL** for API calls. **Validate Mappings** checks syntax and that both sides differ; it does not test network access or credentials. See [URL mapping usage](arr-features.md#url-mappings).
+
+### Path Mappings (per-instance)
+
+Use path mappings when Jellyfin and Sonarr or Radarr reach the same media under different folders, for example because they run in different containers. [Download progress](arr-features.md#download-progress-on-artwork) uses them to tell two copies of a title apart (HD and 4K libraries), and [import pickup](arr-features.md#import-pickup-and-page-refresh) uses them to find the imported file in Jellyfin.
+
+1. Open the instance card and find **Path Mappings (optional)** under **URL Mappings (optional)**.
+2. Enter one `jellyfin_path|arr_path` pair per line: the folder as Jellyfin sees it on the left, the same folder as this instance sees it on the right.
+3. Click **Save Settings**.
+
+For example:
+
+```text
+/media/tv|/data/tv
+/media/movies|/data/movies
+```
+
+??? info "Path mapping rules"
+    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not contain `..`. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Save Settings** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
 
 ## Link Behaviour
 
@@ -163,8 +182,10 @@ Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and e
 |---|---|---|
 | **Enable Search in the item menu** | Off | Adds **Search in Sonarr/Radarr** (automatic search) and **Interactive Search** (pick a release yourself) to the item menu. |
 | **Enable Manage (monitor and add)** | Off | Also adds **Manage in Sonarr/Radarr**: turn monitoring on or off, add a movie or series an instance doesn't have yet, start a search, and follow its downloads. Available once **Enable Search in the item menu** is on. |
+| **Show download progress on artwork** | On | Draws a ring with the download's progress over the artwork of titles in a Sonarr or Radarr queue, on cards and details pages. Administrators only. Available once **Enable Search in the item menu** is on. |
+| **Pick up Sonarr/Radarr imports right away and refresh open pages** | On | When Sonarr or Radarr imports a file for a movie or series already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes in place. Brand-new movies and series still wait for the library scan. Add [Path Mappings](#path-mappings-per-instance) when Jellyfin and the instance see your media under different folders. Administrators only. Available once **Enable Search in the item menu** is on. |
 
-Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See [Search and Manage](arr-features.md#search-and-manage) for how the dialogs work.
+Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See [Search and Manage](arr-features.md#search-and-manage) for how the dialogs work. See [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup) for the ring and the page refresh.
 
 ??? info "Matching and connection rules"
     Radarr finds a movie by its TMDB id. Sonarr finds a series by its TVDB id, or by its TMDB and then IMDb id when there is no TVDB id. The actions use each instance's **URL** and **API Key**, but don't follow HTTP redirects, so enter the address the arr answers on directly. Give every instance a name that no other instance of the same service uses. See [troubleshooting](troubleshooting-support.md#search-and-manage-not-working).

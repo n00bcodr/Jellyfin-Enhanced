@@ -189,6 +189,35 @@ Manage reads additional queue pages for the title within a ten-second budget and
 ??? info "Privacy"
     Search, Interactive Search, and Manage run on the server: their answers never contain Sonarr or Radarr addresses or API keys, and the server refuses these actions for anyone who isn't an administrator. (JE's settings page and arr links still load instance addresses in an administrator's browser.) Release links, which can carry indexer passkeys, stay on the server; a grab sends only an opaque key that works for the administrator who listed the releases, this item and this list. For a series that Spoiler Guard protects, the dialogs show the series name instead of the episode title. Release titles are not hidden: Interactive Search lists them, and Manage shows a download's release title when two of its rows would otherwise read the same, such as two downloads of one season pack.
 
+## Download progress and import pickup
+
+While Sonarr or Radarr downloads something an administrator can see in Jellyfin, JE draws its progress on the artwork, and when the file is imported JE brings the open page up to date without a reload. Both are administrator-only and part of [Search and Manage](#search-and-manage): they work once **Enable Search in the item menu** is on and at least one Sonarr or Radarr instance is enabled. Each has its own switch, on by default; see [settings](arr-settings.md#search-manage).
+
+### Download progress on artwork
+
+A ring sits over the poster of a movie, series, season, or episode that is in a download queue, on cards and on the details page.
+
+| Ring | Meaning |
+|---|---|
+| A ring that fills, with **Downloading N%** | One download is running. |
+| A spinning ring, **Downloading** | The download has no percentage yet, or several downloads cover the item (a series or season with episodes queued separately). |
+| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. |
+
+The artwork is dimmed behind the ring, except when the item already has a playable file, such as an upgrade or a re-download: then only the ring shows. The ring goes away when the download leaves the queue. A season or series rolls up its episodes' downloads. With two copies of a title, for example an HD and a 4K library, the ring shows on the copy whose folder matches the download, using the instance's [Path Mappings](arr-settings.md#path-mappings-per-instance); without a match it shows on every copy.
+
+??? info "How often the ring updates"
+    Cards are checked only while they are on screen, at most 200 at a time. JE then asks the server every few seconds whether anything in any queue changed and re-reads the visible cards only when it did, so an idle library costs one small request per poll interval (**Poll Interval (seconds)** under [Requests Page Settings](arr-settings.md#requests-page-settings)). Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, the item is re-read right away. Animations stop off screen and follow the system's reduced-motion setting.
+
+### Import pickup and page refresh
+
+When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan. If that title's details page is open, JE refreshes it in place: the play button, versions, and episode list appear without a reload.
+
+- A movie or episode page redraws when the item becomes playable, gains a version, or its file is replaced. A season or series page redraws once per visit when its count of playable episodes changes; open the page again to pick up later episodes.
+- When the import replaces the item with a new one, so the open item no longer exists, JE moves to its successor: the episode with the same number in the same series, or the movie in the same folder (on Jellyfin 12, the movie that now groups it as a version). With no single successor the page stays as it is.
+- JE waits while you are typing, tapping, or clicking, while a menu or dialog is open, and while something is playing, and refreshes once you are done. Scroll position and focus are kept.
+- Brand-new movies and series are still left to Jellyfin's library scan or real-time monitoring.
+- When Jellyfin and Sonarr or Radarr see your media under different folders, add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so the import can be found.
+
 ## ARR Tags
 
 Copy Sonarr and Radarr tags into Jellyfin metadata, then display them as clickable links on detail pages. Clicking a tag opens Jellyfin's list of items carrying that full prefixed tag.

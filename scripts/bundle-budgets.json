@@ -29,9 +29,9 @@
   },
   "measured": {
     "manifest": {
-      "modules": 203,
-      "rawBytes": 5543128,
-      "gzipBytes": 1327546
+      "modules": 212,
+      "rawBytes": 5820529,
+      "gzipBytes": 1396838
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -47,8 +47,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 2059698,
-        "gzipBytes": 518935
+        "rawBytes": 2060200,
+        "gzipBytes": 519066
       },
       "defaults": {
         "groups": [
@@ -56,8 +56,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 26,
-        "rawBytes": 514210,
-        "gzipBytes": 138329
+        "rawBytes": 514712,
+        "gzipBytes": 138464
       },
       "tagsOnly": {
         "groups": [
@@ -66,8 +66,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 46,
-        "rawBytes": 1630132,
-        "gzipBytes": 419905
+        "rawBytes": 1630634,
+        "gzipBytes": 420036
       },
       "standalonePages": {
         "groups": [
@@ -82,16 +82,16 @@
           "calendar-page-entry"
         ],
         "modules": 47,
-        "rawBytes": 915161,
-        "gzipBytes": 215282
+        "rawBytes": 915663,
+        "gzipBytes": 215414
       }
     },
-    "coreRawBytes": 486902,
+    "coreRawBytes": 487404,
     "largestOtherGroup": {
       "id": "player",
       "rawBytes": 270878
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3716
+    "allFeaturesOnShareOfManifestRaw": 0.354
   },
   "history": [
     {
@@ -734,6 +734,104 @@
         "groupMaxRawBytes": 279000
       },
       "reason": "The two entries above were measured on a main without the player buttons of #1127, so they carry the old 270,000 group ceiling. This restores main's 279,000 for the player group; every other limit is the combined programme's, unchanged."
+    },
+    {
+      "date": "2026-12-06",
+      "change": "arr-progress group: download progress on artwork and arrival pickup for administrators (5 modules, 88,388 raw bytes), loaded at boot only when the public config has ArrProgressActive or ArrArrivalActive; core gains navigation.js replayViewShow. The manifest figures also take in the arr-search groups added on this branch (administrator-only, so no scenario changed)",
+      "measured": {
+        "manifest": {
+          "modules": 212,
+          "rawBytes": 5820529,
+          "gzipBytes": 1396838
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2060200,
+            "gzipBytes": 519066
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 514712,
+            "gzipBytes": 138464
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1630634,
+            "gzipBytes": 420036
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 915663,
+            "gzipBytes": 215414
+          }
+        },
+        "coreRawBytes": 487404,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 270878
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.354
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 488000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 279000
+      },
+      "reason": "No limit changes. No scenario turns Search & Manage on, so the new group loads in none of them; core grows 502 bytes (486,902 -> 487,404 against its 488,000 ceiling) and the new group is far under the 279,000 per-group ceiling."
     }
   ]
 }

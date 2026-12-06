@@ -1087,6 +1087,26 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-custom-tab.js",
       "category": "js"
     },
@@ -11366,7 +11386,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 532,
+    "files": 537,
     "routes": 235,
     "configuration_properties": 810,
     "storage_references": 92,

@@ -1127,7 +1127,11 @@ JEAdmin.define({
             { id: 'arrSearchEnabled', prop: 'ArrSearchEnabled', type: 'toggle', main: true, label: 'Enable Search in the item menu',
               desc: 'Adds <strong>Search in Sonarr/Radarr</strong> and <strong>Interactive Search</strong> to the item menu for administrators. Automatic search works for movies, series, seasons and episodes. Interactive Search lets you pick a release for a movie, season or episode. Reload the web client after saving.' },
             { id: 'arrSearchManageEnabled', prop: 'ArrSearchManageEnabled', type: 'toggle', label: 'Enable Manage (monitor and add)',
-              desc: 'Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads.' }
+              desc: 'Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads.' },
+            { id: 'arrStatusArtworkProgressEnabled', prop: 'ArrStatusArtworkProgressEnabled', type: 'toggle', default: true, label: 'Show download progress on artwork',
+              desc: 'While a title is in a Sonarr/Radarr download queue, its poster on the details page and its library cards show a ring with the percentage (a spinning ring when the percentage is unknown, a full pulsing ring while it is being imported). A better copy of a title you already have shows the ring without darkening the artwork. Administrators only. Needs Search to be on and an enabled Sonarr or Radarr instance.' },
+            { id: 'arrArrivalEnabled', prop: 'ArrArrivalEnabled', type: 'toggle', default: true, label: 'Pick up Sonarr/Radarr imports right away and refresh open pages',
+              desc: 'When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes itself (a season or series page once per visit). Never while you are playing, typing or have a dialog open. Brand-new movies and series are still left to the library scan. If Jellyfin sees your media under different folders than Sonarr/Radarr, add <strong>Path mappings</strong> on each instance above. Administrators only. Needs Search to be on and an enabled Sonarr or Radarr instance.' }
         ]
     },
     'arr-tags': {

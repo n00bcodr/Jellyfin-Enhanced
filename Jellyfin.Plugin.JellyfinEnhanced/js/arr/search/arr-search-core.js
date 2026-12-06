@@ -252,6 +252,19 @@
     }
 
     /**
+     * A write for the item reached an arr (a Search was sent, a release grabbed, the item added or
+     * its monitoring changed): the download-progress surfaces (arr/progress, when loaded) drop what
+     * they kept for it and read it again. A DOM event, so neither group needs the other loaded.
+     * @param {string} itemId
+     * @returns {void}
+     */
+    function touched(itemId) {
+        try {
+            document.dispatchEvent(new CustomEvent('je-arr-touched', { detail: { itemId: String(itemId || '') } }));
+        } catch { /* no listener can be told; nothing else depends on it */ }
+    }
+
+    /**
      * @param {string} itemId
      * @param {AbortSignal} [signal]
      * @returns {Promise<ArrContext>} Which instances track the item, and what can be done.
@@ -280,6 +293,7 @@
     P.autoSearch = async (itemId, instanceName = null) => {
         const res = await call('/arr/search/auto', { method: 'POST', body: { itemId, instanceName: instanceName || null }, skipRetry: true, timeoutMs: P.TIMEOUTS.auto });
         if (!isDispatchResult(res)) throw unacknowledged();
+        if (res.dispatched.length) touched(itemId);
         return { dispatched: res.dispatched, errors: res.errors };
     };
 
@@ -308,6 +322,7 @@
     P.grab = async (itemId, key) => {
         const res = await call('/arr/search/grab', { method: 'POST', body: { itemId, key }, skipRetry: true, timeoutMs: P.TIMEOUTS.grab });
         if (!isAcknowledged(res)) throw unacknowledged();
+        touched(itemId);
         return res;
     };
 
@@ -331,6 +346,7 @@
         const body = { itemId, monitored, instanceName, ...(typeof revision === 'string' && revision !== '' ? { revision } : {}) };
         const res = await call('/arr/search/monitor', { method: 'POST', body, skipRetry: true, timeoutMs: P.TIMEOUTS.monitor });
         if (!isDispatchResult(res)) throw unacknowledged();
+        if (res.dispatched.length) touched(itemId);
         return { dispatched: res.dispatched, errors: res.errors };
     };
 
@@ -386,6 +402,7 @@
             timeoutMs: P.TIMEOUTS.add,
         });
         if (!isAcknowledged(res)) throw unacknowledged();
+        touched(body.itemId);
         return res;
     };
 

@@ -208,6 +208,26 @@ The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage*
 ??? info "What Search and Manage read and send"
     Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout, a dropped connection, or a proxy's gateway timeout or bad gateway (408, 502, 504, 520, 524) after the request was sent shows the "no answer" message instead of an error. JE’s definite grab and add failures use HTTP 502 with `outcomeUnknown: false`. Manage refreshes the tracking instances’ download queues every 10 seconds for about 10 minutes while the dialog is visible. If the tracking check is incomplete and found no targets, use **Try again** to reload it.
 
+### Download progress or page refresh not working
+
+The download ring and the import pickup are administrator tools that ride on Search and Manage.
+
+1. Sign in as a Jellyfin administrator.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), check that **Enable Search in the item menu** is on, and **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages** is on. Click **Save Settings** and reload the web client.
+3. Check that an enabled Sonarr or Radarr card has **URL** and **API Key**, and that the title is in that instance's download queue (**Downloads** page or the arr's **Activity** → **Queue**).
+
+| Symptom | What to check |
+|---|---|
+| No ring on any card or poster | The switches and administrator sign-in above. After changing settings, reload the web client. |
+| The ring shows on both copies of a title (HD and 4K) | Add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so JE can match the download to one copy. |
+| The ring stays after the download finished | It shows **Almost ready** until the arr imports the file and Jellyfin reads it. An import that needs attention in the arr's queue keeps it there. |
+| The file was imported but the open page doesn't change | JE waits while you type, click, have a dialog or menu open, or play something. A season or series page refreshes once per visit; open it again for later episodes. Check [Path Mappings](arr-settings.md#path-mappings-per-instance) when Jellyfin and the arr use different folders. |
+| A brand-new movie or series doesn't appear | Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring. |
+| **Path Mappings** shows a line in red, or **Save Settings** names a line | Each line needs exactly one `|`, an absolute path on both sides, and no `..`. The server ignores that line until it is fixed. |
+
+??? info "What the ring and the refresh read"
+    The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until the web client is reloaded. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.
+
 ### Hidden Content filtering
 
 Hidden Content filters remove matching hidden items from selected parts of Calendar and Requests. You can change your personal filters.
