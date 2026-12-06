@@ -997,6 +997,42 @@ public sealed class ApiArrProgressTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(1, true, "pct")]
+    [InlineData(2, true, "pct")]
+    [InlineData(2, false, "busy")]
+    public void R4_7_AHeldEpisodeDoesNotHideAnotherEpisodesDownloadPercentage(int rows, bool sameDownload, string mode)
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        var season = AddSeason(series, 1);
+        var held = AddEpisode(series, 1);
+        var downloading = AddEpisode(series, 2, missing: true);
+        // E01 was just imported and Jellyfin is still reading it.
+        _readiness.Begin(held.Path!, "sonarr:1", "tv:tvdb:42", 1, 1, 1);
+        _readiness.Attach(held.Path!, "sonarr:1", held.Id);
+        Publish("sonarr", Enumerable.Range(0, rows).Select(index => new ArrProgressRow(10 + index, 7, 42, series.Path, 1, 2 + index,
+            null, null, "pct", 40, false) { DownloadId = sameDownload || index == 0 ? "pack" : "single", Live = true }).ToArray());
+
+        var cards = Body(Batch(season.Id.ToString(), series.Id.ToString(), held.Id.ToString(), downloading.Id.ToString()))
+            .GetProperty("items").EnumerateArray().ToDictionary(card => card.GetProperty("id").GetString()!);
+        foreach (var item in new BaseItem[] { season, series })
+        {
+            AssertProgress(cards[item.Id.ToString("N")], mode);
+            AssertProgress(Body(_controller.Item(item.Id.ToString())).GetProperty("progress"), mode);
+        }
+        // The hold still covers its own episode, and the other episode shows its own download.
+        AssertProgress(cards[held.Id.ToString("N")], "almost");
+        AssertProgress(cards[downloading.Id.ToString("N")], "pct");
+
+        static void AssertProgress(JsonElement progress, string expected)
+        {
+            Assert.Equal(expected, progress.GetProperty("mode").GetString());
+            if (expected == "pct") Assert.Equal(40, progress.GetProperty("pct").GetDouble());
+            else Assert.Equal(JsonValueKind.Null, progress.GetProperty("pct").ValueKind);
+        }
+    }
+
     [Fact]
     public void R4_3_SeriesCardsQueryOnlyTheQueuedSeasonForMissingEpisodes()
     {

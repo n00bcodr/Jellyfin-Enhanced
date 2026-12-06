@@ -327,19 +327,20 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     private static ArrProgressIndicator? Compose(ItemActivity activity, bool upgrade, bool movie)
     {
         var rows = activity.Rows;
+        // A readiness hold is almost for the movie or episode it covers. A season or series keeps its downloads' rollup:
+        // a hold on one episode never turns another episode's download into a spinner.
+        var heldItem = activity.Held && !activity.Aggregate;
         if (rows.Count >= 2)
         {
             if (rows.All(row => row.Mode == "almost")) return new("almost", null, upgrade);
-            if (!movie && !activity.Held && rows[0].DownloadId is { Length: > 0 } id &&
+            if (!movie && !heldItem && rows[0].DownloadId is { Length: > 0 } id &&
                 rows.All(row => row.Mode == "pct" && row.Pct.HasValue && string.Equals(id, row.DownloadId, StringComparison.OrdinalIgnoreCase)))
                 return new("pct", rows.Min(row => row.Pct), upgrade);
             return new("busy", null, upgrade);
         }
-        if (activity.Held && (!activity.Aggregate || rows.All(row => row.Mode == "almost")))
+        if (heldItem || (activity.Held && rows.All(row => row.Mode == "almost")))
             return new("almost", null, upgrade);
-        if (rows.Count == 0) return null;
-        if (!activity.Held) return new(rows[0].Mode!, rows[0].Pct, upgrade);
-        return new("busy", null, upgrade);
+        return rows.Count == 0 ? null : new(rows[0].Mode!, rows[0].Pct, upgrade);
     }
 
     private BaseItem[] TitleCopies(bool movie, int provider) => library.GetItemList(new InternalItemsQuery
