@@ -7,6 +7,7 @@
 // is one outcome of the contract's table:
 //   - ok: the poster shows the ring (when the ring is on), and arrival.js gets
 //     the read (it redraws or moves the page when the title arrived);
+//   - untracked (200 with kind null: a person, collection, folder...): stops quietly, no rev reads;
 //   - gone (404 "gone"): arrival.js asks where the item went (R4);
 //   - unavailable (5xx, network, timeout): asked again after 5, 15 and 60 s,
 //     then at the `next` of the last good read; what is shown stays;
@@ -310,6 +311,13 @@
                 return;
             }
             const data = answer.data;
+            if (!data?.kind) {
+                // An item JE does not track (person, collection, folder, album...): nothing to draw or
+                // follow. Stop quietly, without rev reads (each one keeps the arr queue cadence fast).
+                paintPoster(page, null);
+                state.quiet = true;
+                return;
+            }
             state.last = data;
             paintPoster(page, data.progress || null);
             if (JE.arrProgress.arrivalOn()) JE.internals?.arrProgressArrival?.seen?.(page, state.itemId, data);
