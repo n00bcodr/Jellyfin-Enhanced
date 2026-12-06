@@ -1213,6 +1213,7 @@
         ['tags', 'initializeUserReviewTags', (c, s) => c.ShowUserReviews && c.ShowUserRatingOnPosters && s.ratingTagsEnabled],
         ['arr-links', 'initializeArrLinksScript', (c) => c.ArrLinksEnabled],
         ['arr-tag-links', 'initializeArrTagLinksScript', (c) => c.ArrTagsShowAsLinks],
+        ['arr-progress', 'initializeArrProgress', (c) => c.ArrProgressActive === true || c.ArrArrivalActive === true],
         ['seerr', 'initializeSeerrDetailLinkScript', (c) => c.JellyseerrEnabled && c.JellyseerrShowDetailPageLink],
         ['letterboxd', 'initializeLetterboxdLinksScript', (c) => c.LetterboxdEnabled],
         ['reviews', 'initializeReviewsScript', (c) => c.ShowReviews || c.ShowUserReviews || c.ShowAnilistReviews],
@@ -1528,6 +1529,15 @@
         // Administrators only (its start-up checks), and it reports a broken
         // Sonarr/Radarr setup as it starts, so it keeps starting at boot.
         'arr-links': { needed: () => !!(JE.pluginConfig || {}).ArrLinksEnabled && userSetting('isAdmin') },
+        // Administrators only, when the server has the download ring or arrival pickup on
+        // (both derived: Search & Manage on, the switch on, an enabled instance). Cards
+        // anywhere can show the ring, so it loads at boot.
+        'arr-progress': {
+            needed: () => {
+                const c = JE.pluginConfig || {};
+                return userSetting('isAdmin') && (c.ArrProgressActive === true || c.ArrArrivalActive === true);
+            }
+        },
         // Administrators only, with an enabled Sonarr or Radarr instance (the private
         // config's lists). Its item-menu hook has to see the first menu that opens.
         'arr-search': {
