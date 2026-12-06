@@ -564,3 +564,19 @@ test('regression R2-8: the details page stops reading its item while the tab is 
   assert.equal(h.server.count('item'), asked + 1, 'then at the answer\'s pace');
   assert.equal(posters(h)[0]?.textContent, '10%');
 });
+
+test('regression R2-15: a page looking for its gone item keeps rev followed after a change it read on', async t => {
+  const server = fakeServer({ revNext: 0.005 });
+  const h = details(t, { server, body: n => (n === 1 ? episode(false) : httpError(404, 'gone')) });
+  Object.assign(h.A.timing, { lost: [400, 400] });
+  await h.D.update(false);
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') === 1));
+  h.P.kickRev(0);
+  assert.ok(await h.until(() => h.server.count('rev') >= 2), 'rev followed while the page looks');
+  // rev moves: the page reads its item again (gone again) while that poll is answered.
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.server.count('arrival') === 2));
+  const asked = h.server.count('rev');
+  assert.ok(await h.until(() => h.server.count('rev') >= asked + 2, 200), 'and rev is still followed after it');
+});
