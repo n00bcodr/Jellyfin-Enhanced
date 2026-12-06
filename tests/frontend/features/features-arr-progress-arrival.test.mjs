@@ -248,7 +248,7 @@ test('arrived-list: a season gaining episodes gets ONE redraw per view visit; la
   for (ready = 3; ready <= 6; ready++) await h.D.update(true);
   await h.sleep(40);
   assert.equal(h.host.shows.length, 1);
-  assert.equal(h.A.state().base.count, 6, 'what it counts as drawn advances without a redraw');
+  assert.equal(h.A.state().base.count, 6, 'what this visit compares with advances without a redraw (what the view drew stays: R3-2)');
 });
 
 test('arrived-list: a 20 s trickle of a season pack (scaled) still makes exactly one series redraw per view', async t => {
@@ -659,4 +659,182 @@ test('regression R2-7: a movie view restored with Back redraws once when its fil
   await h.D.update(true);
   await h.sleep(40);
   assert.equal(h.host.shows.length, 1);
+});
+
+test('regression R3-2: a season view restored with Back after its one redraw catches up on the episodes that arrived after that redraw', async t => {
+  let ready = 2;
+  const hash = `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`;
+  const h = details(t, { id: SEASON, type: 'Season', body: () => season(ready) });
+  await h.D.update(false);
+  ready = 3;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the visit\'s one redraw');
+  // E04 lands during the same visit: no second redraw (one per visit), and the page still shows 3.
+  ready = 4;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 1);
+  // The viewer opens E01 and comes back with Back: the restored view still shows what it drew (3).
+  await awayAndBack(h, hash);
+  assert.ok(await h.until(() => h.host.shows.length === 2), 'the restored view redraws once for E04');
+  assert.equal(h.host.shows[1].bubbles, false);
+  ready = 5;
+  await h.D.update(true);
+  await h.sleep(40);
+  assert.equal(h.host.shows.length, 2, 'still one redraw for that visit');
+});
+
+test('regression R3-14: a version picker Jellyfin empties on purpose (no PlayMediaSource, or cannot play) gets one redraw per version change', async t => {
+  let versions = 1;
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(versions) });
+  Object.assign(h.A.timing, { gap: 20 });
+  // jellyfin-web's renderTrackSelections hides the form and empties the picker when the play target can't pick a version.
+  const emptied = () => { h.view.querySelector('.detailSection').innerHTML = '<form class="trackSelections hide"><select class="selectSource"></select></form>'; };
+  emptied();
+  h.view.addEventListener('viewshow', emptied);
+  await h.D.update(false);
+  versions = 2;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 1, 'a picker that can never fill is nothing to wait for');
+  assert.equal(h.A.state()?.base?.versions, 2, 'the change counts as drawn');
+  versions = 3;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 2), 'the next version change redraws once');
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 2);
+});
+
+test('regression R3-15: a button losing focus to a held mouse press does not end the press; the window losing focus does', async t => {
+  const h = details(t, { body: n => episode(n > 1) });
+  await h.D.update(false);
+  const button = h.view.querySelector('.btnPlay');
+  button.focus();
+  // The viewer presses on the overview text and drags to select it: focus leaves the button.
+  const overview = h.view.querySelector('.detailSection');
+  overview.dispatchEvent(new h.window.MouseEvent('pointerdown', { bubbles: true }));
+  overview.dispatchEvent(new h.window.MouseEvent('mousedown', { bubbles: true }));
+  button.blur();
+  await h.D.update(true);
+  await h.sleep(450);
+  assert.equal(h.A.busy(), 'interaction', 'still pressing');
+  assert.equal(h.host.shows.length, 0, 'never redrawn mid-press');
+  // The window itself loses focus (another app): no mouseup will come, so the press ends.
+  h.window.dispatchEvent(new h.window.FocusEvent('blur'));
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'redrawn once the press is over');
+});
+
+/**
+ * A season page whose redraw re-renders its episode list and cast the way jellyfin-web does (innerHTML of
+ * `.childrenItemsContainer` and `#castContent`): every row and card is a new node with the same data-id.
+ */
+function seasonWithLists(t, body) {
+  const h = details(t, { id: SEASON, type: 'Season', body });
+  const rows = () => ['E01', 'E02', 'E03'].map((id, i) => `<button type="button" class="listItem listItem-button" data-id="${id}" data-index="${i}"><span class="listItemBody">${id}</span></button>`).join('');
+  const cast = () => ['P1', 'P2'].map(id => `<div class="card personCard" data-id="${id}"><div class="cardBox"><button type="button" class="cardImageContainer itemAction" data-action="link"></button></div></div>`).join('');
+  const section = h.view.querySelector('.detailSection');
+  section.innerHTML = '<div class="childrenItemsContainer itemsContainer"></div><div id="castContent" class="itemsContainer"></div>';
+  const render = () => {
+    section.querySelector('.childrenItemsContainer').innerHTML = rows();
+    section.querySelector('#castContent').innerHTML = cast();
+  };
+  render();
+  h.view.addEventListener('viewshow', render);
+  return h;
+}
+
+test('regression R3-16: focus on a row or card Jellyfin re-renders is kept across a redraw', async t => {
+  for (const kind of ['episode row', 'cast card button']) {
+    await t.test(kind, async st => {
+      let ready = 3;
+      const h = seasonWithLists(st, () => season(ready));
+      await h.D.update(false);
+      const target = kind === 'episode row'
+        ? h.view.querySelector('.listItem[data-id="E02"]')
+        : h.view.querySelector('.card[data-id="P2"] .itemAction');
+      target.focus();
+      ready = 4;
+      await h.D.update(true);
+      assert.ok(await h.until(() => h.host.shows.length === 1));
+      assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+      const active = h.document.activeElement;
+      assert.notEqual(active, target, 'Jellyfin rendered a new node');
+      if (kind === 'episode row') assert.equal(active.dataset.id, 'E02');
+      else {
+        assert.ok(active.classList.contains('itemAction'));
+        assert.equal(active.closest('.card')?.dataset.id, 'P2');
+      }
+    });
+  }
+});
+
+test('regression R3-16: focus the viewer moved during the redraw is never taken back', async t => {
+  let ready = 3;
+  const h = seasonWithLists(t, () => season(ready));
+  Object.assign(h.A.timing, { settle: 40 });
+  await h.D.update(false);
+  h.view.querySelector('.listItem[data-id="E02"]').focus();
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  // The viewer presses a key and moves on to E03 before the redraw settles.
+  h.window.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'ArrowDown' }));
+  h.view.querySelector('.listItem[data-id="E03"]').focus();
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  assert.equal(h.document.activeElement.dataset.id, 'E03');
+});
+
+test('regression R3-16: focus Jellyfin itself moves during the redraw (its TV autofocus to Play) goes back to the viewer\'s row', async t => {
+  let ready = 3;
+  const h = seasonWithLists(t, () => season(ready));
+  await h.D.update(false);
+  h.view.querySelector('.listItem[data-id="E02"]').focus();
+  // jellyfin-web's autoFocus after its children render (no key, no press from the viewer).
+  h.view.addEventListener('viewshow', () => h.view.querySelector('.btnPlay').focus());
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  assert.equal(h.document.activeElement.dataset.id, 'E02');
+});
+
+test('regression L2: jellyfin-web rendering its posters after the read answered gets the ring back from that read, with no new read', async t => {
+  const server = fakeServer();
+  server.progress.set(SERIES, { mode: 'pct', pct: 37 });
+  const h = details(t, { server, id: SERIES, type: 'Series', body: () => season(2, { kind: 'series', key: 'tv:tvdb:75932', parentId: null, next: 30 }) });
+  await h.D.update(false);
+  assert.equal(posters(h).length, 2);
+  const reads = h.server.count('item');
+  // ~0.04 s later jellyfin-web's renderImage writes each poster box (desktop/TV and phone) with innerHTML.
+  const boxes = [...h.document.querySelectorAll('.detailImageContainer')];
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  assert.ok(await h.until(() => posters(h).length === 2, 200), 'both posters ring again');
+  assert.deepEqual(posters(h).map(a => a.textContent), ['37%', '37%']);
+  assert.equal(h.server.count('item'), reads, 'from the last read: nothing is asked');
+  // A change in a box that keeps its ring touches nothing.
+  const rings = posters(h);
+  const records = [];
+  const watcher = new h.window.MutationObserver(list => records.push(...list));
+  watcher.observe(h.view, { childList: true, subtree: true, attributes: true, characterData: true });
+  boxes[0].appendChild(h.document.createElement('span'));
+  await h.sleep(10);
+  watcher.disconnect();
+  assert.deepEqual(records.map(r => [r.type, r.target.className, [...r.addedNodes].map(n => n.nodeName)]), [['childList', 'detailImageContainer', ['SPAN']]], 'no node churn when the ring is there: only the box\'s own change');
+  assert.deepEqual(posters(h), rings);
+  // Ready: the ring goes, and a later render brings no stale one back.
+  server.progress.delete(SERIES);
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 0));
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0);
+  // Once the viewer left, nothing is painted on the old page.
+  server.progress.set(SERIES, { mode: 'busy' });
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 2));
+  h.navigate('#/home');
+  await h.sleep(10);
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0, 'the observer was disconnected');
 });

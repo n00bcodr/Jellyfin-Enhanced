@@ -50,6 +50,8 @@
     const offListeners = new Map();
     /** Bumped on a user switch: answers asked for before are dropped. */
     let generation = 0;
+    /** Counts the progress requests sent (their order: an answer to an earlier one may land later). */
+    let sent = 0;
 
     /**
      * An item id in one form (32 hex, lower case, no dashes), or ''.
@@ -194,19 +196,22 @@
     /**
      * One call to a progress route on behalf of the session that asked. An answer that lands
      * after a user or server switch changes nothing kept for the session after it: it neither
-     * switches features off nor seeds `rev`, and comes back as "aborted" (every caller drops it).
+     * switches features off nor touches `rev`, and comes back as "aborted" (every caller drops it).
+     * An R1/R3 answer is checked against the `rev` held (noteRev); the R2 poller handles its own.
      * @param {string} path Path under /JellyfinEnhanced.
      * @param {Object} options Options for call().
      * @param {{ring?: boolean, arrival?: boolean}} offWhenDisabled Features a "disabled" answer switches off.
-     * @returns {Promise<{outcome: string, data: *}>} Answer.
+     * @param {boolean} [ownRev] The answer is R2's (readRev records its `rev`).
+     * @returns {Promise<{outcome: string, data: *, seq: number}>} Answer, and the order its request was sent in.
      */
-    async function sessionCall(path, options, offWhenDisabled) {
+    async function sessionCall(path, options, offWhenDisabled, ownRev) {
         const current = responseGuard();
+        const seq = ++sent;
         const answer = await call(path, options);
-        if (!current()) return { outcome: 'aborted', data: null };
+        if (!current()) return { outcome: 'aborted', data: null, seq };
         if (answer.outcome === 'disabled') markOff(offWhenDisabled);
-        if (answer.outcome === 'ok') noteRev(answer.data.rev);
-        return answer;
+        if (answer.outcome === 'ok' && !ownRev) noteRev(answer.data.rev, seq);
+        return { ...answer, seq };
     }
 
     /**
@@ -223,7 +228,7 @@
      * @returns {Promise<{outcome: string, data: {rev: string, next: number}|null}>} Answer.
      */
     function fetchRev() {
-        return sessionCall('/arr/progress/rev', { priority: 'low' }, { ring: true, arrival: true });
+        return sessionCall('/arr/progress/rev', { priority: 'low' }, { ring: true, arrival: true }, true);
     }
 
     /**
@@ -259,6 +264,8 @@
      * change of it means something may differ from what a surface drew.
      */
     let lastRev = null;
+    /** The order of the request whose answer `lastRev` came from (0: none). */
+    let lastRevSeq = 0;
     let revTimer = null;
     let revDue = 0;
     let revFailures = 0;
@@ -269,13 +276,22 @@
     let hurryUntil = 0;
 
     /**
-     * Remembers the first `rev` read in this sign-in (R1/R3 answers): reads made later are all
-     * newer, so a change against it is never missed.
+     * Checks an R1/R3 answer's `rev` against the one held. The first one of a sign-in is held;
+     * after that, an answer to a request sent before the one `lastRev` came from, with another
+     * `rev`, may be older and was drawn as it is: `lastRev` goes back to it, so the next R2 read
+     * sees a change and every surface reads again (requests overlap, and `rev` is opaque, so
+     * the order they were sent in is what tells an older answer). Answers to later requests
+     * change nothing: a newer `rev` they carry is R2's to notice.
      * @param {*} rev Rev.
+     * @param {number} seq The order its request was sent in.
      * @returns {void}
      */
-    function noteRev(rev) {
-        if (lastRev === null && typeof rev === 'string' && rev) lastRev = rev;
+    function noteRev(rev, seq) {
+        if (typeof rev !== 'string' || !rev) return;
+        if (lastRev === null || (rev !== lastRev && seq < lastRevSeq)) {
+            lastRev = rev;
+            lastRevSeq = seq;
+        }
     }
 
     /**
@@ -335,6 +351,7 @@
             const rev = answer.data.rev;
             const changed = lastRev !== null && rev !== lastRev;
             lastRev = rev;
+            lastRevSeq = answer.seq;
             revEvery = nextMs(answer.data.next);
             if (changed) {
                 for (const listener of [...revListeners.values()]) {
@@ -571,6 +588,7 @@
         off.ring = false;
         off.arrival = false;
         lastRev = null;
+        lastRevSeq = 0;
         revReading = false;
         revFailures = 0;
         revEvery = null;

@@ -14,6 +14,8 @@
 // A read is dropped when the viewer left the page, the user changed or the
 // server switched (re-checked after every await). Nothing is read while the
 // tab is hidden; a read that came due meanwhile is made once it is shown.
+// jellyfin-web may write its poster boxes after the first read answered (or
+// again later): the ring is drawn again from what was last shown, unread.
 (function (JE) {
     'use strict';
 
@@ -39,6 +41,12 @@
     let resumeOnShow = false;
     /** Whether a poster host was statically positioned before the ring needed it relative. */
     const posterPositions = new WeakMap();
+    /**
+     * The page whose poster boxes are watched, what its posters were last painted with, and the
+     * observer: { page, progress, observer }.
+     * @type {{page: HTMLElement, progress: Object|null, observer: MutationObserver|null}|null}
+     */
+    let posterWatch = null;
 
     /**
      * The details page shown now, or null.
@@ -95,23 +103,60 @@
     }
 
     /**
-     * Draws, updates or removes the ring on the page's posters.
+     * Draws, updates or removes the ring on the page's posters, and keeps it there while the page is
+     * followed: jellyfin-web writes its poster boxes (innerHTML) when it renders the item, which can be
+     * after this read answered, so a box written again gets the ring drawn again from this paint.
      * @param {HTMLElement} page Details page.
      * @param {Object|null} progress Progress (null: none).
      * @returns {void}
      */
     function paintPoster(page, progress) {
+        watchPoster(page, progress);
         const shown = JE.arrProgress.ringOn() ? progress : null;
         const hosts = postersOf(page);
         if (JE.arrProgress.artworkSpec(shown)) {
             for (const host of hosts) if (!posterPositions.has(host)) posterPositions.set(host, getComputedStyle(host).position === 'static');
         }
+        // Only what differs is written: a repaint of the same ring changes nothing in the page.
         for (const host of hosts) {
-            if (posterPositions.get(host)) host.style.position = 'relative';
+            if (posterPositions.get(host) && host.style.position !== 'relative') host.style.position = 'relative';
             JE.arrProgress.paintArtwork(host, shown);
             const art = host.querySelector(':scope > .je-arr-art');
-            if (art) art.dataset.jeArrSurface = SURFACE;
+            if (art && art.dataset.jeArrSurface !== SURFACE) art.dataset.jeArrSurface = SURFACE;
         }
+    }
+
+    /**
+     * Watches the page's poster boxes (desktop/TV and phone) for jellyfin-web writing them, and records
+     * what they are painted with. A write paints that again (nothing is read; a ring still in place is
+     * left untouched), only while the page is the one followed for the same user, item and server.
+     * @param {HTMLElement} page Details page.
+     * @param {Object|null} progress What the posters are painted with.
+     * @returns {void}
+     */
+    function watchPoster(page, progress) {
+        if (posterWatch?.page === page) {
+            posterWatch.progress = progress;
+            return;
+        }
+        unwatchPoster();
+        const watch = { page, progress, observer: null };
+        posterWatch = watch;
+        if (typeof MutationObserver !== 'function') return;
+        watch.observer = new MutationObserver(() => {
+            if (posterWatch !== watch || current?.page !== page || !sameContext(current)) return;
+            paintPoster(page, watch.progress);
+        });
+        page.querySelectorAll('.detailImageContainer').forEach(box => watch.observer.observe(box, { childList: true }));
+    }
+
+    /**
+     * Stops watching the poster boxes.
+     * @returns {void}
+     */
+    function unwatchPoster() {
+        posterWatch?.observer?.disconnect();
+        posterWatch = null;
     }
 
     /**
@@ -255,6 +300,7 @@
         if (!keepArrival) {
             JE.internals?.arrProgressArrival?.drop?.();
             resumeOnShow = false;
+            unwatchPoster();
         }
         if (!current) return;
         current.controller.abort();
