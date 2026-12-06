@@ -927,3 +927,79 @@ test('regression R4-11: a pointer moved over a row during the redraw (focus foll
   assert.ok(await h.until(() => h.replays.length === 1), 'settled');
   assert.equal(h.document.activeElement.dataset.id, 'E03', 'the viewer\'s pointer focus stays');
 });
+
+/**
+ * Jellyfin's LibraryChanged for a renamed Sonarr upgrade of E03 on a season page: the old E03 is deleted from the
+ * season and a new item with another id is added to it (the season's own id is in FoldersRemovedFrom, not in
+ * ItemsRemoved).
+ */
+const renamedUpgrade = { ItemsRemoved: [OLD], FoldersRemovedFrom: [SEASON], ItemsAdded: [NEW], FoldersAddedTo: [SEASON], ItemsUpdated: [] };
+
+test('regression R5-2: a season page Jellyfin removes a row from (a renamed upgrade) redraws once although its count never rises', async t => {
+  const handlers = [];
+  const counts = [10, 9, 10];
+  const h = details(t, {
+    id: SEASON, type: 'Season',
+    body: n => season(counts[Math.min(n, counts.length) - 1]),
+    apiClient: { subscribe: (types, fn) => { handlers.push(fn); return () => {}; } },
+  });
+  Object.assign(h.A.timing, { batch: 60 });
+  await h.D.update(false);
+  assert.ok(await h.until(() => handlers.length === 1));
+  assert.equal(h.A.state().base.count, 10);
+  handlers[0]({ MessageType: 'LibraryChanged', Data: renamedUpgrade });
+  // The probe reads 9 (the held E03 is left out), then the next read 10 again.
+  assert.ok(await h.until(() => h.server.count('item') === 2));
+  await h.D.update(true);
+  assert.equal(h.server.count('item'), 3);
+  await h.sleep(20);
+  assert.equal(h.host.shows.length, 0, 'it waits for the batch window');
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'one redraw of the season page');
+  assert.equal(h.host.hides.length, 1);
+  assert.equal(h.host.shows[0].bubbles, false);
+  assert.equal(h.host.hides[0].bubbles, false);
+  assert.equal(h.host.bubbled, 0);
+  // P4: another removal on the same visit never redraws again, and nothing loops.
+  handlers[0]({ MessageType: 'LibraryChanged', Data: renamedUpgrade });
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 1);
+});
+
+test('regression R5-2: a removal that names the season page itself, or another folder, plans no listed redraw', async t => {
+  const handlers = [];
+  const h = details(t, {
+    id: SEASON, type: 'Season', body: () => season(10),
+    apiClient: { subscribe: (types, fn) => { handlers.push(fn); return () => {}; } },
+  });
+  await h.D.update(false);
+  assert.ok(await h.until(() => handlers.length === 1));
+  handlers[0]({ MessageType: 'LibraryChanged', Data: { ItemsRemoved: [OLD], FoldersRemovedFrom: [FOLDER], FoldersAddedTo: [SEASON] } });
+  await h.sleep(60);
+  assert.equal(h.host.shows.length, 0, 'a row removed from another folder');
+  handlers[0]({ MessageType: 'LibraryChanged', Data: { ItemsRemoved: [SEASON], FoldersRemovedFrom: [SEASON] } });
+  await h.sleep(60);
+  assert.equal(h.host.shows.length, 0, 'the page itself removed: the gone path, not a redraw');
+});
+
+test('regression R5-2: a season view restored with Back redraws once when a row was removed from it while away, and not otherwise', async t => {
+  const handlers = [];
+  const hash = `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`;
+  const h = details(t, {
+    id: SEASON, type: 'Season', body: () => season(10),
+    apiClient: { subscribe: (types, fn) => { handlers.push(fn); return () => {}; } },
+  });
+  await h.D.update(false);
+  assert.ok(await h.until(() => handlers.length === 1));
+  await awayAndBack(h, hash);
+  await h.sleep(60);
+  assert.equal(h.host.shows.length, 0, 'nothing removed meanwhile: no redraw');
+  await awayAndBack(h, hash, () => handlers[0]({ MessageType: 'LibraryChanged', Data: renamedUpgrade }));
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the restored view redraws once');
+  assert.equal(h.host.shows[0].bubbles, false);
+  await h.sleep(60);
+  assert.equal(h.host.shows.length, 1);
+  // Drawn after the removal: coming back again does not redraw for it a second time.
+  await awayAndBack(h, hash);
+  await h.sleep(60);
+  assert.equal(h.host.shows.length, 1);
+});
