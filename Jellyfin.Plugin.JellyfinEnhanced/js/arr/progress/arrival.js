@@ -49,7 +49,7 @@
 
     /**
      * The page followed now: { view, id, key, parent, kind, base, pending, timer, probeTimer, lostTimer,
-     * lostTries, checking, reloadedAt, tried, parents, refreshed, truth, drawing, failures, abandoned,
+     * lostTries, libraryDue, checking, reloadedAt, tried, parents, refreshed, truth, drawing, failures, abandoned,
      * latest, pickerSeen, settleTimer, endSettle, refreshing, epoch }.
      * @type {Object|null}
      */
@@ -255,7 +255,7 @@
         const known = keys.get(norm(itemId));
         const state = {
             view, id: itemId, key: known?.key || null, parent: known?.parent || null, kind: null,
-            base: null, pending: null, timer: null, probeTimer: null, lostTimer: null, lostTries: 0, checking: false,
+            base: null, pending: null, timer: null, probeTimer: null, lostTimer: null, lostTries: 0, libraryDue: false, checking: false,
             reloadedAt: 0, tried: new Set(), parents: new Set([norm(itemId)]), refreshed: false, truth: null,
             drawing: null, failures: null, abandoned: null, latest: null, pickerSeen: false,
             settleTimer: null, endSettle: null, refreshing: false, epoch: JE.session?.getEpoch?.()
@@ -475,7 +475,9 @@
 
     /**
      * Jellyfin's LibraryChanged message: when it names the page's item, season, series or parent,
-     * the page's item is read again (once for messages close together).
+     * the page's item is read again (once for messages close together). A page whose item is gone
+     * asks for its successor on that read even after its own look-ups ran out: the message may be
+     * Jellyfin adding it.
      * @param {Object} data Message data.
      * @returns {void}
      */
@@ -487,7 +489,9 @@
         if (state.probeTimer) return;
         state.probeTimer = setTimeout(() => {
             state.probeTimer = null;
-            if (page === state) JE.internals?.arrProgressDetails?.update?.(true);
+            if (page !== state) return;
+            state.libraryDue = true;
+            JE.internals?.arrProgressDetails?.update?.(true);
         }, timing.probe);
     }
 
@@ -512,6 +516,8 @@
         if (!read || !JE.arrProgress.arrivalOn()) return;
         const state = follow(view, itemId);
         if (!state) return;
+        // A LibraryChanged read that found the item still here asks for no successor later.
+        state.libraryDue = false;
         if (read.key) state.key = read.key;
         if (read.parentId) {
             state.parent = norm(read.parentId);
@@ -535,6 +541,9 @@
      * progress-details.js found the page's item gone (R3 404 "gone"): the arrival route names the
      * item that took its place. Jellyfin may add it a moment after it drops the old one, so with
      * none yet the page is read again after a pause, a few times, before it gives up quietly.
+     * Only that schedule spends the look-ups: a read for any other reason (a `rev` change made by
+     * another download) asks too, but neither counts nor restarts it; and a LibraryChanged message
+     * about the page always gets one look-up, even after they ran out.
      * @param {HTMLElement} view Details page.
      * @param {string} itemId Its item id.
      * @returns {Promise<boolean>} True while a successor is opening or still looked for.
@@ -546,7 +555,9 @@
         if (!followed && !keys.get(norm(itemId))?.key) return false;
         const state = follow(view, itemId);
         if (!state?.key) return false;
-        if (state.lostTries > timing.lost.length) return false;
+        const library = state.libraryDue;
+        state.libraryDue = false;
+        if (state.lostTries > timing.lost.length && !library) return false;
         const epoch = JE.session?.getEpoch?.();
         const answer = await JE.arrProgress.fetchArrival(norm(state.id), state.parent, state.key);
         if (page !== state || epoch !== JE.session?.getEpoch?.()) return false;
@@ -556,11 +567,12 @@
             plan(state, { kind: 'replace', target });
             return true;
         }
+        // The schedule is still running: this read was for another reason.
+        if (state.lostTimer) return true;
         if (state.lostTries >= timing.lost.length) {
             state.lostTries = timing.lost.length + 1;
             return false;
         }
-        clearTimeout(state.lostTimer);
         state.lostTimer = setTimeout(() => {
             state.lostTimer = null;
             if (page === state) JE.internals?.arrProgressDetails?.update?.(true);

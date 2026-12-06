@@ -580,3 +580,35 @@ test('regression R2-15: a page looking for its gone item keeps rev followed afte
   const asked = h.server.count('rev');
   assert.ok(await h.until(() => h.server.count('rev') >= asked + 2, 200), 'and rev is still followed after it');
 });
+
+test('regression R2-16: unrelated rev changes never use up a gone page\'s look-ups, and the LibraryChanged adding its successor still moves it', async t => {
+  const server = fakeServer({ revNext: 0.005 });
+  const handlers = [];
+  const h = details(t, {
+    server,
+    body: n => (n === 1 ? episode(false) : httpError(404, 'gone')),
+    items: { [OLD]: { Id: OLD, Type: 'Episode', SeriesId: SERIES, SeasonId: SEASON } },
+    apiClient: { subscribe: (types, fn) => { handlers.push(fn); return () => {}; } },
+  });
+  Object.assign(h.A.timing, { lost: [150, 150], probe: 5 });
+  await h.D.update(false);
+  // The episode is deleted by the import; the successor is not in Jellyfin yet.
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.server.count('arrival') === 1));
+  // Another download is running: rev is polled every few seconds and moves on most reads.
+  h.P.kickRev(0);
+  for (let i = 2; i <= 6; i++) {
+    server.rev = `r${i}`;
+    await h.sleep(15);
+  }
+  assert.equal(h.id(), OLD);
+  assert.ok(!h.D.state()?.quiet, 'still looking: the rev changes used no look-up');
+  // The page gives up after its own schedule.
+  assert.ok(await h.until(() => h.D.state()?.quiet === true, 1500), 'then stops quietly');
+  const asked = h.server.count('arrival');
+  // Jellyfin adds the successor to the season.
+  server.arrival.set(OLD, NEW);
+  handlers.forEach(fn => fn({ MessageType: 'LibraryChanged', Data: { ItemsAdded: [NEW], FoldersAddedTo: [SEASON] } }));
+  assert.ok(await h.until(() => h.id() === NEW), 'the page moves to the successor');
+  assert.equal(h.server.count('arrival'), asked + 1, 'one look-up for the message');
+});
