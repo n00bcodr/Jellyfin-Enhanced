@@ -59,7 +59,7 @@
 4. **Restart** Jellyfin and refresh your browser (<kbd>Ctrl</kbd>+<kbd>F5</kbd>). Press <kbd>?</kbd> outside an input or textarea, or choose **Enhanced Panel** in the drawer. On Jellyfin 12, choose **Jellyfin Enhanced** in the avatar menu. If the panel opens, JE’s web tools have loaded.
 
 > [!IMPORTANT]
-> Current JE builds target **Jellyfin 12.x and 10.11.x**. The same repository URL serves every version, and Jellyfin installs the build that matches your server. Something not working? See the [installation guide](https://n00bcodr.github.io/Jellyfin-Enhanced/installation/installation/) and [troubleshooting](https://n00bcodr.github.io/Jellyfin-Enhanced/installation/troubleshooting/).
+> Current JE builds target **Jellyfin 12.x and 10.11.x**. The same repository URL serves every version, and Jellyfin installs the build that matches your server. Something not working? See the [installation guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/installation/) and [troubleshooting](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/troubleshooting/).
 
 <details>
 <summary>First admin settings and defaults</summary>
@@ -78,7 +78,7 @@ Main media-tag preferences start off, as do Seerr, Spoiler Guard, Activity, Requ
 
 </details>
 
-Start with the [quick start](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/) or [settings overview](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/settings-overview/).
+Start with the [quick start](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/) or [settings overview](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/settings-overview/).
 
 ## 🗺️ The tour
 
@@ -137,7 +137,7 @@ Administrator automation settings:
 | **Sync Seerr Watchlist → Jellyfin** | Off | Enables this watchlist-sync direction independently. |
 | **Sync Jellyfin Watchlist → Seerr** | Off | Enables the reverse sync direction independently. |
 
-Movie automation needs a TMDB key and matching movie ID. It inspects the immediately following collection part without skipping ahead to a later missing movie. Jellyfin watchlist membership uses the Likes flag. [Seerr features](https://n00bcodr.github.io/Jellyfin-Enhanced/seerr/seerr-features/) · [Settings and automatic-request quality options](https://n00bcodr.github.io/Jellyfin-Enhanced/seerr/seerr-settings/) · [Permission audit](https://n00bcodr.github.io/Jellyfin-Enhanced/seerr/permission-audit/)
+Movie automation needs a TMDB key and matching movie ID. It inspects the immediately following collection part without skipping ahead to a later missing movie. Jellyfin watchlist membership uses the Likes flag. [Seerr features](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/seerr-features/) · [Settings and automatic-request quality options](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/seerr-settings/) · [Permission audit](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/seerr/permission-audit/)
 
 </details>
 
@@ -159,7 +159,7 @@ An admin must enable **Enable Spoiler Guard** (off by default). Then turn on **S
 <p align="center"><img src="docs/images/readme/spoiler-guard.webp" alt="Configured Blur images mode: watched episodes retain artwork while protected episodes are blurred with hidden titles" width="100%"></p>
 </details>
 
-<sub>[Spoiler Guard docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/spoiler-guard/spoiler-guard-features/)</sub>
+<sub>[Spoiler Guard docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/spoiler-guard/spoiler-guard-features/)</sub>
 
 ### 🏷️ See quality at a glance
 
@@ -185,11 +185,11 @@ Native Poster Tags adds your chosen tags to posters in eligible native apps. Cho
 
 JE draws your selected tags into returned Primary images without changing artwork files. An administrator enables **Enable Native Poster Tags (Experimental)**; you can opt out with **Show Tags in Native Clients (Experimental)** in **Media Tags** → **Layout**. Your app may need a library refresh or restart to show changes.
 
-See [Native Poster Tags](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/#native-poster-tags-experimental) for eligible clients and exclusions, [Tag Styles](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/#tag-styles-and-css) for colors, [tag-cache settings](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/#server-side-tag-cache) for exclusions and rebuilding, and [audio-language synchronization](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/#audio-language-links) for Jellyfin tag links and existing items.
+See [Native Poster Tags](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#native-poster-tags-experimental) for eligible clients and exclusions, [Tag Styles](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#tag-styles-and-css) for colors, [tag-cache settings](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#server-side-tag-cache) for exclusions and rebuilding, and [audio-language synchronization](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/#audio-language-links) for Jellyfin tag links and existing items.
 
 </details>
 
-<sub>[Tags & badges →](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/) · [Enhanced settings →](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-settings/)</sub>
+<sub>[Tags & badges →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/) · [Enhanced settings →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-settings/)</sub>
 
 ### 📄 Richer movie and show pages
 
@@ -244,7 +244,7 @@ Display lookups can populate the cache. For bulk setup, enable fetching and run 
 
 </details>
 
-<sub>[Elsewhere docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/elsewhere/elsewhere-features/) · [MDBList settings →](https://n00bcodr.github.io/Jellyfin-Enhanced/other/other-settings/#mdblist-ratings)</sub>
+<sub>[Elsewhere docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/elsewhere/elsewhere-features/) · [MDBList settings →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/other/other-settings/#mdblist-ratings)</sub>
 
 ### ⏯️ A better player
 
@@ -265,7 +265,7 @@ Save favorite moments, adjust subtitles and make playback more comfortable in Je
 
 <p align="center"><b>All your bookmarks in one place</b><br><img src="docs/images/readme/bookmarks.webp" alt="Bookmarks page listing saved moments with play, edit and delete buttons" width="100%"></p>
 
-<sub>[Playback docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-features/#playback-controls)</sub>
+<sub>[Playback docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-features/#playback-controls)</sub>
 
 <details>
 <summary>Playback settings and limits</summary>
@@ -292,7 +292,7 @@ Administrator playback setting:
 |---|---|---|
 | **Show Age Rating When Playback Starts** | Off | Shows the age rating, available content advisories and genres for about five seconds when playback starts, once per item. |
 
-A player bookmark button also saves a moment without a keyboard. Bookmark management provides **Movies**, **Series** and **Others** groups and repair tools. See the [bookmark and playback guide](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-features/#playback-controls) before destructive cleanup. There is no bookmark export/import interface; use the [settings backup guidance](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/settings-overview/) for file backups.
+A player bookmark button also saves a moment without a keyboard. Bookmark management provides **Movies**, **Series** and **Others** groups and repair tools. See the [bookmark and playback guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-features/#playback-controls) before destructive cleanup. There is no bookmark export/import interface; use the [settings backup guidance](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/settings-overview/) for file backups.
 
 </details>
 
@@ -379,7 +379,7 @@ Administrator settings:
 
 </details>
 
-<sub>[Hidden content docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-features/#content-management)</sub>
+<sub>[Hidden content docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-features/#content-management)</sub>
 
 ### 📅 See what's coming
 
@@ -411,7 +411,7 @@ Administrator Requests settings:
 | **Show Download History Section** | On | Includes recent download history. |
 | **Restrict Download History to Admins** | Off | Adds an admin-only history restriction. |
 
-<sub>The Calendar needs Sonarr, Radarr or Shoko. Request and issue sections need Seerr; downloads and history need Sonarr or Radarr. Non-admin request filtering also needs a linked Seerr account. · [*arr docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/arr/arr-features/)</sub>
+<sub>The Calendar needs Sonarr, Radarr or Shoko. Request and issue sections need Seerr; downloads and history need Sonarr or Radarr. Non-admin request filtering also needs a linked Seerr account. · [*arr docs →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/arr/arr-features/)</sub>
 
 </details>
 
@@ -467,7 +467,7 @@ Administrator Active Streams settings:
 
 </details>
 
-[Active Streams, broadcasts and settings](https://n00bcodr.github.io/Jellyfin-Enhanced/other/other-features/).
+[Active Streams, broadcasts and settings](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/other/other-features/).
 
 <p align="center"><img src="docs/images/readme/active-streams.webp" alt="Administrator Active Streams view with live sessions and connection details" width="80%"></p>
 
@@ -504,7 +504,7 @@ Administrator Catch Up settings under **Pages**:
 
 Native Home and Custom Tabs delivery are mutually exclusive in the admin UI. Adding to the watchlist sets Jellyfin’s Likes flag.
 
-Dismissals are per user in this browser and do not follow you across devices. Marking watched intentionally updates Jellyfin's watched state. See [Catch Up features](https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-features/) and [page setup](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/pages-and-tabs/).
+Dismissals are per user in this browser and do not follow you across devices. Marking watched intentionally updates Jellyfin's watched state. See [Catch Up features](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-features/) and [page setup](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/pages-and-tabs/).
 
 </details>
 
@@ -529,7 +529,7 @@ Everything is configured from **Dashboard → Plugins → Jellyfin Enhanced**, w
 - **Maintenance mode:** a banner on the login page with a live countdown, reminders when people start playing something, and optionally lock out everyone except admins while you work. It can also switch itself on every day for a set window, such as overnight while library scans run
 - **Your own branding:** upload a logo, login banners, favicon and app icon, and set your own loading screen
 - **Themes:** pick a color theme for [Jellyfish](https://github.com/n00bcodr/Jellyfish/) (or a random one each day), plus colored activity and plugin icons
-- **[Documented CSS hooks](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/css-customization/)** to restyle JE
+- **[Documented CSS hooks](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/css-customization/)** to restyle JE
 - **More than 30 locales** translated by the community; completeness varies and missing strings fall back to English
 
 <p align="center"><img src="docs/images/readme/maintenance-mode.webp" alt="Maintenance banner with a countdown on the Jellyfin login page" width="100%"></p>
@@ -541,9 +541,9 @@ To change only the settings you just edited for everyone, use **Apply the above*
 
 </details>
 
-<sub>[Admin & other features →](https://n00bcodr.github.io/Jellyfin-Enhanced/other/other-features/)</sub>
+<sub>[Admin & other features →](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/other/other-features/)</sub>
 
-<p align="center"><b><a href="https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/enhanced-features/">📖 Read the full feature guide →</a></b></p>
+<p align="center"><b><a href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/enhanced-features/">📖 Read the full feature guide →</a></b></p>
 
 ## 📱 Where it works
 
@@ -554,7 +554,7 @@ To change only the settings you just edited for everyone, use **Apply the above*
 | Jellyfin Desktop | Injected features when it loads this server's web interface. Consult [desktop releases](https://github.com/jellyfin/jellyfin-desktop/releases) for that project's release information. |
 | TV and other native clients | Enabled server features: Spoiler Guard, hidden-content/home-row filtering, automatic Seerr requests, watchlist sync, metadata ratings, audio-language/*arr tag sync, experimental Native Poster Tags and maintenance restrictions. |
 
-Player enhancements require the Jellyfin web player. PiP and some controls depend on browser/client support; bundled web clients and external players can limit injected features. Configure server features from the web interface. Native clients may show server messages if they support them. See [compatibility and requirements](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/compatibility/).
+Player enhancements require the Jellyfin web player. PiP and some controls depend on browser/client support; bundled web clients and external players can limit injected features. Configure server features from the web interface. Native clients may show server messages if they support them. See [compatibility and requirements](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
 ## 🧩 Works great with
 
@@ -564,14 +564,14 @@ Player enhancements require the Jellyfin web player. PiP and some controls depen
 | Sonarr / Radarr | Power the Calendar, the Requests page's download progress, and admin links. |
 | Bazarr / Shoko | Bazarr adds subtitle links for admins; Shoko adds anime to the Calendar. |
 | [Intro Skipper](https://github.com/intro-skipper/intro-skipper) / [TheIntroDB](https://github.com/TheIntroDB/jellyfin-plugin) | Either one supplies the intros and outros that auto-skip jumps over. |
-| [Plugin Pages](https://github.com/IAmParadox27/jellyfin-plugin-pages) / [Custom Tabs](https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs) | Optional page navigation in the sidebar (mobile only in Jellyfin 12's Modern Layout) or as Home tabs; see [page placement](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/pages-and-tabs/#choose-a-placement). Both need [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation). JE’s native Home tabs work without them. |
+| [Plugin Pages](https://github.com/IAmParadox27/jellyfin-plugin-pages) / [Custom Tabs](https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs) | Optional page navigation in the sidebar (mobile only in Jellyfin 12's Modern Layout) or as Home tabs; see [page placement](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/pages-and-tabs/#choose-a-placement). Both need [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation). JE’s native Home tabs work without them. |
 | [KefinTweaks](https://github.com/ranaldsgift/KefinTweaks) | Shows the Jellyfin watchlist that watchlist sync keeps up to date. |
 | [Jellyfish](https://github.com/n00bcodr/Jellyfish/) | A Jellyfin theme by the same author. The theme selector picks its colors. |
 
 <details>
 <summary>Setting up page navigation</summary>
 
-Under **Pages**, enable each page and its desired delivery; placement switches start off. Native Home and Custom Tabs delivery are mutually exclusive per page. Plugin Pages 3.0+ supports live registration; older versions need a restart after first enabling a page. See [JE pages & tabs](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/pages-and-tabs/).
+Under **Pages**, enable each page and its desired delivery; placement switches start off. Native Home and Custom Tabs delivery are mutually exclusive per page. Plugin Pages 3.0+ supports live registration; older versions need a restart after first enabling a page. See [JE pages & tabs](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/pages-and-tabs/).
 
 </details>
 
@@ -580,7 +580,7 @@ Under **Pages**, enable each page and its desired delivery; placement switches s
 <details>
 <summary><b>Does it work on my TV?</b></summary>
 
-Server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, experimental Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/getting-started/compatibility/).
+Server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, experimental Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
 </details>
 
@@ -603,9 +603,9 @@ Your media files remain unchanged. Continue Watching removal preserves progress,
 
 The server talks to configured services such as Seerr, Sonarr, Radarr, Shoko, TMDB and MDBList. Awards query Wikidata. The server also fetches upstream icons, flags and theme CSS into JE's local CDN cache; serving them locally does not mean they were bundled. Posters for non-library titles can load from TMDB. The browser queries GitHub for release notes and newly available locales.
 
-Installation usage reporting is **off by default**. An admin must enable **Share Anonymous Usage Statistics** and save. **Preview** shows selected statistics, not the exact authenticated request: real reports also include installation credentials and build proof. Visiting the [Community Analytics dashboard](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/community-analytics/) separately makes browser requests to public Supabase views and Google Fonts, regardless of server reporting consent.
+Installation usage reporting is **off by default**. An admin must enable **Share Anonymous Usage Statistics** and save. **Preview** shows selected statistics, not the exact authenticated request: real reports also include installation credentials and build proof. Visiting the [Community Analytics dashboard](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/) separately makes browser requests to public Supabase views and Google Fonts, regardless of server reporting consent.
 
-Catch Up has a separate local log. With **Enable Catch Up** and **Record Catch Up activity** enabled, it records usernames/IDs, title names/IDs, actions, times, reported success and selected seasons. The log and summary are administrator-only through JE. The server keeps `catchup-log.jsonl` and one rotated `catchup-log.1.jsonl`, rotating at approximately 5 MiB per file. These records are not included in analytics reports. Turn off **Record Catch Up activity** and save to stop future recording. [Collection, controls and reporting details](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/community-analytics/).
+Catch Up has a separate local log. With **Enable Catch Up** and **Record Catch Up activity** enabled, it records usernames/IDs, title names/IDs, actions, times, reported success and selected seasons. The log and summary are administrator-only through JE. The server keeps `catchup-log.jsonl` and one rotated `catchup-log.1.jsonl`, rotating at approximately 5 MiB per file. These records are not included in analytics reports. Turn off **Record Catch Up activity** and save to stop future recording. [Collection, controls and reporting details](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/).
 
 </details>
 
@@ -630,11 +630,11 @@ No. It's a community project by [n00bcodr](https://github.com/n00bcodr) and cont
 
 </details>
 
-More answers are in the [full FAQ](https://n00bcodr.github.io/Jellyfin-Enhanced/faq-support/faq/).
+More answers are in the [full FAQ](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/faq-support/faq/).
 
 ## 💬 Help, feedback and translations
 
-- **Stuck?** Read the [FAQ](https://n00bcodr.github.io/Jellyfin-Enhanced/faq-support/faq/) or ask on [Discord](https://discord.gg/EYNFf7y4CG).
+- **Stuck?** Read the [FAQ](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/faq-support/faq/) or ask on [Discord](https://discord.gg/EYNFf7y4CG).
 - **Found a bug?** [Open an issue](https://github.com/n00bcodr/Jellyfin-Enhanced/issues).
 - **Have an idea?** [Start a discussion](https://github.com/n00bcodr/Jellyfin-Enhanced/discussions).
 - **Speak another language?** [Help translate on Weblate](https://hosted.weblate.org/engage/jellyfinenhanced/).

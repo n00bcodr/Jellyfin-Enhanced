@@ -12337,7 +12337,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             TimeSpan timeout,
             string contextLabel,
             CancellationToken ct,
-            string authHeaderName = "X-Api-Key")
+            string authHeaderName = "X-Api-Key",
+            bool quietNotFound = false)
         {
             if (!await IsAllowedUrlAsync(instance.Url, ct).ConfigureAwait(false))
                 return (emptyResult, "URL rejected by SSRF guard");
@@ -12372,7 +12373,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.Error($"Upstream error fetching {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
+                    // quietNotFound: the caller probes for a newer route and falls back on 404.
+                    if (!quietNotFound || response.StatusCode != System.Net.HttpStatusCode.NotFound)
+                        _logger.Error($"Upstream error fetching {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
                     return (emptyResult, $"HTTP {(int)response.StatusCode}");
                 }
 
@@ -14807,13 +14810,65 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 ct: ct);
         }
 
-        private Task<(List<ArrItem> Items, string? Error)> FetchShokoCalendar(
+        // Shoko Server 6 replaced Dashboard/CalendarEpisodes with AiringSchedule/Calendar. Try the
+        // new route first and fall back on 404, which is what Shoko 5 answers for it.
+        private async Task<(List<ArrItem> Items, string? Error)> FetchShokoCalendar(
             ArrInstance instance, DateTime startDate, DateTime endDate,
             HashSet<string> includedTypes, Func<object?, DateTime?> parseDate, CancellationToken ct)
         {
-            var startParam = startDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            var endParam = endDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            return FetchAndMapAsync<List<ArrItem>>(
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            var startParam = startDate.ToString("yyyy-MM-dd", culture);
+            var endParam = endDate.ToString("yyyy-MM-dd", culture);
+            // The new route's "to" is exclusive, so ask for the day after the last one wanted.
+            var toParam = endDate.Date.AddDays(1).ToString("yyyy-MM-dd", culture);
+
+            var current = await FetchAndMapAsync<List<ArrItem>>(
+                instance,
+                $"/api/v3/AiringSchedule/Calendar?from={startParam}T00:00:00Z&to={toParam}T00:00:00Z"
+                    + "&include=EpisodeTitle,Series&inCollection=True&includeRestricted=False"
+                    + "&preferredOnly=true&everyChannel=false&episodeKind=Normal,Advance",
+                data =>
+                {
+                    var items = new List<ArrItem>();
+                    if (data == null) return items;
+                    foreach (var day in data)
+                    {
+                        foreach (var episode in day.Episodes)
+                        {
+                            var entry = episode.Lead;
+                            // MovedTo marks the slot a delayed episode left; it is listed again at its new slot.
+                            if ((string?)entry.MovedTo != null) continue;
+
+                            var airing = entry.Airing;
+                            // A date-only entry belongs to its calendar day; a timed one carries the real slot.
+                            object? airDate = (bool?)entry.IsAllDay == true
+                                ? (string?)day.Date
+                                : ((Newtonsoft.Json.Linq.JValue?)entry.Time)?.Value;
+
+                            ArrItem? item = CreateShokoCalendarItem(
+                                includedTypes, parseDate(airDate),
+                                (string?)airing.Type,
+                                (string?)airing.Series?.Title,
+                                (string?)airing.EpisodeTitle,
+                                (int?)airing.Number,
+                                (int?)airing.IDs?.ShokoSeries,
+                                (int?)airing.IDs?.ShokoEpisode,
+                                ((int?)airing.VideoCount ?? 0) > 0);
+                            if (item != null) items.Add(item);
+                        }
+                    }
+                    return items;
+                },
+                emptyResult: new List<ArrItem>(),
+                timeout: TimeSpan.FromSeconds(15),
+                contextLabel: "Shoko calendar",
+                ct: ct,
+                authHeaderName: "apikey",
+                quietNotFound: true);
+
+            if (current.Error != "HTTP 404") return current;
+
+            return await FetchAndMapAsync<List<ArrItem>>(
                 instance,
                 $"/api/v3/Dashboard/CalendarEpisodes?startDate={startParam}&endDate={endParam}&includeMissing=false&includeRestricted=false",
                 data =>
@@ -14822,47 +14877,56 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     if (data == null) return items;
                     foreach (var episode in data)
                     {
-                        // Which AniDB episode types to show is admin-configurable (Shoko settings).
-                        var episodeType = (string?)episode.Type;
-                        if (episodeType == null || !includedTypes.Contains(episodeType)) continue;
-
-                        var airDate = parseDate((string?)episode.AirDate);
-                        if (!airDate.HasValue) continue;
-
-                        int? shokoSeriesId = episode.IDs?.ShokoSeries;
-                        int? shokoEpisodeId = episode.IDs?.ShokoEpisode;
-                        int? shokoFileId = episode.IDs?.ShokoFile;
-                        var seriesTitle = (string?)episode.SeriesTitle ?? "Unknown Series";
-                        var episodeTitle = (string?)episode.Title ?? "Unknown Episode";
-                        var episodeNumber = (int?)episode.Number ?? 0;
-
-                        items.Add(new ArrItem
-                        {
-                            Id = shokoEpisodeId?.ToString() ?? $"shoko-{shokoSeriesId}-{episodeType}-{episodeNumber}",
-                            Source = nameof(ArrType.Shoko),
-                            InstanceName = "Shoko",
-                            Type = "Series",
-                            Title = seriesTitle,
-                            EpisodeTitle = episodeTitle,
-                            Subtitle = $"{episodeType} {episodeNumber} - {episodeTitle}",
-                            ReleaseDate = airDate.Value.ToUniversalTime().ToString("o"),
-                            ReleaseType = "Anime",
-                            HasFile = shokoFileId.HasValue,
-                            Monitored = true,
-                            SeasonNumber = null,
-                            EpisodeNumber = episodeNumber,
-                            ShokoSeriesId = shokoSeriesId,
-                            ShokoEpisodeId = shokoEpisodeId,
-                            RootFolderPath = null
-                        });
+                        ArrItem? item = CreateShokoCalendarItem(
+                            includedTypes, parseDate((string?)episode.AirDate),
+                            (string?)episode.Type,
+                            (string?)episode.SeriesTitle,
+                            (string?)episode.Title,
+                            (int?)episode.Number,
+                            (int?)episode.IDs?.ShokoSeries,
+                            (int?)episode.IDs?.ShokoEpisode,
+                            (int?)episode.IDs?.ShokoFile != null);
+                        if (item != null) items.Add(item);
                     }
                     return items;
                 },
                 emptyResult: new List<ArrItem>(),
                 timeout: TimeSpan.FromSeconds(15),
                 contextLabel: "Shoko calendar",
-                authHeaderName: "apikey",
-                ct: ct);
+                ct: ct,
+                authHeaderName: "apikey");
+        }
+
+        private static ArrItem? CreateShokoCalendarItem(
+            HashSet<string> includedTypes, DateTime? airDate, string? episodeType,
+            string? seriesTitle, string? episodeTitle, int? number,
+            int? shokoSeriesId, int? shokoEpisodeId, bool hasFile)
+        {
+            // Which AniDB episode types to show is admin-configurable (Shoko settings).
+            if (episodeType == null || !includedTypes.Contains(episodeType) || !airDate.HasValue) return null;
+
+            var title = episodeTitle ?? "Unknown Episode";
+            var episodeNumber = number ?? 0;
+
+            return new ArrItem
+            {
+                Id = shokoEpisodeId?.ToString() ?? $"shoko-{shokoSeriesId}-{episodeType}-{episodeNumber}",
+                Source = nameof(ArrType.Shoko),
+                InstanceName = "Shoko",
+                Type = "Series",
+                Title = seriesTitle ?? "Unknown Series",
+                EpisodeTitle = title,
+                Subtitle = $"{episodeType} {episodeNumber} - {title}",
+                ReleaseDate = airDate.Value.ToUniversalTime().ToString("o"),
+                ReleaseType = "Anime",
+                HasFile = hasFile,
+                Monitored = true,
+                SeasonNumber = null,
+                EpisodeNumber = episodeNumber,
+                ShokoSeriesId = shokoSeriesId,
+                ShokoEpisodeId = shokoEpisodeId,
+                RootFolderPath = null
+            };
         }
 
         private static string? GetRootFolderFromPath(string? path)

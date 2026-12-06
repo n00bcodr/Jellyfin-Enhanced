@@ -1220,6 +1220,22 @@
     "imageUrl": "https://raw.githubusercontent.com/n00bcodr/jellyfin-javascript-injector/main/icon.png",
     "versions": [
       {
+        "changelog": "**Build for Jellyfin 12.**\n\n- Isolate inline scripts and escape script names in generated JS\n - Keep emoji and other non-BMP characters when sanitizing for XML\n - Report injected-script syntax errors against the script's name\n - Use the browser's parser for script syntax checks on the config page",
+        "targetAbi": "12.0.0.0",
+        "version": "4.2.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/Jellyfin-JavaScript-Injector/releases/download/4.2.0.0/Jellyfin.Plugin.JavaScriptInjector_12.0.0.zip",
+        "checksum": "CF4143207E0245FC877F1C431797B967",
+        "timestamp": "2026-12-06T05:49:34"
+      },
+      {
+        "changelog": "**Build for Jellyfin 10.11.** On Jellyfin 12 the catalog installs the Jellyfin 12 build of this version automatically.\n\n- Isolate inline scripts and escape script names in generated JS\n - Keep emoji and other non-BMP characters when sanitizing for XML\n - Report injected-script syntax errors against the script's name\n - Use the browser's parser for script syntax checks on the config page",
+        "targetAbi": "10.11.0.0",
+        "version": "4.2.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/Jellyfin-JavaScript-Injector/releases/download/4.2.0.0/Jellyfin.Plugin.JavaScriptInjector_10.11.0.zip",
+        "checksum": "8E732D09CEF92440A68B4C551B4E6223",
+        "timestamp": "2026-12-06T05:49:32"
+      },
+      {
         "changelog": "**Build for Jellyfin 12.**\n\n- Make config page save button floating with unsaved-changes state\n - Add module and external URL support for scripts\n - Update README for unified manifest and module/external scripts",
         "targetAbi": "12.0.0.0",
         "version": "4.1.0.0",
@@ -1414,6 +1430,22 @@
     "category": "General",
     "imageUrl": "https://raw.githubusercontent.com/n00bcodr/JellyfinTweaks/master/Jellyfin.Plugin.JellyTweaks/images/thumb.png",
     "versions": [
+      {
+        "changelog": "**Build for Jellyfin 12.**\n\n- Add forced Media Segment Actions to Playback settings\n - Show forced settings on the user settings pages\n - Check settings page selectors in the upstream drift check",
+        "targetAbi": "12.0.0.0",
+        "version": "5.2.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/JellyfinTweaks/releases/download/5.2.0.0/Jellyfin.Plugin.JellyTweaks_12.0.0.zip",
+        "checksum": "AEDC6EF2513D86D6930D8225F0330887",
+        "timestamp": "2026-12-05T16:12:55"
+      },
+      {
+        "changelog": "**Build for Jellyfin 10.11.** On Jellyfin 12 the catalog installs the Jellyfin 12 build of this version automatically.\n\n- Add forced Media Segment Actions to Playback settings\n - Show forced settings on the user settings pages\n - Check settings page selectors in the upstream drift check",
+        "targetAbi": "10.11.0.0",
+        "version": "5.2.0.0",
+        "sourceUrl": "https://github.com/n00bcodr/JellyfinTweaks/releases/download/5.2.0.0/Jellyfin.Plugin.JellyTweaks_10.11.0.zip",
+        "checksum": "0895AA28298CEF0A61102F6AF899C5C5",
+        "timestamp": "2026-12-05T16:12:42"
+      },
       {
         "changelog": "**Build for Jellyfin 12.**\n\n- Fix Home Screen Sections resetting after restart\n - Resolve the Playlists home screen toggle per user\n - Apply landing screens to Jellyfin 12 browser storage\n - Resolve Playlists and Live TV in Library Order per user\n - Don't force desktop/mobile layout on TV devices\n - Rewrite README with compatibility matrix and settings overview",
         "targetAbi": "12.0.0.0",

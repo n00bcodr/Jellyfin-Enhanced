@@ -21,6 +21,7 @@ on:
       - 'Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html'
       - 'Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs'
       - 'scripts/generate_config_flag_groups.py'
+      - '.github/docs/root-404.html'
     tags:
       - '[0-9]*'
   workflow_dispatch:
@@ -137,4 +138,19 @@ jobs:
               if [[ -n "$PREV" && "$PREV" != "$VERSION" ]]; then mike retitle --push "$PREV" "$PREV"; fi
               mike set-default --config-file "$CONFIG" --push latest
             fi
+          fi
+
+      # mike keeps every page under a version folder, so links without one (README, the plugin's own
+      # help links) would 404. GitHub Pages serves the root 404.html for them, which forwards to latest/.
+      - name: Publish the root 404 page
+        if: github.event_name != 'pull_request'
+        run: |
+          git fetch origin main gh-pages
+          git worktree add --detach "$RUNNER_TEMP/gh-pages" origin/gh-pages
+          git show origin/main:.github/docs/root-404.html > "$RUNNER_TEMP/gh-pages/404.html"
+          cd "$RUNNER_TEMP/gh-pages"
+          git add 404.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Update the root 404 page"
+            git push origin HEAD:gh-pages
           fi
