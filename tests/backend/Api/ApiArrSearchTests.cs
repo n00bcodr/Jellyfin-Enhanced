@@ -1414,6 +1414,21 @@ public sealed class ApiArrSearchTests : IDisposable
         Assert.False(row.TryGetProperty("ApiKey", out _));
     }
 
+    [Fact]
+    public void PublicPayloadTableDocumentsEveryReturnedField()
+    {
+        var publicConfig = JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(MainController().GetPublicConfig()).Value);
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "docs", "advanced", "api.md")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var docs = File.ReadAllText(Path.Combine(root.FullName, "docs", "advanced", "api.md"));
+        var table = docs.Split("??? note \"Public payload field types\"", 2)[1].Split("Private configuration", 2)[0];
+        var missing = publicConfig.EnumerateObject().Select(field => field.Name)
+            .Where(name => !table.Contains("`" + name + "`", StringComparison.Ordinal)).ToArray();
+        Assert.True(missing.Length == 0, "Missing public config fields: " + string.Join(", ", missing));
+    }
+
     private JellyfinEnhancedController MainController()
     {
         var maintenance = new MaintenanceModeService(_users.Object, Mock.Of<ISessionManager>(), _fixture.Core.Paths.Object, _fixture.Core.Logger);
