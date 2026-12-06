@@ -413,6 +413,56 @@ public sealed class IntegrationArrBridgeTests
     }
 
     [Fact]
+    public async Task R4_4_AMovieUpgradeInAMixedLibraryIsLeftToTheScanWithoutAHold()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/mixed", null!);
+        const string folder = "/mixed/Movie (2020)";
+        const string file = folder + "/Movie (2020) Bluray-1080p.mkv";
+        fake.PathsByProvider[(true, 603)] = [folder + "/Movie (2020) WEBDL-720p.mkv"];
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, file, movie: true, titlePath: folder) with { ProviderId = 603 }, Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Empty(readiness.Active());
+        await bridge.TickAsync(now.AddSeconds(4), default);
+        await bridge.TickAsync(now.AddSeconds(60), default);
+        Assert.Empty(fake.Refreshes);
+        Assert.Empty(readiness.Active());
+        Assert.Contains(LogLines(fixture), line => line.Contains(file, StringComparison.Ordinal) && line.Contains("Jellyfin's scan", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task R4_4_AHoldEndsOnTheFirstTickThatCanNoLongerRefreshItsFolder()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index("/tv/Show", "series");
+        const string file = "/tv/Show/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.ArrBridgeStableSeconds = 3;
+        Assert.True(bridge.Enqueue(Import(config, 1, file), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Single(readiness.Active());
+        // The series folder's item is gone before the file was stable: only the TV root is left, which JE never refreshes.
+        fake.Items.Remove("/tv/Show");
+        await bridge.TickAsync(now.AddSeconds(4), default);
+        Assert.Empty(readiness.Active());
+        Assert.Empty(fake.Refreshes);
+        Assert.Contains(LogLines(fixture), line => line.Contains(file, StringComparison.Ordinal) && line.Contains("Jellyfin's scan", StringComparison.Ordinal));
+    }
+
+    private static string[] LogLines(CoreFixture fixture)
+        => Directory.GetFiles(fixture.Root, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines).ToArray();
+
+    [Fact]
     public void R4_2_PlayableEpisodeCheckReadsOneSeasonOfThePhysicalSeries()
     {
         var series = Guid.NewGuid();

@@ -185,6 +185,11 @@ internal sealed class JellyfinBridge(
             var plan = BridgePaths.Plan(pickup.File, pickup.Roots, library.FindByPath);
             if (plan.Outcome == RefreshOutcome.Refresh && plan.RefreshPaths.Count > 0)
                 refreshes.Add((pickup, plan));
+            else if (plan.Outcome != RefreshOutcome.Present)
+            {
+                logger.Info($"[Arr Arrival] Leaving import at {pickup.File} to Jellyfin's scan (no folder JE can refresh: {plan.Outcome}).");
+                Finish(pickup, null, release: false);
+            }
         }
 
         if (twins.Count > 0 && Current(generation))
@@ -272,6 +277,14 @@ internal sealed class JellyfinBridge(
         if (item == null && !KnownTitle())
         {
             logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unknown title).");
+            return true;
+        }
+
+        // Hold only an import JE will refresh: never a TV root, and no library root other than a movie library's
+        // (a known movie in a mixed library, for example).
+        if (item == null && BridgePaths.Plan(file, roots, library.FindByPath) is { Outcome: not (RefreshOutcome.Refresh or RefreshOutcome.Present) } plan)
+        {
+            logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (no folder JE can refresh: {plan.Outcome}).");
             return true;
         }
 
