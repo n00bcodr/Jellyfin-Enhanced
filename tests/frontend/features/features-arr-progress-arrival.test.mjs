@@ -838,3 +838,46 @@ test('regression L2: jellyfin-web rendering its posters after the read answered 
   await h.sleep(10);
   assert.equal(posters(h).length, 0, 'the observer was disconnected');
 });
+
+test('regression R4-6: a read for the next item made while jellyfin-web still shows the outgoing view is not credited to that view', async t => {
+  const server = fakeServer();
+  let ready = 3;
+  server.items.set(SEASON, () => season(ready));
+  server.items.set(OLD, () => episode(false, { next: 30 }));
+  server.progress.set(OLD, { mode: 'pct', pct: 50 });
+  const hashA = `#/details?id=${SEASON}&serverId=${SERVER_ID}&context=tvshows`;
+  const hashB = `#/details?id=${OLD}&serverId=${SERVER_ID}&context=tvshows`;
+  const h = details(t, { id: SEASON, type: 'Season', server });
+  await h.D.update(false);
+  assert.equal(h.A.state()?.base?.count, 3, 'A is followed and drawn at 3');
+  // The viewer opens episode B. The address changes at once; jellyfin-web builds B's view only later.
+  const viewA = h.view;
+  const viewB = h.document.createElement('div');
+  viewB.innerHTML = detailsHtml('Episode', OLD);
+  const pageB = viewB.firstElementChild;
+  pageB.classList.add('hide');
+  viewA.after(pageB);
+  h.window.location.hash = hashB;
+  await h.D.update(false);
+  await h.sleep(20);
+  const ringsOn = page => page.querySelectorAll('.detailImageContainer .je-arr-art').length;
+  assert.equal(ringsOn(viewA), 0, 'B\'s ring is never painted on A\'s poster');
+  // jellyfin-web shows B's view (viewbeforeshow, hides A, viewshow with B's own address params).
+  const show = page => page.dispatchEvent(new h.window.CustomEvent('viewshow', { detail: { type: page.dataset.type, isRestored: false, params: { id: OLD, serverId: SERVER_ID } }, bubbles: true }));
+  viewA.dispatchEvent(new h.window.CustomEvent('viewbeforehide', { detail: {}, bubbles: true }));
+  viewA.classList.add('hide');
+  pageB.classList.remove('hide');
+  show(pageB);
+  for (const fn of h.views) fn();
+  assert.ok(await h.until(() => ringsOn(pageB) === 2), 'B\'s own poster gets its ring');
+  // While the viewer is on B, A's E04 arrives. Back restores A as it was drawn.
+  ready = 4;
+  pageB.classList.add('hide');
+  viewA.classList.remove('hide');
+  h.window.location.hash = hashA;
+  for (const fn of h.views) fn();
+  await h.D.update(false);
+  assert.ok(await h.until(() => h.host.shows.length === 1), 'the restored view catches up once (P12)');
+  assert.equal(h.host.shows[0].bubbles, false);
+  assert.equal(ringsOn(viewA), 0, 'no ring from B on A\'s poster');
+});
