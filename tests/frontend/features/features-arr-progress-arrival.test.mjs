@@ -1003,3 +1003,19 @@ test('regression R5-2: a season view restored with Back redraws once when a row 
   await h.sleep(60);
   assert.equal(h.host.shows.length, 1);
 });
+
+test('regression R5-4: a details page of a kind JE does not track (empty 200 read) stops quietly: no rev polling, no successor, no ring', async t => {
+  const untracked = { kind: null, key: null, parentId: null, ready: false, versions: 0, readyEpisodes: null, progress: null, next: null };
+  const h = details(t, { type: 'BoxSet', context: 'movies', body: untracked });
+  await h.D.update(false);
+  await h.sleep(80);
+  assert.equal(h.server.count('item'), 1, 'one read of the page');
+  assert.equal(h.server.count('rev'), 0, 'no rev polling (each rev read keeps the arr queue cadence fast)');
+  assert.equal(h.server.count('arrival'), 0, 'never the successor route');
+  assert.equal(posters(h).length, 0, 'no ring on the poster');
+  assert.equal(h.host.shows.length, 0, 'no redraw');
+  h.server.rev = 'r2';
+  await h.D.update(false);
+  await h.sleep(40);
+  assert.equal(h.server.count('item'), 1, 'not read again on its own');
+});
