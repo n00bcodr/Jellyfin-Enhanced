@@ -1655,6 +1655,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#search-and-manage-not-working" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Search and Manage not working
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#download-progress-or-page-refresh-not-working" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Download progress or page refresh not working
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#hidden-content-filtering" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2670,7 +2692,7 @@
 <p>Polling stops when you leave the standalone page or switch away from its native Home or Custom Tabs tab. With Plugin Pages, it can keep refreshing after you navigate away, until you reload or close the browser page. Hidden browser tabs are always skipped.</p>
 <p>Queue and History have separate shared server caches with a lifetime tied to the interval, clamped to 5–300 seconds internally. A manual refresh may still return cached data.</p>
 </details>
-<p><strong>Completed</strong> describes transfer completion; <strong>Importing</strong>, <strong>Warning</strong>, and <strong>Failed</strong> come from upstream tracking. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see <a href="../../seerr/seerr-settings/">Seerr settings</a> for its library-sync controls.</p>
+<p><strong>Completed</strong> describes transfer completion; <strong>Importing</strong>, <strong>Warning</strong>, and <strong>Failed</strong> come from upstream tracking. A finished download that Sonarr/Radarr won't import (import blocked) or flags as an error shows as <strong>Warning</strong>, not <strong>Completed</strong>; one they have marked as failed shows <strong>Failed</strong>. <strong>Delayed</strong>, <strong>Download client unavailable</strong> and <strong>Fallback</strong> are shown as Sonarr/Radarr report them. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see <a href="../../seerr/seerr-settings/">Seerr settings</a> for its library-sync controls.</p>
 <h4 id="history-missing-or-shorter-than-expected">History missing or shorter than expected<a class="headerlink" href="#history-missing-or-shorter-than-expected" title="Permanent link">&para;</a></h4>
 <p>History shows recent import results, rather than a full archive. Check section and access settings if it is missing.</p>
 <ol>
@@ -2681,6 +2703,122 @@
 <details class="info">
 <summary>History record limits</summary>
 <p>JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID, and keeps at most 200 merged cards before viewer filtering and pagination. <strong>Imported</strong>, <strong>Import Failed</strong>, and mixed <strong>Partially Imported</strong> groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. Check server logs for History errors; these do not appear as the named instance errors shown for the queue.</p>
+</details>
+<h3 id="search-and-manage-not-working">Search and Manage not working<a class="headerlink" href="#search-and-manage-not-working" title="Permanent link">&para;</a></h3>
+<p>The item-menu <strong>Search in Sonarr/Radarr</strong>, <strong>Interactive Search</strong>, and <strong>Manage</strong> rows are administrator tools. Check the switches and the item first if they are missing.</p>
+<ol>
+<li>Sign in as a Jellyfin administrator.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, turn on <strong>Enable Search in the item menu</strong>. <strong>Manage</strong> also needs <strong>Enable Manage (monitor and add)</strong>. Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has <strong>URL</strong> and <strong>API Key</strong>.</li>
+<li>Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. <strong>Interactive Search</strong> isn't offered for a whole series; open a season or an episode.</li>
+<li>On the TV layout, if a card's menu has no rows, open the item's details page and use its <strong>More</strong> button.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Message or symptom</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>This item has no TMDB, TVDB or IMDb id…</strong></td>
+<td>Identify the item in Jellyfin. Sonarr matches by TVDB id, then TMDB, then IMDb; since Jellyfin 10.9 TVDB ids need the separate TVDB plugin, so TMDB-only libraries rely on the TMDB or IMDb id.</td>
+</tr>
+<tr>
+<td><strong>This item isn't in any configured Sonarr or Radarr instance yet.</strong></td>
+<td>Add the movie or series with <strong>Manage</strong> → <strong>Add to</strong>, or in the arr. For a season or episode, add its series first.</td>
+</tr>
+<tr>
+<td>Interactive Search, <strong>Add</strong>, or a Monitored switch fails after about 60 seconds, often with HTTP 504 (524 behind Cloudflare)</td>
+<td>A reverse proxy stopped waiting for Jellyfin. The server gives Interactive Search up to about 2 minutes (indexers alone can take 90 seconds), <strong>Add</strong> up to 60 seconds, which is exactly nginx's default <code>proxy_read_timeout</code>, and a monitoring change or <strong>Search</strong> up to 45 seconds. Raise the proxy's read timeout for <code>/JellyfinEnhanced/arr/search/</code> to at least 120 seconds (for nginx, <code>proxy_read_timeout 120s;</code> in that location). Cloudflare's proxy waits at most 100 seconds on most plans, so a long Interactive Search can still end with 524 there. An add or a monitoring change cut off by the proxy may still have gone through; JE says so instead of reporting a failure.</td>
+</tr>
+<tr>
+<td><code>redirected (redirects are not followed)</code></td>
+<td>Search and Manage don't follow HTTP redirects, so the API key never goes to another address. Enter the final address in the instance's <strong>URL</strong>: the right scheme (<code>https://</code>), host, port, and base path. Item links and Downloads may still work with the old address because they follow redirects.</td>
+</tr>
+<tr>
+<td><code>two instances share this name; rename one in the *arr settings</code></td>
+<td>Give each Sonarr or Radarr instance its own name and save. Instances that share a name are skipped.</td>
+</tr>
+<tr>
+<td><strong>This release list has expired.</strong></td>
+<td>Click <strong>Search again</strong>. Lists expire after 30 minutes, after many newer searches, when JE's settings are saved, or when the arr no longer has the release.</td>
+</tr>
+<tr>
+<td><strong>Couldn't confirm the result. The action may still have gone through…</strong> or <strong>Couldn't confirm the search on {instance}…</strong></td>
+<td>The action may have reached the arr. Check <strong>Downloads</strong> or the arr's queue before trying again.</td>
+</tr>
+<tr>
+<td><strong>Add</strong> or a Sonarr season or episode switch says it <strong>couldn't confirm</strong> the change after an upstream HTTP 500</td>
+<td>JE received an error on the write and could not confirm the result by reading the title or monitoring state back. Check the title or switch directly in Sonarr or Radarr.</td>
+</tr>
+<tr>
+<td><strong>A monitoring change was refused because the instance settings changed</strong></td>
+<td>Manage reloads the tracking check. Review the new instance’s switch before trying again.</td>
+</tr>
+<tr>
+<td><strong>A previous change to this series hasn't settled yet</strong></td>
+<td>JE deferred a series, season or episode monitoring change because Sonarr may still apply the earlier write for that series. Wait about two minutes after the original warning, then check the series and retry if needed.</td>
+</tr>
+<tr>
+<td><strong>Some Sonarr or Radarr instances couldn't be read.</strong></td>
+<td>The named lines below the message identify the incomplete tracking or queue checks. The tracking check has 15 seconds to resolve instances and returns the ones it found by then. Use <strong>Test</strong> on that card. Manage keeps the rows it already read if a later page fails or it reaches the 1,000-record read limit or ten-second budget for an instance. The combined response can show up to 500 matching rows.</td>
+</tr>
+<tr>
+<td>Season or episode actions hit the wrong season</td>
+<td>Jellyfin's season and episode numbers differ from Sonarr's, for example DVD order against aired order. Episodes with their own TVDB id still match correctly.</td>
+</tr>
+</tbody>
+</table>
+<details class="info">
+<summary>What Search and Manage read and send</summary>
+<p>Every action runs on the Jellyfin server with the instance's <strong>URL</strong> and <strong>API Key</strong>; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout, a dropped connection, or a proxy's gateway timeout or bad gateway (408, 502, 504, 520, 524) after the request was sent shows the "no answer" message instead of an error. JE’s definite grab and add failures use HTTP 502 with <code>outcomeUnknown: false</code>. Manage refreshes the tracking instances’ download queues every 10 seconds for about 10 minutes while the dialog is visible. If the tracking check is incomplete and found no targets, use <strong>Try again</strong> to reload it.</p>
+</details>
+<h3 id="download-progress-or-page-refresh-not-working">Download progress or page refresh not working<a class="headerlink" href="#download-progress-or-page-refresh-not-working" title="Permanent link">&para;</a></h3>
+<p>The download ring and the import pickup are administrator tools that ride on Search and Manage.</p>
+<ol>
+<li>Sign in as a Jellyfin administrator.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, check that <strong>Enable Search in the item menu</strong> is on, and <strong>Show download progress on artwork</strong> or <strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong> is on. Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Check that an enabled Sonarr or Radarr card has <strong>URL</strong> and <strong>API Key</strong>, and that the title is in that instance's download queue (<strong>Downloads</strong> page or the arr's <strong>Activity</strong> → <strong>Queue</strong>).</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No ring on any card or poster</td>
+<td>The switches and administrator sign-in above. After changing settings, reload the web client.</td>
+</tr>
+<tr>
+<td>The ring shows on both copies of a title (HD and 4K)</td>
+<td>Add <a href="../arr-settings/#path-mappings-per-instance">Path Mappings</a> on each instance so JE can match the download to one copy.</td>
+</tr>
+<tr>
+<td>The ring stays after the download finished</td>
+<td>It shows <strong>Almost ready</strong> until the arr imports the file and Jellyfin reads it. An import that needs attention in the arr's queue keeps it there.</td>
+</tr>
+<tr>
+<td>The file was imported but the open page doesn't change</td>
+<td>JE waits while you type, click, have a dialog or menu open, or play something. A season or series page refreshes once per visit; open it again, or come back to it with Back, for later episodes. Check <a href="../arr-settings/#path-mappings-per-instance">Path Mappings</a> when Jellyfin and the arr use different folders.</td>
+</tr>
+<tr>
+<td>A brand-new movie or series doesn't appear</td>
+<td>Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring.</td>
+</tr>
+<tr>
+<td><strong>Path Mappings</strong> shows a line in red, or <strong>Save Settings</strong> names a line</td>
+<td>Each line needs exactly one <code>|</code> and an absolute path on both sides, with no <code>.</code> or <code>..</code> folder name and no control character such as a tab. The server ignores that line until it is fixed.</td>
+</tr>
+</tbody>
+</table>
+<details class="info">
+<summary>What the ring and the refresh read</summary>
+<p>The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until the web client is reloaded. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.</p>
 </details>
 <h3 id="hidden-content-filtering">Hidden Content filtering<a class="headerlink" href="#hidden-content-filtering" title="Permanent link">&para;</a></h3>
 <p>Hidden Content filters remove matching hidden items from selected parts of Calendar and Requests. You can change your personal filters.</p>
@@ -2747,6 +2885,10 @@
 <tr>
 <td><code>GET arr/links?tmdbIds=…&amp;tvdbIds=…</code></td>
 <td>Administrator; batches comma-separated positive IDs, ignoring malformed/duplicate entries; requires at least one and permits at most 100 distinct parsed IDs combined.</td>
+</tr>
+<tr>
+<td><code>GET arr/search/context?itemId=…</code>, <code>GET arr/search/status?itemId=…</code></td>
+<td>Administrator, with <strong>Enable Search in the item menu</strong> on (otherwise <code>404</code>); what the Search and Manage dialogs read: matched instances with per-instance errors, and the item's queue rows.</td>
 </tr>
 <tr>
 <td><code>GET arr/queue</code></td>

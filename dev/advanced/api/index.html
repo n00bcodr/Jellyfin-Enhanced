@@ -2603,6 +2603,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#search-and-manage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Search and Manage
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#arr-progress-and-arrival" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Arr progress and arrival
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#calendar" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3099,7 +3121,7 @@
 <h1 id="jellyfin-enhanceds-api">Jellyfin Enhanced's API<a class="headerlink" href="#jellyfin-enhanceds-api" title="Permanent link">&para;</a></h1>
 <p>Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal settings, retrieve metadata, and work with integrations through HTTP(S) requests. Install and enable the plugin on your server first.</p>
 <p>To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.</p>
-<p>This reference covers the 227 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
+<p>This reference covers the 239 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
 <p>Paths in endpoint tables are relative to <code>/JellyfinEnhanced/</code>. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.</p>
 <details class="note">
 <summary>Which IDs to use</summary>
@@ -6180,7 +6202,7 @@ filter's shape, or not offered on that page.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>TmdbEnabled</code>, <code>EnableCustomSplashScreen</code>, <code>ElsewhereEnabled</code>, <code>ElsewhereSeasonProviders</code>, <code>ElsewhereUseSeerrRegion</code>, <code>AutoPauseEnabled</code>, <code>AutoResumeEnabled</code>, <code>AutoPipEnabled</code>, <code>AutoSkipIntro</code></td>
+<td><code>TmdbEnabled</code>, <code>EnableCustomSplashScreen</code>, <code>ElsewhereEnabled</code>, <code>ElsewhereSeasonProviders</code>, <code>ElsewhereUseSeerrRegion</code>, <code>AutoPauseEnabled</code>, <code>AutoResumeEnabled</code>, <code>AutoPipEnabled</code>, <code>AutoSkipIntro</code>, <code>AutoSkipRecap</code>, <code>AutoSkipPreview</code>, <code>AutoSkipCommercial</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6188,7 +6210,7 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>ShowFileSizes</code>, <code>ShowItemBitrate</code>, <code>RemoveContinueWatchingEnabled</code>, <code>ShowAudioLanguages</code>, <code>ShowReviews</code>, <code>ShowUserReviews</code>, <code>ReviewsExpandedByDefault</code>, <code>HideReviewsFromHiddenUsers</code>, <code>HideReviewsFromDisabledUsers</code></td>
+<td><code>ShowFileSizes</code>, <code>ShowItemBitrate</code>, <code>RemoveContinueWatchingEnabled</code>, <code>ShowAudioLanguages</code>, <code>ShowReviews</code>, <code>ShowUserReviews</code>, <code>ShowAnilistReviews</code>, <code>ReviewsExpandedByDefault</code>, <code>ReviewTranslationEnabled</code>, <code>ReviewTranslationServer</code>, <code>HideReviewsFromHiddenUsers</code>, <code>HideReviewsFromDisabledUsers</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6196,15 +6218,15 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>PauseScreenEnabled</code>, <code>ShowPlaybackRatingBadge</code>, <code>NativePosterTagsEnabled</code>, <code>TagStyleWebActive</code>, <code>QualityTagsEnabled</code>, <code>ShowResolutionTag</code>, <code>ShowSourceTag</code>, <code>ShowEditionTag</code>, <code>ShowLowQualitySourceTag</code>, <code>ShowDynamicRangeTag</code></td>
+<td><code>PauseScreenEnabled</code>, <code>ShowPlaybackRatingBadge</code>, <code>NativePosterTagsEnabled</code>, <code>TagStyleWebActive</code>, <code>QualityTagsEnabled</code>, <code>ShowResolutionTag</code>, <code>ShowSourceTag</code>, <code>ShowEditionTag</code>, <code>ShowRuntimeTag</code>, <code>ShowVersionsTag</code>, <code>ShowBitrateTag</code>, <code>ShowAspectRatioTag</code>, <code>ShowFrameRateTag</code>, <code>ShowLowQualitySourceTag</code>, <code>ShowDynamicRangeTag</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>ShowSpecialFormatTag</code>, <code>ShowVideoCodecTag</code>, <code>ShowAudioInfoTag</code>, <code>GenreTagsEnabled</code>, <code>LanguageTagsEnabled</code>, <code>RatingTagsEnabled</code>, <code>AgeRatingTagsEnabled</code>, <code>PeopleTagsEnabled</code></td>
+<td><code>ShowSpecialFormatTag</code>, <code>ShowVideoCodecTag</code>, <code>ShowAudioInfoTag</code>, <code>GenreTagsEnabled</code>, <code>LanguageTagsEnabled</code>, <code>RatingTagsEnabled</code>, <code>AgeRatingTagsEnabled</code>, <code>LogoTagsEnabled</code>, <code>AwardsTagsEnabled</code>, <code>PeopleTagsEnabled</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>StatusTagsEnabled</code>, <code>StatusTagsJustAdded</code>, <code>StatusTagsNewRelease</code>, <code>StatusTagsTrending</code>, <code>StatusTagsSchedule</code>, <code>StatusTagsMilestones</code>, <code>StatusTagsSeriesStatus</code>, <code>StatusTagsLeaving</code>, <code>StatusTagsDirectPlay</code>, <code>StatusTagsOnCollections</code>, <code>LeavingSoonAvailable</code>, <code>TagStylesAllowUserPreset</code>, <code>CustomTagsEnabled</code></td>
+<td><code>StatusTagsEnabled</code>, <code>StatusTagsJustAdded</code>, <code>StatusTagsNewRelease</code>, <code>StatusTagsTrending</code>, <code>StatusTagsSchedule</code>, <code>StatusTagsMilestones</code>, <code>StatusTagsSeriesStatus</code>, <code>StatusTagsScenes</code>, <code>StatusTagsLeaving</code>, <code>StatusTagsDirectPlay</code>, <code>StatusTagsOnCollections</code>, <code>LeavingSoonAvailable</code>, <code>MaintainerrActionsAvailable</code>, <code>RemovalRequestsAvailable</code>, <code>TagStylesAllowUserPreset</code>, <code>CustomTagsEnabled</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6216,7 +6238,7 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>JellyseerrShowSearchResults</code>, <code>JellyseerrSearchExcludeLibraryItems</code>, <code>JellyseerrShowReportButton</code>, <code>JellyseerrShowIssueIndicator</code>, <code>JellyseerrEnable4KRequests</code>, <code>JellyseerrEnable4KTvRequests</code>, <code>ShowCollectionsInSearch</code>, <code>JellyseerrShowAdvanced</code></td>
+<td><code>JellyseerrShowSearchResults</code>, <code>JellyseerrSearchExcludeLibraryItems</code>, <code>JellyseerrShowReportButton</code>, <code>JellyseerrShowIssueIndicator</code>, <code>JellyseerrEnable4KRequests</code>, <code>JellyseerrEnable4KTvRequests</code>, <code>ShowCollectionsInSearch</code>, <code>JellyseerrShowAdvanced</code>, <code>JellyseerrSingleSeasonRequestOnly</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6232,11 +6254,11 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>ArrLinksEnabled</code>, <code>ShowArrLinksAsText</code>, <code>ArrLinksShowStatusSingle</code>, <code>ArrTagsSyncEnabled</code>, <code>ArrTagsShowAsLinks</code>, <code>AudioLanguageTagSyncEnabled</code>, <code>AudioLanguageTagShowAsLinks</code>, <code>LetterboxdEnabled</code></td>
+<td><code>ArrLinksEnabled</code>, <code>ShowArrLinksAsText</code>, <code>ArrLinksShowStatusSingle</code>, <code>ArrSearchEnabled</code>, <code>ArrSearchManageEnabled</code>, <code>ArrProgressActive</code>, <code>ArrArrivalActive</code>, <code>ArrTagsSyncEnabled</code>, <code>ArrTagsShowAsLinks</code>, <code>AudioLanguageTagSyncEnabled</code>, <code>AudioLanguageTagShowAsLinks</code>, <code>LetterboxdEnabled</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>ShowLetterboxdLinkAsText</code>, <code>MetadataIconsEnabled</code>, <code>UseIcons</code>, <code>ColoredRatingsEnabled</code>, <code>ThemeSelectorEnabled</code>, <code>ColoredActivityIconsEnabled</code>, <code>PluginIconsEnabled</code>, <code>EnableLoginImage</code></td>
+<td><code>ShowLetterboxdLinkAsText</code>, <code>MetadataIconsEnabled</code>, <code>ShokoConfigured</code>, <code>UseIcons</code>, <code>ColoredRatingsEnabled</code>, <code>ThemeSelectorEnabled</code>, <code>ColoredActivityIconsEnabled</code>, <code>PluginIconsEnabled</code>, <code>EnableLoginImage</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6264,11 +6286,19 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>SpoilerStripChapters</code>, <code>SpoilerStripTaglines</code>, <code>SpoilerStripRatings</code>, <code>SpoilerStripPremiereDate</code>, <code>SpoilerReplaceTitle</code>, <code>SpoilerStripCast</code>, <code>SpoilerStripReviews</code>, <code>SpoilerBlurTrickplay</code>, <code>SpoilerAdvancedMode</code></td>
+<td><code>SpoilerStripChapters</code>, <code>SpoilerStripTaglines</code>, <code>SpoilerStripRatings</code>, <code>SpoilerStripPremiereDate</code>, <code>SpoilerKeepSeasonPosters</code>, <code>SpoilerReplaceTitle</code>, <code>SpoilerStripCast</code>, <code>SpoilerStripReviews</code>, <code>SpoilerBlurTrickplay</code>, <code>SpoilerAdvancedMode</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>ToastDuration</code>, <code>HelpPanelAutocloseDelay</code>, <code>PauseScreenDelaySeconds</code>, <code>ResolutionTagOrder</code>, <code>SourceTagOrder</code>, <code>EditionTagOrder</code>, <code>DynamicRangeTagOrder</code>, <code>SpecialFormatTagOrder</code>, <code>VideoCodecTagOrder</code></td>
+<td><code>AwardsTagsImdb</code>, <code>AwardsTagsCertifiedFresh</code>, <code>AwardsTagsOscar</code>, <code>AwardsTagsEmmy</code>, <code>AwardsTagsLetterboxd</code>, <code>QualityHideSdr</code>, <code>RatingTagsColorByScore</code>, <code>LanguageTagsShowAudio</code>, <code>LanguageTagsShowSubtitles</code></td>
+<td>Boolean</td>
+</tr>
+<tr>
+<td><code>LeavingSoonPageEnabled</code>, <code>LeavingSoonPageUsePluginPages</code>, <code>LeavingSoonPageUseCustomTabs</code>, <code>LeavingSoonPageUseNativeTab</code></td>
+<td>Boolean</td>
+</tr>
+<tr>
+<td><code>ToastDuration</code>, <code>HelpPanelAutocloseDelay</code>, <code>PauseScreenDelaySeconds</code>, <code>ResolutionTagOrder</code>, <code>SourceTagOrder</code>, <code>EditionTagOrder</code>, <code>RuntimeTagOrder</code>, <code>VersionsTagOrder</code>, <code>BitrateTagOrder</code>, <code>AspectRatioTagOrder</code>, <code>FrameRateTagOrder</code>, <code>DynamicRangeTagOrder</code>, <code>SpecialFormatTagOrder</code>, <code>VideoCodecTagOrder</code></td>
 <td>Integer</td>
 </tr>
 <tr>
@@ -6284,7 +6314,7 @@ filter's shape, or not offered on that page.</p>
 <td>String</td>
 </tr>
 <tr>
-<td><code>MdblistRatingsSources</code>, <code>MdblistRatingsSourceScales</code>, <code>DefaultLanguage</code>, <code>QualityTagsPosition</code>, <code>GenreTagsPosition</code>, <code>LanguageTagsPosition</code>, <code>LanguageTagsPriority</code>, <code>QualityTagsPreferredAudioLanguage</code>, <code>RatingTagsPosition</code></td>
+<td><code>MdblistRatingsSources</code>, <code>MdblistRatingsSourceScales</code>, <code>DefaultLanguage</code>, <code>QualityTagsPosition</code>, <code>GenreTagsPosition</code>, <code>LanguageTagsPosition</code>, <code>LanguageTagsPriority</code>, <code>QualityTagsPreferredAudioLanguage</code>, <code>RatingTagsPosition</code>, <code>AwardsTagsPosition</code></td>
 <td>String</td>
 </tr>
 <tr>
@@ -6292,15 +6322,35 @@ filter's shape, or not offered on that page.</p>
 <td>String</td>
 </tr>
 <tr>
-<td><code>StatusTagsPosition</code>, <code>CustomTagsPosition</code>, <code>TagLayout</code>, <code>TagLabelDensity</code>, <code>TagScale</code>, <code>TagGap</code>, <code>TagEdgeSpacing</code>, <code>TagStylePreset</code>, <code>LogoTagsPosition</code>, <code>LogoTagsMovieMode</code>, <code>LogoTagsSeriesMode</code></td>
+<td><code>StatusTagsPosition</code>, <code>CustomTagsPosition</code>, <code>TagLayout</code>, <code>TagLabelDensity</code>, <code>TagScale</code>, <code>TagGap</code>, <code>TagEdgeSpacing</code>, <code>TagStylePreset</code>, <code>LogoTagsPosition</code>, <code>LogoTagsMovieMode</code>, <code>LogoTagsSeriesMode</code>, <code>LeavingSoonProvider</code></td>
 <td>String</td>
+</tr>
+<tr>
+<td><code>SeriesQualityAggregation</code>, <code>QualityMinimumResolution</code>, <code>QualityHdrDisplayMode</code>, <code>QualityVideoCodecDisplayMode</code>, <code>QualityAudioDisplayMode</code>, <code>LanguageTagsStyle</code>, <code>LanguageTagsCountBadge</code></td>
+<td>String</td>
+</tr>
+<tr>
+<td><code>RatingTagsMinScore</code></td>
+<td>Number</td>
+</tr>
+<tr>
+<td><code>RatingTagsSources</code>, <code>TagHiddenAgeRatings</code></td>
+<td>Array of strings</td>
+</tr>
+<tr>
+<td><code>TagHiddenValues</code></td>
+<td>Nullable object (shape as in <code>settings.json</code>)</td>
+</tr>
+<tr>
+<td><code>TagTextOverrides</code></td>
+<td>Nullable string containing normalized override JSON</td>
 </tr>
 <tr>
 <td><code>CustomTagRules</code></td>
 <td>Array of <code>{Id,Label,Icon}</code> in rule order (no tag or collection names, see above)</td>
 </tr>
 <tr>
-<td><code>TagLayouts</code>, <code>TagGroupCaps</code>, <code>TagShapeOverrides</code></td>
+<td><code>TagLayouts</code>, <code>TagGroupCaps</code>, <code>TagGroupScopes</code>, <code>TagShapeOverrides</code></td>
 <td>Nullable object (shapes as in <code>settings.json</code>)</td>
 </tr>
 <tr>
@@ -6476,12 +6526,12 @@ filter's shape, or not offered on that page.</p>
 <tr>
 <td>GET</td>
 <td><code>arr/queue</code></td>
-<td>No parameters → <code>{items,errors}</code>.</td>
+<td>No parameters → <code>{items,errors}</code>. Returns <code>499</code> when the client disconnects during the upstream reads.</td>
 </tr>
 <tr>
 <td>GET</td>
 <td><code>arr/history</code></td>
-<td><code>take=20</code> clamped <code>1..50</code>, <code>skip=0</code> minimum 0 → <code>{items,totalPages,visible}</code>.</td>
+<td><code>take=20</code> clamped <code>1..50</code>, <code>skip=0</code> minimum 0 → <code>{items,totalPages,visible}</code>. Returns <code>499</code> when the client disconnects during the upstream reads.</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -6516,7 +6566,7 @@ filter's shape, or not offered on that page.</p>
 </span></code></pre></div>
 <p>Queue items contain <code>id</code>, <code>source</code>, <code>instanceName</code>, <code>title</code>, <code>subtitle</code>, nullable <code>seasonNumber</code>, <code>episodeNumber</code>, <code>status</code>, <code>progress</code>, <code>totalSize</code>, <code>sizeRemaining</code>, <code>timeRemaining</code>, <code>posterUrl</code>, <code>tmdbId</code>. Progress is percentage (rounded to one decimal); sizes are bytes. Errors contain <code>instanceName</code>, <code>source</code>, <code>reason</code>. Per-instance failures preserve other instances' items.</p>
 <p>History items contain <code>source</code>, <code>instanceName</code>, <code>title</code>, <code>subtitle</code>, <code>eventType</code>, <code>date</code>, <code>posterUrl</code>, <code>tmdbId</code>; grouped Sonarr packs additionally contain <code>episodeCount</code>, <code>importedCount</code>, <code>failedCount</code>. Event types include <code>imported</code>, <code>failed</code>, and grouped <code>partial</code>. The merged history is bounded to 200 entries before caller filtering/paging; <code>totalPages</code> covers this visible window, rather than all upstream history.</p>
-<p>Instance failures can yield partial/empty history without an errors array.</p>
+<p>Instance failures can yield partial/empty history without an errors array. A configuration save invalidates the shared queue and history caches. A read already in progress can finish, but its result cannot refill a cache invalidated by the save.</p>
 <p>History disabled or admin-restricted returns successful empty results with <code>visible:false</code>. Unavailable non-admin linkage/request data can return successful empty queue/history with history <code>visible:true</code>.</p>
 <p>Thus an empty successful result can mean privacy filtering, rather than an empty server queue. Missing plugin configuration returns <code>500</code>.</p>
 <p>Requests uses Seerr credentials and caller linkage (<code>400</code> for missing caller claim, <code>404</code> for unlinked). Missing saved URL/key can return an empty successful response without <code>canApproveRequests</code>; other unavailable upstream results return error statuses rather than a successful empty list.</p>
@@ -6529,6 +6579,117 @@ filter's shape, or not offered on that page.</p>
 <p>Full records' title details go to Seerr at most 16 at a time per Seerr URL, across loads, each with its own 15-second timeout. A queued lookup is dropped only when that Seerr stops answering (a lookup timed out with no answer since it was sent, or no answer for 15 seconds); its record then uses the media object's own fields, as when the lookup fails.</p>
 <p>Orphan detection considers old Approved/Processing requests and missing content in configured *arr instances. Each title's check is shared while it runs, gives up after 15 seconds (an unsettled check counts as not orphaned), and is kept for 5 minutes for the same enabled instances (URLs and API keys), so a changed instance is asked afresh. Counts/pagination on the split are bounded to that source window. Parental filtering applies.</p>
 <p>Approve/decline requires a linked caller with Jellyfin administrator authority, Seerr <code>ADMIN</code>, or <code>MANAGE_REQUESTS</code>. Missing setup returns <code>503</code>; missing caller identity <code>400</code>; unlinked <code>404</code>; insufficient permission <code>403</code>. It uses the first configured URL and passes upstream failure statuses through. An administrator API key lacking a linked caller cannot bypass linkage.</p>
+<h3 id="search-and-manage">Search and Manage<a class="headerlink" href="#search-and-manage" title="Permanent link">&para;</a></h3>
+<p>These routes require Jellyfin administrator privileges and send <code>Cache-Control: no-store</code>. Listing and grabbing releases also require a signed-in administrator user ID. An administrator API key without a user ID receives <code>403</code> when listing releases and <code>410</code> when grabbing. Enable <code>ArrSearchEnabled</code> for all eight routes. Enable <code>ArrSearchManageEnabled</code> as well for monitoring and adding. Both switches default off. Disabled routes return <code>404</code>; missing configuration returns <code>503</code>. A missing or unknown item returns <code>400</code> with <code>{error}</code>. Malformed GUIDs can return an ASP.NET validation problem response with <code>title</code> and <code>errors</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Input and response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>arr/search/context</code></td>
+<td>Query <code>itemId</code> → item kind, service, name, season and episode numbers, identity and feature flags, <code>resolutionComplete</code>, tracking targets, addable instance names and per-instance errors. Episode names respect the caller's Spoiler Guard.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>arr/search/auto</code></td>
+<td>JSON <code>{itemId,instanceName?}</code> → <code>{dispatched,errors}</code>. Omit the name or pass whitespace to search every eligible tracking instance.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/search/releases</code></td>
+<td>Query <code>itemId,instanceName</code> → <code>{instanceName,service,releases,truncated,error}</code>. Accepts movies, seasons and episodes. Each release includes an opaque <code>key</code>.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>arr/search/grab</code></td>
+<td>JSON <code>{itemId,key}</code> → <code>{ok:true}</code>. Returns <code>410</code> with <code>{"error":"This release list has expired. Search again."}</code> for a stale key, a key issued to a different caller, or a <code>404</code> whose upstream message says the release has left the arr cache. Returns <code>400</code> for an item mismatch, <code>504</code> for an unknown write outcome and <code>502</code> for other upstream failures, including other upstream <code>404</code> responses.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>arr/search/monitor</code></td>
+<td>JSON <code>{itemId,instanceName,monitored,revision?}</code> → <code>{dispatched,errors}</code>. The name and boolean are required.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/search/add-options</code></td>
+<td>Query <code>itemId,instanceName</code> → <code>{service,instanceName,revision,qualityProfiles,rootFolders,minimumAvailabilityOptions,error}</code>. Accepts movies and series.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>arr/search/add</code></td>
+<td>JSON <code>{itemId,instanceName,revision?,qualityProfileId,rootFolderPath,monitored?,searchOnAdd?,minimumAvailability?,seriesType?}</code> → <code>{ok:true,arrId}</code>; <code>arrId</code> is <code>null</code> when the arr accepted the add but its answer could not be read. Validation failures return <code>400</code>. A configuration change that blocks the add returns <code>400</code> with <code>code: "configurationChanged"</code>. An unknown write outcome returns <code>504</code>. Other upstream failures return <code>502</code>.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/search/status</code></td>
+<td>Query <code>itemId</code> → <code>{items,errors,isComplete,targets?}</code>. Queue reads use the item IDs in each tracking instance and cache results for five seconds. Results cap at 500 rows. Each row has <code>instanceName</code>, <code>service</code>, <code>revision</code>, <code>groupKey</code> (an opaque download id, or <code>null</code>), <code>status</code>, <code>progress</code>, <code>timeRemaining</code>, <code>totalSize</code>, <code>sizeRemaining</code>, <code>seasonNumber</code>, <code>episodeNumber</code>, <code>quality</code> (the release's quality name) and <code>releaseTitle</code>. An instance whose queue read is cut short keeps its rows and adds an error, so <code>isComplete</code> is <code>false</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>resolutionComplete</code> is false when an instance fails during target resolution or the relevant instance pool reports a configuration error. A title or season missing from a valid response still counts as a completed check. Context and status allow up to 15 seconds for target resolution, including waits for a lookup slot. Completed targets are returned. An unfinished lookup reports <code>timeout</code>, and an instance still waiting for a slot reports <code>not checked in time</code>. These errors make <code>resolutionComplete</code> or <code>isComplete</code> false. Status then reads matched queues in parallel with the existing ten-second per-instance queue budget.</p>
+<p>Each context target includes nullable <code>episodeFileCount</code> and <code>episodeCount</code> integers. Sonarr supplies them from the series' <code>statistics</code> for series targets and from the matching season's <code>seasons[].statistics</code> for season targets. Each count is <code>null</code> when its statistic is unavailable. Both counts are <code>null</code> for movie and episode targets.</p>
+<p>Status <code>targets</code> contains <code>{instanceName,revision}</code> for every instance resolved as tracking the item, including instances with empty or unreadable queues. A completed check with no tracking instances returns an empty array. The field is omitted when the item has no provider identity or when an incomplete resolution found no tracking instances.</p>
+<p>Each context target, status target, status queue row and context or status error about a single configured instance carries that instance's <code>revision</code>. Service-wide errors and errors for an ambiguous instance name omit it. Send the target's revision on Monitor to bind the switch to that destination. If it differs or the instance is gone, JE contacts no upstream instance and returns HTTP <code>200</code> with an empty <code>dispatched</code> list and an error containing <code>instanceName</code>, <code>reason: "instance configuration changed; try again"</code>, <code>outcomeUnknown: false</code> and <code>code: "configurationChanged"</code>. Other dispatch errors omit <code>code</code>. Requests that omit the revision resolve the current instance by name.</p>
+<p>Each dispatch names its <code>instanceName</code> and <code>commandName</code>. Auto and monitor errors contain <code>instanceName</code>, <code>reason</code>, and a boolean <code>outcomeUnknown</code>. The boolean is <code>true</code> when the upstream deadline expires, the connection is lost, or a proxy in front of the instance answers <code>408</code>, <code>502</code>, <code>504</code>, <code>520</code> or <code>524</code>, after JE sends that instance’s write. It is also <code>true</code> when read-back of a sent Sonarr season or episode change after HTTP <code>500</code> leaves the outcome uncertain. It is <code>false</code> for definite failures, including for instances that were never reached. A partial auto search can contain both successful dispatches and errors in the same response. Releases and add options report a single instance failure in <code>error</code>. Transport reasons include <code>URL rejected by SSRF guard</code>, <code>host name not found (DNS lookup failed)</code>, <code>redirected (redirects are not followed)</code>, <code>authentication failed (NNN)</code>, <code>HTTP NNN</code>, <code>response too large</code>, <code>timeout</code>, <code>network error</code>, <code>invalid response</code> and <code>internal error</code>. Add recognizes a few upstream validation failures and returns fixed messages for them. Other validation text from Sonarr and Radarr stays on the upstream server. Configure the final Sonarr or Radarr URL when a reverse proxy redirects HTTP to HTTPS.</p>
+<p>If grab or add reaches its deadline after sending the request, loses the connection after sending it, or gets <code>408</code>, <code>502</code>, <code>504</code>, <code>520</code> or <code>524</code> back from a proxy in front of the arr, the server returns HTTP <code>504</code> with <code>{"error":"Couldn't confirm the result. The action may still have gone through — check Downloads before retrying.","outcomeUnknown":true}</code>. A timeout before sending the write is an ordinary error, and so is any of those statuses on a write that was never sent or on a read. A route whose client disconnects before JE sends a write, or during a read, ends with <code>499</code> and no audit line. JE finishes handling writes it already sent. Automatic search logs writes that Sonarr or Radarr took or may have taken. The web client also treats a proxy's <code>408</code>, <code>504</code>, <code>520</code> or <code>524</code>, a connection that fails with no answer, and a success answer it cannot read as an unknown outcome on these writes. Every definite <code>502</code> from JE’s grab or add route includes a string <code>error</code> and <code>outcomeUnknown: false</code>. The web client treats all other <code>502</code> responses as unknown outcomes, including proxy responses with a JSON error message.</p>
+<p>After a sent Add returns upstream HTTP <code>500</code>, JE checks Radarr by TMDB ID or Sonarr by TVDB ID. One matching row confirms the add and supplies <code>arrId</code>. A valid response with no match keeps the definite <code>502</code> error. A failed or inconclusive read uses the <code>504</code> unknown-outcome response. A sent Sonarr season or episode monitoring write that returns <code>500</code> also triggers a read-back. Matching monitored flags confirm the change. If the season flag still has its old value, JE also reads that season’s episodes. A failed or invalid episode read, a mix of flags, or a non-empty season whose episodes all have the requested flag sets <code>outcomeUnknown: true</code>. An empty season or episodes all still showing the old flag keep the definite error. For an episode or episode range, a readable set of flags that differs from the request keeps the definite error. An unreadable or incomplete read-back leaves the outcome unknown. Editor, grab and search-command writes still report upstream <code>500</code> as a definite failure.</p>
+<p>The instance checks report missing names, duplicate names, disabled or corrupt pools, and instances that do not track an item. Add validation reports an absent provider ID, a missing or removed profile or root folder, unrecognized option values, and lookup results without exactly one provider match.</p>
+<p>Named calls use the exact configured name. Blank and duplicate instance names cannot receive actions. Instance resolution checks at most 32 enabled destinations, and selects a supplied name before applying that cap. Movies match by TMDB ID. TV matches by TVDB ID when available, then by series TMDB or IMDb ID for libraries without TVDB metadata. The fallback caches only provider-to-Sonarr IDs per instance for one minute. JE reads the matched series live for monitoring and episode counts. If the series detail returns <code>404</code>, JE refreshes the identity lookup once. Sonarr Add requires a TVDB ID, available through Jellyfin's TVDB metadata plugin. Add verifies the upstream profile and root folder and requires one exact lookup match. For a configured instance, add-options returns a <code>revision</code> string. It is the first 16 lowercase hexadecimal characters of SHA-256 over the service, configured name and normalized destination URL, separated by newlines. The destination uses lowercase scheme and host, removes any trailing DNS dot from the host, and includes the effective port and base path with its original case and no trailing slash. The key is excluded from the hash. Send the revision back on Add to bind the options to that destination. If the revision differs or the instance is gone, Add checks no upstream options and returns HTTP <code>400</code> with <code>{"error":"instance configuration changed; try again","code":"configurationChanged"}</code>. Requests that omit the revision still go through the upstream checks. <code>monitored</code> and <code>searchOnAdd</code> default to <code>true</code>. A filtered lookup row with a positive local ID and a missing or invalid provider ID produces an instance error. A season missing from a valid Sonarr <code>seasons</code> array is omitted from tracking targets and cannot be searched or monitored. It reports <code>season not found</code>. A malformed season list reports <code>invalid response</code>. Radarr accepts <code>announced</code>, <code>inCinemas</code> and <code>released</code> (default). Sonarr enables season folders and accepts <code>standard</code>, <code>daily</code> and <code>anime</code>, or keeps the lookup's series type when the field is omitted.</p>
+<p>Listings hold up to 2,000 releases, signal larger responses with <code>truncated</code>, and keep at most 16 lists across the server. Keys expire after 30 minutes, when a list is evicted, or after a configuration save or instance change. A key is bound to the caller, Jellyfin item, and resolved Radarr or Sonarr IDs from the listing. JE sends the resolved movie ID to Radarr, or the series ID and any resolved episode IDs to Sonarr. Responses carry no connection URLs, API keys or upstream release identifiers. Indexer-supplied release names and data are visible to administrators making an interactive search.</p>
+<p>Queue rows include a nullable <code>groupKey</code>. It is the first 16 hexadecimal characters of a SHA-256 hash of the instance name and the upstream queue’s download ID. Rows without a download ID carry <code>groupKey: null</code>. Only rows sharing a non-null key can belong to the same download. Queue rows also expose instance and service, lifecycle <code>status</code>, nullable percentage <code>progress</code>, <code>timeRemaining</code>, <code>totalSize</code> and <code>sizeRemaining</code> in bytes, and season and episode numbers for Sonarr. Statuses are <code>downloading</code>, <code>queued</code>, <code>paused</code>, <code>delay</code>, <code>importpending</code>, <code>importing</code>, <code>importblocked</code>, <code>failed</code>, <code>downloadclientunavailable</code>, <code>fallback</code> and <code>unknown</code>. Completed transfers awaiting import report <code>importpending</code>. Configuration, item resolution and queue read failures appear in <code>errors</code> as <code>{instanceName,reason,revision?}</code> and make <code>isComplete</code> false. The status route reads further pages when <code>totalRecords</code> indicates more rows, keeping the same movie or series filter and sorting by queue addition time in ascending order. Each instance has a shared ten-second queue read budget and a cap of 1,000 upstream records before filtering. A limit or a failed later page preserves the rows already read and marks the response incomplete. The combined response still caps at 500 rows after item filtering. A successful or uncertain search, grab or add invalidates the Manage and Downloads queue caches.</p>
+<p>Automatic search allows up to 45 seconds overall including resolution. Under that deadline, a remaining instance can report <code>not attempted (time budget)</code>. Interactive release lookup allows 110 seconds overall and Add allows 60 seconds overall. A monitoring change allows 45 seconds overall, including resolution and the wait for the series lock. Multi-episode Jellyfin files search and monitor the full resolved range, and interactive search lists releases for its first resolved episode. Season numbers and episode ranges follow Jellyfin's ordering. If the first episode’s TVDB ID matches a Sonarr episode with different numbers, JE refuses the multi-episode target on that instance. Single episodes still prefer the TVDB match. JE captures the enabled flags, instances, and configuration generation together when the request passes the gate. A configuration save invalidates that snapshot for writes that have yet to be sent.</p>
+<p>JE serializes its series, season and episode monitoring writes for the same Sonarr destination and series ID. Host case, trailing DNS dots and explicit default ports share a lock and the same series-list invalidation. A season write reads the full series inside that lock and then replaces it. A request that waits more than 5 seconds for the lock, or arrives for a new series while 64 series have active locks or unresolved writes, fails with a retry reason and sends no write. Edits by an external writer, such as the Sonarr web interface, can still race the read and write. After a sent series, season or episode monitoring write ends with an unknown outcome, JE refuses further monitoring writes for that destination and series ID for two minutes or until settings are saved. This lets the earlier write settle before JE tries another change. Sonarr monitoring and Add invalidate the instance’s TMDB/IMDb identity cache after a successful or uncertain write. JE also invalidates it after reading back an upstream <code>500</code> on Add or a season or episode monitoring change. A list read already in flight cannot repopulate the invalidated entry.</p>
+<h3 id="arr-progress-and-arrival">Arr progress and arrival<a class="headerlink" href="#arr-progress-and-arrival" title="Permanent link">&para;</a></h3>
+<p>These routes use the <code>JellyfinEnhanced</code> prefix, require administrator elevation and return camel-case JSON with <code>Cache-Control: no-store</code>. Item IDs accept the dashed or 32-hex form and are returned as 32 hex digits. Payloads contain no titles, release names, instance names, URLs or file paths.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Request and response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>arr/progress</code></td>
+<td>Send <code>{ids}</code> with 1–200 item IDs. Returns <code>{rev,next,items}</code>. Each active entry has <code>{id,mode,pct,upgrade}</code>. Unknown, inaccessible and idle items are omitted. Invalid IDs or counts return <code>400</code> with <code>{error}</code>.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/progress/rev</code></td>
+<td>Returns <code>{rev,next}</code> from the in-memory snapshot. Re-read visible cards and any open detail item when <code>rev</code> changes.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/progress/item/{id}</code></td>
+<td>Returns <code>{id,kind,key,parentId,ready,versions,fp,readyEpisodes,progress,next,rev}</code>. <code>kind</code> is <code>movie</code>, <code>series</code>, <code>season</code> or <code>episode</code>. <code>progress</code> is <code>{mode,pct,upgrade}</code> or null. An item of another kind, such as a person, collection, folder, album, artist, playlist or plain video, returns <code>kind</code>, <code>key</code>, <code>parentId</code>, <code>readyEpisodes</code>, <code>progress</code> and <code>next</code> as null, <code>ready</code> false and <code>versions</code> 0. That read does not keep the server's fast queue cadence.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/progress/arrival</code></td>
+<td>Send <code>itemId</code>, <code>parentId</code> and <code>key</code> from the previous detail read. Returns <code>{openItemId}</code>, where null means no unique visible successor.</td>
+</tr>
+</tbody>
+</table>
+<p><code>arr/progress</code> requires <code>ArrProgressActive</code> and <code>arr/progress/arrival</code> requires <code>ArrArrivalActive</code>. Revision and detail reads require either. The public config derives these booleans from <code>ArrSearchEnabled</code>, an enabled Sonarr or Radarr instance and the corresponding feature switch. Feature gates return HTTP <code>404</code> with <code>{error,code:"disabled"}</code>. An unknown or inaccessible detail item returns HTTP <code>404</code> with <code>{error,code:"gone"}</code>. Jellyfin 12 also returns <code>gone</code> for an owned alternate movie when its primary is visible and playable, so the client can resolve the primary through the arrival route. A missing (virtual) episode also returns <code>gone</code> once a single visible, playable episode with the same number exists in the same physical series, so the arrival route opens it. This waits while pickup is still reading that episode. Non-admins receive HTTP <code>403</code>.</p>
+<p><code>mode</code> is <code>pct</code> for a download with a known percentage, <code>busy</code> for other transfers and <code>almost</code> for imports or readiness holds. <code>pct</code> is a number from 0 to 100 rounded to one decimal in <code>pct</code> mode and null otherwise. <code>upgrade</code> indicates an existing playable file for a movie or episode. A movie or episode that Jellyfin first indexes during its readiness hold, at a file that added it, is not an upgrade. For a season or series, it is true when every matching queue row and readiness hold covers only episodes that already had playable files. Pickup decides this for a hold when it starts, so an upgrade imported under a new file name still counts. Import-blocked rows are omitted for playable movies and episodes, including when all episodes covered by a row are playable in an aggregate. An import-blocked row for missing media can still display <code>almost</code>. A readiness hold makes the movie or episode it covers <code>almost</code>. A season or series rolls up its queue rows. A single row keeps its mode and percentage, and Sonarr rows sharing one download ID and a known percentage roll up to <code>pct</code>. It is <code>almost</code> when every row is <code>almost</code> or when it has holds and no rows. Other combinations roll up to <code>busy</code>. A hold on one episode doesn't change how another episode's download rolls up. A row matches the Jellyfin copy under its mapped arr title path. If no copy matches that path, all copies with the same provider identity can show the row.</p>
+<p><code>rev</code> changes with queue progress, holds and settings generation. <code>next</code> is in seconds. The normal interval is <code>DownloadsPollIntervalSeconds</code> clamped to 5–300. A queue row is live while downloading with a known percentage, pending import or importing, or for one queue read after its displayed mode or percentage changes. A download or pending import counts as stuck after ten minutes without a change. Blocked imports for missing media use the normal polling interval.</p>
+<ul>
+<li>A batch uses 2 seconds if any returned item is <code>almost</code> with a readiness hold or a live import due, up to 5 seconds if a returned item has a matching live row, and the normal interval otherwise.</li>
+<li>Revision reads use 3 seconds while any destination has live rows, any readiness hold is active, or a JE write occurred in the last 60 seconds. Otherwise they use the normal interval.</li>
+<li>Details use 2 seconds while held or while showing <code>almost</code> for a live import due, up to 5 seconds in flight with a matching live row, and the normal interval for other in-flight rows. They use 3 seconds during the two minutes after a matching queue row leaves and null while idle.</li>
+</ul>
+<p>Background reads require Search &amp; Manage, an enabled destination, and at least one of artwork progress and import pickup. The watcher reads each queue every 3 seconds for 60 seconds after a JE write. Otherwise it reads every 5 seconds when that destination has live rows and a progress route was called within the last two minutes, at the normal interval when either live rows or recent route interest exist, and every 300 seconds otherwise. Queued title identities are cached. A ten-minute-old identity is refreshed when a progress route has recent interest or pickup needs it. Settings saves keep serving previous rows for destinations that remain enabled until the new read publishes.</p>
+<p>History reads require import pickup. The first read uses bounded pages. With an ARR-clock watermark, the watcher calls <code>history/since</code> with a one-second overlap and requests no embedded title or episode objects. If a catch-up response exceeds the transport limit or the proxy returns 502, the watcher retries in bounded pages. The cadence is every 5 seconds while a live import is due, during the two minutes after a row disappears, or while a scan or admission is unfinished. While pickup's intake is full, refused imports are read again on that cadence. Their episode identities and series titles are kept until admission. An episode that couldn't be resolved is requested again after one minute and after five more minutes. After that it is requested again only when a newer history record arrives. Otherwise history is read every 15 seconds with live rows and every 300 seconds without them. A JE write or queue removal can bring the next history read forward. Once the watcher admits an import it immediately hides the matching download in Radarr or the matching episodes of that download in Sonarr, then reads that queue on its next tick. Suppression ends when a complete queue read confirms the download has left. Radarr suppression also expires after two minutes. Hides retain at most 1,000 imports per destination, evicting the oldest first. Unsuccessful reads back off independently for each destination. A change to a destination's URL, credentials, or mappings makes its reads due again.</p>
+<p>Detail keys are <code>movie:tmdb:&lt;id&gt;</code>, <code>tv:tvdb:&lt;id&gt;</code>, or a TV key followed by <code>:s&lt;season&gt;</code> for seasons and <code>:s&lt;season&gt;:e&lt;episode&gt;</code> for episodes. Items without sufficient provider or numbering information have a null key. <code>parentId</code> identifies the physical series for season and episode detail, or the parent folder for a movie. <code>fp</code> fingerprints each version's ID, path, size and modification date. Movies and episodes are ready when physical, pathed and free of holds. Series and seasons are ready and report the count of ready episodes. Other items have null <code>readyEpisodes</code>. Successors stay within the original physical series for episodes. For movies, the route follows the primary of an owned alternate on Jellyfin 12 or looks for a unique replacement in the original parent folder after the old item is deleted.</p>
+<p><code>ArrStatusArtworkProgressEnabled</code> and <code>ArrArrivalEnabled</code> default to true under Search &amp; Manage, which defaults to off. <code>ArrBridgeStableSeconds</code> defaults to 3 (0–60) and <code>ArrBridgeMetadataWaitMinutes</code> defaults to 10 (1–120). Per-instance <code>PathMappings</code> accepts newline-separated <code>jellyfin_path|arr_path</code> pairs, with the longest matching arr prefix applied first. Unmapped paths must already be inside a Jellyfin library. Pickup covers known movies and series, including new seasons in known series. It holds readiness only for an import whose folder it can refresh. An import that would need a TV library root or another non-movie library root is left to Jellyfin's scan, with a log line and no hold. A known movie in a mixed library is one example. At startup, when pickup or Search &amp; Manage is re-enabled, when an instance is re-enabled, and after a destination or its path mappings change, the watcher replays up to 30 minutes of history measured from that destination's newest history record. Saves that leave the destination, its mappings and its enabled pickup state unchanged preserve the watcher's history position and suppressions. Pickup retries an unreadable imported file for up to two minutes. A file that disappears during pickup stops holding readiness after the same grace period. Jellyfin's normal scan handles new titles and imports older than the replay window.</p>
 <h3 id="calendar">Calendar<a class="headerlink" href="#calendar" title="Permanent link">&para;</a></h3>
 <p>Read upcoming events from configured sources, then use user-data to retrieve favorite and watched flags for event references.</p>
 <table>
@@ -7109,7 +7270,7 @@ filter's shape, or not offered on that page.</p>
 <p>The authenticated HTML catch-all recognizes exact names <code>calendarPage</code>, <code>downloadsPage</code>, <code>bookmarksPage</code>, <code>hiddenContentPage</code>, <code>recommendationsPage</code>, <code>activityPage</code>, <code>catchUpPage</code>.</p>
 <p>These are resource URLs, separate from Jellyfin web hash navigation or placement in Plugin Pages/Custom Tabs. Unknown names/missing resources return <code>404</code>; absent plugin instance <code>400</code>. See <a href="../../getting-started/pages-and-tabs/">JE Pages &amp; Tabs</a> for placement options.</p>
 <h2 id="full-endpoint-index">Full Endpoint Index<a class="headerlink" href="#full-endpoint-index" title="Permanent link">&para;</a></h2>
-<p>The endpoint tables above enumerate all 227 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
+<p>The endpoint tables above enumerate all 239 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
 <p>For implementation details, <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs">JellyfinEnhancedController.cs</a> implements all indexed routes except <code>catchup/*</code>, which is in <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs">CatchUpController.cs</a>. These upstream source links may advance beyond this versioned reference.</p>
 <h3 id="awards-tag-settings-and-refresh">Awards tag settings and refresh<a class="headerlink" href="#awards-tag-settings-and-refresh" title="Permanent link">&para;</a></h3>
 <p>Admin <code>AwardsTagsEnabled</code> (false) gates enrichment and seeds the per-user <code>AwardsTagsEnabled</code> default. Both settings and <code>AwardsTagsPosition</code> (<code>top-left</code>) follow new-user and reset-all defaults. <code>TagGroupCaps.Awards</code> defaults to 2, supports 0–10 (0 means all), and <code>awards</code> is a valid group in layout profiles, priority order, shape profiles and locked looks.</p>

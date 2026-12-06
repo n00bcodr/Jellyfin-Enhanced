@@ -1589,6 +1589,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#path-mappings-per-instance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Path Mappings (per-instance)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1630,6 +1641,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#search-manage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Search &amp; Manage
+      </span>
+    </span>
+  </a>
   
 </li>
       
@@ -2634,7 +2656,7 @@
 
 
 <h1 id="arr-settings">*arr Settings<a class="headerlink" href="#arr-settings" title="Permanent link">&para;</a></h1>
-<p>Use <strong>Jellyfin Enhanced</strong> → <a href="../../open-in-jellyfin/?tab=arr"><strong>*arr</strong></a> for connections, item links, and tag sync, and <strong>Pages</strong> → <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Calendar Page</strong></a> or <a href="../../open-in-jellyfin/?tab=pages&amp;card=requests-page"><strong>Requests Page</strong></a> for page controls.</p>
+<p>Use <strong>Jellyfin Enhanced</strong> → <a href="../../open-in-jellyfin/?tab=arr"><strong>*arr</strong></a> for connections, item links, item-menu Search and Manage, and tag sync, and <strong>Pages</strong> → <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Calendar Page</strong></a> or <a href="../../open-in-jellyfin/?tab=pages&amp;card=requests-page"><strong>Requests Page</strong></a> for page controls.</p>
 <p>Administrator settings apply server-wide unless marked personal. For workflows, see <a href="../arr-features/">*arr features</a>; for missing links, data, or navigation, see <a href="../troubleshooting-support/">troubleshooting</a>.</p>
 <h2 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h2>
 <p>Connect only the services your chosen features need; the table shows which.</p>
@@ -2658,6 +2680,10 @@
 <tr>
 <td>Item links</td>
 <td>Enabled Sonarr/Radarr instance with URL/key, or a Bazarr URL; administrator account and detail-page metadata prerequisites.</td>
+</tr>
+<tr>
+<td>Search and Manage</td>
+<td>Enabled, named Sonarr/Radarr instance with URL/key; administrator account.</td>
 </tr>
 <tr>
 <td>Tag sync</td>
@@ -2709,12 +2735,12 @@
 <tr>
 <td>Instance name (unlabeled input)</td>
 <td>Empty</td>
-<td>Optional. Distinct names make sources easier to identify.</td>
+<td>Optional. Distinct names make sources easier to identify; Search and Manage skips instances that share a name.</td>
 </tr>
 <tr>
 <td>Summary enable checkbox</td>
 <td>On</td>
-<td>Includes the instance in service lookups, Calendar, queue/history, and tag sync.</td>
+<td>Includes the instance in service lookups, Search and Manage, Calendar, queue/history, and tag sync.</td>
 </tr>
 <tr>
 <td><strong>URL</strong></td>
@@ -2730,6 +2756,11 @@
 <td><strong>URL Mappings (optional)</strong></td>
 <td>Empty</td>
 <td>Maps Jellyfin access addresses to this instance's browser address.</td>
+</tr>
+<tr>
+<td><strong>Path Mappings (optional)</strong></td>
+<td>Empty</td>
+<td>Maps Jellyfin library folders to this instance's folders when the two see your media under different paths. See <a href="#path-mappings-per-instance">Path Mappings</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -2779,6 +2810,21 @@
 <summary>Mapping rules and validation</summary>
 <p>The left side must match the Jellyfin server address used by the client, including the base path. Matching ignores case and trailing slashes; the first match wins. If nothing matches, the instance's <strong>URL</strong> becomes the browser address. Mappings are independent per instance, with no inherited global mapping.</p>
 <p>The server continues using <strong>URL</strong> for API calls. <strong>Validate Mappings</strong> checks syntax and that both sides differ; it does not test network access or credentials. See <a href="../arr-features/#url-mappings">URL mapping usage</a>.</p>
+</details>
+<h3 id="path-mappings-per-instance">Path Mappings (per-instance)<a class="headerlink" href="#path-mappings-per-instance" title="Permanent link">&para;</a></h3>
+<p>Use path mappings when Jellyfin and Sonarr or Radarr reach the same media under different folders, for example because they run in different containers. <a href="../arr-features/#download-progress-on-artwork">Download progress</a> uses them to tell two copies of a title apart (HD and 4K libraries), and <a href="../arr-features/#import-pickup-and-page-refresh">import pickup</a> uses them to find the imported file in Jellyfin.</p>
+<ol>
+<li>Open the instance card and find <strong>Path Mappings (optional)</strong> under <strong>URL Mappings (optional)</strong>.</li>
+<li>Enter one <code>jellyfin_path|arr_path</code> pair per line: the folder as Jellyfin sees it on the left, the same folder as this instance sees it on the right.</li>
+<li>Click <strong>Save Settings</strong>.</li>
+</ol>
+<p>For example:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>/media/tv|/data/tv
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>/media/movies|/data/movies
+</span></code></pre></div>
+<details class="info">
+<summary>Path mapping rules</summary>
+<p>Each line needs exactly one <code>|</code> and a path on both sides. Both paths must be absolute: <code>/media/tv</code> or <code>\media\tv</code>, <code>D:\Movies</code> or <code>D:/Movies</code>, or a network share such as <code>\\nas\tv</code>. A path may not have <code>.</code> or <code>..</code> as a folder name (<code>/media/./tv</code>, <code>/media/../tv</code>) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and <strong>Save Settings</strong> names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.</p>
 </details>
 <h2 id="link-behaviour">Link Behaviour<a class="headerlink" href="#link-behaviour" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=arr&amp;card=arr-ui-links">*arr &gt; *arr UI Links</a></p>
@@ -2832,6 +2878,55 @@
 <p class="admonition-title">Metadata icons override text links</p>
 <p>Under <a href="../../open-in-jellyfin/?tab=extras&amp;card=metadata-icons-sidebar-links"><strong>Extras</strong></a>, <strong>Enable Metadata Icons (Druidblack)</strong> defaults off. Turning it on forces <strong>Show links as text</strong> off. It is a server setting, not a personal service-link override.</p>
 </div>
+<h2 id="search-manage">Search &amp; Manage<a class="headerlink" href="#search-manage" title="Permanent link">&para;</a></h2>
+<p><a class="je-open" href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage">*arr &gt; Search &amp; Manage</a></p>
+<p>Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and episodes. Only administrators see them, and the server refuses them for anyone else.</p>
+<ol>
+<li>Configure an enabled, named Sonarr or Radarr instance under <a href="../../open-in-jellyfin/?tab=arr&amp;card=sonarr"><strong>Sonarr</strong></a> or <a href="../../open-in-jellyfin/?tab=arr&amp;card=radarr"><strong>Radarr</strong></a>.</li>
+<li>Turn on <strong>Enable Search in the item menu</strong>, and <strong>Enable Manage (monitor and add)</strong> if you want it.</li>
+<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Enable Search in the item menu</strong></td>
+<td>Off</td>
+<td>Adds <strong>Search in Sonarr/Radarr</strong> (automatic search) and <strong>Interactive Search</strong> (pick a release yourself) to the item menu.</td>
+</tr>
+<tr>
+<td><strong>Enable Manage (monitor and add)</strong></td>
+<td>Off</td>
+<td>Also adds <strong>Manage in Sonarr/Radarr</strong>: turn monitoring on or off, add a movie or series an instance doesn't have yet, start a search, and follow its downloads. Available once <strong>Enable Search in the item menu</strong> is on.</td>
+</tr>
+<tr>
+<td><strong>Show download progress on artwork</strong></td>
+<td>On</td>
+<td>Draws a ring with the download's progress over the artwork of titles in a Sonarr or Radarr queue, on cards and details pages. Administrators only. Available once <strong>Enable Search in the item menu</strong> is on.</td>
+</tr>
+<tr>
+<td><strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong></td>
+<td>On</td>
+<td>When Sonarr or Radarr imports a file for a movie or series already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes in place. Brand-new movies and series still wait for the library scan, and so do imports into a folder Jellyfin doesn't track on its own, such as a movie in a mixed-content library. Add <a href="#path-mappings-per-instance">Path Mappings</a> when Jellyfin and the instance see your media under different folders. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Available once <strong>Enable Search in the item menu</strong> is on.</td>
+</tr>
+<tr>
+<td><strong>Poll Interval (seconds)</strong></td>
+<td>30</td>
+<td>Sets how often the ring and import pickup check Sonarr and Radarr; see "How often JE asks Sonarr and Radarr" under <a href="../arr-features/#download-progress-and-import-pickup">Download progress and import pickup</a>. The same setting as <strong>Poll Interval (seconds)</strong> under <a href="#requests-page-settings">Requests Page Settings</a>, shown here while either switch above is on, so you can change it with the Requests page or its auto-refresh off. Form range 30–300 seconds.</td>
+</tr>
+</tbody>
+</table>
+<p>Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See <a href="../arr-features/#search-and-manage">Search and Manage</a> for how the dialogs work. See <a href="../arr-features/#download-progress-and-import-pickup">Download progress and import pickup</a> for the ring and the page refresh.</p>
+<details class="info">
+<summary>Matching and connection rules</summary>
+<p>Radarr finds a movie by its TMDB id. Sonarr finds a series by its TVDB id, or by its TMDB and then IMDb id when there is no TVDB id. The actions use each instance's <strong>URL</strong> and <strong>API Key</strong>, but don't follow HTTP redirects, so enter the address the arr answers on directly. Give every instance a name that no other instance of the same service uses. See <a href="../troubleshooting-support/#search-and-manage-not-working">troubleshooting</a>.</p>
+</details>
 <h2 id="legacy-single-instance-fields">Legacy Single-Instance Fields<a class="headerlink" href="#legacy-single-instance-fields" title="Permanent link">&para;</a></h2>
 <p>JE keeps older connection fields for compatibility. Restoring an older configuration requires a backup; downgrading alone does not restore it.</p>
 <details class="info">
@@ -3182,7 +3277,7 @@
 <tr>
 <td><strong>Poll Interval (seconds)</strong></td>
 <td>30</td>
-<td>Editable when <strong>Enable Auto-Refresh</strong> is on; form range 30–300 seconds. Save enforces a minimum of 30.</td>
+<td>How often enabled sections refresh. Shown when <strong>Enable Auto-Refresh</strong> is on; form range 30–300 seconds. Save enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under <a href="#search-manage">Search &amp; Manage</a>.</td>
 </tr>
 </tbody>
 </table>
