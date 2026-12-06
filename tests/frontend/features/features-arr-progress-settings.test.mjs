@@ -192,3 +192,22 @@ test('regression R1-10: Path Mappings flag every line the server\'s parse drops,
   assert.equal(shown.length, 1);
   assert.match(shown[0].message, /Sonarr instance "TV", Path Mappings: Line 1 \(\/mnt\/media\/\.\/tv\|\/data\/tv\): a path may not contain "\." as a folder name\..* ignore that line until it is fixed\./);
 });
+
+test('regression R2-19: Path Mappings accept exactly the absolute paths the server accepts, root-relative backslash paths included', async t => {
+  const h = await bootPage(t, { SonarrInstances: JSON.stringify([instance()]) });
+  const card = h.document.querySelector('#sonarrInstancesList .arr-instance-card');
+  const area = card.querySelector('.arr-instance-pathmappings');
+  const error = card.querySelector('.arr-instance-pathmappings-error');
+  const type = value => { area.value = value; area.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+  // BridgePaths.IsAbsoluteSafe turns every "\" into "/" before its absolute check, so ArrPathMapping.Parse keeps these.
+  type('\\media\\tv|/data/tv\n\\/media/tv|/data/tv\n/data/tv|\\media\\tv\nD:/Media|\\\\nas\\tv');
+  assert.equal(error.style.display, 'none', error.textContent);
+  assert.equal(area.hasAttribute('aria-invalid'), false);
+  await h.save();
+  assert.deepEqual(h.dialogs(), [], 'Save does not warn that a kept line is ignored');
+  // Still not absolute to the server: a relative path, a bare drive, a drive-relative path.
+  for (const bad of ['media\\tv|/data/tv', 'D:|/data/tv', 'D:Media|/data/tv']) {
+    type(bad);
+    assert.match(error.textContent, /both paths must be absolute/, bad);
+  }
+});

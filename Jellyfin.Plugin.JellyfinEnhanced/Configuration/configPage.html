@@ -2326,7 +2326,7 @@
         }
 
         // A Sonarr/Radarr instance's Path Mappings (PathMappings, read by download progress and import pickup):
-        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share), with
+        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share, \media\tv), with
         // no control character inside and no "." or ".." folder. These are the rules of the server's
         // ArrPathMapping.Parse and BridgePaths.IsAbsoluteSafe, applied to the line as it is saved. Returns one
         // message per line the server would ignore (blank lines are fine).
@@ -2349,7 +2349,9 @@
                     problems.push(where + ': both paths are needed, jellyfin_path|arr_path.');
                     return;
                 }
-                if (sides.some(function(side) { return !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(side); })) {
+                // As the server: every "\" becomes "/" first, then a path starts with "/" (Unix, UNC, or root-relative
+                // such as \media\tv) or with a drive letter, ":" and "/".
+                if (sides.some(function(side) { return !/^(\/|[A-Za-z]:\/)/.test(side.replace(/\\/g, '/')); })) {
                     problems.push(where + ': both paths must be absolute, such as /data/tv or D:\\Media.');
                     return;
                 }
