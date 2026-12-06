@@ -26,6 +26,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model.Arr
         /// </summary>
         public string UrlMappings { get; set; } = string.Empty;
 
+        /// <summary>Optional newline-separated jellyfin_path|arr_path pairs for imported files.</summary>
+        public string PathMappings { get; set; } = string.Empty;
+
         /// <summary>
         /// When false the instance is skipped by every fan-out path (arr links, calendar,
         /// queue, tag sync) without being removed from config. Lets admins temporarily
