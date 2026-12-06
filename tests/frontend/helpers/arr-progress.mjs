@@ -178,3 +178,31 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
     navigate(to) { h.window.location.hash = to; for (const fn of navigations) fn(); },
   };
 }
+
+/**
+ * Holds the next call to `route` of a fake server in transit: the server reads its answer when the call is made (as
+ * a real server would), and the caller gets it only once released. With `error`, the held call fails with it instead.
+ * @param {ReturnType<typeof fakeServer>} server Fake server.
+ * @param {string} route 'progress' | 'rev' | 'item' | 'arrival'.
+ * @param {Error} [error] What the held call throws when released.
+ * @returns {{asked: () => boolean, release: () => void}} Control.
+ */
+export function holdNext(server, route, error) {
+  const plugin = server.plugin;
+  let armed = true;
+  let asked = false;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  server.plugin = async (path, options) => {
+    const answer = plugin(path, options);
+    if (armed && server.calls.at(-1)?.route === route) {
+      armed = false;
+      asked = true;
+      answer.catch(() => {});
+      await gate;
+      if (error) throw error;
+    }
+    return answer;
+  };
+  return { asked: () => asked, release: () => release() };
+}

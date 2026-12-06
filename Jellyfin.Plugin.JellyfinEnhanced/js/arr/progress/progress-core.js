@@ -192,25 +192,38 @@
     }
 
     /**
+     * One call to a progress route on behalf of the session that asked. An answer that lands
+     * after a user or server switch changes nothing kept for the session after it: it neither
+     * switches features off nor seeds `rev`, and comes back as "aborted" (every caller drops it).
+     * @param {string} path Path under /JellyfinEnhanced.
+     * @param {Object} options Options for call().
+     * @param {{ring?: boolean, arrival?: boolean}} offWhenDisabled Features a "disabled" answer switches off.
+     * @returns {Promise<{outcome: string, data: *}>} Answer.
+     */
+    async function sessionCall(path, options, offWhenDisabled) {
+        const current = responseGuard();
+        const answer = await call(path, options);
+        if (!current()) return { outcome: 'aborted', data: null };
+        if (answer.outcome === 'disabled') markOff(offWhenDisabled);
+        if (answer.outcome === 'ok') noteRev(answer.data.rev);
+        return answer;
+    }
+
+    /**
      * R1: progress of up to 200 cards (low priority). A "disabled" answer switches the ring off.
      * @param {string[]} ids Item ids (1..200).
      * @returns {Promise<{outcome: string, data: {rev: string, next: number, items: Array<{id: string, mode: string, pct: number|null, upgrade: boolean}>}|null}>} Answer.
      */
-    async function fetchProgress(ids) {
-        const answer = await call('/arr/progress', { method: 'POST', body: { ids: ids.slice(0, 200) }, priority: 'low' });
-        if (answer.outcome === 'disabled') markOff({ ring: true });
-        if (answer.outcome === 'ok') noteRev(answer.data.rev);
-        return answer;
+    function fetchProgress(ids) {
+        return sessionCall('/arr/progress', { method: 'POST', body: { ids: ids.slice(0, 200) }, priority: 'low' }, { ring: true });
     }
 
     /**
      * R2: the server's current `rev` and when to ask again. A "disabled" answer switches both features off.
      * @returns {Promise<{outcome: string, data: {rev: string, next: number}|null}>} Answer.
      */
-    async function fetchRev() {
-        const answer = await call('/arr/progress/rev', { priority: 'low' });
-        if (answer.outcome === 'disabled') markOff({ ring: true, arrival: true });
-        return answer;
+    function fetchRev() {
+        return sessionCall('/arr/progress/rev', { priority: 'low' }, { ring: true, arrival: true });
     }
 
     /**
@@ -219,11 +232,8 @@
      * @param {AbortSignal} [signal] Abort signal.
      * @returns {Promise<{outcome: string, data: Object|null}>} Answer.
      */
-    async function fetchItem(id, signal) {
-        const answer = await call(`/arr/progress/item/${encodeURIComponent(id)}`, { signal });
-        if (answer.outcome === 'disabled') markOff({ ring: true, arrival: true });
-        if (answer.outcome === 'ok') noteRev(answer.data.rev);
-        return answer;
+    function fetchItem(id, signal) {
+        return sessionCall(`/arr/progress/item/${encodeURIComponent(id)}`, { signal }, { ring: true, arrival: true });
     }
 
     /**
@@ -233,13 +243,11 @@
      * @param {string|null} key Its key from the last R3 read.
      * @returns {Promise<{outcome: string, data: {openItemId: string|null}|null}>} Answer.
      */
-    async function fetchArrival(itemId, parentId, key) {
+    function fetchArrival(itemId, parentId, key) {
         const q = [`itemId=${encodeURIComponent(itemId)}`];
         if (parentId) q.push(`parentId=${encodeURIComponent(parentId)}`);
         if (key) q.push(`key=${encodeURIComponent(key)}`);
-        const answer = await call(`/arr/progress/arrival?${q.join('&')}`);
-        if (answer.outcome === 'disabled') markOff({ arrival: true });
-        return answer;
+        return sessionCall(`/arr/progress/arrival?${q.join('&')}`, {}, { arrival: true });
     }
 
     // ── The shared `rev` poller ───────────────────────────────────────────────
@@ -305,12 +313,14 @@
         if (revReading || !revWanted()) return;
         if (document.hidden) return; // visibilitychange asks again
         revReading = true;
+        const at = generation;
         const current = responseGuard();
         let answer;
         try {
             answer = await fetchRev();
         } finally {
-            revReading = false;
+            // A reset cleared the flag for the new session, whose own read may be out now.
+            if (at === generation) revReading = false;
         }
         if (!current()) return;
         if (answer.outcome === 'ok' && typeof answer.data.rev === 'string') {
@@ -548,6 +558,7 @@
         off.ring = false;
         off.arrival = false;
         lastRev = null;
+        revReading = false;
         revFailures = 0;
         clearTimeout(revTimer);
         revTimer = null;

@@ -4,7 +4,7 @@
 // scrolled; an item-menu write drops that item's answer; a percentage change updates the ring in place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHtml, fakeServer, hex, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { cardHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
 
 const page = cards => `<div class="page libraryPage">${cards}</div>`;
 
@@ -253,3 +253,59 @@ test('leaving a page drops what only it showed; season and episode cards ring to
   h.navigate('#/movies');
   assert.equal(h.C.cache.size, 0);
 });
+
+test('regression R1-7: a "disabled" R1 reply from the previous session never switches the ring off for the next one', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 40 });
+  const held = holdNext(server, 'progress', httpError(404, 'disabled'));
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(held.asked), 'the first session\'s read is out');
+  // Another administrator signs in (or the server changes) with the ring on there.
+  h.switchUser();
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '40%'), 'the new session reads and rings');
+  held.release();
+  await h.sleep(30);
+  assert.equal(h.P.ringOn(), true, 'the old session\'s "disabled" is dropped');
+  assert.equal(h.ring(h.cards()[0])?.textContent, '40%', 'the current ring stays');
+  server.progress.set(hex(1), { mode: 'pct', pct: 60 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '60%'), 'and keeps following rev');
+});
+
+test('regression R1-7: a "disabled" R2 reply from the previous session never stops either feature, nor the poller, for the next one', async t => {
+  const server = fakeServer({ next: 0.02 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 40 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => h.server.count('progress') === 1));
+  const held = holdNext(server, 'rev', httpError(404, 'disabled'));
+  assert.ok(await h.until(held.asked), 'the first session\'s rev read is out');
+  h.switchUser();
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  h.io.intersect(h.cards());
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '40%'), 'the new session reads and rings');
+  // The old read stays out past the new session's first rev read (next = 20 ms).
+  await h.sleep(60);
+  held.release();
+  await h.sleep(30);
+  assert.equal(h.P.ringOn(), true, 'the ring stays on');
+  assert.equal(h.P.arrivalOn(), true, 'arrival stays on');
+  server.progress.set(hex(1), { mode: 'pct', pct: 60 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '60%'), 'the new session\'s rev poller still runs');
+});
+
+test('regression R1-7: a "disabled" R4 reply from the previous session never switches arrival off for the next one', async t => {
+  const server = fakeServer();
+  const h = setupProgress(t, { server });
+  const held = holdNext(server, 'arrival', httpError(404, 'disabled'));
+  const reply = h.P.fetchArrival(hex(1), null, null);
+  assert.ok(await h.until(held.asked));
+  h.switchUser();
+  held.release();
+  await reply;
+  assert.equal(h.P.arrivalOn(), true);
+  assert.equal(h.P.ringOn(), true);
+});
+
