@@ -262,6 +262,8 @@
     let revTimer = null;
     let revDue = 0;
     let revFailures = 0;
+    /** The pace the last good R2 answer asked for (ms), or null before one. */
+    let revEvery = null;
     let revReading = false;
     let visibilityBound = false;
     let hurryUntil = 0;
@@ -329,6 +331,7 @@
             const rev = answer.data.rev;
             const changed = lastRev !== null && rev !== lastRev;
             lastRev = rev;
+            revEvery = nextMs(answer.data.next);
             if (changed) {
                 for (const listener of [...revListeners.values()]) {
                     try { if (listener.wanted() || listener.busy?.()) listener.changed(rev); } catch (err) { console.warn(LOG, 'a surface failed to follow a change:', err); }
@@ -363,12 +366,14 @@
 
     /**
      * A surface has something to follow now: `rev` is asked within `wait` ms (whether anyone
-     * still wants it is checked then, so a surface may call this before it settles).
-     * @param {number|null} [wait] Ms (the poll interval when omitted).
+     * still wants it is checked then, so a surface may call this before it settles). A poll
+     * that found nobody wanting `rev` stopped the poller, so a surface that starts following
+     * again calls this (a card repainted from a cached answer included).
+     * @param {number|null} [wait] Ms (when omitted: the pace of the last `rev` answer, else the fallback).
      * @returns {void}
      */
     function kickRev(wait) {
-        if (active()) scheduleRev(wait ?? timing.fallbackNext);
+        if (active()) scheduleRev(wait ?? revEvery ?? timing.fallbackNext);
     }
 
     /**
@@ -563,6 +568,7 @@
         lastRev = null;
         revReading = false;
         revFailures = 0;
+        revEvery = null;
         clearTimeout(revTimer);
         revTimer = null;
         revDue = 0;

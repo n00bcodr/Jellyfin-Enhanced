@@ -220,7 +220,9 @@
 
     /**
      * Queues a card's item for the next batch, or paints it from a fresh answer. A stale one
-     * is dropped and read again; its ring stays until the new answer.
+     * is dropped and read again; its ring stays until the new answer. A card painted from the
+     * cache is followed through `rev` again: the poller stops when a poll finds no card in view
+     * (between a navigation or re-render and the observer's answer), and no read restarts it.
      * @param {Element} card Card.
      * @param {string} id Item id.
      * @returns {void}
@@ -229,6 +231,7 @@
         const entry = cache.get(id);
         if (fresh(entry)) {
             paint(card, entry.progress);
+            JE.arrProgress.kickRev();
             return;
         }
         if (entry) forget(id);

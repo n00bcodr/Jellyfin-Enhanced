@@ -379,3 +379,25 @@ test('regression R2-4: a page loaded for a non-administrator starts every surfac
   assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '50%'));
   assert.ok(h.document.getElementById('je-arr-progress-styles'), 'the ring\'s styles are injected');
 });
+
+test('regression R2-15: the rev poller survives a poll that finds no card in view while the cards are re-observed', async t => {
+  const server = fakeServer({ next: 0.05 });
+  server.progress.set(hex(1), { mode: 'pct', pct: 40 });
+  const { h } = await grid(t, 1, { server });
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '40%'));
+  assert.ok(await h.until(() => h.server.count('rev') >= 1), 'rev followed');
+  // A same-page navigation: the cards are observed afresh and none is in view until the observer answers.
+  h.navigate('#/movies?topParentId=x&sort=name');
+  assert.ok(await h.until(() => h.io.observed().length === 1));
+  const before = h.server.count('rev');
+  // The poll comes due in the gap.
+  await h.sleep(120);
+  // The cards come back in view; their answers are still fresh (same rev, within the TTL).
+  h.io.intersect(h.cards());
+  server.progress.set(hex(1), { mode: 'pct', pct: 60 });
+  server.rev = 'r2';
+  assert.ok(await h.until(() => h.ring(h.cards()[0])?.textContent === '60%', 1000), 'the grab elsewhere still shows');
+  const after = h.server.count('rev');
+  assert.ok(after > before, 'rev is asked again');
+  assert.ok(await h.until(() => h.server.count('rev') > after, 500), 'and keeps being asked');
+});
