@@ -448,6 +448,22 @@
             scroller.scrollTo = (...args) => { if (!heldInSight(/** @type {Element} */ (document.activeElement))) scrollTo(...args); };
         }
         /**
+         * On a TV a field is made to type in by OK on it (focus alone would bring up the TV's keyboard on the way past
+         * it): read-only until then, and again once focus leaves it (not when the window loses focus, as it may to the
+         * keyboard). It is focused again once editable, which is what brings up the keyboard.
+         * @param {HTMLInputElement} field
+         */
+        function unlock(field) {
+            field.blur();
+            field.readOnly = false;
+            const lock = () => {
+                if (document.activeElement === field) field.addEventListener('blur', lock, { once: true });
+                else field.readOnly = true;
+            };
+            field.addEventListener('blur', lock, { once: true });
+            focusInPlace(field);
+        }
+        /**
          * The keys (and a remote's) while the menu is open.
          * @param {KeyboardEvent} event
          */
@@ -465,6 +481,13 @@
             // In a field, Home and End are the field's own.
             if (document.activeElement instanceof HTMLInputElement && (event.key === 'Home' || event.key === 'End')) return;
             const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            // (OK only opens the field: it neither applies nor searches nor saves.)
+            if (event.key === 'Enter' && active instanceof HTMLInputElement && active.readOnly
+                && active.classList.contains('jellyseerr-menu-input')) {
+                event.preventDefault(); event.stopImmediatePropagation();
+                unlock(active);
+                return;
+            }
             const body = active?.closest('.jellyseerr-menu-choices');
             const head = body?.previousElementSibling instanceof HTMLElement ? body.previousElementSibling
                 : active?.classList.contains('jellyseerr-menu-group') && active.getAttribute('aria-expanded') === 'true' ? active : null;
@@ -492,7 +515,7 @@
             const row = rowOf(active);
             if (row && active && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
                 const forward = event.key === towardsEnd;
-                const typing = active instanceof HTMLInputElement;
+                const typing = active instanceof HTMLInputElement && !active.readOnly;
                 const atEdge = !typing || (forward ? active.selectionEnd === active.value.length : active.selectionStart === 0);
                 const controls = list.filter(item => row.contains(item));
                 const along = atEdge ? controls[controls.indexOf(active) + (forward ? 1 : -1)] : null;
@@ -513,7 +536,7 @@
                 const there = rowOf(list[(to + list.length) % list.length]);
                 return there ? list.findIndex(item => there.contains(item)) : to;
             };
-            if (event.key === out && body && head && !(active instanceof HTMLInputElement && (active.selectionStart ?? 0) > 0)) {
+            if (event.key === out && body && head && !(active instanceof HTMLInputElement && !active.readOnly && (active.selectionStart ?? 0) > 0)) {
                 event.preventDefault(); event.stopPropagation(); keyed = true; keyWay = -1; focusInPlace(head); cutAgain();
                 return;
             }
@@ -551,6 +574,11 @@
             weighClear();
         };
         content.addEventListener('click', event => {
+            // (A TV's pointer, as its OK.)
+            if (event.target instanceof HTMLInputElement && event.target.readOnly && event.target.classList.contains('jellyseerr-menu-input')) {
+                unlock(event.target);
+                return;
+            }
             /** @type {HTMLElement|null} */
             const item = event.target instanceof Element ? event.target.closest('.actionSheetMenuItem') : null;
             if (!item) return;
