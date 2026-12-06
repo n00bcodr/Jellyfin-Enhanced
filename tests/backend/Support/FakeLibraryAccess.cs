@@ -17,6 +17,7 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public List<string> Lookups { get; } = [];
     public bool LibraryScanRunning { get; set; }
     public Func<string, JfPathItem?>? Lookup { get; set; }
+    public Action<Guid>? InvalidateLookup { get; set; }
     public Func<CancellationToken, Task>? BeforeDiscover { get; set; }
     public Action<Guid, IReadOnlyList<string>>? Discover { get; set; }
 
@@ -40,6 +41,8 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
         Lookups.Add(path);
         return Lookup != null ? Lookup(path) : Items.GetValueOrDefault(BridgePaths.Norm(path));
     }
+
+    public void InvalidatePathLookup(Guid folderId) => InvalidateLookup?.Invoke(folderId);
 
     public IReadOnlyList<string> TitlePaths(bool movie, int providerId) => PathsByProvider.GetValueOrDefault((movie, providerId)) ?? [];
 

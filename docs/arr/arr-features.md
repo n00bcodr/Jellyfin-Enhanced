@@ -199,14 +199,14 @@ A ring sits over the poster of a movie, series, season, or episode that is in a 
 
 | Ring | Meaning |
 |---|---|
-| A ring that fills, with **Downloading N%** | One download is running. |
+| A ring that fills, with **Downloading N%** | One download has a known percentage, including a season pack or a file that covers multiple episodes. |
 | A spinning ring, **Downloading** | The download has no percentage yet, or several downloads cover the item (a series or season with episodes queued separately). |
-| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. |
+| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. An import Sonarr or Radarr has blocked shows this ring only for movies or episodes that are still missing. |
 
 The artwork is dimmed behind the ring, except when the item already has a playable file, such as an upgrade or a re-download: then only the ring shows. The ring goes away when the download leaves the queue. A season or series rolls up its episodes' downloads. With two copies of a title, for example an HD and a 4K library, the ring shows on the copy whose folder matches the download, using the instance's [Path Mappings](arr-settings.md#path-mappings-per-instance); without a match it shows on every copy.
 
 ??? info "How often the ring updates"
-    Cards are checked only while they are on screen, at most 200 at a time. After that, JE asks the server whether anything in any queue changed and re-reads the visible cards only when something did: every few seconds while a download is moving or Jellyfin is taking in a file, otherwise once per **Poll Interval (seconds)** (under [Requests Page Settings](arr-settings.md#requests-page-settings)). Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, the item is re-read right away and JE checks every 3 seconds for a minute, because Sonarr and Radarr list a new grab within seconds. Animations stop off screen and follow the system's reduced-motion setting.
+    Cards are checked only while they are on screen, at most 200 at a time. JE checks for changes every 3 seconds while a download is moving or Jellyfin is taking in a file. Otherwise it uses **Poll Interval (seconds)** under [Requests Page Settings](arr-settings.md#requests-page-settings). Visible cards are re-read when something changes. A details page checks every 2 seconds during pickup and up to every 5 seconds during a moving download. Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, JE re-reads the affected item right away and checks every 3 seconds for a minute. Animations stop off screen and follow the system's reduced-motion setting.
 
 ### Import pickup and page refresh
 
@@ -219,14 +219,18 @@ When Sonarr or Radarr imports a file for a movie or series that is already in Je
 - When Jellyfin and Sonarr or Radarr see your media under different folders, add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so the import can be found.
 
 ??? info "How often JE asks Sonarr and Radarr"
-    While Search and Manage is on, the server reads each enabled instance's queue and import history in the background:
+    Background reads require Search and Manage, at least one enabled Sonarr or Radarr instance, and either **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages**.
 
-    - every 3 seconds for a minute after a search or grab from Search and Manage;
-    - every 5 seconds while an administrator has a Jellyfin page open and a download is moving;
-    - once per **Poll Interval (seconds)** while an administrator has a page open or a download is moving;
-    - every 5 minutes otherwise.
+    The server reads each enabled instance's queue on this schedule:
 
-    Downloads that are stuck (import blocked, paused, queued, or held by a warning) don't keep the faster pace. On a test install whose instances each held stuck downloads, that came to 0.4 requests a minute per instance with no browser open and about 2.6 with an administrator's page open.
+    - Every 3 seconds for a minute after a search or grab from Search and Manage.
+    - Every 5 seconds while a download is moving and an administrator's tab is checking progress, or sooner if the poll interval is shorter.
+    - Once per **Poll Interval (seconds)** when either a download is moving or an administrator's tab is checking progress.
+    - Every 5 minutes otherwise.
+
+    History is read only with import pickup enabled. The server reads history every 5 seconds while an import is due, for up to two minutes after a queue row disappears, or while finishing a catch-up. It reads history every 15 seconds while a download is moving and every 5 minutes otherwise. A search or grab prompts one extra history read. The initial replay reads pages of recent history. Subsequent polls ask for changes since the last ARR history record, with a one-second overlap.
+
+    At the default 30-second poll interval with both features enabled, the baseline is 0.4 requests per minute with stuck downloads and no administrator tab checking progress, or 2.2 with the tab open. With a moving download it is 6 without a tab and 16 while a tab checks progress. These rates are per instance and assume one request per queue or history read. Extra queue pages, newly seen titles and imports can add requests. While a tab checks progress, each title in the queue is also looked up again every ten minutes, which adds one request a minute for every ten queued titles. With no tab open, a cached title is looked up again only when an import needs it.
 
 ## ARR Tags
 

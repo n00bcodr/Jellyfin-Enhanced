@@ -15,10 +15,11 @@ internal sealed class JellyfinBridge(
     IJellyfinLibraryAccess library, BridgeImportReadiness readiness, Logger logger, TimeProvider? clock = null) : BackgroundService
 {
     private const int Capacity = 500;
+    private static readonly TimeSpan FileVisibilityGrace = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ValidationBudget = TimeSpan.FromMinutes(2);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _gate = new();
-    private readonly Dictionary<(string Instance, string Path), ArrImport> _pending = new();
+    private readonly Dictionary<(string Instance, string Path), PendingImport> _pending = new();
     private readonly Dictionary<string, Pickup> _active = new(StringComparer.Ordinal);
     private Dictionary<string, ArrPathMapping[]> _mappings = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, (int Attempts, DateTimeOffset RetryAt)> _validationBackoff = new();
@@ -37,12 +38,12 @@ internal sealed class JellyfinBridge(
             var key = (import.InstanceKey, BridgePaths.PathKey(import.ImportedPath));
             if (_pending.TryGetValue(key, out var queued))
             {
-                if (queued.HistoryId < import.HistoryId) _pending[key] = import;
+                if (queued.Import.HistoryId < import.HistoryId) _pending[key] = new(import);
                 return true;
             }
 
             if (_pending.Count >= Capacity) return false;
-            _pending.Add(key, import);
+            _pending.Add(key, new(import));
             return true;
         }
     }
@@ -95,8 +96,8 @@ internal sealed class JellyfinBridge(
                     _active.Remove(file);
                     if (!enabled) continue;
                     var key = (instance, BridgePaths.PathKey(pickup.Import.ImportedPath));
-                    if (!_pending.TryGetValue(key, out var newer) || newer.HistoryId < pickup.Import.HistoryId)
-                        _pending[key] = pickup.Import;
+                    if (!_pending.TryGetValue(key, out var newer) || newer.Import.HistoryId < pickup.Import.HistoryId)
+                        _pending[key] = new(pickup.Import);
                 }
                 _mappings = mappings;
                 _activeGeneration = generation;
@@ -116,24 +117,25 @@ internal sealed class JellyfinBridge(
         var stable = TimeSpan.FromSeconds(Math.Clamp(config!.ArrBridgeStableSeconds, 0, 60));
         var maxWait = TimeSpan.FromMinutes(Math.Clamp(config.ArrBridgeMetadataWaitMinutes, 1, 120));
         readiness.MaxHold = maxWait + TimeSpan.FromMinutes(5);
-        var imports = new List<ArrImport>();
+        var imports = new List<PendingImport>();
         lock (_gate)
         {
-            imports.AddRange(_pending.Values.OrderBy(import => import.HistoryId).Take(Capacity - _active.Count));
+            imports.AddRange(_pending.Values.OrderBy(pending => pending.Import.HistoryId).Take(Capacity - _active.Count));
         }
 
         if (imports.Count > 0)
         {
             var roots = library.Libraries();
-            foreach (var import in imports)
+            foreach (var pending in imports)
             {
                 if (!Current(generation)) return;
-                if (_mappings.TryGetValue(import.InstanceKey, out var mappings))
-                    Plan(import, mappings, roots, now);
+                var import = pending.Import;
+                if (_mappings.TryGetValue(import.InstanceKey, out var mappings) && !TryPlan(pending, mappings, roots, now))
+                    continue;
                 lock (_gate)
                 {
                     var key = (import.InstanceKey, BridgePaths.PathKey(import.ImportedPath));
-                    if (_pending.TryGetValue(key, out var queued) && queued == import)
+                    if (_pending.TryGetValue(key, out var queued) && queued == pending)
                         _pending.Remove(key);
                 }
             }
@@ -161,7 +163,19 @@ internal sealed class JellyfinBridge(
                 pickup.MediaRead = false;
             }
 
-            if (stamp == null || now - pickup.StableSince < stable) continue;
+            if (stamp == null)
+            {
+                pickup.MissingSince ??= now;
+                if (now - pickup.MissingSince >= FileVisibilityGrace)
+                {
+                    logger.Info($"[Arr Arrival] Import at {pickup.File} is no longer visible. Leaving it to Jellyfin's scan.");
+                    Finish(pickup, null, release: false);
+                }
+                continue;
+            }
+
+            pickup.MissingSince = null;
+            if (now - pickup.StableSince < stable) continue;
             if (library.FindByPath(pickup.File) is { } item)
             {
                 FollowItem(pickup, item, stamp.Value, now, twins);
@@ -193,7 +207,14 @@ internal sealed class JellyfinBridge(
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
             try
             {
-                await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+                try
+                {
+                    await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    library.InvalidatePathLookup(group.Key);
+                }
                 if (group.All(entry => BridgePaths.Plan(entry.Job.File, entry.Job.Roots, library.FindByPath).AncestorId != group.Key))
                 {
                     _validationBackoff.Remove(group.Key);
@@ -216,33 +237,48 @@ internal sealed class JellyfinBridge(
         => generation == ArrInstanceConfiguration.Generation
             && _configuration() is { ArrSearchEnabled: true, ArrArrivalEnabled: true };
 
-    private void Plan(ArrImport import, ArrPathMapping[] mappings, IReadOnlyList<JfLibraryRoot> roots, DateTimeOffset now)
+    // False leaves the import in the bounded intake for another visibility check.
+    private bool TryPlan(PendingImport pending, ArrPathMapping[] mappings, IReadOnlyList<JfLibraryRoot> roots, DateTimeOffset now)
     {
+        var import = pending.Import;
         if (!BridgePaths.IsAbsoluteSafe(import.ImportedPath))
         {
             logger.Info("[Arr Arrival] Leaving an import with an invalid path to Jellyfin's scan.");
-            return;
+            return true;
         }
 
         var file = BridgePaths.InLibraryCase(BridgePaths.Map(import.ImportedPath, mappings).Path, roots);
         var title = import.TitlePath is { } path ? BridgePaths.Map(path, mappings).Path : null;
         var (_, location) = BridgePaths.LibraryOf(file, roots);
-        var item = location == null ? null : library.FindByPath(file);
-        if (!BridgePaths.IsAbsoluteSafe(file) || location == null
-            || (item?.Kind != (import.Movie ? "movie" : "episode") && !KnownTitle()))
+        if (!BridgePaths.IsAbsoluteSafe(file) || location == null)
         {
             logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unmapped path or unknown title).");
-            return;
+            return true;
         }
 
         var key = BridgePaths.PathKey(file);
         if (_active.TryGetValue(key, out var previous) && previous.Import.InstanceKey == import.InstanceKey
-            && previous.Import.HistoryId >= import.HistoryId) return;
-        if (library.FileStamp(file) is not { } stamp) return;
+            && previous.Import.HistoryId >= import.HistoryId) return true;
+        if (library.FileStamp(file) is not { } stamp)
+        {
+            pending.FirstMissingAt ??= now;
+            if (now - pending.FirstMissingAt < FileVisibilityGrace) return false;
+            logger.Info($"[Arr Arrival] Import at {file} did not become visible. Leaving it to Jellyfin's scan.");
+            return true;
+        }
+        var item = library.FindByPath(file);
+        if (item?.Kind != (import.Movie ? "movie" : "episode")) item = null;
+        if (item == null && !KnownTitle())
+        {
+            logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unknown title).");
+            return true;
+        }
+
         var job = new Pickup(import, file, roots, now, item != null) { Stamp = stamp };
         _active[key] = job;
-        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd);
+        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd, newFile: !job.Existing);
         if (item != null) readiness.Attach(file, job.Generation, item.Id);
+        return true;
 
         bool KnownTitle()
         {
@@ -318,6 +354,12 @@ internal sealed class JellyfinBridge(
         ? FormattableString.Invariant($"movie:tmdb:{import.ProviderId}")
         : FormattableString.Invariant($"tv:tvdb:{import.ProviderId}");
 
+    private sealed class PendingImport(ArrImport import)
+    {
+        public ArrImport Import { get; } = import;
+        public DateTimeOffset? FirstMissingAt { get; set; }
+    }
+
     private sealed class Pickup(ArrImport import, string file, IReadOnlyList<JfLibraryRoot> roots, DateTimeOffset began, bool existing)
     {
         public ArrImport Import { get; } = import;
@@ -328,6 +370,7 @@ internal sealed class JellyfinBridge(
         public bool Existing { get; } = existing;
         public (long Size, DateTime ModifiedUtc)? Stamp { get; set; }
         public DateTimeOffset StableSince { get; set; } = began;
+        public DateTimeOffset? MissingSince { get; set; }
         public bool Validated { get; set; }
         public bool MediaRead { get; set; }
         public int ProbeAttempts { get; set; }

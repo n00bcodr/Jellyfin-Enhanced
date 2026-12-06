@@ -126,6 +126,7 @@ public sealed class IntegrationArrBridgeTests
             => query.ParentId == root.Id && movie != null ? [movie] : []);
         var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
         fake.Lookup = adapter.FindByPath;
+        fake.InvalidateLookup = adapter.InvalidatePathLookup;
         fake.Discover = (_, _) =>
         {
             var indexed = fake.Index(diskPath, "movie");
@@ -144,6 +145,106 @@ public sealed class IntegrationArrBridgeTests
         Assert.Empty(readiness.Active());
         Assert.True(Assert.Single(released).Verified);
         manager.Verify(m => m.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId != root.Id || q.Recursive)), Times.Never());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InitiallyInvisibleImportsAreRetriedWithoutHoldingTheTitle(bool appears)
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        var series = fake.Index("/tv/Show", "series");
+        fake.AddLibrary("/tv", "tvshows");
+        const string file = "/tv/Show/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.ArrBridgeStableSeconds = new PluginConfiguration().ArrBridgeStableSeconds;
+        var releases = new List<ImportReadyRelease>();
+        readiness.Released += releases.Add;
+        fake.Discover = (_, _) =>
+        {
+            fake.Index(file, "episode");
+            fake.ReadBack(file, now.UtcDateTime, series: series.Id, season: Guid.NewGuid());
+        };
+        Assert.True(bridge.Enqueue(Import(config, 1, file), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Empty(readiness.Active());
+        if (!appears) await bridge.TickAsync(now.AddMinutes(2), default);
+        var visibleAt = now.AddSeconds(appears ? 4 : 121);
+        fake.Files[file] = (100, visibleAt.UtcDateTime);
+        await bridge.TickAsync(visibleAt, default);
+        await bridge.TickAsync(visibleAt.AddSeconds(4), default);
+        await bridge.TickAsync(visibleAt.AddSeconds(6), default);
+
+        if (appears)
+        {
+            Assert.Equal(file, Assert.Single(Assert.Single(fake.Refreshes).Paths));
+            Assert.True(Assert.Single(releases).Verified);
+        }
+        else
+        {
+            Assert.Empty(fake.Refreshes);
+            Assert.Empty(releases);
+        }
+        Assert.Empty(readiness.Active());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WindowsLookupDoesNotListTheMovieLibraryEveryTick(bool indexesAfterValidation)
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        const string rootPath = "D:/Movies";
+        const string arrPath = "D:/Movies/The thing (1982)/new.mkv";
+        const string diskPath = "D:/Movies/The Thing (1982)/new.mkv";
+        var root = fake.AddLibrary(rootPath, "movies");
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[arrPath] = (100, now.UtcDateTime);
+        fake.PathsByProvider[(true, 42)] = ["D:/Movies/The Thing (1982)/old.mkv"];
+        var jellyfinRoot = new Folder { Id = root.Id, Path = rootPath };
+        var children = Enumerable.Range(1, 1000).Select(id => (BaseItem)new Movie
+        {
+            Id = Guid.NewGuid(), ParentId = root.Id, Path = $"{rootPath}/Film {id}/a.mkv",
+        }).ToList();
+        var manager = new Mock<ILibraryManager>();
+        manager.Setup(m => m.FindByPath(It.IsAny<string>(), It.IsAny<bool?>())).Returns((string path, bool? _) =>
+            path == rootPath ? jellyfinRoot : children.FirstOrDefault(item => item.Path == path));
+        var listings = 0;
+        manager.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
+        {
+            if (query.ParentId != root.Id) return [];
+            listings++;
+            return children.ToArray();
+        });
+        var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
+        fake.Lookup = adapter.FindByPath;
+        fake.InvalidateLookup = adapter.InvalidatePathLookup;
+        if (indexesAfterValidation)
+        {
+            fake.Discover = (_, _) =>
+            {
+                var indexed = fake.Index(diskPath, "movie");
+                children.Add(new Movie { Id = indexed.Id, ParentId = root.Id, Path = diskPath });
+            };
+        }
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, arrPath, movie: true), Generation(config)));
+
+        for (var second = 0; second <= 60; second += 2)
+            await bridge.TickAsync(now.AddSeconds(second), default);
+
+        Assert.InRange(listings, 0, 1 + fake.Refreshes.Count);
+        if (indexesAfterValidation)
+        {
+            Assert.Single(fake.Refreshes);
+            fake.ReadBack(diskPath, now.AddSeconds(62).UtcDateTime, stamp: fake.Files[arrPath]);
+            await bridge.TickAsync(now.AddSeconds(62), default);
+            Assert.Empty(readiness.Active());
+        }
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
@@ -8,6 +9,8 @@ internal sealed record ArrProgressRow(long Id, int ArrId, int ProviderId, string
     int? Season, int? Episode, int? EpisodeEnd, int? EpisodeTvdbId, string? Mode, double? Pct, bool ImportDue)
 {
     internal string? DownloadId { get; init; }
+    internal int? ArrEpisodeId { get; init; }
+    internal bool ImportBlocked { get; init; }
     internal bool Live { get; init; }
     internal (string? Status, string? State, string? TrackedStatus) TransferState { get; init; }
 }
@@ -74,15 +77,23 @@ public sealed class ArrQueueSnapshot
     }
 
     /// <summary>Reads the current generation and combines queue and hold revisions without any I/O.</summary>
-    internal ArrProgressQueueView Read(long generation, BridgeImportReadiness readiness, bool arrival)
+    internal ArrProgressQueueView Read(long generation, BridgeImportReadiness readiness, bool arrival,
+        PluginConfiguration? config = null)
     {
         lock (_gate)
         {
-            // A request that overlapped a settings save must never clear a newer snapshot.
-            var current = _generation == generation;
+            ArrProgressQueue[] queues = [];
+            if (_generation == generation)
+                queues = _queues.Values.ToArray();
+            else if (generation > _generation && config != null)
+            {
+                // Until the watcher observes the save, keep rows for destinations still enabled.
+                queues = ArrProgressConfiguration.Destinations(config)
+                    .Select(destination => _queues.GetValueOrDefault(destination.Key)).OfType<ArrProgressQueue>().ToArray();
+            }
             var revision = ArrInstanceConfiguration.Hash(FormattableString.Invariant(
-                $"{generation}:{(current ? _queueRevision : string.Empty)}:{(arrival ? readiness.Revision : 0)}"));
-            return new(current ? _queues.Values.ToArray() : [], revision);
+                $"{generation}:{_queueRevision}:{(arrival ? readiness.Revision : 0)}"));
+            return new(queues, revision);
         }
     }
 

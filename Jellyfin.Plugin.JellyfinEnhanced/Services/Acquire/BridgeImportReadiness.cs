@@ -41,6 +41,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <summary>The season number from import history.</summary>
         public int? Season { get; init; }
 
+        internal bool NewFile { get; init; }
+
         /// <summary>When the gate started following it (UTC).</summary>
         public DateTimeOffset Began { get; init; }
 
@@ -140,6 +142,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// follow-up can then no longer publish it).
         /// </summary>
         public void Begin(string path, string generation, string? key, int? season = null, int? episode = null, int? episodeEnd = null)
+            => Begin(path, generation, key, season, episode, episodeEnd, newFile: false);
+
+        internal void Begin(string path, string generation, string? key, int? season, int? episode, int? episodeEnd, bool newFile)
         {
             var p = BridgePaths.PathKey(path);
             lock (_lock)
@@ -151,7 +156,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 }
                 if (_byPath.Count >= MaxEntries) Prune();
                 if (_byPath.Count >= MaxEntries) return;
-                _byPath[p] = new Entry(BridgePaths.Norm(path), generation, key, _now()) { Season = season, Episode = episode, EpisodeEnd = episodeEnd };
+                _byPath[p] = new Entry(BridgePaths.Norm(path), generation, key, _now()) { Season = season, Episode = episode, EpisodeEnd = episodeEnd, NewFile = newFile };
             }
             Bump();
         }
@@ -269,7 +274,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         private bool Holds(Entry e, DateTimeOffset now) => now - e.Began < MaxHold;
 
         private static ImportReadinessEntry Snapshot(Entry e, string state, DateTimeOffset? readyAt, string? reason)
-            => new() { Path = e.Path, Generation = e.Generation, Key = e.Key, Began = e.Began, State = state, Season = e.Season, Episode = e.Episode, EpisodeEnd = e.EpisodeEnd, ItemIds = e.Items.ToList(), ReadyAt = readyAt, Reason = reason };
+            => new() { Path = e.Path, Generation = e.Generation, Key = e.Key, Began = e.Began, State = state, Season = e.Season, Episode = e.Episode, EpisodeEnd = e.EpisodeEnd, NewFile = e.NewFile, ItemIds = e.Items.ToList(), ReadyAt = readyAt, Reason = reason };
 
         // Under the lock.
         private void Forget(Entry e)
@@ -323,6 +328,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
             public int? Season { get; init; }
             public int? Episode { get; init; }
             public int? EpisodeEnd { get; init; }
+            public bool NewFile { get; init; }
 
             public List<Guid> Items { get; } = new();
 
