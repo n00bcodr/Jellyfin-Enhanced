@@ -2325,6 +2325,41 @@
             return el;
         }
 
+        // A Sonarr/Radarr instance's Path Mappings (PathMappings, read by download progress and import pickup):
+        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share) and
+        // without a ".." segment. Returns one message per line the server would ignore (blank lines are fine).
+        function pathMappingProblems(text) {
+            var problems = [];
+            String(text || '').split(/\r?\n/).forEach(function(raw, index) {
+                var line = raw.trim();
+                if (!line) return;
+                var where = 'Line ' + (index + 1) + ' (' + line + ')';
+                var parts = line.split('|');
+                if (parts.length !== 2) {
+                    problems.push(where + ': put exactly one | between the Jellyfin path and the Sonarr/Radarr path.');
+                    return;
+                }
+                var sides = [parts[0].trim(), parts[1].trim()];
+                if (!sides[0] || !sides[1]) {
+                    problems.push(where + ': both paths are needed, jellyfin_path|arr_path.');
+                    return;
+                }
+                if (sides.some(function(side) { return !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(side); })) {
+                    problems.push(where + ': both paths must be absolute, such as /data/tv or D:\\Media.');
+                    return;
+                }
+                if (sides.some(function(side) { return /(^|[\\/])\.\.([\\/]|$)/.test(side); })) {
+                    problems.push(where + ': a path may not contain "..".');
+                }
+            });
+            return problems;
+        }
+
+        // Path Mappings as saved: each line trimmed, blank lines dropped.
+        function normalizePathMappings(text) {
+            return String(text || '').split(/\r?\n/).map(function(line) { return line.trim(); }).filter(Boolean).join('\n');
+        }
+
         function createInstanceCard(type, instance, startOpen) {
             var defaultName = type === 'sonarr' ? 'Sonarr' : 'Radarr';
             var namePlaceholder = type === 'sonarr' ? 'e.g., TV Shows, Anime' : 'e.g., Movies, 4K Movies';
@@ -2398,7 +2433,26 @@
             var mappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Map Jellyfin access URLs to this instance\'s URL. Format: jellyfin_url|arr_url (one per line). Useful for reverse-proxy setups.' });
             var mappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [mappingsLabel, mappingsTextarea, mappingsDesc]);
 
-            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer]);
+            // Path Mappings: where Jellyfin sees this instance's media when its folders differ from the
+            // instance's own (Docker volumes, a NAS share). Download progress and import pickup match files by path.
+            var serviceName = type === 'sonarr' ? 'Sonarr' : 'Radarr';
+            var pathMappingsLabel = createEl('label', { className: 'inputLabel inputLabelUnfocused', textContent: 'Path Mappings (optional)' });
+            var pathMappingsTextarea = createEl('textarea', { className: 'arr-instance-pathmappings jea-input', style: 'display:block; min-height: 4em; margin-top: 0.25em;', placeholder: 'jellyfin_path|arr_path (one per line)', 'aria-label': serviceName + ' path mappings' });
+            pathMappingsTextarea.value = instance.PathMappings || '';
+            var pathMappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Only needed when Jellyfin sees this instance\'s media under different folders than ' + serviceName + ' does. Format: jellyfin_path|arr_path, one per line, for example ' + (type === 'sonarr' ? '/media/tv|/data/tv' : '/media/movies|/data/movies') + '. Used by download progress and import pickup (Search & Manage).' });
+            var pathMappingsError = createEl('div', { className: 'fieldDescription arr-instance-pathmappings-error', style: 'color: #e5a00d; white-space: pre-line; display: none;', 'aria-live': 'polite' });
+            var pathMappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [pathMappingsLabel, pathMappingsTextarea, pathMappingsDesc, pathMappingsError]);
+            function showPathMappingProblems() {
+                var problems = pathMappingProblems(pathMappingsTextarea.value);
+                pathMappingsError.textContent = problems.join('\n');
+                pathMappingsError.style.display = problems.length ? '' : 'none';
+                if (problems.length) pathMappingsTextarea.setAttribute('aria-invalid', 'true');
+                else pathMappingsTextarea.removeAttribute('aria-invalid');
+            }
+            pathMappingsTextarea.addEventListener('input', showPathMappingProblems);
+            showPathMappingProblems();
+
+            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer, pathMappingsContainer]);
 
             // The card is a <details> element
             var card = document.createElement('details');
@@ -2618,16 +2672,26 @@
         function collectInstancesFromDom(selector, defaultName) {
             var out = [];
             var incomplete = [];
+            var pathProblems = [];
+            // Saved as written (trimmed); a line the server would ignore is named to the admin.
+            function pathMappingsOf(card, name) {
+                var area = card.querySelector('.arr-instance-pathmappings');
+                var text = area ? area.value : '';
+                pathMappingProblems(text).forEach(function(problem) { pathProblems.push({ name: name, problem: problem }); });
+                return normalizePathMappings(text);
+            }
             document.querySelectorAll(selector).forEach(function(card) {
                 var url = card.querySelector('.arr-instance-url').value.trim();
                 var apiKey = card.querySelector('.arr-instance-apikey').value.trim();
+                var name = card.querySelector('.arr-instance-name').value.trim() || defaultName;
                 if (url && apiKey) {
                     var enabledCb = card.querySelector('.arr-instance-enabled');
                     out.push({
-                        Name: card.querySelector('.arr-instance-name').value.trim() || defaultName,
+                        Name: name,
                         Url: url,
                         ApiKey: apiKey,
                         UrlMappings: card.querySelector('.arr-instance-urlmappings').value || '',
+                        PathMappings: pathMappingsOf(card, name),
                         // Default to true when the checkbox is missing (shouldn't happen, but
                         // guards against DOM surgery from another script).
                         Enabled: enabledCb ? enabledCb.checked : true
@@ -2638,7 +2702,7 @@
                     incomplete.push(card.querySelector('.arr-instance-name').value.trim() || defaultName);
                 }
             });
-            return { instances: out, incomplete: incomplete };
+            return { instances: out, incomplete: incomplete, pathProblems: pathProblems };
         }
 
         function saveArrInstances(config) {
@@ -2651,6 +2715,9 @@
                 var sonarrInstances = sonarrResult.instances;
                 sonarrResult.incomplete.forEach(function(name) {
                     incompleteWarnings.push('Sonarr instance "' + name + '" has a URL but no API key, so it was not saved.');
+                });
+                sonarrResult.pathProblems.forEach(function(p) {
+                    incompleteWarnings.push('Sonarr instance "' + p.name + '", Path Mappings: ' + p.problem + ' Download progress and import pickup ignore that line until it is fixed.');
                 });
                 config.SonarrInstances = JSON.stringify(sonarrInstances);
                 if (sonarrInstances.length > 0) {
@@ -2669,6 +2736,9 @@
                 var radarrInstances = radarrResult.instances;
                 radarrResult.incomplete.forEach(function(name) {
                     incompleteWarnings.push('Radarr instance "' + name + '" has a URL but no API key, so it was not saved.');
+                });
+                radarrResult.pathProblems.forEach(function(p) {
+                    incompleteWarnings.push('Radarr instance "' + p.name + '", Path Mappings: ' + p.problem + ' Download progress and import pickup ignore that line until it is fixed.');
                 });
                 config.RadarrInstances = JSON.stringify(radarrInstances);
                 if (radarrInstances.length > 0) {
@@ -3942,9 +4012,9 @@
             // Save multi-instance Sonarr/Radarr
             var arrIncompleteWarnings = saveArrInstances(config);
             if (arrIncompleteWarnings.length > 0) {
-                // Surface each incomplete-card warning to the admin before the save completes.
+                // Surface each incomplete-card or path-mapping warning to the admin before the save completes.
                 arrIncompleteWarnings.forEach(function(msg) {
-                    Dashboard.alert({ title: '⚠ Incomplete *arr instance', message: msg });
+                    Dashboard.alert({ title: '⚠ Check your Sonarr/Radarr instances', message: msg });
                 });
             }
             config.DefaultLanguage = document.querySelector('#DefaultLanguage').value || '';
@@ -5432,7 +5502,7 @@
             { parent: 'downloadsShowHistory', label: 'Show Download History Section', children: ['downloadsHistoryAdminOnly'] },
             { parent: 'downloadsPagePollingEnabled', label: 'Enable Auto-Refresh', children: ['downloadsPollIntervalSeconds'] },
             { parent: 'arrLinksEnabled', label: 'Enable *arr Links', children: ['showArrLinksAsText', 'arrLinksShowStatusSingle'] },
-            { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled'] },
+            { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] },
             { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter'] },
             { parent: 'arrTagsShowAsLinks', label: 'Show synced tags as links', children: ['arrTagsLinksFilter', 'arrTagsLinksHideFilter'] },
             { parent: 'audioLanguageTagSyncEnabled', label: 'Enable Audio Language Tags Sync', children: ['audioLanguageTagPrefix', 'audioLanguageTagShowAsLinks'] },
