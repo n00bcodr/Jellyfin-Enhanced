@@ -96,6 +96,24 @@ test("a link's filters narrow every row: its kind's rows only, Trending by what 
   assert.equal(h.hash(), at('jeType=movies&jeScore=7..'), 'already said as the page writes it');
 });
 
+test("on the TV layout Up from the first row goes to its View All link, then to the chosen type; lower rows and other layouts keep the remote's own move", async t => {
+  for (const tv of [true, false]) {
+    const h = setup(t, { routes: [[`${DISCOVER}/trending?page=1`, scored([[1, 'movie']])], [`${DISCOVER}/movies?page=1`, scored([[2, 'movie']])]] });
+    if (tv) h.document.documentElement.classList.add('layout-tv');
+    const P = h.load();
+    P.renderInto(h.tab());
+    await until(() => loaded(h), 'rows');
+    const up = item => item.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    const [first, second] = h.tab().querySelectorAll('.je-recommendations-section .card');
+    const link = h.tab().querySelector('.je-recommendations-section .sectionTitleTextButton');
+    assert.equal(up(second), true, 'a lower row is left to the remote');
+    assert.equal(up(first), !tv);
+    assert.equal(h.document.activeElement === link, tv);
+    assert.equal(up(link), !tv);
+    assert.equal(h.document.activeElement === h.tab().querySelector('.je-reco-tools [data-mode="mixed"]'), tv);
+  }
+});
+
 test("a choice on the tab replaces its address (no history entry, no navigation) and fills the rows again", async t => {
   const h = setup(t, { routes: [[`${DISCOVER}/tv?page=1`, scored([[21, 'tv']])], [`${DISCOVER}/movies?page=1`, scored([[31, 'movie']])]] });
   const P = h.load();
