@@ -580,6 +580,19 @@
     const rowsBox = document.createElement('div');
     rowsBox.className = 'je-reco-rows';
     container.appendChild(rowsBox);
+    // On a TV, Up from the first row goes to its View All link, and from there to the filters: Jellyfin's own
+    // navigation picks the header tab instead (from the link, and from any card not under it), which is nearer
+    // the middle of the screen than the filters at the end of the title bar.
+    rowsBox.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowUp' || !JE.core.ui.isTvLayout()) return;
+      const first = rowsBox.querySelector('.je-recommendations-section');
+      if (!first?.contains(e.target)) return;
+      const link = first.querySelector('.sectionTitleTextButton');
+      const to = link && link !== e.target ? link : tools.querySelector('.emby-tab-button-active');
+      if (!to) return;
+      e.preventDefault();
+      to.focus();
+    });
 
     let filled = '';
     let rowsController = null;
