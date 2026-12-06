@@ -15,6 +15,8 @@
 
     const CARD_TYPES = new Set(['Movie', 'Series', 'Season', 'Episode']);
     const HIDDEN = '.page.hide, .view.hide, [hidden]';
+    /** The details page's poster (progress-details.js rings it). */
+    const POSTER = '.detailImageContainer';
 
     /** Pauses and limits (tests shorten them). */
     const timing = {
@@ -67,14 +69,15 @@
     }
 
     /**
-     * Cards in shown views only (Jellyfin keeps hidden pages in the document for Back).
+     * Cards in shown views only (Jellyfin keeps hidden pages in the document for Back), never the
+     * details page's poster.
      * @param {string} [selector] Card selector.
      * @returns {Element[]} Cards.
      */
     function visibleCards(selector = '.card[data-id]') {
         const pages = [...document.querySelectorAll('.page:not(.hide)')];
         const roots = pages.length ? pages : [document];
-        return roots.flatMap(root => [...root.querySelectorAll(selector)]).filter(card => !card.closest(HIDDEN));
+        return roots.flatMap(root => [...root.querySelectorAll(selector)]).filter(card => !card.closest(HIDDEN) && !card.closest(POSTER));
     }
 
     /**
@@ -274,7 +277,10 @@
     }
 
     /**
-     * Starts watching cards that appeared since the last scan.
+     * Starts watching cards that appeared since the last scan. The details page's poster is a
+     * cardBuilder card too, but its ring is progress-details.js's (read with R3, which can see
+     * the title ready before `rev` moves): a cached card answer would repaint a stale one, so
+     * visibleCards() leaves it out.
      * @returns {void}
      */
     function scan() {

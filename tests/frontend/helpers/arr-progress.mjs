@@ -89,9 +89,16 @@ export function fakeIntersections() {
 /** A library card as jellyfin-web 12 draws it. */
 export const cardHtml = (id, type = 'Movie') => `<div class="card" data-id="${id}" data-type="${type}"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div></div></div></div>`;
 
+/**
+ * The details page's desktop/TV poster: jellyfin-web draws it with cardBuilder, so it carries the item's id and type.
+ * @param {string} [id] Item id (none: a bare card).
+ * @param {string} [type] Item type.
+ */
+export const posterHtml = (id, type = 'Episode') => `<div class="card"${id ? ` data-id="${id}" data-type="${type}"` : ''}><div class="cardImageContainer"></div></div>`;
+
 /** A details page with both posters (desktop/TV and phone) and Jellyfin's primary container. */
-export const detailsHtml = (type = 'Episode') => `<div id="itemDetailPage" class="page libraryPage" data-type="${type}">`
-  + '<div class="detailImageContainer"><div class="card"><div class="cardImageContainer"></div></div></div>'
+export const detailsHtml = (type = 'Episode', id) => `<div id="itemDetailPage" class="page libraryPage" data-type="${type}">`
+  + `<div class="detailImageContainer">${posterHtml(id, type)}</div>`
   + '<div class="detailImageContainer"><div class="cardImageContainer"></div></div>'
   + '<div class="detailPagePrimaryContainer"><div class="detailPagePrimaryContent"><div class="detailSection"></div></div>'
   + '<div class="mainDetailButtons"><button class="btnPlay" type="button"></button></div></div></div>';

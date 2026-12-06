@@ -7,7 +7,7 @@
 // Ported from #939's features-arr-arrival cases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SERVER_ID, cardHtml, detailsHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
+import { SERVER_ID, cardHtml, detailsHtml, posterHtml, fakeServer, hex, holdNext, httpError, setupProgress } from '../helpers/arr-progress.mjs';
 
 const OLD = '9dbfb432fc735d2d804ec29ba1bc8d7b';
 const NEW = '11864b571daf8f01b9b76a0a24db20e8';
@@ -28,7 +28,7 @@ function details(t, { id = OLD, type = 'Episode', body, server = fakeServer(), c
     let reads = 0;
     server.items.set(id, () => (typeof body === 'function' ? body(++reads, server) : body));
   }
-  return setupProgress(t, { html: detailsHtml(type), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=${context}`, server, ...rest });
+  return setupProgress(t, { html: detailsHtml(type, id), hash: `#/details?id=${id}&serverId=${SERVER_ID}&context=${context}`, server, ...rest });
 }
 
 /** Jellyfin's open dialog over the page; returns a function that closes it. */
@@ -444,7 +444,7 @@ test('back on a page whose item was deleted meanwhile, it still finds its succes
   let deleted = false;
   server.items.set(SERIES, season(4, { kind: 'series' }));
   server.items.set(OLD, () => (deleted ? httpError(404, 'gone') : episode(false)));
-  const h = setupProgress(t, { server, html: detailsHtml('Episode'), hash: `#/details?id=${OLD}&serverId=${SERVER_ID}` });
+  const h = setupProgress(t, { server, html: detailsHtml('Episode', OLD), hash: `#/details?id=${OLD}&serverId=${SERVER_ID}` });
   await h.D.update(false);
   h.navigate(`#/details?id=${SERIES}&serverId=${SERVER_ID}`);
   await h.D.update(false);
@@ -482,7 +482,7 @@ test('regression R1-9: an idle read still in transit when the card poller sees r
   const server = fakeServer({ next: 0.02 });
   server.items.set(OLD, () => movie(1, { next: null }));
   // A card on the same page keeps rev followed while the details read is out.
-  const html = detailsHtml('Movie').replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
+  const html = detailsHtml('Movie', OLD).replace(/<\/div>$/, `${cardHtml(hex(1))}</div>`);
   const h = setupProgress(t, { html, hash: `#/details?id=${OLD}&serverId=${SERVER_ID}&context=movies`, server });
   await h.D.update(false);
   assert.ok(await h.until(() => h.io.observed().length === 1));
@@ -512,4 +512,30 @@ test('regression R2-4: a details page loaded for a non-administrator is followed
   h.state.admin = true;
   h.switchUser();
   assert.ok(await h.until(() => posters(h).length === 2 && posters(h)[0].textContent === '30%'), 'the poster rings without a reload');
+});
+
+test('regression R2-17: the details poster is not a library card, so a cached card answer never repaints it after a redraw', async t => {
+  const server = fakeServer();
+  server.progress.set(OLD, { mode: 'almost' });
+  const h = details(t, { server, type: 'Movie', context: 'movies', body: () => movie(server.progress.has(OLD) ? 0 : 1) });
+  await h.D.update(false);
+  assert.ok(await h.until(() => posters(h).length === 2 && posters(h).every(a => a.classList.contains('je-arr-art-almost'))));
+  // The cards surface has had its look at the page; the poster is in view.
+  await h.sleep(20);
+  const poster = () => h.document.querySelector('.detailImageContainer .card');
+  h.io.intersect([poster()]);
+  await h.sleep(20);
+  // The import lands: R3 says ready before R2 has seen rev move.
+  server.progress.delete(OLD);
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 0), 'the page drops its ring');
+  // Jellyfin redraws its poster in place; the cards surface hears the mutation and the observer.
+  const box = h.document.querySelector('.detailImageContainer');
+  box.innerHTML = posterHtml(OLD, 'Movie');
+  h.bodyMutations.forEach(fn => fn([{ target: box, addedNodes: [poster()] }]));
+  await h.sleep(10);
+  h.io.intersect([poster()]);
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0, 'no stale ring on the redrawn poster');
+  assert.ok(!h.io.observed().includes(poster()), 'the poster is the details surface\'s alone');
 });
