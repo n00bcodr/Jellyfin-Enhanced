@@ -13712,6 +13712,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                                 : createdAtToken.ToString();
                         }
 
+                        // Approving an old request restarts the wait for Radarr/Sonarr, so the grace period
+                        // counts from the later of createdAt and updatedAt (Seerr bumps updatedAt on approval).
+                        string? updatedAtStr = null;
+                        var updatedAtToken = req["updatedAt"];
+                        if (updatedAtToken != null)
+                        {
+                            updatedAtStr = updatedAtToken.Type == Newtonsoft.Json.Linq.JTokenType.Date
+                                ? updatedAtToken.Value<DateTime>().ToString("o")
+                                : updatedAtToken.ToString();
+                        }
+
                         var tvdbId = media?["tvdbId"]?.Value<int?>();
                         if (type == "tv" && tvdbId is int sonarrId && sonarrNextAiring.TryGetValue(sonarrId, out var airsAt))
                         {
@@ -13719,7 +13730,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         }
 
                         var isOrphaned = !keysOnly
-                            && IsOrphanedRequest(mediaStatus, createdAtStr)
+                            && IsOrphanedRequest(mediaStatus, createdAtStr, updatedAtStr)
                             && await IsMissingFromArrAsync(type, tmdbId, tvdbId, (type == "tv" ? sonarrScope : radarrScope).Value, requestAborted);
 
                         // Worked out before the dates go, as the Coming Soon filter reads it.
@@ -14005,12 +14016,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(joined)), 0, 8);
         }
 
-        // Approved, not yet available, and older than the grace period (10 min) for Radarr to pick it up.
-        private static bool IsOrphanedRequest(string? mediaStatus, string? createdAt)
+        // Approved, not yet available, and past the grace period (10 min) for Radarr to pick it up. The
+        // period counts from the later of createdAt and updatedAt, so a just-approved old request is not
+        // looked up (and a "missing" answer cached) before Seerr has sent it on.
+        private static bool IsOrphanedRequest(string? mediaStatus, string? createdAt, string? updatedAt)
         {
             if (mediaStatus != "Approved" && mediaStatus != "Processing") return false;
-            return DateTimeOffset.TryParse(createdAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var created)
-                && created < DateTimeOffset.UtcNow.AddMinutes(-10);
+            var style = System.Globalization.DateTimeStyles.None;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            if (!DateTimeOffset.TryParse(createdAt, culture, style, out var since)) return false;
+            if (DateTimeOffset.TryParse(updatedAt, culture, style, out var updated) && updated > since) since = updated;
+            return since < DateTimeOffset.UtcNow.AddMinutes(-10);
         }
 
         // Coming soon: approved or processing with a future release date. Processing lists the rest.
