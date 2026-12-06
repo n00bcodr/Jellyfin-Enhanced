@@ -267,6 +267,10 @@
       "category": "Helpers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/LibrarySeriesResolver.cs",
+      "category": "Helpers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MatroskaLanguageCache.cs",
       "category": "Helpers"
     },
@@ -2209,22 +2213,29 @@
   ],
   "routes": [
     {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/progress",
+      "method": "Batch",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "following_attributes": []
+    },
+    {
       "verb": "GET",
-      "path": "/JellyfinEnhanced/rev",
+      "path": "/JellyfinEnhanced/arr/progress/rev",
       "method": "Revision",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
       "following_attributes": []
     },
     {
       "verb": "GET",
-      "path": "/JellyfinEnhanced/item/{id}",
+      "path": "/JellyfinEnhanced/arr/progress/item/{id}",
       "method": "Item",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
       "following_attributes": []
     },
     {
       "verb": "GET",
-      "path": "/JellyfinEnhanced/arrival",
+      "path": "/JellyfinEnhanced/arr/progress/arrival",
       "method": "Arrival",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
       "following_attributes": []
@@ -11483,8 +11494,8 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 548,
-    "routes": 238,
+    "files": 549,
+    "routes": 239,
     "configuration_properties": 814,
     "storage_references": 92,
     "scheduled_tasks": 17,
