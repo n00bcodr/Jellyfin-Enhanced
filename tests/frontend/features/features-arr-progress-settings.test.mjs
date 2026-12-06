@@ -225,3 +225,59 @@ test('regression R2-20: the Path Mappings docs name every rule the form and the 
   }
   assert.match(rulesText, /`\\media\\tv`/, 'arr-settings.md: a root-relative backslash path is absolute too');
 });
+
+/** The Poll Interval controls an administrator can see and edit now (the Requests card's, or a linked copy). */
+function reachableIntervals(h) {
+  return ['downloadsPollIntervalSeconds', 'downloadsPollIntervalSeconds--mirror']
+    .map(id => h.document.getElementById(id))
+    .filter(el => el && !el.disabled && !el.closest('.jea-dep-hidden') && !(el.closest('.jea-off') && el.closest('.jea-sub')));
+}
+
+test('regression R4-12: the Poll Interval that paces the ring and pickup stays editable with Auto-Refresh or the Requests page off', async t => {
+  for (const [name, stored] of [
+    ['auto-refresh off, ring on', { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: false }],
+    ['Requests page off, pickup on', { DownloadsPageEnabled: false, DownloadsPagePollingEnabled: true, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: true }],
+  ]) {
+    await t.test(name, async st => {
+      const h = await bootPage(st, { ...stored, DownloadsPollIntervalSeconds: 300 });
+      const shown = reachableIntervals(h);
+      assert.equal(shown.length, 1, 'one Poll Interval is shown and editable');
+      const field = shown[0];
+      assert.equal(field.value, '300', 'it shows the stored value');
+      assert.ok(field.closest('fieldset').textContent.includes('Enable Search in the item menu'), 'on the Search & Manage card');
+      const desc = h.document.querySelector(`.je-setting-description[data-desc-for="${field.id}"]`).textContent;
+      assert.doesNotMatch(desc, /only when auto-refresh/i);
+      assert.match(desc, /ring/i);
+      assert.match(desc, /pickup|imports/i);
+      assert.match(desc, /Sonarr\/Radarr/);
+      field.value = '60';
+      field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+      field.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+      const sent = await h.save();
+      assert.equal(sent.DownloadsPollIntervalSeconds, 60, 'and saves what the administrator typed');
+    });
+  }
+});
+
+test('regression R4-12: the Requests card\'s Poll Interval says it also paces the ring and pickup; it hides only when nothing uses it', async t => {
+  const h = await bootPage(t, { DownloadsPagePollingEnabled: true, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true });
+  const desc = h.document.querySelector('.je-setting-description[data-desc-for="downloadsPollIntervalSeconds"]').textContent;
+  assert.doesNotMatch(desc, /only when auto-refresh/i);
+  assert.match(desc, /ring/i);
+  assert.match(desc, /Sonarr\/Radarr/);
+  assert.ok(reachableIntervals(h).length >= 1);
+  // Nothing uses it: Auto-Refresh off, and the ring and pickup off (or Search off).
+  for (const stored of [
+    { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false },
+    { DownloadsPagePollingEnabled: false, ArrSearchEnabled: false, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true },
+  ]) {
+    const off = await bootPage(t, stored);
+    assert.deepEqual(reachableIntervals(off), [], JSON.stringify(stored));
+  }
+  // Turning the ring on shows it at once.
+  const live = await bootPage(t, { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false });
+  const ring = live.document.getElementById('arrStatusArtworkProgressEnabled');
+  ring.checked = true;
+  ring.dispatchEvent(new live.window.Event('change', { bubbles: true }));
+  assert.equal(reachableIntervals(live).length, 1);
+});

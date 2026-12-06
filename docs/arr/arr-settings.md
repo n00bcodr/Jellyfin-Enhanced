@@ -184,6 +184,7 @@ Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and e
 | **Enable Manage (monitor and add)** | Off | Also adds **Manage in Sonarr/Radarr**: turn monitoring on or off, add a movie or series an instance doesn't have yet, start a search, and follow its downloads. Available once **Enable Search in the item menu** is on. |
 | **Show download progress on artwork** | On | Draws a ring with the download's progress over the artwork of titles in a Sonarr or Radarr queue, on cards and details pages. Administrators only. Available once **Enable Search in the item menu** is on. |
 | **Pick up Sonarr/Radarr imports right away and refresh open pages** | On | When Sonarr or Radarr imports a file for a movie or series already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes in place. Brand-new movies and series still wait for the library scan. Add [Path Mappings](#path-mappings-per-instance) when Jellyfin and the instance see your media under different folders. Administrators only. Available once **Enable Search in the item menu** is on. |
+| **Poll Interval (seconds)** | 30 | Sets how often the ring and import pickup check Sonarr and Radarr; see "How often JE asks Sonarr and Radarr" under [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup). The same setting as **Poll Interval (seconds)** under [Requests Page Settings](#requests-page-settings), shown here while either switch above is on, so you can change it with the Requests page or its auto-refresh off. Form range 30–300 seconds. |
 
 Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See [Search and Manage](arr-features.md#search-and-manage) for how the dialogs work. See [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup) for the ring and the page refresh.
 
@@ -351,7 +352,7 @@ These are admin (server) settings:
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |
 | **Add the Custom Tabs entry for me** | Off | Creates a matching entry on save when the page and Custom Tabs mode are also enabled. |
 | **Enable Auto-Refresh** | On | Refreshes enabled sections; hidden browser tabs are skipped. |
-| **Poll Interval (seconds)** | 30 | Editable when **Enable Auto-Refresh** is on; form range 30–300 seconds. Save enforces a minimum of 30. |
+| **Poll Interval (seconds)** | 30 | How often enabled sections refresh. Shown when **Enable Auto-Refresh** is on; form range 30–300 seconds. Save enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
 
 !!! note "Download sources and viewer access"
     Queue/history require complete enabled Sonarr/Radarr credentials, not **Enable \*arr Links on Detail Pages**. Default viewer filtering also requires enabled/configured Seerr, a linked account, and matching requests. Without them, viewers can receive empty results.
