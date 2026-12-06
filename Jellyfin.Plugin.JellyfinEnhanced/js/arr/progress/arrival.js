@@ -48,6 +48,9 @@
     const DIALOGS = '.dialogContainer .dialog, .dialog.opened, [role="dialog"], [aria-modal="true"], .actionSheet, #jellyfin-enhanced-panel';
     /** Viewer actions that mean they moved the page themselves (their scroll position is theirs to keep). */
     const INTENTS = ['wheel', 'touchmove', 'keydown', 'mousedown'];
+    /** Presses that may move focus without a mousedown (a tap): with INTENTS, the viewer's focus is theirs to keep. */
+    const PRESSES = ['pointerdown', 'touchstart'];
+    const FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
     const KEYS_KEPT = 50;
 
     /**
@@ -798,12 +801,79 @@
     }
 
     /**
+     * What a focused control is, to find its like again: tag, Jellyfin's action and first class.
+     * @param {Element} n Element.
+     * @returns {{tag: string, action: string|null, cls: string}} Role.
+     */
+    function roleOf(n) {
+        return { tag: n.tagName, action: n.getAttribute('data-action'), cls: n.classList[0] || '' };
+    }
+
+    /**
+     * True when an element is a control of that role.
+     * @param {Element} n Element.
+     * @param {{tag: string, action: string|null, cls: string}} role Role.
+     * @returns {boolean} Same role.
+     */
+    function sameRole(n, role) {
+        return n.tagName === role.tag && n.getAttribute('data-action') === role.action && (n.classList[0] || '') === role.cls;
+    }
+
+    /**
+     * How to find the viewer's focused control after Jellyfin redraws the page: the node itself while it
+     * stays; else, inside the row or card it belongs to (data-id / data-index, which Jellyfin's lists and
+     * cards carry), the control of the same role; else the control of the same role at the same place.
+     * @param {HTMLElement} view Details page.
+     * @param {Element} focused Focused element (inside the view).
+     * @returns {Object} Key.
+     */
+    function focusKey(view, focused) {
+        const holder = focused.closest('[data-id], [data-index]');
+        const anchor = holder && view.contains(holder) ? holder : null;
+        const role = roleOf(focused);
+        const ancestors = [];
+        for (let n = anchor?.parentElement; n && n !== view; n = n.parentElement) ancestors.push(n);
+        return {
+            node: focused,
+            role,
+            nth: [...view.querySelectorAll(focused.tagName)].filter(n => sameRole(n, role)).indexOf(focused),
+            anchor: anchor && { id: anchor.getAttribute('data-id'), index: anchor.getAttribute('data-index'), self: anchor === focused, ancestors }
+        };
+    }
+
+    /**
+     * The control a focus key names in the page as it is now, or null.
+     * @param {HTMLElement} view Details page.
+     * @param {Object} key focusKey().
+     * @returns {HTMLElement|null} Element.
+     */
+    function refind(view, key) {
+        if (key.node.isConnected && view.contains(key.node)) return key.node;
+        if (key.anchor) {
+            const { id, index, self, ancestors } = key.anchor;
+            const matches = [...view.querySelectorAll('[data-id], [data-index]')]
+                .filter(n => n.getAttribute('data-id') === id && n.getAttribute('data-index') === index);
+            // The same row or card in the same list (the nearest of its old containers Jellyfin kept).
+            const kept = ancestors.find(n => n.isConnected && view.contains(n));
+            const anchor = matches.find(n => !kept || kept.contains(n)) || null;
+            if (anchor) {
+                if (self) return anchor;
+                return [...anchor.querySelectorAll(key.role.tag)].find(n => sameRole(n, key.role))
+                    || (anchor.matches(FOCUSABLE) ? anchor : anchor.querySelector(FOCUSABLE));
+            }
+            return null;
+        }
+        if (key.nth < 0) return null;
+        return [...view.querySelectorAll(key.role.tag)].filter(n => sameRole(n, key.role))[key.nth] || null;
+    }
+
+    /**
      * Has Jellyfin redraw its own details page for the same item: JE's copy of the item is
      * refreshed, then the page gets the view events a fresh show sends (its controller reads the
      * item again and draws Play, badges, media info and versions). Only the page hears them (they
      * don't bubble: no theme music, no router). Once it has redrawn, the ring is drawn again, the
-     * viewer's scroll position and focus stay (unless they moved meanwhile) and JE's page handlers
-     * run again. A season or series page counts the change drawn at once; a movie or episode page
+     * viewer's scroll position and focus stay (unless they moved meanwhile; focus on a row or card
+     * Jellyfin re-rendered goes to its new node) and JE's page handlers run again. A season or series page counts the change drawn at once; a movie or episode page
      * only once its redraw is seen to have taken (`settled`).
      * @param {Object} state Page state.
      * @param {Object} base What the page shows from now on.
@@ -819,11 +889,17 @@
         if (list) drew(state);
         const scroller = document.scrollingElement || document.documentElement;
         const top = scroller.scrollTop;
-        const focused = document.activeElement && document.activeElement !== document.body && state.view.contains(document.activeElement) ? document.activeElement : null;
+        const focused = document.activeElement && document.activeElement !== document.body && state.view.contains(document.activeElement) ? focusKey(state.view, document.activeElement) : null;
         let moved = false;
-        const mark = () => { moved = true; };
+        let acted = false;
+        const mark = () => { moved = true; acted = true; };
+        const act = () => { acted = true; };
         INTENTS.forEach(type => window.addEventListener(type, mark, { capture: true, passive: true }));
-        state.endSettle = () => INTENTS.forEach(type => window.removeEventListener(type, mark, { capture: true }));
+        PRESSES.forEach(type => window.addEventListener(type, act, { capture: true, passive: true }));
+        state.endSettle = () => {
+            INTENTS.forEach(type => window.removeEventListener(type, mark, { capture: true }));
+            PRESSES.forEach(type => window.removeEventListener(type, act, { capture: true }));
+        };
         try {
             const readAt = Date.now();
             const refreshed = JE.helpers?.getItemCached?.(state.id, { forceRefresh: true });
@@ -854,8 +930,10 @@
                 return;
             }
             if (!moved && scroller.scrollTop !== top) scroller.scrollTop = top;
+            // Focus lost with the node Jellyfin replaced (or moved by Jellyfin, not the viewer) goes back to its control.
             const active = document.activeElement;
-            if (focused && focused.isConnected && (!active || active === document.body)) focused.focus({ preventScroll: true });
+            const target = focused ? refind(state.view, focused) : null;
+            if (target && target !== active && (!active || active === document.body || (!acted && !active.closest(DIALOGS)))) target.focus({ preventScroll: true });
             if (!list) settled(state, base);
             JE.internals?.arrProgressDetails?.repaint?.();
             JE.core?.navigation?.replayViewShow?.(state.view);

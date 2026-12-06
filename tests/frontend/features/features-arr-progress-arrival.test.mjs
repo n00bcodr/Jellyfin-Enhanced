@@ -724,3 +724,76 @@ test('regression R3-15: a button losing focus to a held mouse press does not end
   h.window.dispatchEvent(new h.window.FocusEvent('blur'));
   assert.ok(await h.until(() => h.host.shows.length === 1), 'redrawn once the press is over');
 });
+
+/**
+ * A season page whose redraw re-renders its episode list and cast the way jellyfin-web does (innerHTML of
+ * `.childrenItemsContainer` and `#castContent`): every row and card is a new node with the same data-id.
+ */
+function seasonWithLists(t, body) {
+  const h = details(t, { id: SEASON, type: 'Season', body });
+  const rows = () => ['E01', 'E02', 'E03'].map((id, i) => `<button type="button" class="listItem listItem-button" data-id="${id}" data-index="${i}"><span class="listItemBody">${id}</span></button>`).join('');
+  const cast = () => ['P1', 'P2'].map(id => `<div class="card personCard" data-id="${id}"><div class="cardBox"><button type="button" class="cardImageContainer itemAction" data-action="link"></button></div></div>`).join('');
+  const section = h.view.querySelector('.detailSection');
+  section.innerHTML = '<div class="childrenItemsContainer itemsContainer"></div><div id="castContent" class="itemsContainer"></div>';
+  const render = () => {
+    section.querySelector('.childrenItemsContainer').innerHTML = rows();
+    section.querySelector('#castContent').innerHTML = cast();
+  };
+  render();
+  h.view.addEventListener('viewshow', render);
+  return h;
+}
+
+test('regression R3-16: focus on a row or card Jellyfin re-renders is kept across a redraw', async t => {
+  for (const kind of ['episode row', 'cast card button']) {
+    await t.test(kind, async st => {
+      let ready = 3;
+      const h = seasonWithLists(st, () => season(ready));
+      await h.D.update(false);
+      const target = kind === 'episode row'
+        ? h.view.querySelector('.listItem[data-id="E02"]')
+        : h.view.querySelector('.card[data-id="P2"] .itemAction');
+      target.focus();
+      ready = 4;
+      await h.D.update(true);
+      assert.ok(await h.until(() => h.host.shows.length === 1));
+      assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+      const active = h.document.activeElement;
+      assert.notEqual(active, target, 'Jellyfin rendered a new node');
+      if (kind === 'episode row') assert.equal(active.dataset.id, 'E02');
+      else {
+        assert.ok(active.classList.contains('itemAction'));
+        assert.equal(active.closest('.card')?.dataset.id, 'P2');
+      }
+    });
+  }
+});
+
+test('regression R3-16: focus the viewer moved during the redraw is never taken back', async t => {
+  let ready = 3;
+  const h = seasonWithLists(t, () => season(ready));
+  Object.assign(h.A.timing, { settle: 40 });
+  await h.D.update(false);
+  h.view.querySelector('.listItem[data-id="E02"]').focus();
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  // The viewer presses a key and moves on to E03 before the redraw settles.
+  h.window.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'ArrowDown' }));
+  h.view.querySelector('.listItem[data-id="E03"]').focus();
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  assert.equal(h.document.activeElement.dataset.id, 'E03');
+});
+
+test('regression R3-16: focus Jellyfin itself moves during the redraw (its TV autofocus to Play) goes back to the viewer\'s row', async t => {
+  let ready = 3;
+  const h = seasonWithLists(t, () => season(ready));
+  await h.D.update(false);
+  h.view.querySelector('.listItem[data-id="E02"]').focus();
+  // jellyfin-web's autoFocus after its children render (no key, no press from the viewer).
+  h.view.addEventListener('viewshow', () => h.view.querySelector('.btnPlay').focus());
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  assert.equal(h.document.activeElement.dataset.id, 'E02');
+});
