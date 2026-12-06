@@ -12,7 +12,9 @@
 //     then at the `next` of the last good read; what is shown stays;
 //   - disabled (404 "disabled"): everything stops and the rings go.
 // A read is dropped when the viewer left the page, the user changed or the
-// server switched (re-checked after every await). Nothing is read while the
+// server switched (re-checked after every await), and is made only on the view
+// jellyfin-web made for the item (the address changes before the item's view is
+// shown, so the outgoing view is never credited it). Nothing is read while the
 // tab is hidden; a read that came due meanwhile is made once it is shown.
 // jellyfin-web may write its poster boxes after the first read answered (or
 // again later): the ring is drawn again from what was last shown, unread.
@@ -47,6 +49,15 @@
      * @type {{page: HTMLElement, progress: Object|null, observer: MutationObserver|null}|null}
      */
     let posterWatch = null;
+    /**
+     * The item each details view was made for: view -> item id. jellyfin-web makes a new view
+     * element for every address it loads and restores it only for that address, and announces
+     * it with that address's own params (viewbeforeshow, viewshow). The address changes first,
+     * so for a moment the view on screen is still the outgoing item's: a read for the new item
+     * then is not this view's.
+     * @type {WeakMap<Element, string>}
+     */
+    const viewItems = new WeakMap();
 
     /**
      * The details page shown now, or null.
@@ -81,12 +92,38 @@
     }
 
     /**
-     * Whether a read still belongs to the page, item, user and server shown now.
+     * Records the item a details view was made for, from jellyfin-web's own announcement of it
+     * (the params of the address it was loaded or restored for).
+     * @param {Event} e A viewbeforeshow or viewshow event.
+     * @returns {void}
+     */
+    function bindView(e) {
+        const page = e.target;
+        if (!(page instanceof Element) || page.id !== 'itemDetailPage') return;
+        const id = JE.arrProgress.libraryId(e.detail?.params?.id);
+        if (id) viewItems.set(page, id);
+    }
+
+    /**
+     * Whether a details view may show an item: the view was made for it, or nothing is known of
+     * the view yet (shown before this module listened; its first read for the address records it).
+     * @param {Element} page Details view.
+     * @param {string} id Item id (normalised).
+     * @returns {boolean} The item's view.
+     */
+    function madeFor(page, id) {
+        const bound = viewItems.get(page);
+        return bound === undefined || bound === id;
+    }
+
+    /**
+     * Whether a read still belongs to the page, item, user and server shown now, and the page is
+     * the view made for that item.
      * @param {Object} state Read state.
      * @returns {boolean} Same context.
      */
     function sameContext(state) {
-        return state.page === visiblePage() && state.itemId === itemIdFromHash()
+        return state.page === visiblePage() && state.itemId === itemIdFromHash() && madeFor(state.page, state.id)
             && state.epoch === JE.session?.getEpoch?.()
             && state.userId === window.ApiClient?.getCurrentUserId?.()
             && state.serverId === serverIdentity();
@@ -214,6 +251,9 @@
             return;
         }
         if (current && !sameContext(current)) stop();
+        // The address moved on before jellyfin-web showed the item's own view: that view's
+        // viewshow (onViewPage) looks again. The outgoing view is never credited this item.
+        if (!madeFor(page, itemId)) return;
         if (document.hidden) {
             // Nothing is read for a hidden tab (each read keeps the server's arr-queue cadence fast).
             resumeOnShow = true;
@@ -240,6 +280,8 @@
                 stop();
                 return;
             }
+            // A view shown before this module listened: its first read made for it records its item.
+            if (!viewItems.has(page) && answer.outcome !== 'unavailable') viewItems.set(page, state.id);
             if (answer.outcome === 'disabled') {
                 // The off listener has stopped everything already.
                 stop();
@@ -367,6 +409,9 @@
     }
 
     document.addEventListener('visibilitychange', onVisibility);
+    // Capture: jellyfin-web's events bubble, JE's own redraw (arrival.js) does not.
+    document.addEventListener('viewbeforeshow', bindView, true);
+    document.addEventListener('viewshow', bindView, true);
     JE.arrProgress.onOff('details', (state) => {
         if (state.ring) clear();
         if (state.arrival) JE.internals?.arrProgressArrival?.drop?.();
