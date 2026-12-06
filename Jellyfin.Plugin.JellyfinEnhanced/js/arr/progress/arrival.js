@@ -356,13 +356,16 @@
     /**
      * Whether Jellyfin's own version picker lists `base`'s versions: as many of them, and, for another
      * set of as many, exactly the versions of JE's own read of the item made after `base` was read.
+     * A picker Jellyfin emptied on purpose (its form hidden: the play target can't choose a version,
+     * or can't play the item) never lists any, so there is nothing to check.
      * @param {Object} state Page state.
      * @param {Object} base Signature.
-     * @returns {boolean|null} True or false; null when there is nothing to check (one version, or no picker).
+     * @returns {boolean|null} True or false; null when there is nothing to check (one version, no picker, or one emptied on purpose).
      */
     function reconciled(state, base) {
         if (!(base?.versions > 1)) return null;
         const picker = state.view.querySelector('select.selectSource');
+        if (picker && !picker.options.length && picker.closest('.trackSelections.hide')) return null;
         if (picker) {
             state.pickerSeen = true;
             if (picker.options.length < base.versions) return false;

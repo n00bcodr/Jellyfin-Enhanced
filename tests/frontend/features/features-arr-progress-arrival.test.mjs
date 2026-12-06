@@ -683,3 +683,25 @@ test('regression R3-2: a season view restored with Back after its one redraw cat
   await h.sleep(40);
   assert.equal(h.host.shows.length, 2, 'still one redraw for that visit');
 });
+
+test('regression R3-14: a version picker Jellyfin empties on purpose (no PlayMediaSource, or cannot play) gets one redraw per version change', async t => {
+  let versions = 1;
+  const h = details(t, { type: 'Movie', context: 'movies', body: () => movie(versions) });
+  Object.assign(h.A.timing, { gap: 20 });
+  // jellyfin-web's renderTrackSelections hides the form and empties the picker when the play target can't pick a version.
+  const emptied = () => { h.view.querySelector('.detailSection').innerHTML = '<form class="trackSelections hide"><select class="selectSource"></select></form>'; };
+  emptied();
+  h.view.addEventListener('viewshow', emptied);
+  await h.D.update(false);
+  versions = 2;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 1, 'a picker that can never fill is nothing to wait for');
+  assert.equal(h.A.state()?.base?.versions, 2, 'the change counts as drawn');
+  versions = 3;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 2), 'the next version change redraws once');
+  await h.sleep(150);
+  assert.equal(h.host.shows.length, 2);
+});
