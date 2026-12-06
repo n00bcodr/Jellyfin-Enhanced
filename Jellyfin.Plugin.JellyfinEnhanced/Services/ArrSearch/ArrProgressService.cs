@@ -78,14 +78,35 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         return new { rev = view.Revision, next, items = result };
     }
 
-    /// <summary>Returns the details page's readiness, version fingerprint, and optional progress.</summary>
+    /// <summary>
+    /// Returns the details page's readiness, version fingerprint, and optional progress; null when the page is gone.
+    /// </summary>
     internal object? Item(BaseItem item, PluginConfiguration config, bool ring, bool arrival, DateTimeOffset now,
         Func<BaseItem, bool> canSee)
     {
+        // A kind JE does not follow (a person, collection, album, folder, plain video) gets an empty read: never "gone",
+        // and it does not renew the queue's interest.
+        if (ArrItemResolver.ResolveWithSeries(item, null).Kind == ArrMediaKind.Unknown)
+        {
+            return new
+            {
+                id = item.Id.ToString("N"),
+                kind = (string?)null,
+                key = (string?)null,
+                parentId = (string?)null,
+                ready = false,
+                versions = 0,
+                fp = ArrInstanceConfiguration.Hash(string.Empty),
+                readyEpisodes = (int?)null,
+                progress = (ArrProgressIndicator?)null,
+                next = (int?)null,
+                rev = Read(config, arrival, now, interest: false).Revision,
+            };
+        }
+
         var view = Read(config, arrival, now);
         var series = LibrarySeriesResolver.FindSeries(item, library);
         var title = ArrItemResolver.ResolveWithSeries(item, series);
-        if (title.Kind == ArrMediaKind.Unknown) return null;
 #if JF12
         if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
 #endif
@@ -184,9 +205,9 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             logger.LogDebug(exception, "Could not resolve arr progress for item {ItemId}", id);
     }
 
-    private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now)
+    private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now, bool interest = true)
     {
-        queue.MarkInterest(now);
+        if (interest) queue.MarkInterest(now);
         return queue.Read(ArrInstanceConfiguration.Capture(config).Generation, readiness, arrival, config);
     }
 

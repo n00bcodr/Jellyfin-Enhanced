@@ -1126,6 +1126,47 @@ public sealed class ApiArrProgressTests : IDisposable
         Assert.Equal(2, EpisodeQueries().Length);
     }
 
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("boxset")]
+    [InlineData("album")]
+    [InlineData("artist")]
+    [InlineData("playlist")]
+    [InlineData("video")]
+    [InlineData("person")]
+    public void R5_4_AVisibleItemOfAnUntrackedKindAnswersAnEmptyReadWithoutRenewingQueueInterest(string kind)
+    {
+        BaseItem item = kind switch
+        {
+            "folder" => new Folder(),
+            "boxset" => new MediaBrowser.Controller.Entities.Movies.BoxSet(),
+            "album" => new MediaBrowser.Controller.Entities.Audio.MusicAlbum(),
+            "artist" => new MediaBrowser.Controller.Entities.Audio.MusicArtist(),
+            "playlist" => new MediaBrowser.Controller.Playlists.Playlist(),
+            "video" => new TestVideo { Path = "/home/Clip.mkv" },
+            _ => new Person(),
+        };
+        item.Id = Guid.NewGuid();
+        item.Name = "Private title";
+        item.ParentId = _root.Id;
+        _items.Add(item.Id, item);
+        var now = DateTimeOffset.UtcNow;
+        Assert.False(_queue.HasInterest(now));
+
+        var result = _controller.Item(item.Id.ToString("N"));
+
+        // Looking at a person or collection keeps the watcher's slow queue cadence.
+        Assert.False(_queue.HasInterest(DateTimeOffset.UtcNow));
+        var read = Body(result);
+        Assert.Equal(item.Id.ToString("N"), read.GetProperty("id").GetString());
+        foreach (var empty in new[] { "kind", "key", "parentId", "readyEpisodes", "progress", "next" })
+            Assert.Equal(JsonValueKind.Null, read.GetProperty(empty).ValueKind);
+        Assert.False(read.GetProperty("ready").GetBoolean());
+        Assert.Equal(0, read.GetProperty("versions").GetInt32());
+        Assert.Equal(JsonValueKind.String, read.GetProperty("rev").ValueKind);
+        AssertNoTitlesOrPaths(read);
+    }
+
     private InternalItemsQuery[] EpisodeQueries() => _manager.Invocations
         .Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
         .Select(call => (InternalItemsQuery)call.Arguments[0])
@@ -1495,6 +1536,11 @@ public sealed class ApiArrProgressTests : IDisposable
 
         public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
             => [new() { Id = Id.ToString("N"), Path = Path, Size = Size }];
+    }
+
+    private sealed class TestVideo : Video
+    {
+        public override SourceType SourceType => SourceType.Library;
     }
 
     private sealed class TestEpisode : Episode
