@@ -224,13 +224,13 @@ When Sonarr or Radarr imports a file for a movie or series that is already in Je
     The server reads each enabled instance's queue on this schedule:
 
     - Every 3 seconds for a minute after a search or grab from Search and Manage.
-    - Every 5 seconds while a download is moving and an administrator's tab is checking progress, or sooner if the poll interval is shorter.
+    - Every 5 seconds while a download is moving and an administrator's tab is checking progress.
     - Once per **Poll Interval (seconds)** when either a download is moving or an administrator's tab is checking progress.
     - Every 5 minutes otherwise.
 
     History is read only with import pickup enabled. The server reads history every 5 seconds while an import is due, for up to two minutes after a queue row disappears, or while finishing a catch-up. It reads history every 15 seconds while a download is moving and every 5 minutes otherwise. A search or grab prompts one extra history read. The initial replay reads pages of recent history. Subsequent polls ask for changes since the last ARR history record, with a one-second overlap.
 
-    At the default 30-second poll interval with both features enabled, the baseline is 0.4 requests per minute with stuck downloads and no administrator tab checking progress, or 2.2 with the tab open. With a moving download it is 6 without a tab and 16 while a tab checks progress. These rates are per instance and assume one request per queue or history read. Extra queue pages, newly seen titles and imports can add requests. While a tab checks progress, each title in the queue is also looked up again every ten minutes, which adds one request a minute for every ten queued titles. With no tab open, a cached title is looked up again only when an import needs it.
+    At the default 30-second poll interval with both features enabled, the baseline is 0.4 requests per minute with stuck downloads and no administrator tab checking progress, or 2.2 with the tab open. With a moving download it is 6 without a tab and 16 while a tab checks progress. These rates are per instance and assume one request per queue or history read. Extra queue pages, newly seen titles and imports can add requests. While pickup's intake is full, for example after a large pack is imported during a library scan, the refused imports keep history at 5 seconds. Each refused import's episode and series is looked up once. An episode Sonarr can't resolve is looked up again after one minute and after five more. While a tab checks progress, each title in the queue is also looked up again every ten minutes, which adds one request a minute for every ten queued titles. With no tab open, a cached title is looked up again only when an import needs it.
 
 ## ARR Tags
 

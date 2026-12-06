@@ -22,3 +22,9 @@ test('Arr ring table names season packs as filling and limits blocked imports to
   assert.match(ring, /Downloading N%\*\* \| One download has a known percentage, including a season pack/);
   assert.match(ring, /blocked shows this ring only for movies or episodes that are still missing/);
 });
+
+test('Arr polling docs claim no live queue cadence below the 5-second floor', () => {
+  // The poll interval is clamped to 5-300 s, so a moving download is never read faster than every 5 seconds.
+  assert.match(polling, /Every 5 seconds while a download is moving/);
+  assert.doesNotMatch(polling, /sooner if the poll interval is shorter/);
+});

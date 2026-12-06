@@ -942,6 +942,17 @@ public sealed class IntegrationArrArrivalServiceTests
     }
 
     [Fact]
+    public void R4_13_ALiveDownloadIsReadEveryFiveSecondsWhateverThePollInterval()
+    {
+        // The documented live cadence: the configured interval is clamped to 5-300 s, so it can't go below 5 s.
+        foreach (var seconds in Enumerable.Range(0, 1001))
+        {
+            var config = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.PluginConfiguration { DownloadsPollIntervalSeconds = seconds };
+            Assert.Equal(5, ArrProgressConfiguration.LivePollSeconds(ArrProgressConfiguration.PollSeconds(config)));
+        }
+    }
+
+    [Fact]
     public async Task R4_1_RefusedLeanImportsAreLookedUpOnceWhileTheBridgeIsFull()
     {
         using var fixture = new CoreFixture();
