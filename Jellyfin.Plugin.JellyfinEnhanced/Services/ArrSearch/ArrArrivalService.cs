@@ -22,66 +22,92 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private static readonly TimeSpan StallAfter = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan TitleLifetime = TimeSpan.FromMinutes(10);
     private readonly Dictionary<string, DestinationState> _state = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task> _reads = new(StringComparer.Ordinal);
     private long _generation = -1;
 
     /// <summary>Runs the watcher on a one-second tick while enabled to honor odd-second cadences.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
-        do
+        try
         {
-            try
+            do
             {
-                var enabled = await TickAsync(JellyfinEnhanced.Instance?.Configuration, DateTimeOffset.UtcNow, stoppingToken).ConfigureAwait(false);
-                var period = TimeSpan.FromSeconds(enabled ? 1 : 2);
-                if (timer.Period != period) timer.Period = period;
+                try
+                {
+                    var enabled = await TickAsync(JellyfinEnhanced.Instance?.Configuration, DateTimeOffset.UtcNow,
+                        stoppingToken, waitForReads: false).ConfigureAwait(false);
+                    var period = TimeSpan.FromSeconds(enabled ? 1 : 2);
+                    if (timer.Period != period) timer.Period = period;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.Warning($"[Arr Arrival] Watcher failed ({ex.GetType().Name}).");
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.Warning($"[Arr Arrival] Watcher failed ({ex.GetType().Name}).");
-            }
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            await Task.WhenAll(_reads.Values).ConfigureAwait(false);
+        }
     }
 
-    /// <summary>Reads due destinations in parallel. The hosted loop awaits each tick before starting another.</summary>
-    internal async Task<bool> TickAsync(PluginConfiguration? config, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Schedules due destination reads. Tests can await their completion explicitly.</summary>
+    internal async Task<bool> TickAsync(PluginConfiguration? config, DateTimeOffset now, CancellationToken ct,
+        bool waitForReads = true)
     {
+        foreach (var key in _reads.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).ToArray())
+            _reads.Remove(key);
         var (ring, arrival) = ArrProgressConfiguration.Gates(config);
-        if (!ring && !arrival)
+        var generation = config == null ? -1 : ArrInstanceConfiguration.Capture(config).Generation;
+        var destinations = config == null ? [] : ArrProgressConfiguration.Destinations(config).ToArray();
+        if (_generation != generation)
         {
-            _state.Clear();
-            snapshot.Reset(-1);
-            _generation = -1;
-            return false;
-        }
+            foreach (var key in _state.Keys.Except(destinations.Select(destination => destination.Key)).ToArray())
+                _state.Remove(key);
+            foreach (var destination in destinations)
+            {
+                var mappings = ArrPathMapping.Parse(destination.Instance.PathMappings);
+                if (_state.TryGetValue(destination.Key, out var state) && !state.Mappings.SequenceEqual(mappings))
+                    _state.Remove(destination.Key);
+            }
 
-        var captured = ArrInstanceConfiguration.Capture(config!);
-        if (_generation != captured.Generation)
-        {
-            _generation = captured.Generation;
-            _state.Clear();
-            snapshot.Reset(_generation);
+            _generation = generation;
+            snapshot.Reset(ring || arrival ? generation : -1, _state.Keys.ToHashSet());
         }
+        if (!ring && !arrival) return false;
 
-        var destinations = config!.GetEnabledSonarrInstances().Select(i => new ArrProgressDestination("sonarr", i))
-            .Concat(config.GetEnabledRadarrInstances().Select(i => new ArrProgressDestination("radarr", i)))
-            .DistinctBy(destination => destination.Key);
         var poll = ArrProgressConfiguration.PollSeconds(config!);
-        var reads = new List<Task>();
         foreach (var destination in destinations)
         {
             if (!_state.TryGetValue(destination.Key, out var state))
-                _state[destination.Key] = state = new DestinationState(now.AddMinutes(-30));
-            reads.Add(ReadDestinationAsync(destination, state, captured.Generation, arrival, poll, now, ct));
+                _state[destination.Key] = state = new DestinationState(ArrPathMapping.Parse(destination.Instance.PathMappings));
+            if (!_reads.ContainsKey(destination.Key))
+                _reads[destination.Key] = RunDestinationAsync(destination, state, generation, arrival, poll, now, ct);
         }
 
-        await Task.WhenAll(reads).ConfigureAwait(false);
+        if (waitForReads) await Task.WhenAll(_reads.Values).ConfigureAwait(false);
         return true;
+    }
+
+    private async Task RunDestinationAsync(ArrProgressDestination destination, DestinationState state, long generation,
+        bool arrival, int poll, DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            await ReadDestinationAsync(destination, state, generation, arrival, poll, now, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"[Arr Arrival] Watcher failed ({ex.GetType().Name}).");
+        }
     }
 
     private async Task ReadDestinationAsync(ArrProgressDestination destination, DestinationState state, long generation,
@@ -93,21 +119,24 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         if (now >= state.NextStallAt) PublishQueue(destination, state, generation, now);
         var watching = snapshot.HasInterest(now);
         var hasLiveRows = state.VisibleRows.Any(row => row.Live);
-        var queueSeconds = ArrQueueSnapshot.HasRecentWrite(now, write) ? 3
-            : watching && hasLiveRows ? ArrProgressConfiguration.LivePollSeconds(poll)
+        var queueCadence = watching && hasLiveRows ? ArrProgressConfiguration.LivePollSeconds(poll)
             : watching || hasLiveRows ? poll : 300;
+        var queueSeconds = ArrQueueSnapshot.HasRecentWrite(now, write) ? 3 : queueCadence;
         // A queue read begun before an admission cannot publish afterward.
         var publish = false;
-        if (wake || now >= state.QueueAt.AddSeconds(queueSeconds))
+        if (state.QueueBackoff.Due(now, wake || now >= state.QueueAt.AddSeconds(queueSeconds)))
         {
-            state.QueueAt = now;
+            var started = Stopwatch.GetTimestamp();
             var result = await ReadQueueAsync(destination, state, generation, now, ct).ConfigureAwait(false);
-            if (result is { } read && generation == ArrInstanceConfiguration.Generation)
+            if (generation != ArrInstanceConfiguration.Generation) return;
+            state.QueueAt = now;
+            state.QueueBackoff.Record(result.HasValue, now + Stopwatch.GetElapsedTime(started), queueCadence);
+            if (result is { } read)
             {
                 var ids = read.Rows.Select(row => row.Id).ToHashSet();
                 foreach (var gone in state.Rows.Where(row => !ids.Contains(row.Id)))
                 {
-                    if (!IsHidden(state, gone))
+                    if (arrival && !IsHidden(state, gone))
                         state.Disappeared[gone.Id] = (gone, now.AddMinutes(2));
                     state.HistoryAt = DateTimeOffset.MinValue;
                 }
@@ -141,16 +170,24 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                 state.HistoryAt = DateTimeOffset.MinValue;
         }
 
-        if (!arrival || generation != ArrInstanceConfiguration.Generation) return;
+        if (!arrival)
+        {
+            state.Disappeared.Clear();
+            return;
+        }
+        if (generation != ArrInstanceConfiguration.Generation) return;
         foreach (var expired in state.Disappeared.Where(pair => pair.Value.Until <= now).ToArray())
             state.Disappeared.Remove(expired.Key);
         var historySeconds = state.History != null || state.Refused || state.Disappeared.Count > 0
             || state.VisibleRows.Any(row => row.ImportDue) ? 5
             : state.VisibleRows.Any(row => row.Live) ? 15 : 300;
-        if (wake || now >= state.HistoryAt.AddSeconds(historySeconds))
+        if (state.HistoryBackoff.Due(now, wake || now >= state.HistoryAt.AddSeconds(historySeconds)))
         {
+            var started = Stopwatch.GetTimestamp();
+            var success = await ReadHistoryAsync(destination, state, generation, now, ct).ConfigureAwait(false);
+            if (generation != ArrInstanceConfiguration.Generation) return;
             state.HistoryAt = now;
-            await ReadHistoryAsync(destination, state, generation, now, ct).ConfigureAwait(false);
+            state.HistoryBackoff.Record(success, now + Stopwatch.GetElapsedTime(started), historySeconds);
         }
     }
 
@@ -257,8 +294,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             entries.Add((id, record));
         }
 
-        // A truncated listing can update known rows but cannot evict ones it did not read.
-        if (truncated && state.Rows.Any(old => !ids.Contains(old.Id))) return null;
+        // Publish the current capped window even when its membership changes.
         if (!truncated)
             foreach (var id in state.Titles.Keys.Where(id => !titles.ContainsKey(id)).ToArray())
                 state.Titles.Remove(id);
@@ -266,20 +302,22 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var lookups = titles.Keys.Where(id => !state.Titles.TryGetValue(id, out var title) || title.Expires <= now).ToArray();
         var resolved = new ConcurrentDictionary<int, (JsonNode? Node, string? Error)>();
         var options = new ParallelOptions { MaxDegreeOfParallelism = ConcurrentTitleLookups, CancellationToken = ct };
-        await Parallel.ForEachAsync(lookups, options, async (id, token) =>
+        if (lookups.Length > 0)
         {
-            var remaining = ArrHttp.LookupTimeout - Stopwatch.GetElapsedTime(start);
-            if (remaining > TimeSpan.Zero)
+            await Parallel.ForEachAsync(lookups, options, async (id, token) =>
             {
-                resolved[id] = await http.SendAsync(destination.Instance, HttpMethod.Get,
-                    $"/api/v3/{(destination.Movie ? "movie" : "series")}/{id}", null,
-                    remaining, token, generation: generation).ConfigureAwait(false);
-            }
-        }).ConfigureAwait(false);
+                var remaining = ArrHttp.LookupTimeout - Stopwatch.GetElapsedTime(start);
+                if (remaining > TimeSpan.Zero)
+                {
+                    resolved[id] = await http.SendAsync(destination.Instance, HttpMethod.Get,
+                        $"/api/v3/{(destination.Movie ? "movie" : "series")}/{id}", null,
+                        remaining, token, generation: generation).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+        }
 
         var rows = new List<ArrProgressRow>(records.Count);
         var previous = state.Rows.ToDictionary(row => row.Id);
-        var mappings = ArrPathMapping.Parse(destination.Instance.PathMappings);
         foreach (var (arrId, entries) in titles)
         {
             if (!state.Titles.TryGetValue(arrId, out var title) || title.Expires <= now)
@@ -302,7 +340,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                 state.Titles[arrId] = title;
             }
 
-            var titlePath = title.Path is { } path && BridgePaths.IsAbsoluteSafe(path) ? BridgePaths.Map(path, mappings).Path : null;
+            var titlePath = title.Path is { } path && BridgePaths.IsAbsoluteSafe(path) ? BridgePaths.Map(path, state.Mappings).Path : null;
             foreach (var (id, record) in entries)
                 rows.Add(MapQueueRow(record, id, arrId, title.Provider, titlePath));
         }
@@ -355,18 +393,18 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         };
     }
 
-    private async Task ReadHistoryAsync(ArrProgressDestination destination, DestinationState state, long generation,
+    private async Task<bool> ReadHistoryAsync(ArrProgressDestination destination, DestinationState state, long generation,
         DateTimeOffset now, CancellationToken ct)
     {
         // Arr's /history/since returns an unbounded array. Read date-sorted pages until
         // reaching the overlapped watermark. Carry an unfinished scan into the next tick.
-        var scan = state.History ?? new HistoryRead(now, state.Watermark.AddSeconds(-1));
+        var scan = state.History ?? new HistoryRead(state.Watermark?.AddSeconds(-1), state.ReplayStart);
         var include = destination.Movie ? "includeMovie=true" : "includeSeries=true&includeEpisode=true";
         var started = Stopwatch.GetTimestamp();
         for (var count = 0; count < HistoryPagesPerTick; count++)
         {
             var remaining = ArrHttp.LookupTimeout - Stopwatch.GetElapsedTime(started);
-            if (remaining <= TimeSpan.Zero) return;
+            if (remaining <= TimeSpan.Zero) return false;
             var result = await http.SendAsync(destination.Instance, HttpMethod.Get,
                 $"/api/v3/history?{include}&sortKey=date&sortDirection=descending&pageSize={HistoryPageSize}&page={scan.Page}",
                 null, remaining, ct, generation: generation).ConfigureAwait(false);
@@ -375,34 +413,42 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                 || IntN(envelope["page"]) != scan.Page || LongN(envelope["totalRecords"]) is not long total
                 || total < 0 || records.Count > HistoryPageSize
                 || (records.Count < HistoryPageSize && total > (scan.Page - 1L) * HistoryPageSize + records.Count))
-                return;
+                return false;
 
             var imports = new List<HistoryImport>();
             var reachedWatermark = false;
+            var newest = scan.Newest;
+            var replayStart = scan.ReplayStart;
             foreach (var record in records)
             {
                 if (record is not JsonObject row || !DateTimeOffset.TryParse(Str(row["date"]),
-                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) return;
-                if (date < scan.Since)
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) return false;
+                newest = newest is { } previous && previous > date ? previous : date;
+                // The first date of a descending scan anchors replay to the destination's clock.
+                replayStart ??= date.AddMinutes(-30);
+                if (date < scan.Since || date < replayStart)
                 {
                     reachedWatermark = true;
                     break;
                 }
 
-                if (date >= state.ReplayStart && ParseImport(destination, row, date) is { } entry) imports.Add(entry);
+                if (ParseImport(destination, row, date) is { } entry) imports.Add(entry);
             }
 
+            scan.Newest = newest;
+            scan.ReplayStart = replayStart;
             scan.Imports.AddRange(imports);
             if (reachedWatermark || (long)scan.Page * HistoryPageSize >= total)
             {
                 state.History = null;
                 AdmitHistory(destination, state, generation, now, scan);
-                return;
+                return true;
             }
 
             scan.Page++;
             state.History = scan;
         }
+        return true;
     }
 
     private void AdmitHistory(ArrProgressDestination destination, DestinationState state, long generation,
@@ -430,7 +476,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
                 if (!state.HiddenDownloads.TryGetValue(downloadId, out var hidden))
                     state.HiddenDownloads[downloadId] = hidden = [];
                 if (destination.Movie) hidden.Clear();
-                hidden.Add(new(entry, now.AddMinutes(2)));
+                hidden.Add(new(entry, destination.Movie ? now.AddMinutes(2) : null));
                 publish |= state.VisibleRows.Any(row => string.Equals(row.DownloadId, downloadId, StringComparison.OrdinalIgnoreCase)
                     && ImportedRow(entry, row));
             }
@@ -445,8 +491,11 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
 
         if (publish) PublishQueue(destination, state, generation, now);
         state.Refused = refused.HasValue;
-        state.Watermark = refused is { } oldest && oldest < scan.StartedAt ? oldest : scan.StartedAt;
-        foreach (var past in state.Seen.Where(pair => pair.Value.Date < state.Watermark.AddSeconds(-1)).ToArray())
+        if (scan.Newest is not { } newest) return;
+        state.ReplayStart = scan.ReplayStart;
+        if (state.Watermark is { } previous && previous > newest) newest = previous;
+        state.Watermark = refused is { } oldest && oldest < newest ? oldest : newest;
+        foreach (var past in state.Seen.Where(pair => pair.Value.Date < state.Watermark.Value.AddSeconds(-1)).ToArray())
             state.Seen.Remove(past.Key);
     }
 
@@ -491,25 +540,56 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private sealed record HistoryImport(ArrImport Import, DateTimeOffset Date, int ArrId, string? DownloadId,
         string? FileId, ImportedEpisode[] Episodes);
     private sealed record ImportedEpisode(int? Season, int? Start, int? End, int? TvdbId);
-    private sealed record HiddenImport(HistoryImport Import, DateTimeOffset Until);
+    private sealed record HiddenImport(HistoryImport Import, DateTimeOffset? Until);
     private sealed record TitleIdentity(int Provider, string? Path, DateTimeOffset Expires);
     private readonly record struct RowTiming(DateTimeOffset ChangedAt, bool DisplayChanged);
 
-    private sealed class HistoryRead(DateTimeOffset startedAt, DateTimeOffset since)
+    private sealed class HistoryRead(DateTimeOffset? since, DateTimeOffset? replayStart)
     {
-        public DateTimeOffset StartedAt { get; } = startedAt;
-        public DateTimeOffset Since { get; } = since;
+        public DateTimeOffset? Since { get; } = since;
+        public DateTimeOffset? ReplayStart { get; set; } = replayStart;
+        public DateTimeOffset? Newest { get; set; }
         public int Page { get; set; } = 1;
         public List<HistoryImport> Imports { get; } = [];
     }
 
-    private sealed class DestinationState(DateTimeOffset replayStart)
+    private sealed class PollBackoff
     {
-        public DateTimeOffset ReplayStart { get; } = replayStart;
-        public DateTimeOffset Watermark { get; set; } = replayStart;
+        private int _failures;
+        private DateTimeOffset _retryAt;
+
+        public bool Due(DateTimeOffset now, bool ordinarilyDue) =>
+            _failures == 0 ? ordinarilyDue : now >= _retryAt;
+
+        public void Record(bool success, DateTimeOffset completed, int cadence)
+        {
+            if (success)
+            {
+                _failures = 0;
+                return;
+            }
+
+            _failures = Math.Min(_failures + 1, 4);
+            _retryAt = completed.AddSeconds(_failures switch
+            {
+                1 => 5,
+                2 => 15,
+                3 => 60,
+                _ => cadence,
+            });
+        }
+    }
+
+    private sealed class DestinationState(ArrPathMapping[] mappings)
+    {
+        public ArrPathMapping[] Mappings { get; } = mappings;
+        public DateTimeOffset? ReplayStart { get; set; }
+        public DateTimeOffset? Watermark { get; set; }
         public HistoryRead? History { get; set; }
         public DateTimeOffset QueueAt { get; set; } = DateTimeOffset.MinValue;
         public DateTimeOffset HistoryAt { get; set; } = DateTimeOffset.MinValue;
+        public PollBackoff QueueBackoff { get; } = new();
+        public PollBackoff HistoryBackoff { get; } = new();
         public long WriteTicks { get; set; }
         public bool Refused { get; set; }
         public DateTimeOffset NextStallAt { get; set; } = DateTimeOffset.MaxValue;

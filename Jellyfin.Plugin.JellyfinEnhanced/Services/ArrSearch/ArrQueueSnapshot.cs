@@ -69,10 +69,7 @@ public sealed class ArrQueueSnapshot
                         .Select(row => (row, now.AddMinutes(2)))).ToArray()
                 : [];
             _queues[destination.Key] = new ArrProgressQueue(destination.Key, destination.Movie, rows, recent);
-            var parts = _queues.Values.OrderBy(queue => queue.InstanceKey, StringComparer.Ordinal)
-                .SelectMany(queue => queue.Rows.OrderBy(row => row.Id).Select(row => string.Create(CultureInfo.InvariantCulture,
-                    $"{queue.InstanceKey}:{row.Id}:{row.ProviderId}:{row.TitlePath}:{row.Season}:{row.Episode}:{row.EpisodeEnd}:{row.EpisodeTvdbId}:{row.Mode}:{row.Pct}:{row.Live}:{row.ImportDue}")));
-            _queueRevision = ArrInstanceConfiguration.Hash(string.Join('\n', parts));
+            UpdateRevision();
         }
     }
 
@@ -89,15 +86,26 @@ public sealed class ArrQueueSnapshot
         }
     }
 
-    /// <summary>Discards destination state after a settings generation changes.</summary>
-    internal void Reset(long generation)
+    /// <summary>Moves to a settings generation, retaining snapshots for unchanged destinations.</summary>
+    internal void Reset(long generation, IReadOnlySet<string>? retained = null)
     {
         lock (_gate)
         {
             if (_generation == generation) return;
-            _queues.Clear();
-            _queueRevision = string.Empty;
+            if (retained == null) _queues.Clear();
+            else
+                foreach (var key in _queues.Keys.Where(key => !retained.Contains(key)).ToArray())
+                    _queues.Remove(key);
+            UpdateRevision();
             _generation = generation;
         }
+    }
+
+    private void UpdateRevision()
+    {
+        var parts = _queues.Values.OrderBy(queue => queue.InstanceKey, StringComparer.Ordinal)
+            .SelectMany(queue => queue.Rows.OrderBy(row => row.Id).Select(row => string.Create(CultureInfo.InvariantCulture,
+                $"{queue.InstanceKey}:{row.Id}:{row.ProviderId}:{row.TitlePath}:{row.Season}:{row.Episode}:{row.EpisodeEnd}:{row.EpisodeTvdbId}:{row.Mode}:{row.Pct}:{row.Live}:{row.ImportDue}")));
+        _queueRevision = ArrInstanceConfiguration.Hash(string.Join('\n', parts));
     }
 }

@@ -57,7 +57,10 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 var title = ArrItemResolver.ResolveWithSeries(item, series);
                 if (title.Kind == ArrMediaKind.Unknown) continue;
                 var activity = Activity(item, title, series, view, holds, copies, now);
-                if (Compose(activity, item is Video && Playable(item)) is { } progress)
+                var upgrade = item is Video && Playable(item);
+                if (activity.Aggregate && series != null && activity.Rows.Count > 0)
+                    upgrade = AreEpisodeUpgrades(activity.Rows, PlayableEpisodes(item, series, activity.Rows, canSee));
+                if (Compose(activity, upgrade) is { } progress)
                 {
                     live |= activity.Rows.Any(row => row.Live);
                     finishing |= progress.Mode == "almost" && (activity.Held || activity.Rows.Any(row => row.ImportDue));
@@ -91,18 +94,19 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var activity = Activity(item, title, series, view, holds, new(), now);
         var aggregate = item is Season or Series;
         var playable = Playable(item);
+        var upgrade = item is Video && playable;
         var (versions, fp) = VersionFacts(item);
         int? readyEpisodes = null;
         if (aggregate && series != null)
         {
             var titleHolds = holds?[TitleKey(title)].ToArray() ?? [];
-            readyEpisodes = Episodes(series.Id).Count(episode =>
-                (item is not Season season || episode.ParentIndexNumber == season.IndexNumber)
-                && Playable(episode) && (!arrival || (!readiness.Pending(episode.Id, episode.Path)
-                    && !titleHolds.Any(hold => EpisodeHoldMatches(hold, episode, series.Path)))) && canSee(episode));
+            var episodes = PlayableEpisodes(item, series, activity.Rows, canSee).ToArray();
+            readyEpisodes = episodes.Count(episode => !arrival || (!readiness.Pending(episode.Id, episode.Path)
+                && !titleHolds.Any(hold => EpisodeHoldMatches(hold, episode, series.Path))));
+            upgrade = AreEpisodeUpgrades(activity.Rows, episodes);
         }
 
-        var progress = Compose(activity, item is Video && playable);
+        var progress = Compose(activity, upgrade);
         var poll = ArrProgressConfiguration.PollSeconds(config);
         return new
         {
@@ -250,6 +254,41 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         => leftSeason.HasValue && leftSeason == rightSeason && leftStart is int left && rightStart is int right
             && right <= (leftEnd ?? left) && (rightEnd ?? right) >= left;
 
+    private IEnumerable<Episode> PlayableEpisodes(BaseItem item, Series series, List<ArrProgressRow> rows,
+        Func<BaseItem, bool> canSee) =>
+        Episodes(series.Id, (item as Season)?.IndexNumber, rows.Any(row => row.EpisodeTvdbId is > 0))
+            .Where(episode => (item is not Season season || episode.ParentIndexNumber == season.IndexNumber)
+                && Playable(episode) && canSee(episode));
+
+    private static bool AreEpisodeUpgrades(List<ArrProgressRow> rows, IEnumerable<Episode> episodes)
+    {
+        if (rows.Count == 0) return false;
+
+        var bySeason = episodes.OrderBy(episode => episode.IndexNumber).ToLookup(episode => episode.ParentIndexNumber);
+        var providers = rows.Any(row => row.EpisodeTvdbId is > 0)
+            ? bySeason.SelectMany(season => season).Select(episode => ArrItemResolver.ProviderInt(episode, "Tvdb")).ToHashSet()
+            : null;
+        return rows.All(CoversPlayableEpisodes);
+
+        bool CoversPlayableEpisodes(ArrProgressRow row)
+        {
+            if (row.EpisodeTvdbId is > 0 && providers?.Contains(row.EpisodeTvdbId) == true
+                && row.EpisodeEnd.GetValueOrDefault() <= row.Episode.GetValueOrDefault()) return true;
+            if (row.Season is not int season || row.Episode is not int first) return false;
+
+            var last = row.EpisodeEnd ?? first;
+            long next = first;
+            foreach (var episode in bySeason[season])
+            {
+                if (episode.IndexNumber is not int number) continue;
+                if (number > next) break;
+                next = Math.Max(next, (long)(episode.IndexNumberEnd ?? number) + 1);
+                if (next > last) return true;
+            }
+            return false;
+        }
+    }
+
     private static ArrProgressIndicator? Compose(ItemActivity activity, bool upgrade)
     {
         var rows = activity.Rows;
@@ -270,16 +309,23 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         DtoOptions = new DtoOptions(false) { Fields = [ItemFields.ProviderIds] },
     }).ToArray();
 
-    private IEnumerable<Episode> Episodes(Guid seriesId)
+    private IEnumerable<Episode> Episodes(Guid seriesId, int? seasonNumber = null, bool includeProviderIds = false)
     {
         if (seriesId == Guid.Empty) return [];
         return library.GetItemList(new InternalItemsQuery
         {
             IncludeItemTypes = [BaseItemKind.Episode],
             AncestorIds = [seriesId],
+            ParentIndexNumber = seasonNumber,
             Recursive = true,
             IsVirtualItem = false,
             GroupByPresentationUniqueKey = false,
+            DtoOptions = new DtoOptions(false)
+            {
+                EnableImages = false,
+                EnableUserData = false,
+                Fields = includeProviderIds ? [ItemFields.ProviderIds] : [],
+            },
         }).OfType<Episode>().Where(episode => InSeries(episode, seriesId) && IsPrimary(episode)).DistinctBy(episode => episode.Id);
     }
 

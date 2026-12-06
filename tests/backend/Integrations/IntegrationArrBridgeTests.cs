@@ -4,6 +4,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
@@ -27,6 +28,122 @@ public sealed class IntegrationArrBridgeTests
     {
         var mappings = ArrPathMapping.Parse("/media|/data/media\n/uhd|/data/media/movies4k\n/../bad|/unsafe\nD:/Jellyfin|C:/data/media\n/drive-c|C:/");
         Assert.Equal(expected, BridgePaths.Map(path, mappings).Path);
+    }
+
+    [Theory]
+    [InlineData("/mnt/media/./tv|/data/tv")]
+    [InlineData("/mnt/media/tv|/data/./tv")]
+    public void ArrPathMappingsRejectCurrentDirectorySegments(string mapping)
+        => Assert.Empty(ArrPathMapping.Parse(mapping));
+
+    [Fact]
+    public async Task MovieRootValidationCanDiscoverAnImportAfterThirtyFiveSeconds()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        var root = fake.AddLibrary("/movies", "movies");
+        const string file = "/movies/Dune/new.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        fake.PathsByProvider[(true, 42)] = ["/movies/Dune/old.mkv"];
+        var clock = new ValidationClock(now);
+        fake.BeforeDiscover = ct =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(35));
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        };
+        fake.Discover = (_, _) =>
+        {
+            fake.Index(file, "movie");
+            fake.ReadBack(file, now.UtcDateTime);
+        };
+        using var bridge = Create(fixture, fake, out var config, out var readiness, clock);
+        Assert.True(bridge.Enqueue(Import(config, 1, file, movie: true), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        await bridge.TickAsync(clock.GetUtcNow(), default);
+        Assert.Equal(root.Id, Assert.Single(fake.Refreshes).Folder);
+        Assert.NotNull(fake.FindByPath(file));
+        Assert.Empty(readiness.Active());
+    }
+
+    [Fact]
+    public async Task NoProgressValidationBackoffStartsAtCompletionAndGrows()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/movies", "movies");
+        const string file = "/movies/Dune/new.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        fake.PathsByProvider[(true, 42)] = ["/movies/Dune/old.mkv"];
+        var clock = new ValidationClock(now);
+        fake.BeforeDiscover = _ =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(20));
+            return Task.CompletedTask;
+        };
+        using var bridge = Create(fixture, fake, out var config, out _, clock);
+        Assert.True(bridge.Enqueue(Import(config, 1, file, movie: true), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        fake.BeforeDiscover = null;
+        const string another = "/movies/Dune/newer.mkv";
+        fake.Files[another] = fake.Files[file];
+        Assert.True(bridge.Enqueue(Import(config, 2, another, movie: true), Generation(config)));
+        await bridge.TickAsync(now.AddSeconds(20), default);
+        await bridge.TickAsync(now.AddSeconds(34), default);
+        Assert.Single(fake.Refreshes);
+        await bridge.TickAsync(now.AddSeconds(35), default);
+        await bridge.TickAsync(now.AddSeconds(64), default);
+        Assert.Equal(2, fake.Refreshes.Count);
+        await bridge.TickAsync(now.AddSeconds(65), default);
+        await bridge.TickAsync(now.AddSeconds(124), default);
+        Assert.Equal(3, fake.Refreshes.Count);
+        await bridge.TickAsync(now.AddSeconds(125), default);
+        Assert.Equal(4, fake.Refreshes.Count);
+    }
+
+    [Fact]
+    public async Task WindowsImportWithDifferentSubfolderCaseReleasesAfterOneValidation()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        const string rootPath = "D:/Movies";
+        const string arrPath = "D:/Movies/The thing (1982)/new.mkv";
+        const string diskPath = "D:/Movies/The Thing (1982)/new.mkv";
+        var root = fake.AddLibrary(rootPath, "movies");
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[arrPath] = (100, now.UtcDateTime);
+        fake.PathsByProvider[(true, 42)] = ["D:/Movies/The Thing (1982)/old.mkv"];
+        var jellyfinRoot = new Folder { Id = root.Id, Path = rootPath };
+        Movie? movie = null;
+        var manager = new Mock<ILibraryManager>();
+        manager.Setup(m => m.FindByPath(It.IsAny<string>(), It.IsAny<bool?>())).Returns((string path, bool? _) =>
+            path == rootPath ? jellyfinRoot : path == diskPath ? movie : null);
+        manager.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query)
+            => query.ParentId == root.Id && movie != null ? [movie] : []);
+        var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
+        fake.Lookup = adapter.FindByPath;
+        fake.Discover = (_, _) =>
+        {
+            var indexed = fake.Index(diskPath, "movie");
+            movie = new Movie { Id = indexed.Id, ParentId = root.Id, Path = diskPath };
+            fake.ReadBack(diskPath, now.UtcDateTime, stamp: fake.Files[arrPath]);
+        };
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        var released = new List<ImportReadyRelease>();
+        readiness.Released += released.Add;
+        Assert.True(bridge.Enqueue(Import(config, 1, arrPath, movie: true), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        await bridge.TickAsync(now.AddSeconds(40), default);
+        Assert.Single(fake.Refreshes);
+        Assert.Empty(readiness.Active());
+        Assert.True(Assert.Single(released).Verified);
+        manager.Verify(m => m.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId != root.Id || q.Recursive)), Times.Never());
     }
 
     [Fact]
@@ -195,12 +312,12 @@ public sealed class IntegrationArrBridgeTests
     }
 
     internal static JellyfinBridge Create(CoreFixture fixture, FakeLibraryAccess library,
-        out PluginConfiguration config, out BridgeImportReadiness readiness)
+        out PluginConfiguration config, out BridgeImportReadiness readiness, TimeProvider? clock = null)
     {
         var current = new PluginConfiguration { ArrSearchEnabled = true, ArrBridgeStableSeconds = 0 };
         current.SonarrInstances = JsonSerializer.Serialize(new[] { Instance("sonarr") });
         current.RadarrInstances = JsonSerializer.Serialize(new[] { Instance("radarr") });
-        var bridge = new JellyfinBridge(library, readiness = new(), fixture.Logger);
+        var bridge = new JellyfinBridge(library, readiness = new(), fixture.Logger, clock);
         bridge.UseConfiguration(() => current);
         config = current;
         return bridge;
@@ -214,6 +331,34 @@ public sealed class IntegrationArrBridgeTests
     {
         var instance = (movie ? config.GetEnabledRadarrInstances() : config.GetEnabledSonarrInstances()).First();
         return new(ArrProgressConfiguration.Key(movie ? "radarr" : "sonarr", instance), movie, id, path, titlePath, 42, movie ? null : 1, movie ? null : 1);
+    }
+
+    private sealed class ValidationClock(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+        private (DateTimeOffset Due, TimerCallback Callback, object? State)? _alarm;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _now.UtcTicks;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            Assert.Null(_alarm);
+            _alarm = (_now + dueTime, callback, state);
+            var timer = new Mock<ITimer>();
+            timer.Setup(t => t.Dispose()).Callback(() => _alarm = null);
+            return timer.Object;
+        }
+
+        public void Advance(TimeSpan elapsed)
+        {
+            _now += elapsed;
+            if (_alarm is not { } alarm || alarm.Due > _now) return;
+            _alarm = null;
+            alarm.Callback(alarm.State);
+        }
     }
 
     private sealed class RecordingFolder : Folder

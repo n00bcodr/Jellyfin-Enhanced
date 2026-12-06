@@ -16,6 +16,8 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public List<Guid[]> TwinBatches { get; } = [];
     public List<string> Lookups { get; } = [];
     public bool LibraryScanRunning { get; set; }
+    public Func<string, JfPathItem?>? Lookup { get; set; }
+    public Func<CancellationToken, Task>? BeforeDiscover { get; set; }
     public Action<Guid, IReadOnlyList<string>>? Discover { get; set; }
 
     public JfPathItem AddLibrary(string path, string type)
@@ -27,7 +29,7 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public JfPathItem Index(string path, string kind)
     {
         var item = new JfPathItem { Id = Guid.NewGuid(), Kind = kind, IsFolder = kind is "series" or "season" or "folder" };
-        Items[BridgePaths.PathKey(path)] = item;
+        Items[BridgePaths.Norm(path)] = item;
         return item;
     }
 
@@ -36,17 +38,17 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public JfPathItem? FindByPath(string path)
     {
         Lookups.Add(path);
-        return Items.GetValueOrDefault(BridgePaths.PathKey(path));
+        return Lookup != null ? Lookup(path) : Items.GetValueOrDefault(BridgePaths.Norm(path));
     }
 
     public IReadOnlyList<string> TitlePaths(bool movie, int providerId) => PathsByProvider.GetValueOrDefault((movie, providerId)) ?? [];
 
-    public Task RefreshFolderAsync(Guid folderId, IReadOnlyList<string> paths, CancellationToken ct)
+    public async Task RefreshFolderAsync(Guid folderId, IReadOnlyList<string> paths, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         Refreshes.Add((folderId, paths.ToArray()));
+        if (BeforeDiscover != null) await BeforeDiscover(ct);
         Discover?.Invoke(folderId, paths);
-        return Task.CompletedTask;
     }
 
     public bool QueueFileRefresh(Guid itemId)
@@ -68,7 +70,7 @@ internal sealed class FakeLibraryAccess : IJellyfinLibraryAccess
     public void ReadBack(string path, DateTime refreshed, (long Size, DateTime ModifiedUtc)? stamp = null, bool probed = true,
         bool complete = true, Guid series = default, Guid season = default, int episode = 1)
     {
-        var item = Items[BridgePaths.PathKey(path)];
+        var item = Items[BridgePaths.Norm(path)];
         Facts[item.Id] = new JfItemFacts
         {
             Id = item.Id, Kind = item.Kind, Path = path, Name = complete ? "Provider title" : Path.GetFileNameWithoutExtension(path),

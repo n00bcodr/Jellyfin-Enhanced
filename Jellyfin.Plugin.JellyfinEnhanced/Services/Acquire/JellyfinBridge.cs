@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
@@ -13,12 +12,16 @@ internal sealed record ArrImport(
 
 /// <summary>Picks up stable imports by refreshing just their known item or the affected folder paths.</summary>
 internal sealed class JellyfinBridge(
-    IJellyfinLibraryAccess library, BridgeImportReadiness readiness, Logger logger) : BackgroundService
+    IJellyfinLibraryAccess library, BridgeImportReadiness readiness, Logger logger, TimeProvider? clock = null) : BackgroundService
 {
     private const int Capacity = 500;
+    private static readonly TimeSpan ValidationBudget = TimeSpan.FromMinutes(2);
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _gate = new();
     private readonly Dictionary<(string Instance, string Path), ArrImport> _pending = new();
     private readonly Dictionary<string, Pickup> _active = new(StringComparer.Ordinal);
+    private Dictionary<string, ArrPathMapping[]> _mappings = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, (int Attempts, DateTimeOffset RetryAt)> _validationBackoff = new();
     private long _activeGeneration = -1;
     private Func<PluginConfiguration?> _configuration = () => JellyfinEnhanced.Instance?.Configuration;
 
@@ -52,7 +55,7 @@ internal sealed class JellyfinBridge(
         {
             try
             {
-                await TickAsync(DateTimeOffset.UtcNow, stoppingToken).ConfigureAwait(false);
+                await TickAsync(_clock.GetUtcNow(), stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -69,23 +72,33 @@ internal sealed class JellyfinBridge(
     /// <summary>Plans pending work against current mappings and advances pickup and readiness.</summary>
     internal async Task TickAsync(DateTimeOffset now, CancellationToken ct)
     {
+        var tickStarted = _clock.GetTimestamp();
         var config = _configuration();
         var generation = ArrProgressConfiguration.Gates(config).Arrival
             ? ArrInstanceConfiguration.Capture(config!).Generation : -1;
         if (_activeGeneration != generation)
         {
+            var mappings = generation < 0 ? new Dictionary<string, ArrPathMapping[]>(StringComparer.Ordinal)
+                : ArrProgressConfiguration.Destinations(config!).ToDictionary(destination => destination.Key,
+                    destination => ArrPathMapping.Parse(destination.Instance.PathMappings), StringComparer.Ordinal);
             lock (_gate)
             {
                 if (generation < 0) _pending.Clear();
-                foreach (var pickup in _active.Values)
+                foreach (var (file, pickup) in _active.ToArray())
                 {
+                    var instance = pickup.Import.InstanceKey;
+                    var enabled = mappings.TryGetValue(instance, out var current);
+                    if (enabled && _mappings.TryGetValue(instance, out var previous) && previous.SequenceEqual(current!))
+                        continue;
+
                     readiness.Drop(pickup.File, pickup.Generation);
-                    if (generation < 0) continue;
-                    var key = (pickup.Import.InstanceKey, BridgePaths.PathKey(pickup.Import.ImportedPath));
+                    _active.Remove(file);
+                    if (!enabled) continue;
+                    var key = (instance, BridgePaths.PathKey(pickup.Import.ImportedPath));
                     if (!_pending.TryGetValue(key, out var newer) || newer.HistoryId < pickup.Import.HistoryId)
                         _pending[key] = pickup.Import;
                 }
-                _active.Clear();
+                _mappings = mappings;
                 _activeGeneration = generation;
             }
         }
@@ -93,7 +106,11 @@ internal sealed class JellyfinBridge(
         if (generation < 0) return;
         lock (_gate)
         {
-            if (_pending.Count == 0 && _active.Count == 0) return;
+            if (_pending.Count == 0 && _active.Count == 0)
+            {
+                _validationBackoff.Clear();
+                return;
+            }
         }
         if (library.LibraryScanRunning) return;
         var stable = TimeSpan.FromSeconds(Math.Clamp(config!.ArrBridgeStableSeconds, 0, 60));
@@ -108,14 +125,10 @@ internal sealed class JellyfinBridge(
         if (imports.Count > 0)
         {
             var roots = library.Libraries();
-            var instanceMappings = config.GetEnabledRadarrInstances().Select(i => new ArrProgressDestination("radarr", i))
-                .Concat(config.GetEnabledSonarrInstances().Select(i => new ArrProgressDestination("sonarr", i)))
-                .GroupBy(instance => instance.Key)
-                .ToDictionary(group => group.Key, group => ArrPathMapping.Parse(group.First().Instance.PathMappings));
             foreach (var import in imports)
             {
                 if (!Current(generation)) return;
-                if (instanceMappings.TryGetValue(import.InstanceKey, out var mappings))
+                if (_mappings.TryGetValue(import.InstanceKey, out var mappings))
                     Plan(import, mappings, roots, now);
                 lock (_gate)
                 {
@@ -155,7 +168,6 @@ internal sealed class JellyfinBridge(
                 continue;
             }
 
-            if (pickup.NextValidation > now) continue;
             var plan = BridgePaths.Plan(pickup.File, pickup.Roots, library.FindByPath);
             if (plan.Outcome == RefreshOutcome.Refresh && plan.RefreshPaths.Count > 0)
                 refreshes.Add((pickup, plan));
@@ -164,34 +176,39 @@ internal sealed class JellyfinBridge(
         if (twins.Count > 0 && Current(generation))
             library.RemoveMissingTwins(twins);
 
-        foreach (var group in refreshes.GroupBy(entry => entry.Plan.AncestorId!.Value))
+        var folders = refreshes.ToLookup(entry => entry.Plan.AncestorId!.Value);
+        foreach (var idle in _validationBackoff.Keys.Where(id => !folders.Contains(id)).ToArray())
+            _validationBackoff.Remove(idle);
+
+        foreach (var group in folders)
         {
             if (!Current(generation)) return;
             if (library.LibraryScanRunning) break;
+            var retry = _validationBackoff.GetValueOrDefault(group.Key);
+            if (retry.RetryAt > now + _clock.GetElapsedTime(tickStarted)) continue;
             var paths = group.SelectMany(entry => entry.Plan.RefreshPaths).Distinct(StringComparer.Ordinal).ToArray();
-            foreach (var (job, _) in group)
-            {
-                job.Validated = true;
-                job.NextValidation = now.AddSeconds(2);
-            }
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            var started = Stopwatch.GetTimestamp();
+            foreach (var (job, _) in group) job.Validated = true;
+
+            using var budget = new CancellationTokenSource(ValidationBudget, _clock);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
             try
             {
                 await library.RefreshFolderAsync(group.Key, paths, timeout.Token).ConfigureAwait(false);
+                if (group.All(entry => BridgePaths.Plan(entry.Job.File, entry.Job.Roots, library.FindByPath).AncestorId != group.Key))
+                {
+                    _validationBackoff.Remove(group.Key);
+                    continue;
+                }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                var retry = now + Stopwatch.GetElapsedTime(started) + TimeSpan.FromSeconds(15);
-                foreach (var (job, _) in group) job.NextValidation = retry;
                 logger.Warning($"[Arr Arrival] Folder validation failed ({ex.GetType().Name}).");
-                continue;
             }
-            // Do not validate the same folder again if Jellyfin has not made progress yet.
-            foreach (var (job, plan) in group)
-                job.NextValidation = BridgePaths.Plan(job.File, job.Roots, library.FindByPath).AncestorId == plan.AncestorId
-                    ? now.AddSeconds(15) : now;
+
+            // Hold the folder's backoff across new imports that need the same validation.
+            var delay = TimeSpan.FromSeconds(15 << retry.Attempts);
+            var completed = now + _clock.GetElapsedTime(tickStarted);
+            _validationBackoff[group.Key] = (Math.Min(retry.Attempts + 1, 2), completed + (delay < maxWait ? delay : maxWait));
         }
     }
 
@@ -221,7 +238,8 @@ internal sealed class JellyfinBridge(
         var key = BridgePaths.PathKey(file);
         if (_active.TryGetValue(key, out var previous) && previous.Import.InstanceKey == import.InstanceKey
             && previous.Import.HistoryId >= import.HistoryId) return;
-        var job = new Pickup(import, file, roots, now, item != null);
+        if (library.FileStamp(file) is not { } stamp) return;
+        var job = new Pickup(import, file, roots, now, item != null) { Stamp = stamp };
         _active[key] = job;
         readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd);
         if (item != null) readiness.Attach(file, job.Generation, item.Id);
@@ -310,7 +328,6 @@ internal sealed class JellyfinBridge(
         public bool Existing { get; } = existing;
         public (long Size, DateTime ModifiedUtc)? Stamp { get; set; }
         public DateTimeOffset StableSince { get; set; } = began;
-        public DateTimeOffset NextValidation { get; set; }
         public bool Validated { get; set; }
         public bool MediaRead { get; set; }
         public int ProbeAttempts { get; set; }

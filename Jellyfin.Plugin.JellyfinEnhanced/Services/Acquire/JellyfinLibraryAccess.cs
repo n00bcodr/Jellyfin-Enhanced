@@ -207,6 +207,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         public JfPathItem? FindByPath(string path)
         {
             var item = _libraryManager.FindByPath(Native(path), null);
+            if (item == null && BridgePaths.IsWindows(path)) item = FindWindowsPath(path);
             if (item == null) return null;
             return new JfPathItem
             {
@@ -214,6 +215,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 IsFolder = item.IsFolder,
                 Kind = KindOf(item),
             };
+        }
+
+        private BaseItem? FindWindowsPath(string path)
+        {
+            Folder? folder = null;
+            for (var parent = BridgePaths.Parent(path); parent != null; parent = BridgePaths.Parent(parent))
+            {
+                folder = _libraryManager.FindByPath(Native(parent), null) as Folder;
+                if (folder != null) break;
+            }
+
+            // A movie can be a direct child of the library even when its path has an extra folder.
+            // Follow only the indexed folders whose paths lead to this file.
+            while (folder != null)
+            {
+                var children = _libraryManager.GetItemList(new InternalItemsQuery
+                {
+                    ParentId = folder.Id,
+                    Recursive = false,
+                    GroupByPresentationUniqueKey = false,
+                    IsVirtualItem = false,
+                    DtoOptions = new DtoOptions(false),
+                });
+                var match = children.FirstOrDefault(item => item.Path is { Length: > 0 } child && BridgePaths.SamePath(path, child));
+                if (match != null) return match;
+
+                var folderPath = BridgePaths.Norm(folder.Path);
+                folder = children.OfType<Folder>()
+                    .Where(child => child.Path is { Length: > 0 } childPath && BridgePaths.IsUnder(path, childPath)
+                        && !BridgePaths.SamePath(childPath, folderPath) && BridgePaths.IsUnder(childPath, folderPath))
+                    .MaxBy(child => BridgePaths.Norm(child.Path).Length);
+            }
+
+            return null;
         }
 
         private static string KindOf(BaseItem item) => item switch

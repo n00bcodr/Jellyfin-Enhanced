@@ -54,7 +54,7 @@ internal static class ArrItemResolver
         item?.ProviderIds is { } ids && ids.TryGetValue(name, out var value)
             && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
 
-    private static int? ProviderInt(BaseItem? item, string name) =>
+    internal static int? ProviderInt(BaseItem? item, string name) =>
         int.TryParse(ProviderId(item, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
         && value > 0 ? value : null;
 }

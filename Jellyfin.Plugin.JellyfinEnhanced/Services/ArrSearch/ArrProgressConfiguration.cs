@@ -20,6 +20,11 @@ internal static class ArrProgressConfiguration
     internal static string Key(string service, ArrInstance instance) =>
         ArrInstanceConfiguration.Hash($"{service}\n{ArrInstanceConfiguration.Destination(instance.Url)}");
 
+    internal static IEnumerable<ArrProgressDestination> Destinations(PluginConfiguration config) =>
+        config.GetEnabledSonarrInstances().Select(instance => new ArrProgressDestination("sonarr", instance))
+            .Concat(config.GetEnabledRadarrInstances().Select(instance => new ArrProgressDestination("radarr", instance)))
+            .DistinctBy(destination => destination.Key);
+
     /// <summary>The configured active queue cadence, in seconds.</summary>
     internal static int PollSeconds(PluginConfiguration config) => Math.Clamp(config.DownloadsPollIntervalSeconds, 5, 300);
 

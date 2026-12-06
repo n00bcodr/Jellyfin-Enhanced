@@ -73,7 +73,7 @@ public sealed class ApiArrProgressTests : IDisposable
                 Series => BaseItemKind.Series,
                 Episode => BaseItemKind.Episode,
                 _ => BaseItemKind.Folder,
-            })).ToList());
+            }) && (query.ParentIndexNumber == null || item.ParentIndexNumber == query.ParentIndexNumber)).ToList());
         BaseItem.LibraryManager = _manager.Object;
         BaseItem.Logger = NullLogger<BaseItem>.Instance;
         _items[_root.Id] = _root;
@@ -608,6 +608,156 @@ public sealed class ApiArrProgressTests : IDisposable
             var item = Assert.Single(Body(Batch(hd.Id.ToString(), uhd.Id.ToString())).GetProperty("items").EnumerateArray());
             Assert.Equal(hd.Id.ToString("N"), item.GetProperty("id").GetString());
         }
+    }
+
+    [Fact]
+    public async Task ImportedEpisodeStaysHiddenWhileBlockedPackRemainsListed()
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        var imported = AddEpisode(series, 1);
+        var blocked = AddEpisode(series, 2);
+        var now = DateTimeOffset.UtcNow;
+        var listed = true;
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index(series.Path, "series");
+        fake.Files[imported.Path] = (100, now.UtcDateTime);
+        using var bridge = TestBridge(fake);
+        var history = new[]
+        {
+            new
+            {
+                id = 1, seriesId = 7, downloadId = "sharedPack", date = now, eventType = "downloadFolderImported",
+                series = new { tvdbId = 42, path = series.Path }, episode = new { seasonNumber = 1, episodeNumber = 1 },
+                data = new { importedPath = imported.Path },
+            },
+        };
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/history"))
+                return Task.FromResult(IntegrationTransport.Response(HistoryPage(req, history)));
+            if (!path.EndsWith("/queue"))
+                return Task.FromResult(IntegrationTransport.Response("""{"id":7,"tvdbId":42,"path":"/tv/Show"}"""));
+            var records = Enumerable.Range(1, listed ? 2 : 0).Select(id => new
+            {
+                id, seriesId = 7, downloadId = "sharedPack", status = "warning", trackedDownloadState = "importBlocked",
+                trackedDownloadStatus = "warning", size = 100, sizeleft = 0, episode = new { seasonNumber = 1, episodeNumber = id },
+            }).ToArray();
+            return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(
+                new { page = 1, totalRecords = records.Length, records })));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+
+        foreach (var second in new[] { 0, 121 })
+        {
+            _queue.Wake(now.AddSeconds(second));
+            await watcher.TickAsync(Config, now.AddSeconds(second), default);
+            Assert.Empty(Body(Batch(imported.Id.ToString())).GetProperty("items").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, Body(_controller.Item(imported.Id.ToString())).GetProperty("progress").ValueKind);
+            Assert.Equal("almost", Body(_controller.Item(blocked.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+        }
+
+        foreach (var second in new[] { 124, 127 })
+        {
+            listed = second == 127;
+            await watcher.TickAsync(Config, now.AddSeconds(second), default);
+        }
+        Assert.Equal("almost", Body(_controller.Item(imported.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+    }
+
+    [Fact]
+    public async Task ReplayedMissingMovieFileDoesNotHoldItsPlayableReplacement()
+    {
+        Config.SonarrInstances = "[]";
+        Config.ArrBridgeStableSeconds = 0;
+        var movie = AddMovie("/movies/Dune/new.mkv", _root.Id);
+        var now = DateTimeOffset.UtcNow;
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/movies", "movies");
+        fake.Index(movie.Path, "movie");
+        fake.PathsByProvider[(true, 42)] = [movie.Path];
+        fake.Files[movie.Path] = (100, now.UtcDateTime);
+        using var bridge = TestBridge(fake);
+        var imports = new[] { "/movies/Dune/old.mkv", movie.Path }.Select((path, index) => new
+        {
+            id = index + 1, movieId = 7, date = now.AddSeconds(index - 1), eventType = "downloadFolderImported",
+            movie = new { tmdbId = 42, path = "/movies/Dune" }, data = new { importedPath = path },
+        }).ToArray();
+        using var transport = new IntegrationTransport((req, _) => Task.FromResult(IntegrationTransport.Response(
+            req.RequestUri!.AbsolutePath.EndsWith("/history") ? HistoryPage(req, imports) : MovieQueue(null))));
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+        await watcher.TickAsync(Config, now, default);
+        await bridge.TickAsync(now, default);
+        Assert.Single(fake.Probes);
+        fake.ReadBack(movie.Path, now.UtcDateTime);
+        await bridge.TickAsync(now.AddSeconds(2), default);
+
+        Assert.Empty(Body(Batch(movie.Id.ToString())).GetProperty("items").EnumerateArray());
+        var details = Body(_controller.Item(movie.Id.ToString()));
+        Assert.True(details.GetProperty("ready").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("progress").ValueKind);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void AggregateProgressIsAnUpgradeOnlyWhenAllCoveredEpisodesArePlayable(bool mixed, bool range)
+    {
+        var series = AddSeries("/tv/Show");
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1 };
+        _items.Add(season.Id, season);
+        var episode = AddEpisode(series, 2);
+        episode.ParentId = episode.SeasonId = season.Id;
+        AddEpisode(series, 1).ParentId = season.Id;
+        AddEpisode(series, 3, missing: mixed).ParentId = season.Id;
+        var row = new ArrProgressRow(1, 7, 42, series.Path, 1, 2, range ? 3 : null, null, "pct", 35, false);
+        if (mixed && !range)
+            Publish("sonarr", row, new ArrProgressRow(2, 7, 42, series.Path, 1, 3, null, null, "pct", 35, false));
+        else
+            Publish("sonarr", row);
+
+        var cards = Body(Batch(episode.Id.ToString(), season.Id.ToString(), series.Id.ToString()))
+            .GetProperty("items").EnumerateArray().ToDictionary(card => card.GetProperty("id").GetString()!);
+        Assert.True(cards[episode.Id.ToString("N")].GetProperty("upgrade").GetBoolean());
+        foreach (var parent in new BaseItem[] { season, series })
+        {
+            Assert.Equal(!mixed, cards[parent.Id.ToString("N")].GetProperty("upgrade").GetBoolean());
+            Assert.Equal(!mixed, Body(_controller.Item(parent.Id.ToString())).GetProperty("progress").GetProperty("upgrade").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public void ProgressDetailsUseScopedEpisodeQueriesWithRestrictedFields()
+    {
+        var series = AddSeries("/tv/Show");
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = series.Id, ParentId = series.Id, IndexNumber = 2 };
+        _items.Add(season.Id, season);
+        for (var number = 1; number <= 500; number++) AddEpisode(series, number);
+        for (var number = 1; number <= 2; number++)
+        {
+            var episode = AddEpisode(series, number);
+            episode.SeasonId = episode.ParentId = season.Id;
+            episode.ParentIndexNumber = 2;
+        }
+
+        Assert.Equal(2, Body(_controller.Item(season.Id.ToString())).GetProperty("readyEpisodes").GetInt32());
+        Assert.Equal(502, Body(_controller.Item(series.Id.ToString())).GetProperty("readyEpisodes").GetInt32());
+        var queries = _manager.Invocations.Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+            .Select(call => (InternalItemsQuery)call.Arguments[0])
+            .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+        Assert.Equal(2, queries.Length);
+        Assert.True(queries[0].ParentId == season.Id ||
+            (queries[0].ParentIndexNumber == 2 && queries[0].AncestorIds.Contains(series.Id)));
+        Assert.Equal(new[] { series.Id }, queries[1].AncestorIds);
+        Assert.All(queries, query =>
+        {
+            Assert.Empty(query.DtoOptions.Fields);
+            Assert.False(query.DtoOptions.EnableImages);
+        });
     }
 
     private JellyfinBridge TestBridge(FakeLibraryAccess fake)

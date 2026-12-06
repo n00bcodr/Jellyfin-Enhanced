@@ -91,7 +91,8 @@ public sealed class IntegrationArrArrivalServiceTests
         queue.Wake(now.AddSeconds(8));
         await watcher.TickAsync(config, now.AddSeconds(8), default);
         await bridge.TickAsync(now.AddSeconds(8), default);
-        Assert.Equal(new[] { 1, 2, 3, 1, 2, 3, 1 }, requested);
+        // Same-second records stay inside the arr-clock overlap, even after all are admitted.
+        Assert.Equal(new[] { 1, 2, 3, 1, 2, 3, 1, 2, 3 }, requested);
         Assert.Equal(2, fake.Refreshes.Count);
         Assert.Empty(fake.Probes);
     }
@@ -336,8 +337,8 @@ public sealed class IntegrationArrArrivalServiceTests
             await watcher.TickAsync(config, now.AddSeconds(second), default);
         }
 
-        var stale = History(601, now.AddSeconds(598), "/tv/Show/stale.mkv");
-        var overlap = History(602, now.AddSeconds(599.5), "/tv/Show/overlap.mkv");
+        var stale = History(601, now.AddSeconds(588), "/tv/Show/stale.mkv");
+        var overlap = History(602, now.AddSeconds(589.5), "/tv/Show/overlap.mkv");
         var latest = History(1603, now.AddSeconds(899), "/tv/Show/latest.mkv");
         events.AddRange(Enumerable.Range(603, 1000).Select(id => first with { id = id, date = now.AddSeconds(660) }));
         events.AddRange([stale, overlap, latest]);
@@ -440,6 +441,232 @@ public sealed class IntegrationArrArrivalServiceTests
             if (readiness.Pending(Guid.Empty, file)) break;
         }
         Assert.True(readiness.Pending(Guid.Empty, file));
+    }
+
+    [Theory]
+    [InlineData(-5, false)]
+    [InlineData(-5, true)]
+    [InlineData(5, false)]
+    [InlineData(5, true)]
+    public async Task HistoryWatermarkAndReplayUseTheArrClock(int skew, bool empty)
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index("/tv/Show", "series");
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.RadarrInstances = "[]";
+        var now = DateTimeOffset.UtcNow;
+        var arrNow = now.AddSeconds(skew);
+        var latest = History(3, arrNow.AddSeconds(2), "/tv/Show/new.mkv");
+        var replay = History(1, arrNow.AddMinutes(-30).AddSeconds(1), "/tv/Show/replay.mkv");
+        var stale = History(2, arrNow.AddMinutes(-30).AddSeconds(-1), "/tv/Show/stale.mkv");
+        var history = empty ? [] : new List<HistoryRow>
+        {
+            History(4, arrNow, "/tv/Show/grab.mkv") with { eventType = "grabbed" }, replay, stale,
+        };
+        foreach (var row in new[] { latest, replay, stale })
+            fake.Files[row.data.importedPath] = (100, now.UtcDateTime);
+        using var transport = new IntegrationTransport((req, _) => Task.FromResult(IntegrationTransport.Response(
+            req.RequestUri!.AbsolutePath.EndsWith("/history") ? HistoryPage(req, history)
+                : """{"page":1,"totalRecords":0,"records":[]}""")));
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), new(), bridge, fixture.Logger);
+
+        await watcher.TickAsync(config, now, default);
+        await bridge.TickAsync(now, default);
+        if (!empty)
+            Assert.Equal(replay.data.importedPath, Assert.Single(Assert.Single(fake.Refreshes).Paths));
+
+        history.Add(latest);
+        await watcher.TickAsync(config, now.AddSeconds(300), default);
+        await bridge.TickAsync(now.AddSeconds(300), default);
+        Assert.Contains(fake.Refreshes.SelectMany(refresh => refresh.Paths), file => file == latest.data.importedPath);
+        Assert.False(readiness.Pending(Guid.Empty, stale.data.importedPath));
+    }
+
+    [Fact]
+    public async Task TruncatedQueuesReplaceDepartedRowsAndPublishNewPercentages()
+    {
+        using var fixture = new CoreFixture();
+        using var bridge = Create(fixture, new FakeLibraryAccess(), out var config, out var readiness);
+        config.SonarrInstances = "[]";
+        config.ArrArrivalEnabled = false;
+        var first = 1;
+        var lookups = 0;
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = new ArrQueueSnapshot();
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.Contains("/movie/", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref lookups);
+                var movie = int.Parse(path.Split('/')[^1], CultureInfo.InvariantCulture);
+                return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(
+                    new { id = movie, tmdbId = 1000 + movie, path = $"/movies/Film {movie}" })));
+            }
+            var query = QueryHelpers.ParseQuery(req.RequestUri.Query);
+            var page = int.Parse(query["page"]!, CultureInfo.InvariantCulture);
+            Assert.Equal("200", query["pageSize"].ToString());
+            var records = Enumerable.Range(first, 1202 - first).Skip((page - 1) * 200).Take(200)
+                .Select(id => new { id, movieId = id, status = "downloading", size = 100, sizeleft = first == 1 ? 25 : 10 });
+            return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(
+                new { page, totalRecords = 1202 - first, records })));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+        var generation = Generation(config);
+
+        await watcher.TickAsync(config, now, default);
+        Assert.Equal(75, Assert.Single(Assert.Single(snapshot.Read(generation, readiness, false).Queues).Rows, r => r.Id == 1).Pct);
+        first = 2;
+        await watcher.TickAsync(config, now.AddSeconds(300), default);
+        var rows = Assert.Single(snapshot.Read(generation, readiness, false).Queues).Rows;
+        Assert.Equal(1000, rows.Length);
+        Assert.DoesNotContain(rows, row => row.Id == 1);
+        Assert.Equal(90, Assert.Single(rows, row => row.Id == 2).Pct);
+        Assert.Equal(1001, lookups);
+    }
+
+    [Fact]
+    public async Task UnrelatedSavesKeepAdmittedHistoryWhileChangedMappingsReplay()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        var now = DateTimeOffset.UtcNow;
+        const string file = "/movies/Dune/new.mkv";
+        var movie = fake.Index(file, "movie");
+        fake.AddLibrary("/movies", "movies");
+        fake.Files[file] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.SonarrInstances = "[]";
+        var import = new
+        {
+            id = 1, movieId = 7, date = now, eventType = "downloadFolderImported",
+            movie = new { tmdbId = 42, path = "/movies/Dune" }, data = new { importedPath = file },
+        };
+        var snapshot = new ArrQueueSnapshot();
+        using var transport = new IntegrationTransport((req, _) => Task.FromResult(IntegrationTransport.Response(
+            req.RequestUri!.AbsolutePath.EndsWith("/history") ? HistoryPage(req, new[] { import })
+                : """{"page":1,"totalRecords":0,"records":[]}""")));
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+
+        await watcher.TickAsync(config, now, default);
+        await bridge.TickAsync(now, default);
+        ArrInstanceConfiguration.Invalidate();
+        await watcher.TickAsync(config, now.AddSeconds(1), default);
+        await bridge.TickAsync(now.AddSeconds(1), default);
+        Assert.Equal(movie.Id, Assert.Single(fake.Probes));
+        Assert.Single(readiness.Active());
+
+        fake.ReadBack(file, now.UtcDateTime);
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        Assert.Equal(movie.Id, Assert.Single(fake.Probes));
+        Assert.Empty(readiness.Active());
+
+        ArrInstanceConfiguration.Invalidate();
+        snapshot.Wake(now.AddSeconds(3));
+        await watcher.TickAsync(config, now.AddSeconds(3), default);
+        await bridge.TickAsync(now.AddSeconds(3), default);
+        Assert.Single(fake.Probes);
+        Assert.Empty(readiness.Active());
+
+        var instance = config.GetEnabledRadarrInstances().Single();
+        instance.PathMappings = "/movies|/other";
+        config.RadarrInstances = JsonSerializer.Serialize(new[] { instance });
+        ArrInstanceConfiguration.Invalidate();
+        await watcher.TickAsync(config, now.AddSeconds(4), default);
+        await bridge.TickAsync(now.AddSeconds(4), default);
+        Assert.Equal(2, fake.Probes.Count);
+    }
+
+    [Fact]
+    public async Task AnUnreachableDestinationDoesNotSlowHealthyWritePollingAndBacksOff()
+    {
+        using var fixture = new CoreFixture();
+        using var bridge = Create(fixture, new FakeLibraryAccess(), out var config, out _);
+        config.ArrArrivalEnabled = false;
+        var now = DateTimeOffset.UtcNow;
+        var tick = 0;
+        var sonarrReads = new List<int>();
+        var radarrReads = new List<int>();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transport = new IntegrationTransport(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath.StartsWith("/sonarr/", StringComparison.Ordinal))
+            {
+                sonarrReads.Add(tick);
+                await blocked.Task.WaitAsync(ct);
+                return IntegrationTransport.Response(status: 503);
+            }
+            radarrReads.Add(tick);
+            return IntegrationTransport.Response("""{"page":1,"totalRecords":0,"records":[]}""");
+        });
+        var snapshot = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+        snapshot.Wake(now);
+        await watcher.TickAsync(config, now, default, waitForReads: false);
+        try
+        {
+            for (tick = 1; tick < 8; tick++)
+                await watcher.TickAsync(config, now.AddSeconds(tick), default, waitForReads: false)
+                    .WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal(new[] { 0, 3, 6 }, radarrReads);
+            Assert.Single(sonarrReads);
+        }
+        finally
+        {
+            blocked.TrySetResult();
+            await watcher.TickAsync(config, now.AddSeconds(8), default);
+        }
+
+        for (; tick < 60; tick++)
+            await watcher.TickAsync(config, now.AddSeconds(tick), default);
+        Assert.Equal(Enumerable.Range(0, 20).Select(n => n * 3), radarrReads);
+        Assert.Equal(3, sonarrReads.Count);
+        Assert.InRange(sonarrReads[1], 5, 14);
+        Assert.InRange(sonarrReads[2] - sonarrReads[1], 15, 16);
+
+        for (; tick < 130; tick++)
+        {
+            snapshot.MarkInterest(now.AddSeconds(tick));
+            await watcher.TickAsync(config, now.AddSeconds(tick), default);
+        }
+        Assert.Equal(5, sonarrReads.Count);
+        Assert.InRange(sonarrReads[3] - sonarrReads[2], 60, 61);
+        Assert.InRange(sonarrReads[4] - sonarrReads[3], 30, 31);
+    }
+
+    [Fact]
+    public async Task RingOnlyQueueRemovalsDoNotAccumulateDisappearedRows()
+    {
+        using var fixture = new CoreFixture();
+        using var bridge = Create(fixture, new FakeLibraryAccess(), out var config, out _);
+        config.SonarrInstances = "[]";
+        config.ArrArrivalEnabled = false;
+        var id = 1;
+        var now = DateTimeOffset.UtcNow;
+        using var transport = new IntegrationTransport((req, _) => Task.FromResult(IntegrationTransport.Response(
+            req.RequestUri!.AbsolutePath.Contains("/movie/") ? MovieDetails(7)
+                : id == 51 ? MovieQueue(null) : JsonSerializer.Serialize(new
+                {
+                    page = 1, totalRecords = 1, records = new[] { new { id, movieId = 7, status = "downloading", size = 100, sizeleft = 25 } },
+                }))));
+        var snapshot = new ArrQueueSnapshot();
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, fixture.Logger), snapshot, bridge, fixture.Logger);
+        for (; id <= 51; id++)
+        {
+            var at = now.AddSeconds(id * 3);
+            snapshot.Wake(at);
+            await watcher.TickAsync(config, at, default);
+        }
+        await watcher.TickAsync(config, now.AddMinutes(10), default);
+
+        var states = Assert.IsAssignableFrom<System.Collections.IDictionary>(typeof(ArrArrivalService)
+            .GetField("_state", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(watcher));
+        var state = Assert.Single(states.Values.Cast<object>());
+        var disappeared = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+            state.GetType().GetProperty("Disappeared")!.GetValue(state));
+        Assert.Empty(disappeared);
     }
 
     internal static string HistoryPage<T>(HttpRequestMessage request, IEnumerable<T> history)
