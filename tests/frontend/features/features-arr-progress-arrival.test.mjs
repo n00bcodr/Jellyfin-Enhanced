@@ -797,3 +797,44 @@ test('regression R3-16: focus Jellyfin itself moves during the redraw (its TV au
   assert.ok(await h.until(() => h.replays.length === 1), 'settled');
   assert.equal(h.document.activeElement.dataset.id, 'E02');
 });
+
+test('regression L2: jellyfin-web rendering its posters after the read answered gets the ring back from that read, with no new read', async t => {
+  const server = fakeServer();
+  server.progress.set(SERIES, { mode: 'pct', pct: 37 });
+  const h = details(t, { server, id: SERIES, type: 'Series', body: () => season(2, { kind: 'series', key: 'tv:tvdb:75932', parentId: null, next: 30 }) });
+  await h.D.update(false);
+  assert.equal(posters(h).length, 2);
+  const reads = h.server.count('item');
+  // ~0.04 s later jellyfin-web's renderImage writes each poster box (desktop/TV and phone) with innerHTML.
+  const boxes = [...h.document.querySelectorAll('.detailImageContainer')];
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  assert.ok(await h.until(() => posters(h).length === 2, 200), 'both posters ring again');
+  assert.deepEqual(posters(h).map(a => a.textContent), ['37%', '37%']);
+  assert.equal(h.server.count('item'), reads, 'from the last read: nothing is asked');
+  // A change in a box that keeps its ring touches nothing.
+  const rings = posters(h);
+  const records = [];
+  const watcher = new h.window.MutationObserver(list => records.push(...list));
+  watcher.observe(h.view, { childList: true, subtree: true, attributes: true, characterData: true });
+  boxes[0].appendChild(h.document.createElement('span'));
+  await h.sleep(10);
+  watcher.disconnect();
+  assert.deepEqual(records.map(r => [r.type, r.target.className, [...r.addedNodes].map(n => n.nodeName)]), [['childList', 'detailImageContainer', ['SPAN']]], 'no node churn when the ring is there: only the box\'s own change');
+  assert.deepEqual(posters(h), rings);
+  // Ready: the ring goes, and a later render brings no stale one back.
+  server.progress.delete(SERIES);
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 0));
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0);
+  // Once the viewer left, nothing is painted on the old page.
+  server.progress.set(SERIES, { mode: 'busy' });
+  await h.D.update(true);
+  assert.ok(await h.until(() => posters(h).length === 2));
+  h.navigate('#/home');
+  await h.sleep(10);
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  await h.sleep(10);
+  assert.equal(posters(h).length, 0, 'the observer was disconnected');
+});
