@@ -50,6 +50,11 @@
     const INTENTS = ['wheel', 'touchmove', 'keydown', 'mousedown'];
     /** Presses that may move focus without a mousedown (a tap): with INTENTS, the viewer's focus is theirs to keep. */
     const PRESSES = ['pointerdown', 'touchstart'];
+    /**
+     * Pointer hover and movement: jellyfin-web focuses what the pointer is over in the TV layout
+     * (mouseManager, any TV browser with a pointer), so with INTENTS the viewer's focus is theirs to keep.
+     */
+    const HOVERS = ['pointermove', 'mousemove', 'pointerover', 'mouseover'];
     const FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
     const KEYS_KEPT = 50;
 
@@ -821,8 +826,9 @@
 
     /**
      * How to find the viewer's focused control after Jellyfin redraws the page: the node itself while it
-     * stays; else, inside the row or card it belongs to (data-id / data-index, which Jellyfin's lists and
-     * cards carry), the control of the same role; else the control of the same role at the same place.
+     * stays; else, inside the row or card it belongs to (its data-id; data-index, the card's position,
+     * only when it has no id), the control of the same role; else the control of the same role at the
+     * same place.
      * @param {HTMLElement} view Details page.
      * @param {Element} focused Focused element (inside the view).
      * @returns {Object} Key.
@@ -842,7 +848,9 @@
     }
 
     /**
-     * The control a focus key names in the page as it is now, or null.
+     * The control a focus key names in the page as it is now, or null. A row or card is found by its
+     * item id: cardBuilder's data-index is the card's position, which a card added before it moves
+     * (a new season). The position only picks among cards of the same id, or finds one with no id.
      * @param {HTMLElement} view Details page.
      * @param {Object} key focusKey().
      * @returns {HTMLElement|null} Element.
@@ -852,10 +860,11 @@
         if (key.anchor) {
             const { id, index, self, ancestors } = key.anchor;
             const matches = [...view.querySelectorAll('[data-id], [data-index]')]
-                .filter(n => n.getAttribute('data-id') === id && n.getAttribute('data-index') === index);
+                .filter(n => (id !== null ? n.getAttribute('data-id') === id : !n.hasAttribute('data-id') && n.getAttribute('data-index') === index));
             // The same row or card in the same list (the nearest of its old containers Jellyfin kept).
             const kept = ancestors.find(n => n.isConnected && view.contains(n));
-            const anchor = matches.find(n => !kept || kept.contains(n)) || null;
+            const inList = matches.filter(n => !kept || kept.contains(n));
+            const anchor = inList.find(n => n.getAttribute('data-index') === index) || inList[0] || null;
             if (anchor) {
                 if (self) return anchor;
                 return [...anchor.querySelectorAll(key.role.tag)].find(n => sameRole(n, key.role))
@@ -872,8 +881,9 @@
      * refreshed, then the page gets the view events a fresh show sends (its controller reads the
      * item again and draws Play, badges, media info and versions). Only the page hears them (they
      * don't bubble: no theme music, no router). Once it has redrawn, the ring is drawn again, the
-     * viewer's scroll position and focus stay (unless they moved meanwhile; focus on a row or card
-     * Jellyfin re-rendered goes to its new node) and JE's page handlers run again. A season or series page counts the change drawn at once; a movie or episode page
+     * viewer's scroll position and focus stay (unless they moved meanwhile: a key, press, scroll, or
+     * pointer hover or movement, which focuses in the TV layout; focus on a row or card Jellyfin
+     * re-rendered goes to its new node) and JE's page handlers run again. A season or series page counts the change drawn at once; a movie or episode page
      * only once its redraw is seen to have taken (`settled`).
      * @param {Object} state Page state.
      * @param {Object} base What the page shows from now on.
@@ -894,11 +904,12 @@
         let acted = false;
         const mark = () => { moved = true; acted = true; };
         const act = () => { acted = true; };
+        const focusIntents = [...PRESSES, ...HOVERS];
         INTENTS.forEach(type => window.addEventListener(type, mark, { capture: true, passive: true }));
-        PRESSES.forEach(type => window.addEventListener(type, act, { capture: true, passive: true }));
+        focusIntents.forEach(type => window.addEventListener(type, act, { capture: true, passive: true }));
         state.endSettle = () => {
             INTENTS.forEach(type => window.removeEventListener(type, mark, { capture: true }));
-            PRESSES.forEach(type => window.removeEventListener(type, act, { capture: true }));
+            focusIntents.forEach(type => window.removeEventListener(type, act, { capture: true }));
         };
         try {
             const readAt = Date.now();

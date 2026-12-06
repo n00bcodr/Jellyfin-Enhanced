@@ -881,3 +881,49 @@ test('regression R4-6: a read for the next item made while jellyfin-web still sh
   assert.equal(h.host.shows[0].bubbles, false);
   assert.equal(ringsOn(viewA), 0, 'no ring from B on A\'s poster');
 });
+
+test('regression R4-10: focus on a season card is kept when the redraw inserts a card before it (data-index is the card\'s position)', async t => {
+  let ready = 3;
+  const h = details(t, { id: SERIES, type: 'Series', body: () => season(ready, { kind: 'series', key: 'tv:tvdb:75932', parentId: null }) });
+  // jellyfin-web's cardBuilder: each season card carries its item id and its position in the list.
+  const seasons = () => (ready > 3 ? ['S1', 'S2', 'S3'] : ['S1', 'S3']);
+  const section = h.view.querySelector('.detailSection');
+  section.innerHTML = '<div class="childrenItemsContainer itemsContainer"></div>';
+  const render = () => {
+    section.querySelector('.childrenItemsContainer').innerHTML = seasons()
+      .map((id, i) => `<button type="button" class="card itemAction" data-action="link" data-id="${id}" data-index="${i}"><div class="cardBox"></div></button>`).join('');
+  };
+  render();
+  h.view.addEventListener('viewshow', render);
+  await h.D.update(false);
+  const s3 = h.view.querySelector('.card[data-id="S3"]');
+  assert.equal(s3.dataset.index, '1');
+  s3.focus();
+  // S02E01 arrives: the series gets its one redraw, and Season 2's card now comes before Season 3's.
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  const active = h.document.activeElement;
+  assert.notEqual(active, s3, 'Jellyfin rendered a new node');
+  assert.equal(active.dataset.id, 'S3', 'focus stays on Season 3');
+  assert.equal(active.dataset.index, '2');
+});
+
+test('regression R4-11: a pointer moved over a row during the redraw (focus follows the pointer in the TV layout) keeps that focus', async t => {
+  let ready = 3;
+  const h = seasonWithLists(t, () => season(ready));
+  Object.assign(h.A.timing, { settle: 40 });
+  await h.D.update(false);
+  h.view.querySelector('.listItem[data-id="E02"]').focus();
+  ready = 4;
+  await h.D.update(true);
+  assert.ok(await h.until(() => h.host.shows.length === 1));
+  // jellyfin-web's mouseManager on a TV browser with a pointer (Tizen, Xbox, PS4): hovering focuses the row.
+  const e03 = h.view.querySelector('.listItem[data-id="E03"]');
+  e03.dispatchEvent(new h.window.MouseEvent('pointermove', { bubbles: true }));
+  e03.dispatchEvent(new h.window.MouseEvent('mouseover', { bubbles: true }));
+  e03.focus();
+  assert.ok(await h.until(() => h.replays.length === 1), 'settled');
+  assert.equal(h.document.activeElement.dataset.id, 'E03', 'the viewer\'s pointer focus stays');
+});
