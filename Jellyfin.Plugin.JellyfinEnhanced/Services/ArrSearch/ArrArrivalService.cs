@@ -21,6 +21,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private const int HistoryPagesPerTick = 4;
     private static readonly TimeSpan StallAfter = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan TitleLifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan[] EpisodeRetries = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5)];
     private readonly Dictionary<string, DestinationState> _state = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _reads = new(StringComparer.Ordinal);
     private long _generation = -1;
@@ -308,9 +309,10 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             entries.Add((id, record));
         }
 
-        // Publish the current capped window even when its membership changes.
+        // Publish the current capped window even when its membership changes. Keep the titles of refused imports,
+        // which history reads still need.
         if (!truncated)
-            foreach (var id in state.Titles.Keys.Where(id => !titles.ContainsKey(id)).ToArray())
+            foreach (var id in state.Titles.Keys.Where(id => !titles.ContainsKey(id) && !state.RefusedTitles.Contains(id)).ToArray())
                 state.Titles.Remove(id);
 
         var lookups = titles.Keys.Where(id => !state.Titles.TryGetValue(id, out var title) || (watching && title.Expires <= now)).ToHashSet();
@@ -467,6 +469,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var started = Stopwatch.GetTimestamp();
         var cachedEpisodes = state.Rows.Where(row => row.ArrEpisodeId is > 0 && row.Season.HasValue && row.Episode.HasValue)
             .GroupBy(row => row.ArrEpisodeId!.Value).ToDictionary(group => group.Key, group => group.First());
+        var newestRecords = scan.Imports.Where(entry => entry.EpisodeId is > 0).GroupBy(entry => entry.EpisodeId!.Value)
+            .ToDictionary(group => group.Key, group => group.Max(entry => entry.Import.HistoryId));
         for (; scan.NextImport < scan.Imports.Count; scan.NextImport++)
         {
             var entry = scan.Imports[scan.NextImport];
@@ -495,17 +499,25 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
 
             if (entry.EpisodeId is > 0 && (import.Season == null || import.Episode == null))
             {
-                if (!scan.Episodes.TryGetValue(entry.EpisodeId.Value, out var episode))
+                var episodeId = entry.EpisodeId.Value;
+                var record = newestRecords[episodeId];
+                if (!scan.Episodes.TryGetValue(episodeId, out var episode))
                 {
-                    if (cachedEpisodes.TryGetValue(entry.EpisodeId.Value, out var queued))
+                    if (cachedEpisodes.TryGetValue(episodeId, out var queued))
                         episode = new(queued.Season, queued.Episode, queued.EpisodeEnd, queued.EpisodeTvdbId);
+                    else if (state.Episodes.TryGetValue(episodeId, out var known) && known.Reusable(record, now))
+                        episode = known.Episode;
                     else
                     {
-                        var result = await GetIdentityAsync("episode", entry.EpisodeId.Value).ConfigureAwait(false);
+                        var result = await GetIdentityAsync("episode", episodeId).ConfigureAwait(false);
                         if (result.Error != null && result.Error != "HTTP 404") return false;
                         episode = EpisodeNumbers(result.Node as JsonObject);
+                        // A refused import is read again every few seconds: remember its episode until it is admitted.
+                        var attempts = known != null && known.HistoryId == record ? known.Attempts + 1 : 1;
+                        state.Episodes[episodeId] = new(episode, record, attempts,
+                            attempts <= EpisodeRetries.Length ? now + EpisodeRetries[attempts - 1] : DateTimeOffset.MaxValue);
                     }
-                    scan.Episodes[entry.EpisodeId.Value] = episode;
+                    scan.Episodes[episodeId] = episode;
                 }
                 import = import with { Season = episode.Season, Episode = episode.Start, EpisodeEnd = episode.End };
                 entry = entry with { Episodes = [episode] };
@@ -592,6 +604,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             .Select(MergeFileHistory)
             .OrderBy(entry => entry.Import.HistoryId);
         DateTimeOffset? refused = null;
+        var refusedPaths = new HashSet<string>(StringComparer.Ordinal);
+        state.RefusedTitles.Clear();
         var publish = false;
         foreach (var entry in history)
         {
@@ -601,6 +615,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             if (!bridge.Enqueue(entry.Import, generation))
             {
                 refused = refused == null || entry.Date < refused ? entry.Date : refused;
+                refusedPaths.Add(key);
+                if (entry.ArrId > 0) state.RefusedTitles.Add(entry.ArrId);
                 continue;
             }
 
@@ -638,6 +654,14 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         }
         if (publish) PublishQueue(destination, state, generation, now);
         state.Refused = refused.HasValue;
+        // Episode identities are kept only for imports that are still waiting for the bridge.
+        if (state.Episodes.Count > 0)
+        {
+            var waiting = scan.Imports.Where(entry => entry.EpisodeId is > 0 && refusedPaths.Contains(ImportPath(entry)))
+                .Select(entry => entry.EpisodeId!.Value).ToHashSet();
+            foreach (var episodeId in state.Episodes.Keys.Where(episodeId => !waiting.Contains(episodeId)).ToArray())
+                state.Episodes.Remove(episodeId);
+        }
         if (scan.Newest is not { } newest) return;
         state.ReplayStart = scan.ReplayStart;
         if (state.Watermark is { } previous && previous > newest) newest = previous;
@@ -698,6 +722,14 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
     private sealed record ImportedEpisode(int? Season, int? Start, int? End, int? TvdbId);
     private sealed record HiddenImport(HistoryImport Import, DateTimeOffset? Until);
     private sealed record TitleIdentity(int Provider, string? Path, DateTimeOffset Expires);
+
+    /// <summary>A looked-up episode identity. An unresolved one is fetched again after a minute, after five more, and then
+    /// only for a newer history record.</summary>
+    private sealed record EpisodeLookup(ImportedEpisode Episode, long HistoryId, int Attempts, DateTimeOffset RetryAt)
+    {
+        public bool Reusable(long historyId, DateTimeOffset now) =>
+            (Episode.Season.HasValue && Episode.Start.HasValue) || (historyId == HistoryId && now < RetryAt);
+    }
     private readonly record struct RowTiming(DateTimeOffset ChangedAt, bool DisplayChanged);
 
     private sealed class HistoryRead(DateTimeOffset? since, DateTimeOffset? replayStart)
@@ -759,6 +791,8 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         public Dictionary<string, List<HiddenImport>> HiddenDownloads { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<long, (ArrProgressRow Row, DateTimeOffset Until)> Disappeared { get; } = new();
         public Dictionary<int, TitleIdentity> Titles { get; } = new();
+        public HashSet<int> RefusedTitles { get; } = [];
+        public Dictionary<int, EpisodeLookup> Episodes { get; } = new();
         public Dictionary<string, HistoryImport> Seen { get; } = new(StringComparer.Ordinal);
     }
 }

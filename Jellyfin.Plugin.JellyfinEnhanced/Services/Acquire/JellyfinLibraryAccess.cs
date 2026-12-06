@@ -144,6 +144,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <summary>Removes pathless virtual twins for the indexed files, grouped by physical series.</summary>
         void RemoveMissingTwins(IReadOnlyList<Guid> itemIds);
 
+        /// <summary>
+        /// True when the physical series already has a playable (non-virtual, pathed) episode for every number from
+        /// <paramref name="first"/> to <paramref name="last"/> of the season: an import there upgrades existing episodes.
+        /// </summary>
+        bool HasPlayableEpisodes(Guid seriesId, int season, int first, int last);
+
         /// <summary>A file's size and last write (UTC) as Jellyfin's process sees them, or null when it can't see a file there.</summary>
         (long Size, DateTime ModifiedUtc)? FileStamp(string path);
 
@@ -408,6 +414,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 ImageRefreshMode = created ? MetadataRefreshMode.FullRefresh : MetadataRefreshMode.Default,
                 ReplaceAllMetadata = created,
             };
+
+        /// <inheritdoc />
+        public bool HasPlayableEpisodes(Guid seriesId, int season, int first, int last)
+        {
+            if (seriesId == Guid.Empty || last < first) return false;
+            var episodes = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.Episode],
+                AncestorIds = [seriesId],
+                ParentIndexNumber = season,
+                Recursive = true,
+                IsVirtualItem = false,
+                GroupByPresentationUniqueKey = false,
+                DtoOptions = new DtoOptions(false) { EnableImages = false, EnableUserData = false },
+            }).OfType<Episode>().Where(episode => !episode.IsVirtualItem && !string.IsNullOrEmpty(episode.Path)
+                && episode.ParentIndexNumber == season && episode.IndexNumber.HasValue)
+                .OrderBy(episode => episode.IndexNumber);
+            long next = first;
+            foreach (var episode in episodes)
+            {
+                var number = episode.IndexNumber!.Value;
+                if (number > next) break;
+                next = Math.Max(next, (long)(episode.IndexNumberEnd ?? number) + 1);
+                if (next > last) return true;
+            }
+            return false;
+        }
 
         /// <inheritdoc />
         public void RemoveMissingTwins(IReadOnlyList<Guid> itemIds)

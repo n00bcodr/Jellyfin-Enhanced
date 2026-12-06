@@ -143,7 +143,7 @@ internal sealed class JellyfinBridge(
 
         // Look at each affected folder once per level, even when several files belong to a new season.
         var refreshes = new List<(Pickup Job, RefreshPlan Plan)>();
-        var twins = new List<Guid>();
+        var twins = new List<(Guid Series, Guid Item)>();
         foreach (var pickup in _active.Values.ToArray())
         {
             if (!Current(generation)) return;
@@ -185,10 +185,26 @@ internal sealed class JellyfinBridge(
             var plan = BridgePaths.Plan(pickup.File, pickup.Roots, library.FindByPath);
             if (plan.Outcome == RefreshOutcome.Refresh && plan.RefreshPaths.Count > 0)
                 refreshes.Add((pickup, plan));
+            else if (plan.Outcome != RefreshOutcome.Present)
+            {
+                logger.Info($"[Arr Arrival] Leaving import at {pickup.File} to Jellyfin's scan (no folder JE can refresh: {plan.Outcome}).");
+                Finish(pickup, null, release: false);
+            }
         }
 
-        if (twins.Count > 0 && Current(generation))
-            library.RemoveMissingTwins(twins);
+        // One physical series at a time: a failure is logged and the other series' twins are still removed.
+        foreach (var series in twins.GroupBy(twin => twin.Series))
+        {
+            if (!Current(generation)) break;
+            try
+            {
+                library.RemoveMissingTwins(series.Select(twin => twin.Item).ToArray());
+            }
+            catch (Exception ex)
+            {
+                logger.Warning($"[Arr Arrival] Removing missing episodes the import fills failed ({ex.GetType().Name}).");
+            }
+        }
 
         var folders = refreshes.ToLookup(entry => entry.Plan.AncestorId!.Value);
         foreach (var idle in _validationBackoff.Keys.Where(id => !folders.Contains(id)).ToArray())
@@ -268,15 +284,28 @@ internal sealed class JellyfinBridge(
         }
         var item = library.FindByPath(file);
         if (item?.Kind != (import.Movie ? "movie" : "episode")) item = null;
+        var seriesId = Guid.Empty;
         if (item == null && !KnownTitle())
         {
             logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (unknown title).");
             return true;
         }
 
+        // Hold only an import JE will refresh: never a TV root, and no library root other than a movie library's
+        // (a known movie in a mixed library, for example).
+        if (item == null && BridgePaths.Plan(file, roots, library.FindByPath) is { Outcome: not (RefreshOutcome.Refresh or RefreshOutcome.Present) } plan)
+        {
+            logger.Info($"[Arr Arrival] Leaving import at {file} to Jellyfin's scan (no folder JE can refresh: {plan.Outcome}).");
+            return true;
+        }
+
         var job = new Pickup(import, file, roots, now, item != null) { Stamp = stamp };
         _active[key] = job;
-        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd, newFile: !job.Existing);
+        // A new file adds an episode unless it replaces playable ones (an upgrade Sonarr renamed). A movie is only
+        // picked up beside a known copy, so it is never a new title.
+        var newFile = !job.Existing && !import.Movie && !(import.Season is int season && import.Episode is int episode
+            && library.HasPlayableEpisodes(seriesId, season, episode, Math.Max(episode, import.EpisodeEnd ?? episode)));
+        readiness.Begin(file, job.Generation, import.ProviderId > 0 ? ProviderKey(import) : null, import.Season, import.Episode, import.EpisodeEnd, newFile);
         if (item != null) readiness.Attach(file, job.Generation, item.Id);
         return true;
 
@@ -288,7 +317,11 @@ internal sealed class JellyfinBridge(
                 for (var parent = BridgePaths.Parent(file); parent != null && BridgePaths.IsUnder(parent, location!);
                      parent = BridgePaths.Parent(parent))
                 {
-                    if (library.FindByPath(parent)?.Kind == "series") return true;
+                    if (library.FindByPath(parent) is { Kind: "series" } series)
+                    {
+                        seriesId = series.Id;
+                        return true;
+                    }
                 }
                 return false;
             }
@@ -300,7 +333,7 @@ internal sealed class JellyfinBridge(
     }
 
     private void FollowItem(Pickup job, JfPathItem item, (long Size, DateTime ModifiedUtc) stamp,
-        DateTimeOffset now, List<Guid> twins)
+        DateTimeOffset now, List<(Guid Series, Guid Item)> twins)
     {
         if (item.Kind != (job.Import.Movie ? "movie" : "episode")) return;
         readiness.Attach(job.File, job.Generation, item.Id);
@@ -331,7 +364,7 @@ internal sealed class JellyfinBridge(
                 return;
             if (!job.TwinsChecked)
             {
-                twins.Add(item.Id);
+                twins.Add((facts.SeriesId, item.Id));
                 job.TwinsChecked = true;
             }
         }

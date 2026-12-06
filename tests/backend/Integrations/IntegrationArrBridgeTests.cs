@@ -412,6 +412,132 @@ public sealed class IntegrationArrBridgeTests
         Assert.False(JellyfinLibraryAccess.IsMissingTwin(file, series, twin));
     }
 
+    [Fact]
+    public async Task R4_4_AMovieUpgradeInAMixedLibraryIsLeftToTheScanWithoutAHold()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/mixed", null!);
+        const string folder = "/mixed/Movie (2020)";
+        const string file = folder + "/Movie (2020) Bluray-1080p.mkv";
+        fake.PathsByProvider[(true, 603)] = [folder + "/Movie (2020) WEBDL-720p.mkv"];
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, file, movie: true, titlePath: folder) with { ProviderId = 603 }, Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Empty(readiness.Active());
+        await bridge.TickAsync(now.AddSeconds(4), default);
+        await bridge.TickAsync(now.AddSeconds(60), default);
+        Assert.Empty(fake.Refreshes);
+        Assert.Empty(readiness.Active());
+        Assert.Contains(LogLines(fixture), line => line.Contains(file, StringComparison.Ordinal) && line.Contains("Jellyfin's scan", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task R4_4_AHoldEndsOnTheFirstTickThatCanNoLongerRefreshItsFolder()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        fake.Index("/tv/Show", "series");
+        const string file = "/tv/Show/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[file] = (100, now.UtcDateTime);
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        config.ArrBridgeStableSeconds = 3;
+        Assert.True(bridge.Enqueue(Import(config, 1, file), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        Assert.Single(readiness.Active());
+        // The series folder's item is gone before the file was stable: only the TV root is left, which JE never refreshes.
+        fake.Items.Remove("/tv/Show");
+        await bridge.TickAsync(now.AddSeconds(4), default);
+        Assert.Empty(readiness.Active());
+        Assert.Empty(fake.Refreshes);
+        Assert.Contains(LogLines(fixture), line => line.Contains(file, StringComparison.Ordinal) && line.Contains("Jellyfin's scan", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task R4_9_AFailedTwinCleanupIsLoggedAndOtherSeriesContinue()
+    {
+        using var fixture = new CoreFixture();
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var first = fake.Index("/tv/A", "series");
+        var second = fake.Index("/tv/B", "series");
+        const string firstFile = "/tv/A/S01E01.mkv";
+        const string secondFile = "/tv/B/S01E01.mkv";
+        var now = DateTimeOffset.UtcNow;
+        fake.Files[firstFile] = fake.Files[secondFile] = (100, now.UtcDateTime);
+        fake.Discover = (folder, paths) =>
+        {
+            foreach (var path in paths)
+            {
+                fake.Index(path, "episode");
+                fake.ReadBack(path, now.UtcDateTime, series: folder, season: Guid.NewGuid());
+            }
+        };
+        // SQLite reports "database is locked" while Jellyfin's refresh queue is busy.
+        fake.OnRemoveTwins = items =>
+        {
+            if (items.Contains(fake.Items[firstFile].Id)) throw new InvalidOperationException("database is locked");
+        };
+        using var bridge = Create(fixture, fake, out var config, out var readiness);
+        Assert.True(bridge.Enqueue(Import(config, 1, firstFile), Generation(config)));
+        Assert.True(bridge.Enqueue(Import(config, 2, secondFile), Generation(config)));
+
+        await bridge.TickAsync(now, default);
+        await bridge.TickAsync(now.AddSeconds(2), default);
+        await bridge.TickAsync(now.AddSeconds(4), default);
+
+        Assert.Equal(new[] { first.Id, second.Id }, fake.Refreshes.Select(call => call.Folder));
+        Assert.Contains(fake.TwinBatches, batch => batch.SequenceEqual(new[] { fake.Items[secondFile].Id }));
+        Assert.Contains(fake.TwinBatches, batch => batch.SequenceEqual(new[] { fake.Items[firstFile].Id }));
+        Assert.Empty(readiness.Active());
+        Assert.Contains(LogLines(fixture), line => line.Contains("missing episodes", StringComparison.Ordinal)
+            && line.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+    }
+
+    private static string[] LogLines(CoreFixture fixture)
+        => Directory.GetFiles(fixture.Root, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines).ToArray();
+
+    [Fact]
+    public void R4_2_PlayableEpisodeCheckReadsOneSeasonOfThePhysicalSeries()
+    {
+        var series = Guid.NewGuid();
+        var episodes = new List<BaseItem>
+        {
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 1, Path = "/tv/S01E01.mkv" },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 2, IndexNumberEnd = 3, Path = "/tv/S01E02-E03.mkv" },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 4, IsVirtualItem = true },
+            new Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = 5 },
+        };
+        var queries = new List<InternalItemsQuery>();
+        var manager = new Mock<ILibraryManager>();
+        manager.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
+        {
+            queries.Add(query);
+            return episodes.Where(item => item.ParentIndexNumber == query.ParentIndexNumber).ToList();
+        });
+        var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(), Mock.Of<ITaskManager>(), '/');
+
+        Assert.True(adapter.HasPlayableEpisodes(series, 1, 1, 3));
+        Assert.True(adapter.HasPlayableEpisodes(series, 1, 3, 3));
+        Assert.False(adapter.HasPlayableEpisodes(series, 1, 3, 4));
+        Assert.False(adapter.HasPlayableEpisodes(series, 1, 5, 5));
+        Assert.False(adapter.HasPlayableEpisodes(series, 2, 1, 1));
+        Assert.False(adapter.HasPlayableEpisodes(Guid.Empty, 1, 1, 1));
+        Assert.Equal(5, queries.Count);
+        Assert.All(queries, query =>
+        {
+            Assert.Equal(series, Assert.Single(query.AncestorIds));
+            Assert.NotNull(query.ParentIndexNumber);
+            Assert.False(query.IsVirtualItem);
+        });
+    }
+
     internal static JellyfinBridge Create(CoreFixture fixture, FakeLibraryAccess library,
         out PluginConfiguration config, out BridgeImportReadiness readiness, TimeProvider? clock = null)
     {

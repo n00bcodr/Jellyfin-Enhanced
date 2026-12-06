@@ -866,6 +866,75 @@ public sealed class ApiArrProgressTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task R4_2_RenamedUpgradeAndNewEpisodeKeepTheirUpgradeFlagThroughTheHold(bool upgrade)
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        var season = AddSeason(series, 1);
+        AddEpisode(series, 1);
+        var old = AddEpisode(series, 2, missing: !upgrade);
+        if (upgrade) old.Path = "/tv/Show/S01E02 WEBDL-1080p.mkv";
+        // Sonarr's default naming includes the quality, so an upgrade usually gets a new file name.
+        const string file = "/tv/Show/S01E02 Bluray-2160p.mkv";
+        var now = DateTimeOffset.UtcNow;
+        var fake = new FakeLibraryAccess();
+        fake.AddLibrary("/tv", "tvshows");
+        var folder = fake.Index(series.Path, "series");
+        if (upgrade) fake.Index(old.Path!, "episode");
+        fake.PlayableEpisodes = (id, number, first, last) => id == folder.Id && Enumerable.Range(first, last - first + 1)
+            .All(episode => _items.Values.OfType<Episode>().Any(item => item.ParentIndexNumber == number
+                && item.IndexNumber == episode && !item.IsVirtualItem && item.Path != null));
+        fake.Files[file] = (100, now.UtcDateTime);
+        TestEpisode? created = null;
+        fake.Discover = (_, _) =>
+        {
+            // Validation drops the episode whose file Sonarr deleted and adds E02 at the new path. A missing
+            // episode's virtual twin stays until the bridge has read the new one.
+            if (upgrade) _items.Remove(old.Id);
+            fake.Index(file, "episode");
+            created = AddEpisode(series, 2);
+            created.Path = file;
+        };
+        using var bridge = TestBridge(fake);
+        var imported = false;
+        using var transport = new IntegrationTransport((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.Contains("/series/")) return Task.FromResult(IntegrationTransport.Response(SeriesDetails()));
+            if (path.EndsWith("/queue")) return Task.FromResult(IntegrationTransport.Response(SeriesQueue("pack", "importPending", 2)));
+            var history = new[]
+            {
+                new
+                {
+                    id = 1, seriesId = 7, downloadId = "pack", date = now.AddSeconds(4), eventType = "downloadFolderImported",
+                    series = new { tvdbId = 42, path = series.Path }, episode = new { seasonNumber = 1, episodeNumber = 2 },
+                    data = new { importedPath = file },
+                },
+            };
+            return Task.FromResult(IntegrationTransport.Response(HistoryResponse(req, imported ? history : history.Take(0))));
+        });
+        using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
+
+        await watcher.TickAsync(Config, now, default);
+        imported = true;
+        await watcher.TickAsync(Config, now.AddSeconds(5), default);
+        await bridge.TickAsync(now.AddSeconds(5), default);
+        await bridge.TickAsync(now.AddSeconds(9), default);
+        Assert.NotNull(created);
+        Assert.Single(_readiness.Active());
+        Assert.Equal(upgrade, !_items.ContainsKey(old.Id));
+
+        var cards = Body(Batch(season.Id.ToString(), series.Id.ToString(), created.Id.ToString())).GetProperty("items")
+            .EnumerateArray().ToArray();
+        Assert.Equal(3, cards.Length);
+        Assert.All(cards, card => Assert.Equal(upgrade, card.GetProperty("upgrade").GetBoolean()));
+        foreach (var item in new BaseItem[] { season, series, created })
+            Assert.Equal(upgrade, Body(_controller.Item(item.Id.ToString())).GetProperty("progress").GetProperty("upgrade").GetBoolean());
+    }
+
     [Fact]
     public async Task DisappearedFileStopsHoldingItsPlayableReplacementAfterTheGracePeriod()
     {
@@ -926,6 +995,79 @@ public sealed class ApiArrProgressTests : IDisposable
             Assert.Equal(3, query.ParentIndexNumber);
             Assert.Single(query.AncestorIds);
         });
+    }
+
+    [Theory]
+    [InlineData(1, true, "pct")]
+    [InlineData(2, true, "pct")]
+    [InlineData(2, false, "busy")]
+    public void R4_7_AHeldEpisodeDoesNotHideAnotherEpisodesDownloadPercentage(int rows, bool sameDownload, string mode)
+    {
+        Config.RadarrInstances = "[]";
+        var series = AddSeries("/tv/Show");
+        var season = AddSeason(series, 1);
+        var held = AddEpisode(series, 1);
+        var downloading = AddEpisode(series, 2, missing: true);
+        // E01 was just imported and Jellyfin is still reading it.
+        _readiness.Begin(held.Path!, "sonarr:1", "tv:tvdb:42", 1, 1, 1);
+        _readiness.Attach(held.Path!, "sonarr:1", held.Id);
+        Publish("sonarr", Enumerable.Range(0, rows).Select(index => new ArrProgressRow(10 + index, 7, 42, series.Path, 1, 2 + index,
+            null, null, "pct", 40, false) { DownloadId = sameDownload || index == 0 ? "pack" : "single", Live = true }).ToArray());
+
+        var cards = Body(Batch(season.Id.ToString(), series.Id.ToString(), held.Id.ToString(), downloading.Id.ToString()))
+            .GetProperty("items").EnumerateArray().ToDictionary(card => card.GetProperty("id").GetString()!);
+        foreach (var item in new BaseItem[] { season, series })
+        {
+            AssertProgress(cards[item.Id.ToString("N")], mode);
+            AssertProgress(Body(_controller.Item(item.Id.ToString())).GetProperty("progress"), mode);
+        }
+        // The hold still covers its own episode, and the other episode shows its own download.
+        AssertProgress(cards[held.Id.ToString("N")], "almost");
+        AssertProgress(cards[downloading.Id.ToString("N")], "pct");
+
+        static void AssertProgress(JsonElement progress, string expected)
+        {
+            Assert.Equal(expected, progress.GetProperty("mode").GetString());
+            if (expected == "pct") Assert.Equal(40, progress.GetProperty("pct").GetDouble());
+            else Assert.Equal(JsonValueKind.Null, progress.GetProperty("pct").ValueKind);
+        }
+    }
+
+    [Fact]
+    public void R4_3_SeriesCardsQueryOnlyTheQueuedSeasonForMissingEpisodes()
+    {
+        var series = AddSeries("/tv/Show");
+        AddSeason(series, 3);
+        AddEpisode(series, 1);
+        // A new season pack: Sonarr's queue rows carry the episode's TVDB id (includeEpisode=true).
+        Publish("sonarr", Enumerable.Range(1, 10).Select(number => new ArrProgressRow(number, 7, 42, series.Path, 3, number,
+            null, 9000 + number, "pct", 40, false) { DownloadId = "pack" }).ToArray());
+
+        var card = Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        Assert.False(card.GetProperty("upgrade").GetBoolean());
+        Assert.Equal("pct", card.GetProperty("mode").GetString());
+        var queries = _manager.Invocations.Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+            .Select(call => (InternalItemsQuery)call.Arguments[0])
+            .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+        var query = Assert.Single(queries);
+        Assert.Equal(3, query.ParentIndexNumber);
+        Assert.Null(query.HasAnyProviderId);
+    }
+
+    [Fact]
+    public void R4_3_UnnumberedRowsShareOneProviderLookupPerSeries()
+    {
+        var series = AddSeries("/tv/Show");
+        var playable = AddEpisode(series, 4);
+        playable.ProviderIds["Tvdb"] = "9004";
+        Publish("sonarr", Enumerable.Range(1, 5).Select(number => new ArrProgressRow(number, 7, 42, series.Path, null, null,
+            null, 9000 + number, "pct", 40, false)).ToArray());
+
+        Assert.Single(Body(Batch(series.Id.ToString())).GetProperty("items").EnumerateArray());
+        var queries = _manager.Invocations.Where(call => call.Method.Name == nameof(ILibraryManager.GetItemList))
+            .Select(call => (InternalItemsQuery)call.Arguments[0])
+            .Where(query => query.IncludeItemTypes.Contains(BaseItemKind.Episode)).ToArray();
+        Assert.InRange(queries.Length, 0, 1);
     }
 
     [Theory]
@@ -1058,6 +1200,51 @@ public sealed class ApiArrProgressTests : IDisposable
         AddEpisode(series, 3);
         Assert.Null(Open(virtualEpisode.Id, series.Id, key));
         Assert.Null(Open(virtualEpisode.Id, series.Id, "tv:tvdb:42:s1"));
+    }
+
+    [Fact]
+    public async Task R4_8_AMissingEpisodePageIsGoneOnceItsPlayableTwinExistsAndArrivalOpensTheTwin()
+    {
+        var series = AddSeries("/tv/Show");
+        var copy = AddSeries("/tv4k/Show");
+        var missing = AddEpisode(series, 5, missing: true);
+        await using var app = await StartAppAsync();
+        using var client = AdminClient(app);
+        var route = $"/JellyfinEnhanced/arr/progress/item/{missing.Id:N}";
+        var previous = await client.GetFromJsonAsync<JsonElement>(route);
+        Assert.False(previous.GetProperty("ready").GetBoolean());
+        Assert.Equal("tv:tvdb:42:s1:e5", previous.GetProperty("key").GetString());
+
+        // Another library copy's episode is not this page's successor.
+        AddEpisode(copy, 5);
+        using (var stillMissing = await client.GetAsync(route))
+            Assert.Equal(HttpStatusCode.OK, stillMissing.StatusCode);
+
+        // While the bridge reads the new file it removes the twin itself afterwards: the page waits.
+        var twin = AddEpisode(series, 5);
+        _readiness.Begin(twin.Path!, "sonarr:1", "tv:tvdb:42", 1, 5, 5);
+        _readiness.Attach(twin.Path!, "sonarr:1", twin.Id);
+        using (var held = await client.GetAsync(route))
+            Assert.Equal(HttpStatusCode.OK, held.StatusCode);
+        _readiness.Drop(twin.Path!, "sonarr:1");
+
+        // Jellyfin's real-time monitor adds the file; the virtual twin stays until a series refresh.
+        using var gone = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+        Assert.Equal("gone", (await gone.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        var arrival = await client.GetFromJsonAsync<JsonElement>(QueryHelpers.AddQueryString(
+            "/JellyfinEnhanced/arr/progress/arrival", new Dictionary<string, string?>
+            {
+                ["itemId"] = missing.Id.ToString("N"),
+                ["parentId"] = previous.GetProperty("parentId").GetString(),
+                ["key"] = previous.GetProperty("key").GetString(),
+            }));
+        Assert.Equal(twin.Id.ToString("N"), arrival.GetProperty("openItemId").GetString());
+
+        // Two playable candidates: no single successor, so the page keeps answering.
+        AddEpisode(series, 5);
+        using var ambiguous = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, ambiguous.StatusCode);
     }
 
     [Fact]

@@ -41,6 +41,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <summary>The season number from import history.</summary>
         public int? Season { get; init; }
 
+        /// <summary>The import adds an episode Jellyfin had no playable file for (not an upgrade of an existing one).</summary>
         internal bool NewFile { get; init; }
 
         /// <summary>When the gate started following it (UTC).</summary>

@@ -57,7 +57,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 var title = ArrItemResolver.ResolveWithSeries(item, series);
                 if (title.Kind == ArrMediaKind.Unknown) continue;
                 var activity = Activity(item, title, series, view, holds, copies, now);
-                var upgrade = item is Video && Playable(item);
+                var upgrade = item is Video && Playable(item) && !activity.FirstIndexed;
                 if (activity.Aggregate && series != null && (activity.Rows.Count > 0 || activity.Held))
                     upgrade = AggregateUpgrade(activity, CoveredEpisodes(item, series, activity, canSee));
                 if (Compose(activity, upgrade, title.IsRadarr) is { } progress)
@@ -89,12 +89,19 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
 #if JF12
         if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
 #endif
+        // Jellyfin keeps a missing episode until a series refresh, even once its file is indexed as another item. Such a
+        // page is gone, so the client asks the arrival route, which opens the playable twin. A twin the bridge is still
+        // reading is not opened yet: the bridge removes the missing episode once it is ready.
+        if (item is Episode && !Playable(item) && series != null
+            && Successor(item.Id, series.Id, Key(title), canSee) is { } successor && Guid.TryParse(successor, out var twinId)
+            && !(arrival && library.GetItemById(twinId) is { } twin && readiness.Pending(twin.Id, twin.Path)))
+            return null;
 
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
         var activity = Activity(item, title, series, view, holds, new(), now);
         var aggregate = item is Season or Series;
         var playable = Playable(item);
-        var upgrade = item is Video && playable;
+        var upgrade = item is Video && playable && !activity.FirstIndexed;
         var (versions, fp) = VersionFacts(item);
         int? readyEpisodes = null;
         if (aggregate && series != null)
@@ -157,7 +164,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
                 || !canSee(episode) || Key(ArrItemResolver.ResolveWithSeries(episode, series)) != key)))
             return null;
 
-        return Unique(Episodes(parentId).Where(episode => episode.Id != itemId && Playable(episode)
+        return Unique(Episodes(parentId, season).Where(episode => episode.Id != itemId && Playable(episode)
             && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
     }
 
@@ -210,7 +217,10 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             }
         }
 
-        return new(rows, matchedHolds, held, recent, item is Season or Series);
+        // A movie or episode Jellyfin first indexed at a new file's path during its hold is not an upgrade.
+        var firstIndexed = item is Video && !string.IsNullOrEmpty(item.Path) && titleKey != null && holds != null
+            && holds[titleKey].Any(hold => hold.NewFile && BridgePaths.SamePath(hold.Path, item.Path));
+        return new(rows, matchedHolds, held, recent, item is Season or Series, firstIndexed);
 
         bool CopyMatches(string? arrPath)
         {
@@ -267,21 +277,23 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     {
         if (item is Season) return PlayableEpisodes(item, series, activity.Rows, canSee);
 
-        var providerIds = activity.Rows.Where(row => row.EpisodeTvdbId is > 0
+        // Numbered rows and holds are answered by their seasons. A Sonarr row can have an episode provider ID
+        // without usable numbering; those share one lookup per series card.
+        var unnumbered = activity.Rows.Where(row => row.EpisodeTvdbId is > 0 && (row.Season == null || row.Episode == null)
                 && row.EpisodeEnd.GetValueOrDefault() <= row.Episode.GetValueOrDefault())
             .Select(row => row.EpisodeTvdbId!.Value).ToHashSet();
         var seasons = activity.Rows.Select(row => row.Season).Concat(activity.Holds.Select(hold => hold.Season))
             .OfType<int>().Distinct();
-        var episodes = seasons.SelectMany(season => Episodes(series.Id, season, providerIds.Count > 0))
+        var episodes = seasons.SelectMany(season => Episodes(series.Id, season, activity.Rows.Any(row => row.EpisodeTvdbId is > 0)))
             .Where(episode => Playable(episode) && canSee(episode)).ToList();
         foreach (var episode in episodes)
-            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) providerIds.Remove(id);
+            if (ArrItemResolver.ProviderInt(episode, "Tvdb") is int id) unnumbered.Remove(id);
 
-        // A Sonarr row can have an episode provider ID without usable numbering.
-        foreach (var id in providerIds)
+        if (unnumbered.Count > 0)
         {
-            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: id)
-                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") == id && Playable(episode) && canSee(episode)));
+            episodes.AddRange(Episodes(series.Id, includeProviderIds: true, tvdbId: unnumbered.Count == 1 ? unnumbered.Single() : null)
+                .Where(episode => ArrItemResolver.ProviderInt(episode, "Tvdb") is int id && unnumbered.Contains(id)
+                    && Playable(episode) && canSee(episode)));
         }
         return episodes;
     }
@@ -322,19 +334,20 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     private static ArrProgressIndicator? Compose(ItemActivity activity, bool upgrade, bool movie)
     {
         var rows = activity.Rows;
+        // A readiness hold is almost for the movie or episode it covers. A season or series keeps its downloads' rollup:
+        // a hold on one episode never turns another episode's download into a spinner.
+        var heldItem = activity.Held && !activity.Aggregate;
         if (rows.Count >= 2)
         {
             if (rows.All(row => row.Mode == "almost")) return new("almost", null, upgrade);
-            if (!movie && !activity.Held && rows[0].DownloadId is { Length: > 0 } id &&
+            if (!movie && !heldItem && rows[0].DownloadId is { Length: > 0 } id &&
                 rows.All(row => row.Mode == "pct" && row.Pct.HasValue && string.Equals(id, row.DownloadId, StringComparison.OrdinalIgnoreCase)))
                 return new("pct", rows.Min(row => row.Pct), upgrade);
             return new("busy", null, upgrade);
         }
-        if (activity.Held && (!activity.Aggregate || rows.All(row => row.Mode == "almost")))
+        if (heldItem || (activity.Held && rows.All(row => row.Mode == "almost")))
             return new("almost", null, upgrade);
-        if (rows.Count == 0) return null;
-        if (!activity.Held) return new(rows[0].Mode!, rows[0].Pct, upgrade);
-        return new("busy", null, upgrade);
+        return rows.Count == 0 ? null : new(rows[0].Mode!, rows[0].Pct, upgrade);
     }
 
     private BaseItem[] TitleCopies(bool movie, int provider) => library.GetItemList(new InternalItemsQuery
@@ -428,7 +441,8 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             && int.TryParse(value.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out number);
     }
 
-    private sealed record ItemActivity(List<ArrProgressRow> Rows, ImportReadinessEntry[] Holds, bool Held, bool Recent, bool Aggregate);
+    private sealed record ItemActivity(List<ArrProgressRow> Rows, ImportReadinessEntry[] Holds, bool Held, bool Recent, bool Aggregate,
+        bool FirstIndexed);
 
     /// <summary>Artwork progress, without upstream identity or title data.</summary>
     internal sealed record ArrProgressIndicator(string Mode, double? Pct, bool Upgrade);
