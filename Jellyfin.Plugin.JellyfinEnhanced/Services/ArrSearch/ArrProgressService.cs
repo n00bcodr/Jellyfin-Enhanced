@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
 using MediaBrowser.Controller.Dto;
@@ -10,12 +12,16 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Querying;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services.ArrSearch;
 
 /// <summary>Builds administrator progress and arrival responses from one in-memory snapshot and local library facts.</summary>
-public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadiness readiness, ILibraryManager library)
+public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadiness readiness, ILibraryManager library,
+    ILogger<ArrProgressService> logger)
 {
+    private readonly ConcurrentDictionary<Guid, byte> _loggedItems = new();
+
     /// <summary>Returns the current queue/hold revision without querying the library.</summary>
     internal object Revision(PluginConfiguration config, bool arrival, DateTimeOffset now)
     {
@@ -26,22 +32,39 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     }
 
     /// <summary>Returns progress for visible requested items that still have activity.</summary>
-    internal object Batch(IEnumerable<BaseItem> items, PluginConfiguration config, bool arrival, DateTimeOffset now)
+    internal object Batch(IEnumerable<Guid> ids, PluginConfiguration config, bool arrival, DateTimeOffset now,
+        Func<BaseItem, bool> canSee)
     {
         var view = Read(config, arrival, now);
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
         var copies = new Dictionary<(bool Movie, int Provider), BaseItem[]>();
         var result = new List<ArrProgressCard>();
         var live = false;
-        foreach (var item in items)
+        foreach (var id in ids)
         {
-            var title = ArrItemResolver.Resolve(item, library);
-            if (title.Kind == ArrMediaKind.Unknown) continue;
-            var activity = Activity(item, title, view, holds, copies, now);
-            if (Compose(activity, item is Video && Playable(item)) is { } progress)
+            if (id == Guid.Empty) continue;
+            try
             {
-                live |= activity.Rows.Any(row => row.Live);
-                result.Add(new(item.Id.ToString("N"), progress.Mode, progress.Pct, progress.Upgrade));
+                if (library.GetItemById(id) is not { } item || !canSee(item)) continue;
+                var series = LibrarySeriesResolver.FindSeries(item, library);
+                if (series == null && item is Episode or Season)
+                {
+                    LogSkipped(id);
+                    continue;
+                }
+
+                var title = ArrItemResolver.ResolveWithSeries(item, series);
+                if (title.Kind == ArrMediaKind.Unknown) continue;
+                var activity = Activity(item, title, series, view, holds, copies, now);
+                if (Compose(activity, item is Video && Playable(item)) is { } progress)
+                {
+                    live |= activity.Rows.Any(row => row.Live);
+                    result.Add(new(item.Id.ToString("N"), progress.Mode, progress.Pct, progress.Upgrade));
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                LogSkipped(id, exception);
             }
         }
 
@@ -55,24 +78,23 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         Func<BaseItem, bool> canSee)
     {
         var view = Read(config, arrival, now);
-        var title = ArrItemResolver.Resolve(item, library);
+        var series = LibrarySeriesResolver.FindSeries(item, library);
+        var title = ArrItemResolver.ResolveWithSeries(item, series);
         if (title.Kind == ArrMediaKind.Unknown) return null;
 
         var holds = arrival ? readiness.Active().ToLookup(hold => hold.Key) : null;
-        var activity = Activity(item, title, view, holds, new(), now);
+        var activity = Activity(item, title, series, view, holds, new(), now);
         var aggregate = item is Season or Series;
         var playable = Playable(item);
         var (versions, fp) = VersionFacts(item);
         int? readyEpisodes = null;
-        if (aggregate)
+        if (aggregate && series != null)
         {
-            var seriesId = ParentSeriesId(item);
-            var seriesPath = item is Series ? item.Path : library.GetItemById(seriesId)?.Path;
             var titleHolds = holds?[TitleKey(title)].ToArray() ?? [];
-            readyEpisodes = Episodes(seriesId).Count(episode =>
+            readyEpisodes = Episodes(series.Id).Count(episode =>
                 (item is not Season season || episode.ParentIndexNumber == season.IndexNumber)
                 && Playable(episode) && (!arrival || (!readiness.Pending(episode.Id, episode.Path)
-                    && !titleHolds.Any(hold => EpisodeHoldMatches(hold, episode, seriesPath)))) && canSee(episode));
+                    && !titleHolds.Any(hold => EpisodeHoldMatches(hold, episode, series.Path)))) && canSee(episode));
         }
 
         var progress = Compose(activity, item is Video && playable);
@@ -82,7 +104,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             id = item.Id.ToString("N"),
             kind = title.Kind.ToString().ToLowerInvariant(),
             key = Key(title),
-            parentId = FormatId(item is Movie ? item.ParentId : item is Series ? Guid.Empty : ParentSeriesId(item)),
+            parentId = FormatId(item is Movie ? item.ParentId : item is Series ? Guid.Empty : series?.Id ?? Guid.Empty),
             ready = aggregate || (playable && !activity.Held),
             versions,
             fp,
@@ -123,14 +145,20 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
 
         if (parts is not ["tv", "tvdb", _, _, _] || Positive(parts[2]) is not int tvdb
             || !TryNumber(parts[3], 's', out var season) || !TryNumber(parts[4], 'e', out var number)
-            || library.GetItemById(parentId) is not Series series || !canSee(series)
-            || ArrItemResolver.Resolve(series, library).SeriesTvdbId != tvdb
-            || (old != null && (old is not Episode episode || episode.SeriesId != parentId
-                || !canSee(episode) || Key(ArrItemResolver.Resolve(episode, library)) != key)))
+            || parentId == Guid.Empty || library.GetItemById(parentId) is not Series series || !canSee(series)
+            || ArrItemResolver.ResolveWithSeries(series, series).SeriesTvdbId != tvdb
+            || (old != null && (old is not Episode episode || !InSeries(episode, parentId)
+                || !canSee(episode) || Key(ArrItemResolver.ResolveWithSeries(episode, series)) != key)))
             return null;
 
         return Unique(Episodes(parentId).Where(episode => episode.Id != itemId && Playable(episode)
             && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
+    }
+
+    private void LogSkipped(Guid id, Exception? exception = null)
+    {
+        if (logger.IsEnabled(LogLevel.Debug) && _loggedItems.TryAdd(id, 0))
+            logger.LogDebug(exception, "Could not resolve arr progress for item {ItemId}", id);
     }
 
     private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now)
@@ -139,11 +167,11 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         return queue.Read(ArrInstanceConfiguration.Capture(config).Generation, readiness, arrival);
     }
 
-    private ItemActivity Activity(BaseItem item, ArrResolvedItem title, ArrProgressQueueView view,
+    private ItemActivity Activity(BaseItem item, ArrResolvedItem title, Series? series, ArrProgressQueueView view,
         ILookup<string?, ImportReadinessEntry>? holds, Dictionary<(bool Movie, int Provider), BaseItem[]> copies, DateTimeOffset now)
     {
         var provider = title.IsRadarr ? title.TmdbId : title.SeriesTvdbId;
-        var copyPath = title.IsRadarr || item is Series ? item.Path : library.GetItemById(ParentSeriesId(item))?.Path;
+        var copyPath = title.IsRadarr ? item.Path : series?.Path;
         var titleKey = TitleKey(title);
         var held = holds != null && (readiness.Pending(item.Id, item.Path) || titleKey != null &&
             holds[titleKey].Any(hold => HoldMatches(hold, item, title, copyPath)));
@@ -240,7 +268,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             Recursive = true,
             IsVirtualItem = false,
             GroupByPresentationUniqueKey = false,
-        }).OfType<Episode>().Where(episode => episode.SeriesId == seriesId && IsPrimary(episode)).DistinctBy(episode => episode.Id);
+        }).OfType<Episode>().Where(episode => InSeries(episode, seriesId) && IsPrimary(episode)).DistinctBy(episode => episode.Id);
     }
 
     private static bool IsPrimary(Video video)
@@ -285,13 +313,8 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             : item.EpisodeNumber is int episode ? FormattableString.Invariant($"{seasonKey}:e{episode}") : null;
     }
 
-    private static Guid ParentSeriesId(BaseItem item) => item switch
-    {
-        Series series => series.Id,
-        Episode episode => episode.SeriesId,
-        Season season => season.SeriesId,
-        _ => Guid.Empty,
-    };
+    private static bool InSeries(Episode episode, Guid seriesId) =>
+        episode.SeriesId == seriesId || (episode.SeriesId == Guid.Empty && episode.FindParent<Series>()?.Id == seriesId);
 
     private static string? Unique(IEnumerable<BaseItem> candidates)
     {

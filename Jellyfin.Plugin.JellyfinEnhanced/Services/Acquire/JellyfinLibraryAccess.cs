@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -246,7 +247,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <inheritdoc />
         public async Task RefreshFolderAsync(Guid folderId, IReadOnlyList<string> refreshPaths, CancellationToken cancellationToken)
         {
-            if (refreshPaths.Count == 0 || _libraryManager.GetItemById(folderId) is not Folder folder) return;
+            if (folderId == Guid.Empty || refreshPaths.Count == 0 || _libraryManager.GetItemById(folderId) is not Folder folder) return;
             var options = new MetadataRefreshOptions(new DirectoryService(_fileSystem))
             {
                 RefreshPaths = refreshPaths.Select(Native).ToArray(),
@@ -257,7 +258,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <inheritdoc />
         public bool QueueFileRefresh(Guid itemId)
         {
-            if (_libraryManager.GetItemById(itemId) is not Video) return false;
+            if (itemId == Guid.Empty || _libraryManager.GetItemById(itemId) is not Video) return false;
             // The default mode re-runs the providers whose file changed (the media probe), and the item's versions with it.
             _providerManager.QueueRefresh(
                 itemId,
@@ -290,8 +291,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <inheritdoc />
         public JfItemFacts? ReadFacts(Guid itemId)
         {
-            var item = _libraryManager.GetItemById(itemId);
-            return item == null ? null : FactsOf(item, item is Episode e ? _libraryManager.GetItemById(e.SeriesId) as Series : null);
+            if (itemId == Guid.Empty || _libraryManager.GetItemById(itemId) is not { } item) return null;
+            return FactsOf(item, item is Episode ? LibrarySeriesResolver.FindSeries(item, _libraryManager) : null);
         }
 
         /// <summary>The facts of one item (and of an episode's series).</summary>
@@ -315,7 +316,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 Stamp = item.Size is long size ? (size, item.DateModified) : null,
                 Season = episode?.ParentIndexNumber ?? (item as Season)?.IndexNumber,
                 Episode = episode?.IndexNumber,
-                SeriesId = episode?.SeriesId ?? (item as Season)?.SeriesId ?? Guid.Empty,
+                SeriesId = series?.Id ?? episode?.SeriesId ?? (item as Season)?.SeriesId ?? Guid.Empty,
                 SeasonId = episode?.SeasonId ?? Guid.Empty,
                 LastRefreshed = item.DateLastRefreshed.Year < 1900 ? null : item.DateLastRefreshed,
                 NameLocked = item.IsLocked || (item.LockedFields ?? Array.Empty<MetadataField>()).Contains(MetadataField.Name),
@@ -326,7 +327,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <inheritdoc />
         public bool QueueHydration(Guid itemId, bool created)
         {
-            if (_libraryManager.GetItemById(itemId) is not (Movie or Episode)) return false;
+            if (itemId == Guid.Empty || _libraryManager.GetItemById(itemId) is not (Movie or Episode)) return false;
             _providerManager.QueueRefresh(itemId, HydrationOptions(new DirectoryService(_fileSystem), created), RefreshPriority.High);
             return true;
         }
@@ -344,7 +345,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
         /// <inheritdoc />
         public void RemoveMissingTwins(IReadOnlyList<Guid> itemIds)
         {
-            var physical = itemIds.Distinct().Select(id => _libraryManager.GetItemById(id))
+            var physical = itemIds.Where(id => id != Guid.Empty).Distinct().Select(id => _libraryManager.GetItemById(id))
                 .OfType<Episode>().Where(episode => !episode.IsVirtualItem && !episode.IsMissingEpisode
                     && !string.IsNullOrEmpty(episode.Path) && episode.IndexNumber.HasValue
                     && episode.ParentIndexNumber.HasValue && episode.SeriesId != Guid.Empty);

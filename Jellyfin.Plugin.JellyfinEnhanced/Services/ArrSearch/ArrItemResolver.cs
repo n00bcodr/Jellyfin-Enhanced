@@ -1,4 +1,5 @@
 using System.Globalization;
+using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -11,21 +12,27 @@ internal static class ArrItemResolver
 {
     public static ArrResolvedItem Resolve(BaseItem item, ILibraryManager library)
     {
+        Series? series;
+        try { series = LibrarySeriesResolver.FindSeries(item, library); }
+        catch { series = item as Series; }
+        return ResolveWithSeries(item, series);
+    }
+
+    internal static ArrResolvedItem ResolveWithSeries(BaseItem item, Series? series)
+    {
         switch (item)
         {
             case Movie:
                 return new(item.Id, ArrMediaKind.Movie, item.Name, ProviderInt(item, "Tmdb"));
-            case Series:
-                return WithSeries(new(item.Id, ArrMediaKind.Series, item.Name), item);
+            case Series ownSeries:
+                return WithSeries(new(item.Id, ArrMediaKind.Series, item.Name), ownSeries);
             case Season season:
             {
-                var series = ParentSeries(() => season.Series, season.SeriesId, library);
                 return WithSeries(new(item.Id, ArrMediaKind.Season, series?.Name ?? season.SeriesName ?? season.Name,
                     SeasonNumber: season.IndexNumber), series);
             }
             case Episode episode:
             {
-                var series = ParentSeries(() => episode.Series, episode.SeriesId, library);
                 return WithSeries(new(item.Id, ArrMediaKind.Episode, item.Name, EpisodeTvdbId: ProviderInt(item, "Tvdb"),
                     SeasonNumber: episode.ParentIndexNumber, EpisodeNumber: episode.IndexNumber,
                     EpisodeNumberEnd: episode.IndexNumberEnd, SeriesName: series?.Name ?? episode.SeriesName,
@@ -42,20 +49,6 @@ internal static class ArrItemResolver
         SeriesTmdbId = ProviderInt(series, "Tmdb"),
         SeriesImdbId = ProviderId(series, "Imdb")
     };
-
-    private static Series? ParentSeries(Func<Series?> navigation, Guid seriesId, ILibraryManager library)
-    {
-        // The navigation property itself can access the host library.
-        try
-        {
-            if (navigation() is { } series)
-                return series;
-        }
-        catch { }
-
-        try { return seriesId == Guid.Empty ? null : library.GetItemById(seriesId) as Series; }
-        catch { return null; }
-    }
 
     private static string? ProviderId(BaseItem? item, string name) =>
         item?.ProviderIds is { } ids && ids.TryGetValue(name, out var value)

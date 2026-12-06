@@ -1,7 +1,9 @@
 using Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Tasks;
@@ -118,6 +120,28 @@ public sealed class IntegrationBridgeReadinessTests
     }
 
     [Fact]
+    public async Task LibraryAccessSkipsEmptyIdsAndReadsFactsForAnEpisodeWithoutASeries()
+    {
+        var manager = new Mock<ILibraryManager>(MockBehavior.Strict);
+        var orphan = new UnprobedEpisode { Id = Guid.NewGuid(), Path = "/tv/Orphan.mkv" };
+        manager.Setup(m => m.GetItemById(orphan.Id)).Returns(orphan);
+        var adapter = new JellyfinLibraryAccess(manager.Object, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>(),
+            Mock.Of<ITaskManager>());
+
+        await adapter.RefreshFolderAsync(Guid.Empty, ["/tv"], default);
+        Assert.False(adapter.QueueFileRefresh(Guid.Empty));
+        Assert.False(adapter.QueueHydration(Guid.Empty, created: false));
+        Assert.Null(adapter.ReadFacts(Guid.Empty));
+        adapter.RemoveMissingTwins([Guid.Empty]);
+
+        var facts = Assert.IsType<JfItemFacts>(adapter.ReadFacts(orphan.Id));
+        Assert.Equal(Guid.Empty, facts.SeriesId);
+        Assert.Null(facts.Series);
+        manager.Verify(m => m.GetItemById(orphan.Id), Times.Once);
+        manager.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public void OnlyHydrationOfAnImportCreatedItemReplacesMetadata()
     {
         var movie = new Movie { Id = Guid.NewGuid(), Path = File };
@@ -134,5 +158,10 @@ public sealed class IntegrationBridgeReadinessTests
         provider.Verify(p => p.QueueRefresh(movie.Id, It.Is<MetadataRefreshOptions>(options =>
             options.MetadataRefreshMode == MetadataRefreshMode.FullRefresh && options.ReplaceAllMetadata && !options.ReplaceAllImages),
             RefreshPriority.High), Times.Once());
+    }
+
+    private sealed class UnprobedEpisode : Episode
+    {
+        public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => [];
     }
 }

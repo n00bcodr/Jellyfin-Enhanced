@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Security.Claims;
@@ -44,6 +45,7 @@ public sealed class ApiArrProgressTests : IDisposable
     private readonly ILogger<BaseItem> _previousLogger = BaseItem.Logger;
     private readonly Mock<ILibraryManager> _manager = new();
     private readonly Mock<IUserManager> _users = new();
+    private readonly Mock<ILogger<ArrProgressService>> _progressLogger = new();
     private readonly Dictionary<Guid, BaseItem> _items = [];
     private readonly Folder _root = new() { Id = Guid.NewGuid(), Name = "Private library" };
     private readonly User _viewer = new("tester", "default", "default") { Id = Guid.NewGuid() };
@@ -57,9 +59,11 @@ public sealed class ApiArrProgressTests : IDisposable
         Config.ArrSearchEnabled = true;
         Config.RadarrInstances = JsonSerializer.Serialize(new[] { Instance("radarr") });
         Config.SonarrInstances = JsonSerializer.Serialize(new[] { Instance("sonarr") });
+        _progressLogger.Setup(logger => logger.IsEnabled(LogLevel.Debug)).Returns(true);
         _users.Setup(u => u.GetUserById(_viewer.Id)).Returns(_viewer);
         _viewer.SetPermission(PermissionKind.EnableAllFolders, true);
         _manager.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => _items.GetValueOrDefault(id));
+        _manager.Setup(l => l.GetItemById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty", "id"));
         _manager.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([_root]);
         _manager.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
             _items.Values.Where(item => query.IncludeItemTypes.Contains(item switch
@@ -72,7 +76,7 @@ public sealed class ApiArrProgressTests : IDisposable
         BaseItem.LibraryManager = _manager.Object;
         BaseItem.Logger = NullLogger<BaseItem>.Instance;
         _items[_root.Id] = _root;
-        _controller = new(new ArrProgressService(_queue, _readiness, _manager.Object), _users.Object, _manager.Object)
+        _controller = new(new ArrProgressService(_queue, _readiness, _manager.Object, _progressLogger.Object), _users.Object, _manager.Object)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = Principal(true) } },
         };
@@ -112,22 +116,7 @@ public sealed class ApiArrProgressTests : IDisposable
     [Fact]
     public async Task HttpRevisionRequiresAdminAndDisabledErrorsRemainNoStore()
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("test", _ => { });
-        builder.Services.AddAuthorization(options => options.AddPolicy(Policies.RequiresElevation,
-            policy => policy.RequireAuthenticatedUser().RequireRole("Administrator")));
-        builder.Services.AddSingleton(_manager.Object);
-        builder.Services.AddSingleton(_users.Object);
-        builder.Services.AddSingleton(_queue);
-        builder.Services.AddSingleton(_readiness);
-        builder.Services.AddSingleton<ArrProgressService>();
-        builder.Services.AddControllers().AddApplicationPart(typeof(ArrProgressController).Assembly);
-        await using var app = builder.Build();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.MapControllers();
-        await app.StartAsync();
+        await using var app = await StartAppAsync();
 
         using var client = app.GetTestClient();
         const string route = "/JellyfinEnhanced/arr/progress/rev";
@@ -162,6 +151,88 @@ public sealed class ApiArrProgressTests : IDisposable
         Publish("radarr", new ArrProgressRow(1, 7, 42, null, null, null, null, null, "pct", 35.1, false));
         Assert.Empty(Body(Batch(movie.Id.ToString(), Guid.NewGuid().ToString())).GetProperty("items").EnumerateArray());
         Assert.Equal("gone", Code(_controller.Item(movie.Id.ToString())));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchOmitsEpisodeWithoutSeriesOrNumbers(bool lookupThrows)
+    {
+        var movie = AddMovie("/movies/Dune/main.mkv", _root.Id);
+        var orphan = AddOrphanEpisode();
+        if (lookupThrows)
+            _manager.Setup(l => l.GetItemById(orphan.Id)).Throws(new InvalidOperationException("Item read failed"));
+
+        var series = AddSeries("/tv/Show");
+        var season = new Season { Id = Guid.NewGuid(), ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
+        _items.Add(season.Id, season);
+        Publish("radarr", new ArrProgressRow(1, 7, 42, null, null, null, null, null, "pct", 30, false));
+        Publish("sonarr", new ArrProgressRow(1, 6, 42, series.Path, 1, 2, null, null, "pct", 50, false));
+        _readiness.Begin(orphan.Path, "sonarr:1", "tv:tvdb:42", 1, 2, 2);
+
+        await using var app = await StartAppAsync();
+        using var client = AdminClient(app);
+        var payload = new { ids = new[] { movie.Id, orphan.Id, season.Id } };
+        for (var poll = 0; poll < 2; poll++)
+        {
+            using var response = await client.PostAsJsonAsync("/JellyfinEnhanced/arr/progress", payload);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var cards = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items");
+            Assert.Equal(new[] { movie.Id.ToString("N"), season.Id.ToString("N") },
+                cards.EnumerateArray().Select(card => card.GetProperty("id").GetString()));
+        }
+
+        var log = Assert.Single(_progressLogger.Invocations, call => call.Method.Name == "Log");
+        Assert.Equal(LogLevel.Debug, log.Arguments[0]);
+        Assert.Contains(orphan.Id.ToString(), log.Arguments[2]?.ToString());
+    }
+
+    [Fact]
+    public async Task ItemReturnsReadinessForEpisodeWithoutSeriesOrNumbers()
+    {
+        var orphan = AddOrphanEpisode();
+        await using var app = await StartAppAsync();
+        using var client = AdminClient(app);
+        using var response = await client.GetAsync($"/JellyfinEnhanced/arr/progress/item/{orphan.Id}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal("episode", item.GetProperty("kind").GetString());
+        Assert.True(item.GetProperty("ready").GetBoolean());
+        foreach (var property in new[] { "key", "parentId", "readyEpisodes", "progress" })
+            Assert.Equal(JsonValueKind.Null, item.GetProperty(property).ValueKind);
+    }
+
+    [Fact]
+    public void ArrivalWithoutSeriesParentReturnsNoSuccessor()
+    {
+        var orphan = AddOrphanEpisode();
+
+        Assert.Null(Open(orphan.Id, Guid.Empty, "tv:tvdb:42:s1:e2"));
+    }
+
+    [Fact]
+    public void EpisodeAndSeasonWithEmptySeriesIdsUseTheirPhysicalSeriesParent()
+    {
+        var series = AddSeries("/tv/Show");
+        var season = new Season { Id = Guid.NewGuid(), ParentId = series.Id, IndexNumber = 1 };
+        _items.Add(season.Id, season);
+        var episode = AddEpisode(series, 2);
+        episode.SeriesId = Guid.Empty;
+        episode.ParentId = season.Id;
+        var otherSeries = AddSeries("/tv4k/Show");
+        AddEpisode(otherSeries, 2);
+        Publish("sonarr", new ArrProgressRow(1, 6, 42, series.Path, 1, 2, null, null, "pct", 50, false));
+
+        var grid = Body(Batch(season.Id.ToString(), episode.Id.ToString()));
+        Assert.Equal(2, grid.GetProperty("items").GetArrayLength());
+        var seasonDetail = Body(_controller.Item(season.Id.ToString()));
+        Assert.Equal(series.Id.ToString("N"), seasonDetail.GetProperty("parentId").GetString());
+        Assert.Equal(1, seasonDetail.GetProperty("readyEpisodes").GetInt32());
+        var episodeDetail = Body(_controller.Item(episode.Id.ToString()));
+        Assert.Equal(series.Id.ToString("N"), episodeDetail.GetProperty("parentId").GetString());
+        Assert.Equal("tv:tvdb:42:s1:e2", episodeDetail.GetProperty("key").GetString());
+        Assert.Equal(episode.Id.ToString("N"), Open(Guid.NewGuid(), series.Id, "tv:tvdb:42:s1:e2"));
     }
 
     [Fact]
@@ -488,6 +559,37 @@ public sealed class ApiArrProgressTests : IDisposable
         Assert.Equal((false, false), ArrProgressConfiguration.Gates(config));
     }
 
+    private async Task<WebApplication> StartAppAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("test", _ => { });
+        builder.Services.AddAuthorization(options => options.AddPolicy(Policies.RequiresElevation,
+            policy => policy.RequireAuthenticatedUser().RequireRole("Administrator")));
+        builder.Services.AddSingleton(_manager.Object);
+        builder.Services.AddSingleton(_users.Object);
+        builder.Services.AddSingleton(_queue);
+        builder.Services.AddSingleton(_readiness);
+        builder.Services.AddSingleton(_progressLogger.Object);
+        builder.Services.AddSingleton<ArrProgressService>();
+        builder.Services.AddControllers().AddApplicationPart(typeof(ArrProgressController).Assembly);
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+
+        return app;
+    }
+
+    private HttpClient AdminClient(WebApplication app)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Role", "Administrator");
+        client.DefaultRequestHeaders.Add("X-Test-UserId", _viewer.Id.ToString());
+        return client;
+    }
+
     private ClaimsPrincipal Principal(bool admin) => new(new ClaimsIdentity([
         new Claim("Jellyfin-UserId", _viewer.Id.ToString()),
         new Claim(ClaimTypes.Role, admin ? "Administrator" : "User"),
@@ -534,6 +636,13 @@ public sealed class ApiArrProgressTests : IDisposable
         return series;
     }
 
+    private TestEpisode AddOrphanEpisode()
+    {
+        var item = new TestEpisode { Id = Guid.NewGuid(), ParentId = _root.Id, Path = "/tv/Orphan.mkv" };
+        _items.Add(item.Id, item);
+        return item;
+    }
+
     private TestEpisode AddEpisode(Series series, int episode, bool missing = false)
     {
         var item = new TestEpisode
@@ -558,7 +667,10 @@ public sealed class ApiArrProgressTests : IDisposable
         {
             var role = Request.Headers["X-Test-Role"].ToString();
             if (role is not ("Administrator" or "User")) return Task.FromResult(AuthenticateResult.NoResult());
-            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], Scheme.Name));
+            var claims = new List<Claim> { new(ClaimTypes.Role, role) };
+            if (Request.Headers.TryGetValue("X-Test-UserId", out var userId))
+                claims.Add(new Claim("Jellyfin-UserId", userId.ToString()));
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
         }
     }

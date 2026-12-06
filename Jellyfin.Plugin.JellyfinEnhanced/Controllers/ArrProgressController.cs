@@ -44,8 +44,7 @@ public sealed class ArrProgressController(ArrProgressService progress, IUserMana
         }
 
         var viewer = Viewer();
-        return new JsonResult(progress.Batch(ids.Select(Find).OfType<BaseItem>().Where(item => Visible(item, viewer)), config!,
-            arrival, DateTimeOffset.UtcNow), WireJson);
+        return new JsonResult(progress.Batch(ids, config!, arrival, DateTimeOffset.UtcNow, item => Visible(item, viewer)), WireJson);
     }
 
     /// <summary>Reads the current revision without calling the library or any arr.</summary>
