@@ -895,7 +895,8 @@ The inventory at `tests/docs/production-inventory.json` records lexical producti
 
 | Workflows | Purpose |
 |---|---|
-| `regression.yml` | Regression suites, lock checks and production inventory. |
+| `regression.yml` | Every test: backend (both targets, with lock checks), frontend, per-browser, real-server, poster, mutation, past-bug replay and production inventory. |
+| `inventory-sync.yml` | Inventory regeneration after a push to `main`. |
 | `docs.yml` | Generated config groups, Zensical build, versioned Pages deployment with mike, and a build-only run on pull requests. |
 | `translation_validation.yml`, `check-unused-translations.yml` | Locale validation and unused-key reporting. |
 | `validate-manifest.yml` | Release manifest validation. |
