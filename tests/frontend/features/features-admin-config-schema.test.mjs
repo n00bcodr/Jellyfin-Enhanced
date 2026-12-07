@@ -146,3 +146,34 @@ test('linked copies show the analytics icon like their originals', (t) => {
     }
     assert.equal(icon('mdblistRatingsScale--mirror'), null);
 });
+
+test('configPage loader falls back to /JellyfinEnhanced/version when the injected script tag is absent', (t) => {
+    const html = readFileSync(join(config, 'configPage.html'), 'utf8');
+    const loaderMatch = /<script>\s*([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(loaderMatch, 'head loader script exists');
+    const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const requests = [];
+    dom.window.ApiClient = {
+        getUrl: (path, params) => (params && params.v ? `${path}?v=${encodeURIComponent(params.v)}` : path),
+    };
+    dom.window.XMLHttpRequest = class {
+        open(method, url) { this.url = url; requests.push(url); }
+        send() {
+            if (this.url === '/JellyfinEnhanced/version') {
+                this.status = 200;
+                this.responseText = '12.19.0.0\n';
+            } else {
+                this.status = 200;
+                this.responseText = '';
+            }
+        }
+    };
+    dom.window.eval(loaderMatch[1]);
+    assert.ok(requests.includes('/JellyfinEnhanced/version'));
+    assert.ok(requests.includes('/JellyfinEnhanced/Configuration/jeAdmin.js?v=12.19.0.0'));
+    const link = dom.window.document.head.querySelector('link[rel="stylesheet"]');
+    assert.equal(link?.getAttribute('href'), '/JellyfinEnhanced/Configuration/jeAdmin.css?v=12.19.0.0');
+    assert.match(html, /const mdblistScaleOnPostersLoadEl = document\.querySelector\('#mdblistRatingsScaleOnPosters'\);\s*if \(mdblistScaleOnPostersLoadEl\)/);
+    assert.match(html, /const mdblistScaleOnPostersSaveEl = document\.querySelector\('#mdblistRatingsScaleOnPosters'\);\s*if \(mdblistScaleOnPostersSaveEl\)/);
+});
