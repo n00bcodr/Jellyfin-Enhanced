@@ -249,12 +249,12 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         Assert.Equal((Day(5), -11), (leaving.Get(scheduled.Id, Config)!.DeleteAt, leaving.CollectionOf(scheduled.Id, Config)));
         Assert.Equal((Day(6), -12), (leaving.Get(approved.Id, Config)!.DeleteAt, leaving.CollectionOf(approved.Id, Config)));
         Assert.Null(leaving.Get(blocked.Id, Config));
-        // A season alone does not mark anything, and ids of another server or of Plex mark nothing here.
-        Assert.Null(leaving.Get(season.Id, Config));
+        // A season marks its own item (not its series), and ids of another server or of Plex mark nothing here.
+        Assert.Equal((Day(4), 7), (leaving.Get(season.Id, Config)!.DeleteAt, leaving.CollectionOf(season.Id, Config)));
         Assert.Null(leaving.Get(elsewhere, Config));
         // The lists show the merged movie once, by its card; the alternate keeps its fact for its own badge.
         var listed = leaving.MaintainerrItems(Config).Select(m => m.ItemId).ToList();
-        Assert.Equal(5, listed.Count);
+        Assert.Equal(6, listed.Count);
         Assert.Contains(merged.Id, listed);
         Assert.DoesNotContain(uhd.Id, listed);
         Assert.Null(leaving.SizeOf(scheduled.Id, Config));
@@ -314,6 +314,48 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         using var far = JsonDocument.Parse("[" + Entry("manual", "movie", "scheduled", "2046-12-01T00:00:00Z", Jf(a), schedule: 1) + "," + Entry("candidate", "movie", "eligible", "2026-12-01T00:00:00Z", Jf(b), candidate: 2) + "]");
         var kept = LeavingSoonService.ParseReclaimerrLeaving(far.RootElement.EnumerateArray().ToList(), Fixed, out _, out outOfRange);
         Assert.Equal((b, 1), (Assert.Single(kept).ItemId!.Value, outOfRange));
+    }
+
+    [Fact]
+    public void A_season_scheduled_or_a_candidate_marks_its_own_item_and_an_episode_is_still_skipped()
+    {
+        var season = Guid.NewGuid();
+        var episode = Guid.NewGuid();
+        using var doc = JsonDocument.Parse("[" + string.Join(",",
+            Entry("candidate", "season", "eligible", "2026-12-01T00:00:00Z", Jf(season), candidate: 7, type: "series"),
+            Entry("candidate", "episode", "eligible", "2026-12-01T00:00:00Z", Jf(episode), candidate: 8, type: "series")) + "]");
+        var members = LeavingSoonService.ParseReclaimerrLeaving(doc.RootElement.EnumerateArray().ToList(), Fixed, out _, out _);
+        var only = Assert.Single(members);
+        Assert.Equal((season, 7, "season"), (only.ItemId!.Value, only.CollectionId!.Value, only.Type));
+    }
+
+    [Fact]
+    public void A_series_kept_in_two_copies_is_only_ever_limited_to_a_copy_that_can_be_shown()
+    {
+        var hd = new SeriesCopy(1, "Sonarr", "/tv/FROM (2022)");
+        var uhd = new SeriesCopy(2, "Sonarr 4K", "/tv4k/FROM (2022)");
+        var copies = new[] { hd, uhd };
+        var folder = new Series { Id = Guid.NewGuid(), Name = "FROM", Path = "/media/tv4k/FROM (2022)" };
+
+        // The item's folder ends with the same library and series folder as exactly one copy.
+        Assert.Equal(2, ReclaimerrActions.GuessCopy(folder, copies));
+        Assert.Equal(new[] { 2 }, ReclaimerrActions.ChosenCopies(folder, copies, null, false));
+        // The caller's choice wins; every copy is no limit; a copy Reclaimerr does not hold is refused.
+        Assert.Equal(new[] { 1 }, ReclaimerrActions.ChosenCopies(folder, copies, new[] { 1 }, false));
+        Assert.Null(ReclaimerrActions.ChosenCopies(folder, copies, null, true));
+        Assert.Null(ReclaimerrActions.ChosenCopies(folder, copies, new[] { 1, 2 }, false));
+        Assert.Throws<MaintainerrActions.ActionException>(() => ReclaimerrActions.ChosenCopies(folder, copies, new[] { 9 }, false));
+
+        // A folder that matches neither copy, or both equally, is never guessed: it must be chosen.
+        var other = new Series { Id = Guid.NewGuid(), Name = "FROM", Path = "/data/shows/FROM (2022)" };
+        Assert.Null(ReclaimerrActions.GuessCopy(other, copies));
+        Assert.Throws<MaintainerrActions.ActionException>(() => ReclaimerrActions.ChosenCopies(other, copies, null, false));
+        var tied = new Series { Id = Guid.NewGuid(), Name = "FROM", Path = "/x/tv/FROM (2022)" };
+        Assert.Null(ReclaimerrActions.GuessCopy(tied, new[] { hd, new SeriesCopy(3, "Sonarr 2", "/other/tv/FROM (2022)") }));
+
+        // One copy, or a Reclaimerr that lists none, is whole as before.
+        Assert.Null(ReclaimerrActions.ChosenCopies(other, new[] { hd }, null, false));
+        Assert.Null(ReclaimerrActions.ChosenCopies(other, Array.Empty<SeriesCopy>(), null, false));
     }
 
     private static string Movies(int id, params (int Version, Guid Media)[] versions)
