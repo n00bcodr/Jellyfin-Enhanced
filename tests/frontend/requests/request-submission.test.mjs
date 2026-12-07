@@ -296,6 +296,34 @@ async function seasonModal(t, { tvDetails, partial = true, specials = true, post
 const seasonCheckbox = (h, number) => h.el.querySelector(`.jellyseerr-season-checkbox[data-season-number="${number}"]`);
 const tvSeasons = [{ seasonNumber: 0, name: 'Specials', episodeCount: 2, airDate: '2020-01-01' }, { seasonNumber: 1, name: '<img src=x onerror=evil()>', episodeCount: 3, airDate: '2020-01-01' }, { seasonNumber: 2, episodeCount: 3, airDate: '2021-01-01' }];
 
+test('a season list redraw keeps the checkbox, so a TV remote keeps its place', async t => {
+  let seasons = [{ seasonNumber: 1, name: 'First', episodeCount: 3 }];
+  const h = await seasonModal(t, { api: { fetchTvShowDetails: async () => ({ seasons, externalIds: { tvdbId: 1 } }) } });
+  const checkbox = seasonCheckbox(h, 1);
+  checkbox.focus();
+  checkbox.checked = true;
+  seasons = [{ seasonNumber: 1, name: 'Renamed', episodeCount: 3 }];
+  await h.poll();
+  assert.equal(seasonCheckbox(h, 1), checkbox);
+  assert.equal(h.document.activeElement, checkbox);
+  assert.equal(checkbox.checked, true);
+  assert.deepEqual([...h.el.querySelectorAll('.jellyseerr-season-name')].map(e => e.textContent), ['Renamed']);
+});
+
+test("a TV remote's OK ticks and unticks a season, and Select All", async t => {
+  const h = await seasonModal(t, { api: { fetchTvShowDetails: async () => ({ seasons: tvSeasons, externalIds: { tvdbId: 1 } }) } });
+  const ok = (box, init) => box.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+  const box = seasonCheckbox(h, 1);
+  assert.equal(ok(box), false);
+  assert.equal(box.checked, true);
+  ok(box, { repeat: true });
+  assert.equal(box.checked, true);
+  ok(box);
+  assert.equal(box.checked, false);
+  ok(h.el.querySelector('#jellyseerr-select-all-seasons'));
+  assert.deepEqual([box.checked, seasonCheckbox(h, 2).checked], [true, true]);
+});
+
 test('season modal refreshes from the server, so a cached answer cannot undo a protected one', async t => {
   // Cached on this device before the guard went on elsewhere: only the server knows.
   const secret = { seasons: [{ seasonNumber: 2, name: 'Secret season title', episodeCount: 3 }], externalIds: { tvdbId: 1 } };
