@@ -3121,7 +3121,7 @@
 <h1 id="jellyfin-enhanceds-api">Jellyfin Enhanced's API<a class="headerlink" href="#jellyfin-enhanceds-api" title="Permanent link">&para;</a></h1>
 <p>Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal settings, retrieve metadata, and work with integrations through HTTP(S) requests. Install and enable the plugin on your server first.</p>
 <p>To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.</p>
-<p>This reference covers the 239 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
+<p>This reference covers the 240 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
 <p>Paths in endpoint tables are relative to <code>/JellyfinEnhanced/</code>. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.</p>
 <details class="note">
 <summary>Which IDs to use</summary>
@@ -5607,10 +5607,16 @@ filter's shape, or not offered on that page.</p>
 <td>No body → <code>{ItemId, Marked, CollectionId, CollectionName, DeleteAt, Supported, provider, admin, canRequest}</code> from the last read (no Reclaimerr call). Administrators get every action; anyone else who can see the item learns only whether they may request a removal. <code>CollectionId</code> is positive for a cleanup candidate and negative for a scheduled deletion. <code>404</code> while Reclaimerr is not the tool in use or the caller may neither act nor request.</td>
 </tr>
 <tr>
+<td>GET</td>
+<td><code>reclaimerr/item/{itemId}/copies</code></td>
+<td>Administrator</td>
+<td>No body → <code>{copies: [{id, name, path}], guess}</code>: the Sonarr copies Reclaimerr holds for a series or season (<code>id</code> is Reclaimerr's instance id), read from Reclaimerr now. <code>guess</code> is the <code>id</code> of the copy this item is when it has several and the folder shows which, else <code>null</code>. Empty <code>copies</code> for any other item type. <code>403</code> for anyone else, <code>404</code> for an unknown item or while Reclaimerr is not the tool in use, <code>400</code>/<code>502</code> with <code>{error}</code> and Reclaimerr's reason.</td>
+</tr>
+<tr>
 <td>POST</td>
 <td><code>reclaimerr/mark</code></td>
 <td>Administrator</td>
-<td><code>{itemId, date?, mediaSourceId?}</code> → the state above after the change. Schedules a manual deletion for <code>date</code> (ISO 8601, in the future and within 3650 days; 30 days ahead without it). A movie is scheduled by the version picked (else the item's own) when Reclaimerr holds it, matched by media source id or, when Reclaimerr's versions come from another main server, by file path; the whole movie only when Jellyfin and Reclaimerr each hold exactly one copy. A copy Reclaimerr does not hold, or several Reclaimerr titles with the item's TMDB id and none provably this item, schedules nothing and answers <code>400</code>.</td>
+<td><code>{itemId, date?, mediaSourceId?, copyIds?, allCopies?}</code> → the state above after the change. Schedules a manual deletion for <code>date</code> (ISO 8601, in the future and within 3650 days; 30 days ahead without it). A movie is scheduled by the version picked (else the item's own) when Reclaimerr holds it, matched by media source id or, when Reclaimerr's versions come from another main server, by file path; the whole movie only when Jellyfin and Reclaimerr each hold exactly one copy. A copy Reclaimerr does not hold, or several Reclaimerr titles with the item's TMDB id and none provably this item, schedules nothing and answers <code>400</code>. For a series or season Reclaimerr keeps in several Sonarr copies, <code>copyIds</code> (ids from the <code>copies</code> route) or <code>allCopies: true</code> says which to remove; with neither, only the copy the item's folder shows is scheduled, and <code>400</code> when it shows none.</td>
 </tr>
 <tr>
 <td>POST</td>
@@ -7270,7 +7276,7 @@ filter's shape, or not offered on that page.</p>
 <p>The authenticated HTML catch-all recognizes exact names <code>calendarPage</code>, <code>downloadsPage</code>, <code>bookmarksPage</code>, <code>hiddenContentPage</code>, <code>recommendationsPage</code>, <code>activityPage</code>, <code>catchUpPage</code>.</p>
 <p>These are resource URLs, separate from Jellyfin web hash navigation or placement in Plugin Pages/Custom Tabs. Unknown names/missing resources return <code>404</code>; absent plugin instance <code>400</code>. See <a href="../../getting-started/pages-and-tabs/">JE Pages &amp; Tabs</a> for placement options.</p>
 <h2 id="full-endpoint-index">Full Endpoint Index<a class="headerlink" href="#full-endpoint-index" title="Permanent link">&para;</a></h2>
-<p>The endpoint tables above enumerate all 239 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
+<p>The endpoint tables above enumerate all 240 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
 <p>For implementation details, <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs">JellyfinEnhancedController.cs</a> implements all indexed routes except <code>catchup/*</code>, which is in <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs">CatchUpController.cs</a>. These upstream source links may advance beyond this versioned reference.</p>
 <h3 id="awards-tag-settings-and-refresh">Awards tag settings and refresh<a class="headerlink" href="#awards-tag-settings-and-refresh" title="Permanent link">&para;</a></h3>
 <p>Admin <code>AwardsTagsEnabled</code> (false) gates enrichment and seeds the per-user <code>AwardsTagsEnabled</code> default. Both settings and <code>AwardsTagsPosition</code> (<code>top-left</code>) follow new-user and reset-all defaults. <code>TagGroupCaps.Awards</code> defaults to 2, supports 0–10 (0 means all), and <code>awards</code> is a valid group in layout profiles, priority order, shape profiles and locked looks.</p>
