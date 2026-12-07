@@ -540,6 +540,20 @@ test('regression R2-17: the details poster is not a library card, so a cached ca
   assert.ok(!h.io.observed().includes(poster()), 'the poster is the details surface\'s alone');
 });
 
+test('a poster box not drawn yet is left unpositioned (a theme places the poster itself), and rings once its card is there', async t => {
+  const server = fakeServer();
+  server.progress.set(SERIES, { mode: 'almost' });
+  const h = details(t, { server, id: SERIES, type: 'Series', body: () => season(2, { kind: 'series', key: 'tv:tvdb:75932', parentId: null, next: 30 }) });
+  const boxes = [...h.document.querySelectorAll('.detailImageContainer')];
+  boxes.forEach(box => { box.innerHTML = ''; });
+  await h.D.update(false);
+  await h.sleep(20);
+  assert.deepEqual(boxes.map(box => [box.style.position, box.children.length]), [['', 0], ['', 0]]);
+  boxes.forEach(box => { box.innerHTML = posterHtml(SERIES, 'Series'); });
+  assert.ok(await h.until(() => posters(h).length === 2, 200), 'both posters ring');
+  assert.deepEqual(boxes.map(box => box.style.position), ['', '']);
+});
+
 test('regression R2-8: the details page stops reading its item while the tab is hidden and reads it once when shown again', async t => {
   const server = fakeServer();
   server.progress.set(OLD, { mode: 'pct', pct: 10 });

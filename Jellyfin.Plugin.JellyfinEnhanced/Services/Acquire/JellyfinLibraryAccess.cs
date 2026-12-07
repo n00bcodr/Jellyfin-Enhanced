@@ -13,6 +13,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.IO;
@@ -407,9 +408,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 HasPrimary = item.HasImage(ImageType.Primary, 0),
                 HasBackdrop = item.HasImage(ImageType.Backdrop, 0),
                 HasProviderIds = new[] { MetadataProvider.Tmdb, MetadataProvider.Tvdb, MetadataProvider.Imdb }.Any(p => !string.IsNullOrWhiteSpace(item.GetProviderId(p))),
-                Probed = video != null && video.GetMediaSources(false).Any(source =>
-                    source.MediaStreams?.Count > 0 && !string.IsNullOrEmpty(source.Path)
-                    && !string.IsNullOrEmpty(item.Path) && BridgePaths.SamePath(source.Path, item.Path)),
+                Probed = video != null && OwnMediaRead(video, video.GetMediaSources(false)),
                 Stamp = item.Size is long size ? (size, item.DateModified) : null,
                 Season = episode?.ParentIndexNumber ?? (item as Season)?.IndexNumber,
                 Episode = episode?.IndexNumber,
@@ -420,6 +419,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.Acquire
                 Series = series == null ? null : FactsOf(series, null),
             };
         }
+
+        /// <summary>
+        /// Whether Jellyfin has read the media of this item's own file, not only of another version of it. A .strm
+        /// item's source carries the address inside the file instead of the file's path, so it is told by its id.
+        /// </summary>
+        internal static bool OwnMediaRead(BaseItem item, IEnumerable<MediaSourceInfo> sources)
+            => sources.Any(source => source.MediaStreams?.Count > 0 && !string.IsNullOrEmpty(source.Path)
+                && !string.IsNullOrEmpty(item.Path)
+                && (BridgePaths.SamePath(source.Path, item.Path)
+                    || (item.IsShortcut && Guid.TryParse(source.Id, out var id) && id.Equals(item.Id))));
 
         /// <inheritdoc />
         public bool QueueHydration(Guid itemId, bool created)

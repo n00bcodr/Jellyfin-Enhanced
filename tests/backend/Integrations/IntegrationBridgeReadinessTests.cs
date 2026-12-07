@@ -141,6 +141,25 @@ public sealed class IntegrationBridgeReadinessTests
         manager.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("/tv/Show/S01E01.strm", true, true, true)]
+    [InlineData("/tv/Show/S01E01.strm", true, false, false)] // another version's media
+    [InlineData("/tv/Show/S01E01.mkv", false, true, false)]
+    public void AStrmFilesMediaCountsAsReadThoughItsSourceNamesTheAddressInside(string path, bool shortcut, bool ownSource, bool read)
+    {
+        var item = new Episode { Id = Guid.NewGuid(), Path = path, IsShortcut = shortcut };
+        var source = new MediaSourceInfo
+        {
+            Id = (ownSource ? item.Id : Guid.NewGuid()).ToString("N"),
+            Path = "https://stream.example/episode.mkv",
+            MediaStreams = [new MediaStream()],
+        };
+
+        Assert.Equal(read, JellyfinLibraryAccess.OwnMediaRead(item, [source]));
+        source.MediaStreams = [];
+        Assert.False(JellyfinLibraryAccess.OwnMediaRead(item, [source]));
+    }
+
     [Fact]
     public void OnlyHydrationOfAnImportCreatedItemReplacesMetadata()
     {

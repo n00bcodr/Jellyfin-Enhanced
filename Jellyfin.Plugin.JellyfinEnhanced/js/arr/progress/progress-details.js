@@ -132,12 +132,14 @@
 
     /**
      * The details page's posters. jellyfin-web draws two (desktop/TV and phone, each hidden in the other layout), so both get the ring.
+     * A box not drawn yet has none: positioning the box itself would move a poster a theme places absolutely.
      * @param {HTMLElement} page Details page.
      * @returns {HTMLElement[]} Hosts.
      */
     function postersOf(page) {
         return [...page.querySelectorAll('.detailImageContainer')]
-            .map(box => box.querySelector('.cardImageContainer') || box.querySelector('.card') || box);
+            .map(box => box.querySelector('.cardImageContainer') || box.querySelector('.card'))
+            .filter(Boolean);
     }
 
     /**
