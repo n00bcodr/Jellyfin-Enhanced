@@ -13665,9 +13665,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         var requestedBy = req["requestedBy"] as JObject;
 
                         int? reqStatus = req["status"]?.Value<int>();
-                        int? mediaStatusVal = media?["status"]?.Value<int>();
-                        bool hasActiveDownload = (media?["downloadStatus"] as JArray)?.Count > 0
-                            || (media?["downloadStatus4k"] as JArray)?.Count > 0;
+                        // Seerr tracks the 4K copy in its own media fields; the plain ones describe the HD copy only,
+                        // so a finished 4K request read from them has no availability and no library item.
+                        var is4k = req["is4k"]?.Value<bool?>() ?? false;
+                        int? mediaStatusVal = media?[is4k ? "status4k" : "status"]?.Value<int>();
+                        string? libraryItemId = media?[is4k ? "jellyfinMediaId4k" : "jellyfinMediaId"]?.Value<string>();
+                        bool hasActiveDownload = (media?[is4k ? "downloadStatus4k" : "downloadStatus"] as JArray)?.Count > 0;
                         string mediaStatus = GetMediaStatus(reqStatus, mediaStatusVal, hasActiveDownload);
 
                         string? type = req["type"]?.Value<string>();
@@ -13822,7 +13825,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             requestedBy = displayName ?? username ?? "Unknown",
                             requestedByAvatar = avatarUrl,
                             createdAt = createdAtStr,
-                            jellyfinMediaId = media?["jellyfinMediaId"]?.Value<string>(),
+                            jellyfinMediaId = libraryItemId,
                             digitalReleaseDate = digitalReleaseDate,
                             theatricalReleaseDate = theatricalReleaseDate,
                             initialAirDate = initialAirDate,
