@@ -1477,7 +1477,7 @@ JEAdmin.maintainerr = (function () {
         if (!button || button._wired) return;
         button._wired = true;
         // Maintainerr and Reclaimerr are one choice: switching either on switches the other off.
-        document.addEventListener('change', (e) => {
+        window.JEAdmin.onDocument('change', (e) => {
             const t = e.target;
             if (!t || !t.checked || (t.id !== 'LeavingSoonMaintainerrEnabled' && t.id !== 'ReclaimerrEnabled')) return;
             const other = el(t.id === 'ReclaimerrEnabled' ? 'LeavingSoonMaintainerrEnabled' : 'ReclaimerrEnabled');
@@ -1485,7 +1485,7 @@ JEAdmin.maintainerr = (function () {
         });
         button.addEventListener('click', () => load(true));
         // The server's answer changes while the page is open (schedule, other admins): look again when the tab is opened.
-        document.addEventListener('click', (e) => {
+        window.JEAdmin.onDocument('click', (e) => {
             const tab = e.target.closest && e.target.closest('.jellyfin-tab-button[data-tab="services"]');
             if (tab) setTimeout(() => load(false), 0);
         });

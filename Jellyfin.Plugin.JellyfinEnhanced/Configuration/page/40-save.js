@@ -1,8 +1,48 @@
 // Build the configuration from the page, save it and apply it to users.
 // Part of the configuration page script: see Configuration/page/README.md.
 
+        // A choice the server would read as its opposite ("nothing ticked" is stored the same as "everything") is not
+        // saved: the administrator is told what to change.
+        function refuseSave(message) {
+            throw Object.assign(new Error(message), { jeRefusal: message });
+        }
+
+        function maintenanceUserIds(stored) {
+            if (!stored || stored === 'all') return [];
+            try {
+                const ids = JSON.parse(stored);
+                return Array.isArray(ids) ? ids : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function chosenMaintenanceUsers(stored) {
+            const mode = (document.querySelector('input[name="maintenanceModeUsers"]:checked') || {}).value || 'all';
+            if (mode === 'all') return 'all';
+            if (!document.querySelector('.je-mm-user-cb')) {
+                // The user list is still loading or failed: keep the stored selection, if there is one.
+                if (maintenanceUserIds(stored).length) return stored;
+                refuseSave('Maintenance Mode is set to selected users, but there are none to tick: the list has not loaded, or there are no non-admin users. Choose All users, or try again once the list shows.');
+            }
+            const checked = Array.from(document.querySelectorAll('.je-mm-user-cb:checked')).map(cb => cb.value);
+            if (!checked.length) refuseSave('No users are ticked for Maintenance Mode. Tick at least one, or choose All users, then save again.');
+            return JSON.stringify(checked);
+        }
+
+        function chosenRatingSources(stored) {
+            if (!document.querySelector('#mdblistRatingsSourcesAdmin .je-mdblist-source-toggle')) return stored || '';
+            const chosen = computeMdblistRatingsSources();
+            if (chosen) return chosen;
+            if (document.querySelector('#mdblistRatingsEnabled').checked) refuseSave('No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off, then save again.');
+            return stored || '';
+        }
+
         async function buildConfigFromForm() {
             const config = await ApiClient.getPluginConfiguration(pluginId);
+            // Checked before anything is changed, so a refused save leaves the page as it was.
+            const affectedUsers = chosenMaintenanceUsers(config.MaintenanceModeAffectedUsers);
+            const ratingSources = chosenRatingSources(config.MdblistRatingsSources);
             const finalShortcuts = [...defaultShortcuts];
             shortcutOverrides.forEach(override => {
                 const index = finalShortcuts.findIndex(s => s.Name === override.Name);
@@ -43,13 +83,7 @@
                                          : mmAccounts               ? 'disable_accounts'
                                          : mmRemote                 ? 'disable_remote'
                                          :                            'none';
-            const mmUsersMode = (document.querySelector('input[name="maintenanceModeUsers"]:checked') || {}).value || 'all';
-            if (mmUsersMode === 'all') {
-                config.MaintenanceModeAffectedUsers = 'all';
-            } else {
-                const checked = Array.from(document.querySelectorAll('.je-mm-user-cb:checked')).map(cb => cb.value);
-                config.MaintenanceModeAffectedUsers = JSON.stringify(checked);
-            }
+            config.MaintenanceModeAffectedUsers = affectedUsers;
             config.TMDB_API_KEY = document.querySelector('#TMDB_API_KEY').value;
             config.DEFAULT_REGION = document.querySelector('#DEFAULT_REGION').value;
             // Media Tags settings are saved by the Media Tags tab, one field at a time: the
@@ -65,7 +99,7 @@
             config.MdblistCriticRatingSource = document.querySelector('#mdblistCriticRatingSource').value;
             config.MdblistCommunityRatingFallbackSource = document.querySelector('#mdblistCommunityRatingFallbackSource').value;
             config.MdblistCriticRatingFallbackSource = document.querySelector('#mdblistCriticRatingFallbackSource').value;
-            config.MdblistRatingsSources = (typeof computeMdblistRatingsSources === 'function') ? computeMdblistRatingsSources() : '';
+            config.MdblistRatingsSources = ratingSources;
             config.MdblistRatingsSourceScales = (typeof computeMdblistRatingsSourceScales === 'function') ? computeMdblistRatingsSourceScales() : '';
             config.MdblistRatingsShowPercentSymbol = document.querySelector('#mdblistRatingsShowPercentSymbol').checked;
             config.MdblistRatingsScaleOnPosters = document.querySelector('#mdblistRatingsScaleOnPosters').checked;
@@ -118,11 +152,7 @@
             }
             const minutesValue = parseInt(document.querySelector('#autoMovieRequestMinutesWatched').value, 10);
             config.AutoMovieRequestMinutesWatched = isNaN(minutesValue) || minutesValue < 1 ? 20 : Math.min(minutesValue, 180);
-            var serverVal = parseInt(document.querySelector('#autoMovieRequestServer').value);
-            config.AutoMovieRequestCustomServerId = (!isNaN(serverVal) && serverVal >= 0) ? serverVal : -1;
-            var profileVal = parseInt(document.querySelector('#autoMovieRequestProfile').value);
-            config.AutoMovieRequestCustomProfileId = (!isNaN(profileVal) && profileVal > 0) ? profileVal : 0;
-            config.AutoMovieRequestCustomRootFolder = document.querySelector('#autoMovieRequestRootFolder').value || '';
+            saveAutoMovieChoice(config);
             syncBlockedUsersToHiddenInput();
             config.JellyseerrImportBlockedUsers = document.querySelector('#jellyseerrImportBlockedUsers').value || '';
             const retentionDays = parseInt(document.querySelector('#watchlistMemoryRetentionDays').value);
@@ -382,6 +412,7 @@
             e.preventDefault();
             if (_jeSaveInFlight) return false;
             _jeSaveInFlight = true;
+            let saved = false;
             enforceTabExclusivity();
             Dashboard.showLoadingMsg();
             var saveBtns = document.querySelectorAll('.je-save-dock-btn');
@@ -390,6 +421,7 @@
             try {
                 const config = await buildConfigFromForm();
                 const result = await ApiClient.updatePluginConfiguration(pluginId, config);
+                saved = true;
                 // After JE config is persisted, sync any managed Custom Tabs entries.
                 // We surface non-OK results to the admin via Dashboard.alert so a
                 // partial failure doesn't hide behind the green "saved" toast.
@@ -464,18 +496,18 @@
                 try {
                     Dashboard.alert({
                         title: 'Save failed',
-                        message: 'Could not save Jellyfin Enhanced settings. Check the browser console and server logs, then try again.'
+                        message: saveErr.jeRefusal || 'Could not save Jellyfin Enhanced settings. Check the browser console and server logs, then try again.'
                     });
                 } catch (alertErr) { console.warn('[JE] Dashboard.alert threw:', alertErr); }
             } finally {
                 _jeSaveInFlight = false;
                 saveBtns.forEach(function(b) { b.disabled = false; });
             }
-            return false;
+            return saved;
         }
 
         // Apply only the changed per-user settings to every user (backend copies just those properties).
-        document.addEventListener('jea-apply-selected', (e) => jeHoldMediaTags(async () => {
+        JEAdmin.onDocument('jea-apply-selected', (e) => jeHoldMediaTags(async () => {
             const props = (e.detail && e.detail.props) || [];
             const labels = (e.detail && e.detail.labels) || [];
             if (!props.length) return;
@@ -502,7 +534,7 @@
             } catch (err) {
                 Dashboard.hideLoadingMsg();
                 console.error('[JE] apply-user-settings failed:', err);
-                Dashboard.alert({ title: 'Error', message: 'Could not apply the settings to all users. Check the server logs for details.' });
+                Dashboard.alert({ title: 'Error', message: err.jeRefusal || 'Could not apply the settings to all users. Check the server logs for details.' });
             }
         }));
 
@@ -543,7 +575,7 @@
                     console.error('Failed to save and apply settings:', e);
                     Dashboard.alert({
                         title: 'Error',
-                        message: 'Failed to save and apply settings to all users. Check server logs for details.'
+                        message: e.jeRefusal || 'Failed to save and apply settings to all users. Check server logs for details.'
                     });
                 }
             }

@@ -76,7 +76,7 @@
                     container.appendChild(div);
                 });
                 updateBlockedUsersCount();
-                _blockedUsersLoaded = true;
+                _blockedUsersLoaded = users.length > 0;
 
                 // Show scroll hint if content overflows, hide it once user scrolls to bottom
                 const scrollHint = document.getElementById('blockedUsersScrollHint');
@@ -120,7 +120,7 @@
 
             try {
                 // Save config first so the server uses the current blocklist
-                await saveConfig(new Event('submit'));
+                if (!await saveConfig(new Event('submit'))) throw new Error('the configuration was not saved');
             } catch (e) {
                 resultDiv.style.display = 'block';
                 resultDiv.textContent = 'Could not save config. Import was not attempted.';

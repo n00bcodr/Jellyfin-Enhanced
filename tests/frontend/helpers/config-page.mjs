@@ -25,8 +25,8 @@ async function settle(window, rounds = 40) {
     for (let i = 0; i < rounds; i++) await new Promise((r) => window.setTimeout(r, 0));
 }
 
-// What the server holds besides the configuration. The page builds some settings' controls from these lists, and drops
-// the saved choice when its list is empty, so each has the entry the round-trip test chooses.
+// What the server holds besides the configuration. The page builds some settings' controls from these lists, so each has
+// the entry the round-trip test chooses.
 export const serverLists = {
     userId: '33333333333333333333333333333333',
     libraryId: '22222222222222222222222222222222',
@@ -42,8 +42,16 @@ const get = (url) => {
     return [];
 };
 
+// How the lists answer: 'ok', 'empty' (success with nothing in it), 'fail', or 'hang' (still loading when Save is pressed).
+const answer = (lists, value) => {
+    if (lists === 'fail') return Promise.reject(new Error('unavailable'));
+    if (lists === 'hang') return new Promise(() => {});
+    if (lists !== 'empty') return Promise.resolve(value);
+    return Promise.resolve(Array.isArray(value) ? [] : {});
+};
+
 /** The page loaded over `stored`. `save()` presses Save and returns the configuration the page sent. */
-export async function bootConfigPage(t, stored) {
+export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) {
     const dom = new JSDOM(pageHtml, { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole(), url: 'http://jf.test/web/#/configurationpage?name=Jellyfin%20Enhanced' });
     t.after(() => dom.window.close());
     const { window } = dom;
@@ -59,15 +67,15 @@ export async function bootConfigPage(t, stored) {
         getUrl: (path, query) => `http://jf.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`,
         getPluginConfiguration: async () => clone(server.config),
         updatePluginConfiguration: async (id, body) => { puts.push(clone(body)); server.config = clone(body); return {}; },
-        ajax: async (o) => (o.type === 'GET' || !o.type ? get(o.url) : {}),
-        getJSON: async (url) => get(url),
+        ajax: async (o) => (o.type === 'GET' || !o.type ? respond?.(o.url) ?? answer(lists, get(o.url)) : {}),
+        getJSON: async (url) => respond?.(url) ?? answer(lists, get(url)),
         fetch: async () => ({}),
         getCurrentUserId: () => 'admin',
         accessToken: () => 'token',
         serverAddress: () => 'http://jf.test',
         serverId: () => 'server',
         getCurrentUser: async () => ({ Id: 'admin', Policy: { IsAdministrator: true } }),
-        getUsers: async () => [{ Id: serverLists.userId, Name: 'Pat' }],
+        getUsers: async () => answer(lists, [{ Id: serverLists.userId, Name: 'Pat' }]),
         getServerConfiguration: async () => ({}),
         getInstalledPlugins: async () => [],
         getPluginConfigurationPages: async () => [],

@@ -331,7 +331,7 @@
 
             // Outside-click closes every open banner. Clicks inside an open
             // banner (e.g. code copy button, links) don't close it.
-            document.addEventListener('click', function(e) {
+            JEAdmin.onDocument('click', function(e) {
                 if (!e.target) return;
                 if (e.target.closest('.je-banner-trigger, .je-banner-managed')) return;
                 document.querySelectorAll('.je-banner-trigger[aria-expanded="true"]').forEach(function(t) {

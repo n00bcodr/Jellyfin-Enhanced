@@ -372,7 +372,7 @@
         };
         backdrop.addEventListener('click', () => setOpen(false));
         head.querySelector('.jea-drawer-close').addEventListener('click', () => setOpen(false));
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('jea-open')) setOpen(false); });
+        onDocument('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('jea-open')) setOpen(false); });
         // Leaving the phone layout (rotate, resize) must not leave the page locked.
         window.addEventListener('resize', () => { if (window.innerWidth > 900 && nav.classList.contains('jea-open')) setOpen(false); });
 
@@ -569,7 +569,15 @@
         form.querySelectorAll('.jellyfin-tab-content.active').forEach((t) => layoutTab(t, true));
     }
 
+    // A listener on document outlives its copy of the settings page, and jellyfin-web may hold several copies. It acts
+    // only while the copy that added it is the live one, so one click is never handled once per visit.
+    function onDocument(type, listener) {
+        const copy = document.getElementById('JellyfinEnhancedPage');
+        document.addEventListener(type, (e) => { if (!copy || (copy.isConnected && !copy.jeParked)) listener(e); });
+    }
+
     window.JEAdmin = {
+        onDocument,
         sections,
         mountShell,
         alert: alertBox,
@@ -596,7 +604,7 @@
             });
             while (pendingInits.length) pendingInits.shift()(document);
             if (opts && opts.shell === false) return;
-            document.addEventListener('click', (e) => {
+            onDocument('click', (e) => {
                 const c = e.target.closest && e.target.closest('.jea-pos-cell');
                 if (!c) return;
                 const sel = document.getElementById(c.parentElement.dataset.for);
