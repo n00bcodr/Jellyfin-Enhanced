@@ -402,9 +402,14 @@
             if (await JEAdmin.confirm("Clear all client caches?\n\nThis will force all clients to clear their quality and genre tag caches on next page load.")) {
                 Dashboard.showLoadingMsg();
                 try {
-                    const config = await ApiClient.getPluginConfiguration(pluginId);
-                    config.ClearLocalStorageTimestamp = Date.now();
-                    await ApiClient.updatePluginConfiguration(pluginId, config);
+                    // Only this setting, so a change being saved at the same time is not put back.
+                    await ApiClient.ajax({
+                        type: 'POST',
+                        url: ApiClient.getUrl('/JellyfinEnhanced/admin/settings'),
+                        contentType: 'application/json',
+                        dataType: 'json',
+                        data: JSON.stringify({ Changes: { ClearLocalStorageTimestamp: Date.now() } })
+                    });
                     Dashboard.hideLoadingMsg();
                     Dashboard.alert({
                         title: 'Success',
@@ -430,7 +435,7 @@
             const status = document.querySelector('#triggerSeerrScanNowStatus');
 
             if (!urls.length || !apiKey) {
-                Dashboard.alert({ title: 'Missing Information', message: 'Please provide at least one Seerr URL and an API key in the Setup section above.' });
+                Dashboard.alert({ title: 'Missing Information', message: 'Please provide at least one Seerr URL and an API key in Seerr Connection Setup.' });
                 return;
             }
 

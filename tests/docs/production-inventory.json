@@ -115,6 +115,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/autosave.css",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/per-user.js",
       "category": "Configuration"
     },
@@ -176,6 +180,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/40-save.js",
+      "category": "Configuration"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/42-autosave.js",
       "category": "Configuration"
     },
     {
@@ -3915,6 +3923,17 @@
       "verb": "POST",
       "path": "/JellyfinEnhanced/admin/configuration",
       "method": "PatchConfiguration",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize",
+        "RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)",
+        "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/admin/settings",
+      "method": "PatchSettings",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
       "following_attributes": [
         "Authorize",
@@ -11586,8 +11605,8 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 565,
-    "routes": 242,
+    "files": 567,
+    "routes": 243,
     "configuration_properties": 814,
     "storage_references": 93,
     "scheduled_tasks": 17,

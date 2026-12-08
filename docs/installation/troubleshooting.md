@@ -209,7 +209,7 @@ Use the action that matches the stale or missing content. Clearing all browser s
 | Stale server tag data | **Refresh Tag Cache** updates changed entries and rebuilds the cache when needed. [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server) → **Rebuild Server Tag Cache** starts a full rebuild. |
 | Missing locally mirrored icons or other CDN assets | Check asset requests and server logs; run **Refresh CDN Assets** after repairing upstream connectivity. See the details below for the request path. |
 
-The admin **Display** controls for tag caching are:
+The admin controls for tag caching, under [**Media Tags → Tag cache & native posters**](../open-in-jellyfin.md?jeSection=media-tags&tab=server), are:
 
 | Setting | Default | What it does |
 | --- | --- | --- |

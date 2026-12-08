@@ -16,7 +16,7 @@
     /* Borders of controls (tiles, pills, selects, buttons): at least 3:1 against the page and cards. */
     --je-ta-control-border: rgba(255, 255, 255, 0.46);
     --je-ta-input: rgba(255, 255, 255, 0.05);
-    /* The page's floating Save dock (jeAdmin.css .je-save-dock). */
+    /* The page's floating changes bar (admin/autosave.css). */
     --je-ta-dock: rgba(25, 25, 25, 0.9);
     --je-ta-good: #66bb6a;
     --je-ta-warn: #ffd166;
@@ -98,7 +98,7 @@ body.je-hide-descriptions .je-tag-admin :is(.je-ta-switch-desc, .je-ta-panel > .
 body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 
 /* ── Save status: a quiet line beside the section heading while all is saved; a change that is not saved
-   (refused, or changed elsewhere) floats where the page's Save dock does, with both values and real buttons. ── */
+   (refused, or changed elsewhere) floats at the bottom of the page, with both values and real buttons. ── */
 .je-ta-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .je-ta-panel-head > h2 { margin: 0 0 4px; font-size: 1.3em; font-weight: 650; letter-spacing: 0.2px; }
 .je-ta-panel-head > h2:focus { outline: none; }
@@ -134,8 +134,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) { align-self: center; margin-left: auto; padding: 0 4px; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) .je-ta-saved-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .je-ta-sections > .je-ta-saved:not([data-state="error"]):not([data-state="conflict"]) .je-ta-saved-short { display: inline; }
-/* The page's own Save dock shows on this tab while another tab has unsaved changes: sit above it. */
-#JellyfinEnhancedPage:has(.je-save-dock.je-dirty) .je-ta-saved:is([data-state="error"], [data-state="conflict"]) { bottom: 100px; }
+/* The page's changes bar floats here too: sit above it. */
+#JellyfinEnhancedPage:has(#jeChangesBar:not([hidden]), #jeHeld:not([hidden])) .je-ta-saved:is([data-state="error"], [data-state="conflict"]) { bottom: 100px; }
 
 /* ── Sections: the sidebar is the navigation (desktop); on a phone the page lists a tab's sections as chips ── */
 .je-ta-sections { display: flex; flex-wrap: wrap; gap: 12px 8px; margin: 0 0 16px; }

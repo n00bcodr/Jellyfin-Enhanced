@@ -38,7 +38,14 @@ async function bootPage(t, stored = {}, drop = []) {
     getUrl: (path, query) => 'http://jf.test' + (path.startsWith('/') ? '' : '/') + path + (query ? '?' + new URLSearchParams(query) : ''),
     getPluginConfiguration: async () => clone(server.config),
     updatePluginConfiguration: async (id, body) => { puts.push(clone(body)); server.config = clone(body); return {}; },
-    ajax: async o => (o.type === 'GET' || !o.type ? [] : {}),
+    ajax: async o => {
+      if (o.type === 'GET' || !o.type) return [];
+      if (!o.url.includes('/admin/settings')) return {};
+      const { Changes } = JSON.parse(o.data);
+      Object.assign(server.config, Changes);
+      puts.push(clone(server.config));
+      return { values: Changes };
+    },
     getJSON: async () => [],
     fetch: async () => ({}),
     getCurrentUserId: () => 'admin',
@@ -62,11 +69,15 @@ async function bootPage(t, stored = {}, drop = []) {
   const document = window.document;
   document.getElementById('JellyfinEnhancedPage').dispatchEvent(new window.Event('pageshow'));
   await settle(window);
+  // Saves what was changed, applying what waits for Apply, and returns what the server then holds.
   const save = async () => {
     document.getElementById('JellyfinEnhancedForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await settle(window);
-    assert.ok(puts.length >= 1, 'Save sent the configuration');
-    return puts.at(-1);
+    if (!document.getElementById('jeHeld').hidden) {
+      document.getElementById('jeApplyBtn').click();
+      await settle(window);
+    }
+    return clone(server.config);
   };
   // The page's own dialogs (jeAdmin.js replaces Dashboard.alert with them).
   const dialogs = () => [...document.querySelectorAll('.jea-dialog')].map(d => ({ title: d.querySelector('.jea-dialog-title').textContent, message: d.querySelector('.jea-dialog-body').textContent }));
@@ -86,9 +97,8 @@ test('the two switches sit on the Search & Manage card, and a configuration save
   assert.match(arrival.closest('label, .jea-field, .checkboxContainer, div').textContent, /Pick up Sonarr\/Radarr imports right away and refresh open pages/);
   assert.equal(ring.checked, true, 'missing reads as on');
   assert.equal(arrival.checked, true);
-  const sent = await h.save();
-  assert.equal(sent.ArrStatusArtworkProgressEnabled, true);
-  assert.equal(sent.ArrArrivalEnabled, true);
+  await h.save();
+  assert.equal(h.puts.length, 0, 'showing the defaults changes nothing');
 });
 
 test('the switches load what is stored and save what the administrator chose', async t => {

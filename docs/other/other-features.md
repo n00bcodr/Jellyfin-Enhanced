@@ -24,7 +24,7 @@ Replace Jellyfin's logos, banners, browser favicon, and touch icon with your own
 
 !!! note "Uploads apply immediately"
 
-    **Save Settings** applies configuration fields such as the splash override. Uploaded files do not wait for **Save Settings**. Replacing them normally needs a browser reload rather than a server restart.
+    Configuration fields such as the splash override save from the settings page. Uploaded files are stored as soon as you pick them. Replacing them normally needs a browser reload rather than a server restart.
 
 ### Asset slots
 
@@ -66,7 +66,7 @@ Choose the icons you see in JE's panel headings and ordinary toast notifications
 
 1. Open admin [**Display** → **Icons & Theme**](../open-in-jellyfin.md?tab=display&card=icons-theme) and enable **Use Icons in UI**.
 2. Choose **Icon Style**.
-3. Click **Save Settings** and reload.
+3. Reload.
 
 Every option and default is in [Other settings → Icon Settings](other-settings.md#icon-settings).
 
@@ -78,7 +78,7 @@ Every option and default is in [Other settings → Icon Settings](other-settings
 
 Customize the dashboard, login screen, and user-preferences menu with these optional enhancements.
 
-**How to use:** Most switches are under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks). Turn on the switch you want, click **Save Settings**, and reload the affected page.
+**How to use:** Most switches are under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks). Turn on the switch you want, and reload the affected page.
 
 ??? note "Details"
 
@@ -153,7 +153,7 @@ Replace supported dashboard plugin-menu icons with a mixture of Material icons a
     ```
 
 3. Click **Test Links** to preview the entered links in the current window until refresh.
-4. Click **Save Settings** to persist the configuration, then reload the dashboard sidebar.
+4. Leave the box so the links save, then reload the dashboard sidebar.
 
 Every option and default is in [Other settings → Extras](other-settings.md#extras).
 
@@ -197,7 +197,7 @@ Choose a color palette from Jellyfin's user-preferences menu. Install the Jellyf
 
 **How to use:**
 
-1. Enable **Theme Selector (Jellyfish)** under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks), click **Save Settings**, and reload.
+1. Enable **Theme Selector (Jellyfish)** under admin [**Extras** → **UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks), and reload.
 2. Open Jellyfin's user-preferences menu and choose a palette under **Theme**. Choosing one fades and reloads the page.
 3. For a daily random palette, use the shuffle button with the tooltip **Random daily theme**. It shows **Daily** while daily randomization is enabled. Enabling it can immediately choose a palette and reload the page.
 
@@ -228,7 +228,7 @@ See who is watching, what they are playing or have paused, and how Jellyfin is d
 
 **How to use:**
 
-1. Enable **Active Streams Header Widget** under admin [**Extras** → **Active Streams**](../open-in-jellyfin.md?tab=extras&card=active-streams), click **Save Settings**, and reload.
+1. Enable **Active Streams Header Widget** under admin [**Extras** → **Active Streams**](../open-in-jellyfin.md?tab=extras&card=active-streams), and reload.
 2. Click the stream icon in the Jellyfin header to open the panel. Its title shows the active-stream count, or **No Active Streams** when none are playing.
 3. Click the **Refresh sessions** icon with the tooltip **Refresh** for current data. The footer shows the last update time.
 
@@ -289,7 +289,7 @@ Adjust how long the Enhanced panel and ordinary JE toasts remain visible.
 
 1. Open admin [**Playback** → **Shortcuts Panel & Toast Timing**](../open-in-jellyfin.md?tab=playback&card=shortcuts-panel-toast-timing).
 2. Enter durations in milliseconds and try **Preview autoclose** or **Preview toast**.
-3. Click **Save Settings** and reload to use the new durations.
+3. Reload to use the new durations.
 
 Every option and default is in [Other settings → Timeout Settings](other-settings.md#timeout-settings).
 
@@ -308,7 +308,7 @@ Add a **Letterboxd** external link to supported movie and person detail pages.
 ### How to use
 
 1. Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links) and turn on **Enable Letterboxd Links**.
-2. Optionally enable **Show link as text**, then click **Save Settings** and reload.
+2. Optionally enable **Show link as text**, then reload.
 3. Open a movie with an IMDb ID, or a person detail page, and click **Letterboxd**.
 
 Every option and default is in [Other settings → Letterboxd Integration](other-settings.md#letterboxd-integration).
@@ -330,7 +330,7 @@ Show supported item metadata and external links as icons using Druidblack's meta
 ### How to use
 
 1. Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links) and turn on **Enable Metadata Icons (Druidblack)**.
-2. Click **Save Settings** and reload.
+2. Reload.
 3. Open an item detail page to see its metadata and external links.
 
 Every option and default is in [Other settings → Metadata Icons](other-settings.md#metadata-icons).
@@ -349,7 +349,7 @@ Show ratings from multiple sources on detail pages. You can also fill Jellyfin's
 2. Open admin [**Display** → **MDBList Ratings**](../open-in-jellyfin.md?tab=display&card=mdblist-ratings) and turn on **Enable MDBList Ratings**.
 3. Enter **MDBList API Key** and click **Check** to test it and inspect quota/reset information. This works before saving.
 4. Leave **Show Ratings Row on Item Details** on for badges. Expand **Configure ratings shown** to choose sources and reorder them with the arrows.
-5. Click **Save Settings**, reload, and open a supported item with a TMDB ID.
+5. Click **Apply**, reload, and open a supported item with a TMDB ID.
 
 Every option and default is in [Other settings → Display controls](other-settings.md#display-controls).
 
@@ -386,7 +386,7 @@ Fill Jellyfin's Community/Critic Rating fields from MDBList data. Fetching ratin
 **How to use:**
 
 1. Under admin [**Display** → **MDBList Ratings**](../open-in-jellyfin.md?tab=display&card=mdblist-ratings), enable the MDBList master and the matching task switches.
-2. Choose your sources, fallbacks, reserve, and overwrite behavior below, then click **Save Settings**.
+2. Choose your sources, fallbacks, reserve, and overwrite behavior below.
 3. For initial library-wide synchronization, open **Dashboard** → **Scheduled Tasks**. Run **Fetch Ratings from MDBList**, then **Sync Ratings from MDBList to Jellyfin**.
 4. Add your own triggers for recurring runs; neither task has a default trigger.
 
@@ -452,7 +452,7 @@ Show community-voted content warnings, such as "a dog dies", gore or flashing li
 
 1. Create a DoesTheDogDie account and copy the API key from your profile page.
 2. Open admin [**Display** → **Content Warnings (DoesTheDogDie)**](../open-in-jellyfin.md?tab=display&card=content-warnings-doesthedogdie) and turn on **Show Content Warnings**.
-3. Paste the key into **DoesTheDogDie API Key**, click **Save Settings**, and reload the web client.
+3. Paste the key into **DoesTheDogDie API Key**, click **Apply**, and reload the web client.
 4. Open a movie or series that DoesTheDogDie knows about. A **Content Warnings** section appears above Reviews.
 5. Click the gear icon on the section to choose your own triggers.
 
@@ -518,7 +518,7 @@ Show your logo on a black full-screen loading overlay while Jellyfin starts. The
 
 1. Open admin [**Extras** → **Custom Image Assets**](../open-in-jellyfin.md?tab=extras&card=custom-image-assets) and turn on **Enable Splash Screen Override**.
 2. Enter **Splash Screen Image URL** and check that the URL opens an image in your browser.
-3. Click **Save Settings** and reload.
+3. Reload.
 
 Every option and default is in [Other settings → Splash Screen](other-settings.md#splash-screen).
 
@@ -536,7 +536,7 @@ Use community translations for JE's interface, with an administrator default and
 
 ### How to use
 
-- **Administrator default:** Open [**Display** → **Default Language**](../open-in-jellyfin.md?tab=display&card=default-language), choose **Default UI Language**, and click **Save Settings**.
+- **Administrator default:** Open [**Display** → **Default Language**](../open-in-jellyfin.md?tab=display&card=default-language), choose **Default UI Language**.
 - **Personal choice:** Open **Enhanced Panel** from the sidebar. Under **Language Settings** → **Display Language**, select a language or **Auto**. Your choice saves to the server and browser language key, then reloads the page.
 
 ![Display Language choices and Clear Translation Cache](../images/enhanced/panel-language.webp)
@@ -602,8 +602,8 @@ Warn users during server work, optionally restrict non-admin accounts or remote 
 3. Under **Action**, choose **Disable user accounts**, **Disable remote connections**, both, or neither.
 4. Choose **Affected Users**: **All non-admin users** or **Select specific users**.
 5. Set **Duration (minutes)**; `0` means until disabled.
-6. Turn on **Enable Maintenance Mode** and click **Save Settings**.
-7. To end manual maintenance, turn off **Enable Maintenance Mode** and save. Check logs/status if policies do not restore as expected.
+6. Turn on **Enable Maintenance Mode** and click **Apply**.
+7. To end manual maintenance, turn off **Enable Maintenance Mode** and click **Apply**. Check logs/status if policies do not restore as expected.
 
 !!! warning "Saving can restrict access immediately"
 
@@ -668,8 +668,8 @@ Run maintenance at the same time each day using the server's local clock.
 
 1. Turn on **Enable daily maintenance window**.
 2. Set **Start time** and **End time**. Check the displayed server time and UTC offset, particularly for containers. An end earlier than the start crosses midnight.
-3. Choose the scheduled messages and **Scheduled Action**, then click **Save Settings**.
-4. To end a scheduled window early, turn off **Enable daily maintenance window** and save. This also attempts restoration.
+3. Choose the scheduled messages and **Scheduled Action**, then click **Apply**.
+4. To end a scheduled window early, turn off **Enable daily maintenance window** and click **Apply**. This also attempts restoration.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -756,7 +756,7 @@ Choose whether your server shares usage statistics. Reporting is off by default.
 
 1. Open admin [**Admin** → **Usage Statistics**](../open-in-jellyfin.md?tab=admin&card=usage-statistics) and turn on **Share Anonymous Usage Statistics**.
 2. On first enabling it, the form selects feature-toggle states, usage counts, and data-file sizes. Adjust the categories you want to share.
-3. Use **Preview**, then click **Save Settings** to opt in.
+3. Use **Preview**, then click **Apply** to opt in.
 
 Every option and default is in [Other settings → Usage Statistics](other-settings.md#usage-statistics).
 

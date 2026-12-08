@@ -54,6 +54,12 @@ function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false,
           calls.push({ kind: 'patch', body: clone(body) });
           return (patch || ((b) => serverPatch(server, b)))(body, server);
         }
+        // The main page saves each change through admin/settings.
+        if (request.type === 'POST' && path.endsWith('/JellyfinEnhanced/admin/settings')) {
+          calls.push({ kind: 'settings', body: clone(body) });
+          Object.assign(server, clone(body.Changes));
+          return { values: clone(body.Changes) };
+        }
         if (request.type === 'POST') {
           calls.push({ kind: 'post', path, body });
           if (path.endsWith('/apply-user-settings')) return { applied: (body.properties || []).length, userCount: 1, unsupported: [] };
@@ -207,16 +213,18 @@ test('addresses open the tab at their section: the tab\'s own, older jeSection i
   assert.equal(display.root.querySelector('.je-ta-tabs'), null, 'Media Tags is not drawn for another tab');
 });
 
-test('links to the page itself (the Display card, the tab\'s own links) open in place, without navigating', async (t) => {
+test('links to the page itself (the sidebar, the tab\'s own links) open in place, without navigating', async (t) => {
   const h = boot(t);
   await h.settle();
   // The address follows the open section (replaceState, no navigation), so compare the page it names, not the whole hash.
   const page = () => h.window.location.hash.split('&')[0];
   const before = page();
-  const link = h.document.querySelector('#mediaTagsCard .je-media-tags-card-link[href$="tab=colours"]');
-  assert.ok(link, 'the Display card links to the Colours section');
+  const link = h.document.querySelector('.jea-nav-leaf[data-je-mt-section="colours"]');
+  assert.ok(link, 'the sidebar links to the Colours section');
+  h.tabButton('media-tags').click();
+  await h.until();
   link.click();
-  await h.until(() => h.root.dataset.tab === 'colours', 'the card link opened Colours');
+  await h.until(() => h.root.dataset.tab === 'colours', 'the sidebar link opened Colours');
   assert.equal(page(), before, 'the page was not navigated (unsaved changes elsewhere would be lost)');
   // The tab's link to a main-page setting (Status badges → TMDB key, in Connections › Services) opens there in place too.
   h.root.querySelector('#jeTaTab-badges').click();
@@ -251,75 +259,47 @@ test('links to the page itself (the Display card, the tab\'s own links) open in 
   assert.equal(event.defaultPrevented, false);
 });
 
-test('Save never puts an older Media Tags value back: a pending field save goes first, and one made during the write waits for it', async (t) => {
-  let release = null;
-  const h = boot(t, {
-    // The second whole-configuration write is held open until the test lets it finish.
-    put: async (body, server) => {
-      if (h.holdNextPut) { h.holdNextPut = false; await new Promise((r) => { release = r; }); }
-      Object.keys(server).forEach((k) => delete server[k]);
-      Object.assign(server, clone(body));
-      return {};
-    },
-  });
-  h.holdNextPut = false;
+test('a main-page change is saved by itself and never puts a Media Tags value back', async (t) => {
+  const h = boot(t);
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-layout').click();
-  // A Media Tags change, and Save pressed before the tab's own save went out (it waits 400 ms).
+  const wanted = !h.server.ShowFileSizes;
   h.change(h.root.querySelector('#tagsHideOnHover'), true);
-  h.change(h.document.getElementById('showFileSizes'), !h.server.ShowFileSizes);
-  h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await h.until(() => h.calls.some((c) => c.kind === 'put'), 'Save wrote the configuration');
-  await h.settle();
-  const kinds = h.calls.filter((c) => c.kind !== 'post').map((c) => c.kind);
-  assert.deepEqual(kinds.slice(0, 2), ['patch', 'put'], 'the field was saved before Save read the configuration');
-  const put = h.calls.find((c) => c.kind === 'put').body;
-  assert.equal(put.TagsHideOnHover, true, 'Save carries the field the tab saved');
+  h.change(h.document.getElementById('showFileSizes'), wanted);
+  await h.until(() => h.calls.some((c) => c.kind === 'settings') && h.calls.some((c) => c.kind === 'patch'), 'both saved');
+  assert.deepEqual(Object.keys(h.calls.find((c) => c.kind === 'settings').body.Changes), ['ShowFileSizes']);
+  assert.equal(h.calls.filter((c) => c.kind === 'put').length, 0, 'the whole configuration is not written');
   assert.equal(h.server.TagsHideOnHover, true);
-  assert.equal(h.server.ShowFileSizes, put.ShowFileSizes);
-
-  // A change made while Save's write is on its way waits for it, then saves on top of it.
-  h.calls.length = 0;
-  h.holdNextPut = true;
-  h.form.dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await h.until(() => release, 'the second Save is writing');
-  h.change(h.root.querySelector('#disableTagsOnSearchPage'), true);
-  await sleep(600);
-  assert.deepEqual(h.calls.filter((c) => c.kind === 'patch'), [], 'no field save while the whole configuration is being written');
-  assert.equal(h.root.querySelector('#jeTaSaved').dataset.state, 'saving');
-  release();
-  await h.until(() => h.calls.some((c) => c.kind === 'patch'), 'the held field save went out');
-  await h.until(() => h.root.querySelector('#jeTaSaved').dataset.state === 'saved', 'and was accepted (no conflict)');
-  const patch = h.calls.find((c) => c.kind === 'patch').body;
-  assert.deepEqual(patch, { Changes: { DisableTagsOnSearchPage: true }, Expected: { DisableTagsOnSearchPage: false } });
-  assert.equal(h.server.DisableTagsOnSearchPage, true);
-  assert.equal(h.server.TagsHideOnHover, true, 'still the tab\'s value');
+  assert.equal(h.server.ShowFileSizes, wanted);
 });
 
-test('Apply all plugin settings and Apply the above save a pending Media Tags change first and never write one', async (t) => {
+test('Apply all plugin settings and Apply the above save a pending Media Tags change first', async (t) => {
   const h = boot(t);
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-layout').click();
+  const posted = (end) => h.calls.findIndex((c) => c.kind === 'post' && c.path.endsWith(end));
   h.change(h.root.querySelector('#tagsHideOnHover'), true);
   h.document.getElementById('resetAllUserSettingsBtn').click();
-  await h.until(() => h.calls.some((c) => c.kind === 'post' && c.path.endsWith('/reset-all-users-settings')), 'Apply all plugin settings ran');
-  const order = h.calls.map((c) => c.kind);
-  assert.ok(order.indexOf('patch') >= 0 && order.indexOf('patch') < order.indexOf('put'), `the field save went first: ${order}`);
-  assert.equal(h.calls.find((c) => c.kind === 'put').body.TagsHideOnHover, true);
+  await h.until(() => posted('/reset-all-users-settings') >= 0, 'Apply all plugin settings ran');
+  const patched = () => h.calls.findIndex((c) => c.kind === 'patch');
+  assert.ok(patched() >= 0 && patched() < posted('/reset-all-users-settings'), 'the field save went first');
 
   h.calls.length = 0;
   h.change(h.root.querySelector('#disableTagsOnSearchPage'), true);
   h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props: ['ShowFileSizes'], labels: ['Show file sizes'] } }));
-  await h.until(() => h.calls.some((c) => c.kind === 'post' && c.path.endsWith('/apply-user-settings')), 'Apply the above ran');
-  const kinds = h.calls.map((c) => c.kind);
-  assert.ok(kinds.indexOf('patch') < kinds.indexOf('put'), `the field save went first: ${kinds}`);
-  assert.equal(h.calls.find((c) => c.kind === 'put').body.DisableTagsOnSearchPage, true);
-  assert.deepEqual(h.calls.find((c) => c.kind === 'post').body.properties, ['ShowFileSizes']);
+  await h.until(() => posted('/apply-user-settings') >= 0, 'Apply the above ran');
+  assert.ok(patched() >= 0 && patched() < posted('/apply-user-settings'), 'the field save went first');
+  assert.equal(h.calls.filter((c) => c.kind === 'put').length, 0);
+  assert.deepEqual(h.calls[posted('/apply-user-settings')].body.properties, ['ShowFileSizes']);
 });
 
-test('the sidebar marks a Media Tags change that is not saved, and a saved change updates the Display card', async (t) => {
+test('the sidebar marks a Media Tags change that is not saved, until it is saved', async (t) => {
   let refuse = true;
   const h = boot(t, {
     patch: (body, server) => {
@@ -327,11 +307,6 @@ test('the sidebar marks a Media Tags change that is not saved, and a saved chang
       return serverPatch(server, body);
     },
   });
-  // Jellyfin shows the page: it loads the configuration (and fills the Display card).
-  h.page.dispatchEvent(new h.window.Event('pageshow'));
-  const facts = () => h.document.getElementById('jeMediaTagsCardFacts').textContent;
-  await h.until(() => facts(), 'the Display card shows its summary');
-  assert.match(facts(), /On for new users.*Quality/);
   h.tabButton('media-tags').click();
   await h.until();
   h.root.querySelector('#jeTaTab-groups').click();
@@ -345,7 +320,6 @@ test('the sidebar marks a Media Tags change that is not saved, and a saved chang
   assert.equal(button.hasAttribute('data-je-mt-state'), false, 'the mark is gone');
   assert.equal(button.querySelector('.je-mt-state-text').textContent, '');
   assert.equal(h.server.QualityTagsEnabled, false);
-  assert.doesNotMatch(facts(), /On for new users[^]*Quality/, 'the card summary follows the saved value');
 });
 
 test('searching and clearing the search leaves the Media Tags tab as it was', async (t) => {

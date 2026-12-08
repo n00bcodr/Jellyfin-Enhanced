@@ -8,37 +8,13 @@
         // of its single config write.
         var _jeCustomTabOwnedCache = Object.create(null);
 
-        // The last loaded configuration, for the Media Tags card and the
-        // Overview (Media Tags settings are edited on the Media Tags tab).
+        // The last loaded configuration, kept up to date with what the Media
+        // Tags tab saves: the Overview and the quick actions read it.
         var _jeMediaTagsConfig = null;
 
-        /**
-         * Fill the Display tab's Media Tags card: tag types on for new users,
-         * the default look and the server tag cache state.
-         * @param {Object} config - The plugin configuration.
-         */
-        function renderMediaTagsCard(config) {
+        /** @param {Object} config - The plugin configuration. */
+        function noteMediaTagsConfig(config) {
             _jeMediaTagsConfig = config;
-            var facts = document.getElementById('jeMediaTagsCardFacts');
-            if (!facts) return;
-            var names = { QualityTagsEnabled: 'Quality', GenreTagsEnabled: 'Genre', LanguageTagsEnabled: 'Language', RatingTagsEnabled: 'Rating', AgeRatingTagsEnabled: 'Age rating', StatusTagsEnabled: 'Status', AwardsTagsEnabled: 'Awards', LogoTagsEnabled: 'Logos', CustomTagsEnabled: 'Custom', PeopleTagsEnabled: 'People' };
-            var on = Object.keys(names).filter(function (k) { return config[k] === true; }).map(function (k) { return names[k]; });
-            var layout = String(config.TagLayout || 'corners').toLowerCase();
-            var rows = [
-                ['On for new users', on.length ? on.join(', ') : 'None'],
-                ['Default look', layout.charAt(0).toUpperCase() + layout.slice(1) + ', ' + (String(config.TagLabelDensity || '').toLowerCase() === 'compact' ? 'compact' : 'full') + ' labels'],
-                ['Server tag cache', config.TagCacheServerMode !== false ? 'On' : 'Off'],
-                ['Native poster tags', config.NativePosterTagsEnabled === true ? 'On' : 'Off']
-            ];
-            facts.textContent = '';
-            rows.forEach(function (row) {
-                var dt = document.createElement('dt');
-                dt.textContent = row[0];
-                var dd = document.createElement('dd');
-                dd.textContent = row[1];
-                facts.appendChild(dt);
-                facts.appendChild(dd);
-            });
             updateClearTagCachesQuickBtnVisibility();
         }
 
@@ -374,11 +350,12 @@
                     var note = document.createElement('div');
                     note.className = 'fieldDescription';
                     note.textContent = stale.length === 1
-                        ? '1 previously selected library no longer exists and will be dropped when you save.'
-                        : stale.length + ' previously selected libraries no longer exist and will be dropped when you save.';
+                        ? '1 previously selected library no longer exists and will be dropped when you change the selection.'
+                        : stale.length + ' previously selected libraries no longer exist and will be dropped when you change the selection.';
                     host.appendChild(note);
                 }
                 _spoilerAutoEnableLibrariesRendered = true;
+                jeListArrived('SpoilerAutoEnableLibraryIds');
             }).catch(function () {
                 if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '<div class="fieldDescription">Could not load the library list. Saving keeps the current selection.</div>';
@@ -497,9 +474,14 @@
             var btn = document.getElementById('spoilerApplyExistingBtn');
             var statusEl = document.getElementById('spoilerApplyExistingStatus');
             if (!btn || !statusEl) return;
-            btn.addEventListener('click', function () {
-                if (document.querySelector('.je-save-dock.je-dirty')) {
-                    Dashboard.alert({ title: 'Save first', message: 'This uses the saved auto-enable settings. Save your changes, then try again.' });
+            btn.addEventListener('click', async function () {
+                btn.disabled = true;
+                try {
+                    // A change made just now is part of what this uses.
+                    await jeSaveNow();
+                } catch (e) {
+                    btn.disabled = false;
+                    Dashboard.alert({ title: 'Not saved yet', message: 'This uses the saved auto-enable settings. ' + (e.jeRefusal || 'The settings could not be saved.') });
                     return;
                 }
                 var skipStarted = !!(document.getElementById('spoilerApplyExistingSkipStarted') || {}).checked;

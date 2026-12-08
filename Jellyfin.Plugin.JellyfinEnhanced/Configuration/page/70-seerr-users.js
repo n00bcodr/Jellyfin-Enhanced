@@ -77,6 +77,7 @@
                 });
                 updateBlockedUsersCount();
                 _blockedUsersLoaded = users.length > 0;
+                jeListArrived('JellyseerrImportBlockedUsers');
 
                 // Show scroll hint if content overflows, hide it once user scrolls to bottom
                 const scrollHint = document.getElementById('blockedUsersScrollHint');
@@ -120,10 +121,11 @@
 
             try {
                 // Save config first so the server uses the current blocklist
-                if (!await saveConfig(new Event('submit'))) throw new Error('the configuration was not saved');
+                await jeSaveNow();
+                if (_jeHeld.length) throw new Error('changes are waiting for Apply');
             } catch (e) {
                 resultDiv.style.display = 'block';
-                resultDiv.textContent = 'Could not save config. Import was not attempted.';
+                resultDiv.textContent = _jeHeld.length ? 'Apply or discard the waiting changes first. Import was not attempted.' : 'Could not save config. Import was not attempted.';
                 resultDiv.style.color = '#f44336';
                 console.error('Config save failed before import:', e);
                 btn.disabled = false;

@@ -50,7 +50,10 @@ const answer = (lists, value) => {
     return Promise.resolve(Array.isArray(value) ? [] : {});
 };
 
-/** The page loaded over `stored`. `save()` presses Save and returns the configuration the page sent. */
+/**
+ * The page loaded over `stored`. `save()` saves what was changed, applying what waits for Apply, and returns what the
+ * server then holds. `puts` has one copy of the server's configuration per write.
+ */
 export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) {
     const dom = new JSDOM(pageHtml, { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole(), url: 'http://jf.test/web/#/configurationpage?name=Jellyfin%20Enhanced' });
     t.after(() => dom.window.close());
@@ -58,6 +61,17 @@ export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) 
     const { document } = window;
     const server = { config: clone(stored) };
     const puts = [];
+    const patches = [];
+    // POST admin/settings: refuse what moved on since it was read, else write only the named settings.
+    const patch = ({ Changes, Expected }) => {
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        const conflicts = Object.fromEntries(Object.keys(Changes).filter((name) => name in Expected && !same(server.config[name], Expected[name]) && !same(server.config[name], Changes[name])).map((name) => [name, server.config[name]]));
+        if (Object.keys(conflicts).length) return Promise.reject({ status: 409, json: async () => ({ conflicts }) });
+        patches.push(clone({ Changes, Expected }));
+        Object.assign(server.config, clone(Changes));
+        puts.push(clone(server.config));
+        return { values: clone(Changes) };
+    };
     window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
     window.scrollTo = () => {};
     window.jeCdnUrl = (subpath) => `http://jf.test/JellyfinEnhanced/cdn/${subpath}`;
@@ -67,7 +81,10 @@ export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) 
         getUrl: (path, query) => `http://jf.test/${path.replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`,
         getPluginConfiguration: async () => clone(server.config),
         updatePluginConfiguration: async (id, body) => { puts.push(clone(body)); server.config = clone(body); return {}; },
-        ajax: async (o) => (o.type === 'GET' || !o.type ? respond?.(o.url) ?? answer(lists, get(o.url)) : {}),
+        ajax: async (o) => {
+            if (o.type === 'GET' || !o.type) return respond?.(o.url) ?? answer(lists, get(o.url));
+            return o.url.includes('/admin/settings') ? patch(JSON.parse(o.data)) : {};
+        },
         getJSON: async (url) => respond?.(url) ?? answer(lists, get(url)),
         fetch: async () => ({}),
         getCurrentUserId: () => 'admin',
@@ -91,12 +108,17 @@ export async function bootConfigPage(t, stored, { lists = 'ok', respond } = {}) 
     await settle(window);
     document.getElementById('JellyfinEnhancedPage').dispatchEvent(new window.Event('pageshow'));
     await settle(window);
-    const save = async () => {
-        const before = puts.length;
+    const submit = async () => {
         document.getElementById('JellyfinEnhancedForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
         await settle(window);
-        assert.ok(puts.length > before, 'Save sent the configuration');
-        return puts.at(-1);
     };
-    return { window, document, server, puts, save };
+    const save = async () => {
+        await submit();
+        if (!document.getElementById('jeHeld').hidden) {
+            document.getElementById('jeApplyBtn').click();
+            await settle(window);
+        }
+        return clone(server.config);
+    };
+    return { window, document, server, puts, patches, submit, save, settle: () => settle(window) };
 }

@@ -167,7 +167,7 @@
             })();
 
             // A Media Tags change that is not saved (refused, failed, changed by another administrator) marks the tab's
-            // sidebar entry, so it is seen from any tab. A save updates the Display card's summary.
+            // sidebar entry, so it is seen from any tab.
             JEAdmin.onDocument('je-media-tags-store', function (e) {
                 var d = e.detail || {};
                 var btn = page && page.querySelector('.jellyfin-tab-button[data-tab="' + JE_MT_TAB + '"]');
@@ -182,7 +182,7 @@
                     }
                     if (note) note.textContent = bad ? (d.state === 'conflict' ? ' (changed by someone else, not saved)' : ' (not saved)') : '';
                 }
-                if (d.type === 'saved' && d.values && _jeMediaTagsConfig) renderMediaTagsCard(Object.assign({}, _jeMediaTagsConfig, d.values));
+                if (d.type === 'saved' && d.values && _jeMediaTagsConfig) noteMediaTagsConfig(Object.assign({}, _jeMediaTagsConfig, d.values));
             });
 
             /**
@@ -225,7 +225,7 @@
                 return false;
             }
 
-            // Links to this page itself (the Display card, the Media Tags tab's own links, What's New, the Enhanced panel's
+            // Links to this page itself (the sidebar, the Media Tags tab's own links, What's New, the Enhanced panel's
             // pointers to the Media Tags tab) open in place: navigating would rebuild the whole page (leaving an older view
             // behind) and drop unsaved changes on its other tabs. Only while this view is the one shown.
             JEAdmin.onDocument('click', function (e) {

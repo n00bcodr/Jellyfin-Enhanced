@@ -10,7 +10,7 @@ Connect only the services your chosen features need; the table shows which.
 
 1. Configure your services under **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. Choose the features you want to enable.
-3. Click **Save Settings** and reload the web client.
+3. Addresses and keys wait for **Apply**; everything else saves on its own. Reload the web client.
 
 !!! note "Back up your connections"
     Keep a configuration backup before replacing connections.
@@ -42,7 +42,7 @@ Add one card per Sonarr or Radarr server so you can manage each connection separ
 2. Expand the card and enter its name, **URL**, and **API Key**.
 3. Optionally add **URL Mappings (optional)**.
 4. Click **Test** to check the current **URL** and **API Key**.
-5. Click **Save Settings**.
+5. Click **Apply**.
 
 !!! note "Complete both connection fields"
     Only cards with both **URL** and **API Key** are saved. Incomplete cards are omitted; a card with a URL but no key produces a warning.
@@ -77,7 +77,7 @@ Copy Sonarr/Radarr connections from Seerr to save entering them manually. This i
 1. Save an enabled, complete Seerr connection under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=seerr-connection-setup). It needs **Enable Seerr integration** (default off), **Seerr URL(s) (One per line)** (default empty), and **Seerr API Key** (default empty). See [Seerr settings](../seerr/seerr-settings.md).
 2. Under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr), click **Import from Seerr**.
 3. Select the instances and review the **Internal** and **External** Jellyfin addresses used for mapping rows.
-4. Click **Import Selected**, review the resulting cards, then click **Save Settings**. **Cancel** closes the picker without importing.
+4. Click **Import Selected**, review the resulting cards, then click **Apply**. **Cancel** closes the picker without importing.
 
 ??? info "What the import copies"
     Import uses the first nonempty newline-separated Seerr URL. It copies name, hostname/port/base-path URL, API key, and mapping rows into enabled cards. Exact URL duplicates are marked **already imported** and cannot be selected.
@@ -87,10 +87,10 @@ Copy Sonarr/Radarr connections from Seerr to save entering them manually. This i
 Disable an instance to skip it while keeping its connection.
 
 1. Uncheck the summary checkbox.
-2. Click **Save Settings**.
+2. Click **Apply**.
 
 ??? info "Editing and removing a disabled instance"
-    The card body becomes disabled. Re-enable the checkbox to edit it or use **Remove**. Removal asks for confirmation and takes effect only after **Save Settings**.
+    The card body becomes disabled. Re-enable the checkbox to edit it or use **Remove**. Removal asks for confirmation and takes effect only after **Apply**.
 
 ### URL Mappings (per-instance)
 
@@ -98,7 +98,7 @@ Use mappings when your browser needs a different service address from the Jellyf
 
 1. Open **URL Mappings (optional)** on the instance.
 2. Enter one `jellyfin_url|service_url` pair per line. Put the Jellyfin address on the left and the browser-facing service address on the right.
-3. Click **Validate Mappings**, then **Save Settings**.
+3. Click **Validate Mappings**, then **Apply**.
 
 For example:
 
@@ -118,7 +118,7 @@ Use path mappings when Jellyfin and Sonarr or Radarr reach the same media under 
 
 1. Open the instance card and find **Path Mappings (optional)** under **URL Mappings (optional)**.
 2. Enter one `jellyfin_path|arr_path` pair per line: the folder as Jellyfin sees it on the left, the same folder as this instance sees it on the right.
-3. Click **Save Settings**.
+3. Click **Apply**.
 
 For example:
 
@@ -128,7 +128,7 @@ For example:
 ```
 
 ??? info "Path mapping rules"
-    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv` or `\media\tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not have `.` or `..` as a folder name (`/media/./tv`, `/media/../tv`) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Save Settings** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
+    Each line needs exactly one `|` and a path on both sides. Both paths must be absolute: `/media/tv` or `\media\tv`, `D:\Movies` or `D:/Movies`, or a network share such as `\\nas\tv`. A path may not have `.` or `..` as a folder name (`/media/./tv`, `/media/../tv`) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and **Apply** names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.
 
 ## Link Behaviour
 
@@ -137,7 +137,7 @@ For example:
 Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jellyfin. These links are for administrators.
 
 1. Turn on **Enable \*arr Links on Detail Pages** and choose icons or text.
-2. Click **Save Settings** and reload the web client.
+2. Reload the web client.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -176,7 +176,7 @@ Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and e
 
 1. Configure an enabled, named Sonarr or Radarr instance under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr).
 2. Turn on **Enable Search in the item menu**, and **Enable Manage (monitor and add)** if you want it.
-3. Click **Save Settings** and reload the web client.
+3. Reload the web client.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -207,7 +207,7 @@ JE keeps older connection fields for compatibility. Restoring an older configura
 Bazarr adds links to its movie and series overviews so you can manage subtitles. You can configure one Bazarr connection.
 
 1. Enter **Bazarr URL** and, if needed, **Bazarr URL Mappings**.
-2. Click **Save Settings**.
+2. Click **Apply**.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -235,7 +235,7 @@ Connect Shoko to include anime events in Calendar. You can use Shoko as the only
 
 1. Open [**\*arr** → **Shoko**](../open-in-jellyfin.md?tab=arr&card=shoko) and enter **Shoko URL** and **Shoko API Key**.
 2. Optionally configure **Shoko URL Mappings**.
-3. Click **Save Settings**.
+3. Click **Apply**.
 4. Enable Calendar under [**Pages**](../open-in-jellyfin.md?tab=pages&card=calendar-page). No Sonarr/Radarr connection is needed for a Shoko-only Calendar.
 
 ### Instance Fields
@@ -267,7 +267,7 @@ Copy Sonarr/Radarr tags into Jellyfin metadata and show them as clickable links.
 
 1. Turn on **Enable Tags Sync**.
 2. Choose a nonempty **Tag Prefix** and review cleanup. Filters are under **Tag Filters**.
-3. Click **Save Settings**.
+3. The change saves on its own.
 4. Run **Sync Tags from \*arr to Jellyfin** from **Scheduled Tasks**.
 5. Add your own trigger for recurring runs; there are no default triggers.
 
@@ -297,7 +297,7 @@ Choose how Calendar looks and which releases it shows. These are admin (server) 
 
 1. Turn on **Enable Calendar Page**.
 2. Choose page placement and display options.
-3. Click **Save Settings** and reload the web client.
+3. Reload the web client.
 
 ![Calendar weekday, time and visibility defaults](../images/admin/calendar-options.webp)
 
@@ -333,7 +333,7 @@ Use one shared Requests page to follow downloads, requests, and import results. 
 
 1. Turn on **Enable Requests Page**.
 2. Choose sections, access rules, placement, and refresh options.
-3. Click **Save Settings** and reload the web client.
+3. Reload the web client.
 
 These are admin (server) settings:
 

@@ -283,7 +283,7 @@ The detail-page audio-language row shows language names and flags. You can also 
 **How to use:**
 
 1. Keep **Show Audio Languages** on in **UI Settings** to display the row.
-2. As an administrator, open [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and turn on **Enable Audio Language Tags Sync** and **Link audio languages to their tag page**. Click **Save Settings**.
+2. As an administrator, open [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and turn on **Enable Audio Language Tags Sync** and **Link audio languages to their tag page**.
 3. Run **Sync Audio Language Tags to Jellyfin** under **Dashboard** → **Scheduled Tasks** → **Jellyfin Enhanced** to tag existing movies and series.
 
 ![Clickable audio-language tags on a detail page and the resulting library list](../images/tags/audio-language-links.webp)
