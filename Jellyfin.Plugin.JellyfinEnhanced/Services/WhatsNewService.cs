@@ -82,6 +82,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // Fields rendered from jeAdmin.js's schema (id: '...') instead of configPage.html markup.
+        private const string EmbeddedPageScriptPrefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.page.";
         private const string EmbeddedAdminSectionPrefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.admin.";
         private static readonly Regex SchemaIdRegex = new Regex(
             @"\bid:\s*'([^']+)'(?=[^{}]*\btype:\s*'(?:toggle|text|password|number|textarea|select|position|button)')"
@@ -256,7 +257,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     .Select(m => m.Groups[1].Success ? m.Groups[1].Value : (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value)));
             }
 
-            return SettingIdRegex.Matches(html)
+            // The page script builds some controls itself, so their ids are only in its files.
+            var script = string.Concat(assembly.GetManifestResourceNames()
+                .Where(n => n.StartsWith(EmbeddedPageScriptPrefix, StringComparison.Ordinal) && n.EndsWith(".js", StringComparison.Ordinal))
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .Select(n =>
+                {
+                    using var part = assembly.GetManifestResourceStream(n)!;
+                    using var partReader = new StreamReader(part);
+                    return partReader.ReadToEnd();
+                }));
+
+            return SettingIdRegex.Matches(html + script)
                 .Select(m => m.Groups[1].Value)
                 .Concat(schemaIds)
                 .Concat(sectionIds)

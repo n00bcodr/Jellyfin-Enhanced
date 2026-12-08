@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 
 import { createHarness, jsRoot } from '../helpers/harness.mjs';
 import { BASE, catalog, serverPatch } from '../helpers/admin-tags-page.mjs';
+import { pageScript } from '../helpers/config-page.mjs';
 
 const config = resolve(jsRoot, '../Configuration');
 const html = readFileSync(join(config, 'configPage.html'), 'utf8');
@@ -117,7 +118,7 @@ function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false,
   for (const name of readdirSync(join(config, 'admin')).filter((f) => f.endsWith('.js')).sort()) window.eval(readFileSync(join(config, 'admin', name), 'utf8'));
   window.JEAdmin.confirm = async () => true;
   window.JEAdmin.alert = async () => {};
-  const script = html.slice(html.indexOf('<script type="text/javascript">') + '<script type="text/javascript">'.length, html.lastIndexOf('</script>'));
+  const script = pageScript();
   window.eval(script);
   const page = document.getElementById('JellyfinEnhancedPage');
   const tab = document.getElementById('media-tags');

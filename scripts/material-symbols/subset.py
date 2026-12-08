@@ -140,7 +140,7 @@ def ligature_map(font):
 def sources():
     """The client sources and the config page."""
     # The config page is the HTML shell plus the settings engine, the section files and the one stylesheet.
-    return sorted(JS.rglob('*.js')) + [CONFIG_PAGE, CONFIG_DIR / 'jeAdmin.js', CONFIG_DIR / 'jeAdmin.css'] + sorted((CONFIG_DIR / 'admin').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.css'))
+    return sorted(JS.rglob('*.js')) + [CONFIG_PAGE, CONFIG_DIR / 'jeAdmin.js', CONFIG_DIR / 'jeAdmin.css'] + sorted((CONFIG_DIR / 'page').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.css'))
 
 
 def blank(match):

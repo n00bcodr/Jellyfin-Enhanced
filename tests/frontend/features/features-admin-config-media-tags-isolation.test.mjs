@@ -10,6 +10,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { pageScript } from '../helpers/config-page.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
@@ -82,7 +83,7 @@ function bootPage(t) {
     window.JEAdmin.alert = async () => {};
     const errors = [];
     window.addEventListener('error', (e) => errors.push(e.error || e.message));
-    const script = html.slice(html.indexOf('<script type="text/javascript">') + '<script type="text/javascript">'.length, html.lastIndexOf('</script>'));
+    const script = pageScript();
     window.eval(script);
     return { window, document: window.document, server, puts, posts, errors, logged };
 }
@@ -122,8 +123,8 @@ test('the form holds no control for a Media Tags field; the Display card opens t
         assert.deepEqual(oldIds.filter((id) => form.querySelector('#' + id)), []);
         assert.deepEqual(oldIds.filter((id) => document.getElementById(id)), [], 'and none on the page until the tab draws');
         // The page script reads none of those ids (the tab owns them once drawn).
-        const html = readFileSync(join(config, 'configPage.html'), 'utf8');
-        const script = html.slice(html.indexOf('<script type="text/javascript">'));
+        const script = pageScript();
+        assert.ok(script.includes('function loadConfig'), 'the whole page script');
         assert.deepEqual(oldIds.filter((id) => new RegExp(`['"#]${id}['"\\]]`).test(script)), []);
     } finally { dom.window.close(); }
 });

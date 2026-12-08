@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
 import { jsRoot } from '../helpers/harness.mjs';
+import { pageScript } from '../helpers/config-page.mjs';
 
 const config = resolve(jsRoot, '../Configuration');
 const html = readFileSync(join(config, 'configPage.html'), 'utf8');
@@ -56,7 +57,7 @@ async function bootPage(t, stored = {}, drop = []) {
   for (const name of readdirSync(join(config, 'admin')).filter(f => f.endsWith('.js')).sort()) window.eval(readFileSync(join(config, 'admin', name), 'utf8'));
   window.JEAdmin.confirm = async () => true;
   window.JEAdmin.alert = async () => {};
-  const script = html.slice(html.indexOf('<script type="text/javascript">') + '<script type="text/javascript">'.length, html.lastIndexOf('</script>'));
+  const script = pageScript();
   window.eval(script);
   const document = window.document;
   document.getElementById('JellyfinEnhancedPage').dispatchEvent(new window.Event('pageshow'));

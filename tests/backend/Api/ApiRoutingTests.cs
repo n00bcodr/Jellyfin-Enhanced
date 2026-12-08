@@ -65,6 +65,7 @@ public class ApiRoutingTests
     [InlineData("js/component-scripts.json", "application/json")]
     [InlineData("Configuration/jeAdmin.css", "text/css")]
     [InlineData("Configuration/jeAdmin.js", "application/javascript")]
+    [InlineData("Configuration/page.js", "application/javascript")]
     [InlineData("locales/de-DE.json", "application/json")]
     [InlineData("fonts/materialsymbolsrounded-subset.woff2", "font/woff2")]
     public async Task PublicAssetsRouteAndExecuteWithoutAuthentication(string route, string mime)

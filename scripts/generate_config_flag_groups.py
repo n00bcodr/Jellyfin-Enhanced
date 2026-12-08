@@ -102,7 +102,7 @@ ID_TO_PROPERTY_OVERRIDES = {
 
 # A handful of PluginConfiguration properties are computed client-side from
 # MULTIPLE controls (e.g. MaintenanceModeAction from two checkboxes; see
-# configPage.html's save handler) rather than read straight off one
+# the save handler in Configuration/page/40-save.js) rather than read straight off one
 # <input>/<select> with a matching id, so the id->property discovery above
 # can never find them -- there's no single id to find. Manually pointed at
 # the fieldset/tab their controls actually live in; only used to fill a gap
