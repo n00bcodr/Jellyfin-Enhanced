@@ -63,6 +63,10 @@
     state.history = [];
     state.historyPage = 1;
     state.historyTotalPages = 1;
+    // The Downloads filter and search were the previous account's choices.
+    state.downloadsActiveTab = "all";
+    state.downloadsSearchQuery = "";
+    state.downloadsSearchVisible = false;
     issueMediaCache.clear();
   });
 

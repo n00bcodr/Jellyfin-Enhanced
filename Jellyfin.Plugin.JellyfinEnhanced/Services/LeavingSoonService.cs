@@ -573,8 +573,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// Leaving-soon entries to members, one per Jellyfin item each names (<c>media_server_items</c>: the item, and for a movie the
-        /// version's own item, its media source). Whole movies and series and single movie versions only: a season or episode on its own
-        /// does not mark its series. A candidate is listed by its id, a scheduled deletion (manual or an approved request's) by its id
+        /// version's own item, its media source). Whole movies and series, single movie versions and single seasons: a season (marked on its own item, its
+        /// series is not) or an episode on its own does not mark its series, and an episode is not listed. A candidate is listed by its id, a scheduled deletion (manual or an approved request's) by its id
         /// negated. Candidates count while their timer is scheduled, eligible or postponed, schedules while scheduled or running (a
         /// blocked or failed one waits for an administrator). <paramref name="unmatched"/> counts entries that name no Jellyfin item, and
         /// <paramref name="outOfRange"/> those skipped for a date more than ten years away (one such entry must not stop the rest).
@@ -590,7 +590,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 string? Str(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                 int? Num(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n > 0 ? n : null;
                 var scope = Str("scope");
-                if (scope is not ("movie" or "version" or "series")) continue;
+                if (scope is not ("movie" or "version" or "series" or "season")) continue;
                 var source = Str("source");
                 var state = Str("state");
                 int owner;
@@ -618,7 +618,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
 
                 if (ids.Count == 0) { unmatched++; continue; }
-                foreach (var id in ids) members.Add(new MaintainerrMember(id, null, scope == "series" ? "show" : "movie", date.ToUnixTimeMilliseconds(), owner, scope == "version", size));
+                foreach (var id in ids) members.Add(new MaintainerrMember(id, null, scope == "series" ? "show" : scope == "season" ? "season" : "movie", date.ToUnixTimeMilliseconds(), owner, scope == "version", size));
             }
 
             return members;

@@ -19,7 +19,7 @@
    * Filter downloads by status
    */
   function filterDownloads(status) {
-    state.downloadsActiveTab = status;
+    state.downloadsActiveTab = status === "all" ? "all" : P.statusKey(status);
     state.downloadsSearchQuery = "";
     renderPage();
   }

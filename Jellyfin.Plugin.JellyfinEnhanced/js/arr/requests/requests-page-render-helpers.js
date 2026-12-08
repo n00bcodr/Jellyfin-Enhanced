@@ -31,9 +31,55 @@
       declined: "#f44336",
       downloadclientunavailable: "#f44336",
       fallbackmode: "#ff9800",
+      fallback: "#ff9800",
       delay: "#ff9800"
     };
   };
+
+  /**
+   * Colour for a download status. The arrs send camelCase values
+   * (downloadClientUnavailable) and the server sends "Unknown" for a missing
+   * status, so the lookup is case-insensitive and falls back to "unknown".
+   * @param {Object<string, string>} colors - Map from getStatusColors().
+   * @param {string} status - Status as sent by the server.
+   * @returns {string} CSS colour.
+   */
+  function statusColor(colors, status) {
+    const key = statusKey(status);
+    return Object.prototype.hasOwnProperty.call(colors, key) ? colors[key] : colors.unknown;
+  }
+
+  /**
+   * Canonical key for a download status, shared by tab counts, the selected
+   * tab and filtering: a missing status and the arrs' "unknown" are one tab,
+   * and camelCase arr values compare case-insensitively.
+   * @param {string|null|undefined} status - Status as sent by the server.
+   * @returns {string} Lower-case status key.
+   */
+  function statusKey(status) {
+    const key = String(status || 'unknown').toLowerCase();
+    // "all" is the All control's own id; an upstream status spelled that way keeps a tab of its own.
+    return key === 'all' ? 'status-all' : key;
+  }
+
+  /**
+   * Compact episode list for a season-pack card: contiguous runs become
+   * ranges, gaps stay visible (E01-E03, E05).
+   * @param {number[]} numbers - Episode numbers (any order, may repeat).
+   * @returns {string} Label such as "E01-E03, E05".
+   */
+  function formatEpisodeRanges(numbers) {
+    const nums = [...new Set(numbers.filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+    const pad = (n) => `E${String(n).padStart(2, "0")}`;
+    const parts = [];
+    for (let i = 0; i < nums.length; i++) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      parts.push(i === j ? pad(nums[i]) : `${pad(nums[i])}-${pad(nums[j])}`);
+      i = j;
+    }
+    return parts.join(", ");
+  }
 
   /**
    * Translate download status to localized label
@@ -48,9 +94,14 @@
       "completed": JE.t?.("downloads_status_completed") || "Completed",
       "warning": JE.t?.("downloads_status_warning") || "Warning",
       "failed": JE.t?.("downloads_status_failed") || "Failed",
-      "unknown": JE.t?.("downloads_status_unknown") || "Unknown"
+      "unknown": JE.t?.("downloads_status_unknown") || "Unknown",
+      "delay": JE.t?.("downloads_status_delayed") || "Delayed",
+      "downloadclientunavailable": JE.t?.("downloads_status_client_unavailable") || "Download client unavailable",
+      "fallback": JE.t?.("downloads_status_fallback") || "Fallback"
     };
-    return translations[status] || status;
+    if (Object.prototype.hasOwnProperty.call(translations, status)) return translations[status];
+    const key = String(status || 'unknown').toLowerCase();
+    return Object.prototype.hasOwnProperty.call(translations, key) ? translations[key] : status;
   }
 
   /**
@@ -61,12 +112,14 @@
     const statuses = new Map();
     const statusOrder = ["Downloading", "Queued", "Paused", "Importing", "Completed", "Warning", "Failed", "Unknown"];
 
-    // Group downloads first so season packs are counted as 1
-    const groupedDownloads = groupDownloads(state.downloads);
+    // Group downloads first so season packs are counted as 1. Count the same Hidden Content-filtered
+    // queue the cards show, so a tab never counts rows its grid can't display.
+    const visible = JE.hiddenContent ? JE.hiddenContent.filterRequestItems(state.downloads) : state.downloads;
+    const groupedDownloads = groupDownloads(visible);
 
     for (const group of groupedDownloads) {
       const item = group.type === "seasonPack" ? group.item : group.item;
-      const status = item.status || "Unknown";
+      const status = statusKey(item.status);
       if (!statuses.has(status)) {
         statuses.set(status, 0);
       }
@@ -94,7 +147,7 @@
 
     // Filter by status tab
     if (state.downloadsActiveTab !== "all") {
-      filtered = filtered.filter(d => d.status === state.downloadsActiveTab);
+      filtered = filtered.filter(d => statusKey(d.status) === state.downloadsActiveTab);
     }
 
     // Filter by search query
@@ -264,6 +317,8 @@
    * Check if an item has a future release date
    */
   function hasFutureReleaseDate(item) {
+    // A movie in cinemas with no digital release date yet stays Coming Soon until the digital release.
+    if (item.type !== 'tv' && !item.digitalReleaseDate && item.theatricalReleaseDate) return true;
     const releaseDate = item.type === 'tv'
       ? item.nextAirDate
       : (item.digitalReleaseDate || item.theatricalReleaseDate);
@@ -373,7 +428,8 @@
       // Only group sonarr items with season numbers
       if (item.source === "Sonarr" && item.seasonNumber != null) {
         // Group by show title + season + progress (same progress = likely season pack)
-        const key = `${item.title}|${item.seasonNumber}|${item.progress}|${item.instanceName || ''}`;
+        // Status is part of the key so a pack never hides an episode in another state (a warning among completed rows).
+        const key = `${item.title}|${item.seasonNumber}|${item.progress}|${item.instanceName || ''}|${statusKey(item.status)}`;
 
         if (!seasonPackMap.has(key)) {
           seasonPackMap.set(key, []);
@@ -390,18 +446,13 @@
       if (episodes.length >= 3) {
         // 3+ episodes with same progress = season pack, collapse them
         const first = episodes[0];
-        const episodeNums = episodes
-          .map((e) => e.episodeNumber)
-          .sort((a, b) => a - b);
-        const minEp = episodeNums[0];
-        const maxEp = episodeNums[episodeNums.length - 1];
-
         grouped.push({
           type: "seasonPack",
           item: first,
           episodes: episodes,
-          episodeRange: `E${String(minEp).padStart(2, "0")}-E${String(maxEp).padStart(2, "0")}`,
-          episodeCount: episodes.length,
+          episodeRange: formatEpisodeRanges(episodes.map((e) => e.episodeNumber)),
+          // Distinct episodes, the same numbers the range label lists (a queue can repeat one episode).
+          episodeCount: new Set(episodes.map((e) => e.episodeNumber)).size,
         });
       } else {
         // Few episodes - show individually
@@ -416,6 +467,9 @@
 
   P.getStatusColors = getStatusColors;
   P.translateStatus = translateStatus;
+  P.statusColor = statusColor;
+  P.statusKey = statusKey;
+  P.formatEpisodeRanges = formatEpisodeRanges;
   P.getDownloadStatuses = getDownloadStatuses;
   P.getFilteredDownloads = getFilteredDownloads;
   P.formatTimeRemaining = formatTimeRemaining;

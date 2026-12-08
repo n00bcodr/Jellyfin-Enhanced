@@ -46,6 +46,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [JsonPropertyName("reason")] public string? Reason { get; set; }
         /// <summary>The version picked on the item page; tells apart the 4K and 1080p copies of one movie.</summary>
         [JsonPropertyName("mediaSourceId")] public string? MediaSourceId { get; set; }
+        /// <summary>Mark a series or season: the Sonarr copies (Reclaimerr's instance ids) to remove, when it is kept more than once.</summary>
+        [JsonPropertyName("copyIds")] public List<int>? CopyIds { get; set; }
+        /// <summary>Mark a series or season kept more than once: remove every copy.</summary>
+        [JsonPropertyName("allCopies")] public bool AllCopies { get; set; }
     }
 
     /// <summary>
@@ -89,7 +93,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [Authorize]
         [Produces("application/json")]
         public Task<IActionResult> Mark([FromBody] ReclaimerrItemRequest request, CancellationToken token)
-            => RunAsync(request, (item, config) => _reclaimerr.MarkAsync(item, config, request.Date, request.MediaSourceId, CurrentUserName(), token, UserHelper.GetCurrentUserId(User)));
+            => RunAsync(request, (item, config) => _reclaimerr.MarkAsync(item, config, request.Date, request.MediaSourceId, CurrentUserName(), token, UserHelper.GetCurrentUserId(User), request.CopyIds, request.AllCopies));
+
+        /// <summary>The Sonarr copies Reclaimerr holds for a series or season, and which one this item is when that can be shown. Admin only.</summary>
+        [HttpGet("item/{itemId}/copies")]
+        [Authorize]
+        [Produces("application/json")]
+        public async Task<IActionResult> GetCopies([FromRoute] Guid itemId, CancellationToken token)
+        {
+            if (!IsAdmin()) return Forbid();
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (!ReclaimerrActions.Enabled(config)) return NotFound();
+            var item = Find(itemId);
+            if (item == null) return NotFound();
+            try
+            {
+                return Ok(await _reclaimerr.CopiesAsync(item, config!, token).ConfigureAwait(false));
+            }
+            catch (MaintainerrActions.ActionException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(502, new { error = "Reclaimerr: " + MaintainerrHttp.Describe(ex) });
+            }
+        }
 
         /// <summary>Keep the item: protect its cleanup candidate, or cancel its scheduled deletion. Admin only.</summary>
         [HttpPost("unmark")]

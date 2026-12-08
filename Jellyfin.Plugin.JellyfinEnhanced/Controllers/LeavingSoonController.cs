@@ -155,7 +155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     Season s => listed.Contains(s.SeriesId),
                     _ => false,
                 };
-                return Describe(item, deleteAt, versionOnly, versionOnly ? size : size ?? SizeOf(item), within);
+                return Describe(item, deleteAt, versionOnly || IsOneCopy(item), versionOnly ? size : size ?? SizeOf(item), within);
             }).ToList();
 
             var reclaimerr = LeavingSoonService.UsesReclaimerr(config);
@@ -267,6 +267,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             catch
             {
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// A series or season of a show that is also in another library (a 4K and an HD copy): what leaves is one version of it, as with a
+        /// movie kept in several versions.
+        /// </summary>
+        private bool IsOneCopy(BaseItem item)
+        {
+            var series = item as Series ?? (item as Season)?.Series;
+            if (series == null) return false;
+            try
+            {
+                var providers = series.ProviderIds?.Where(p => !string.IsNullOrWhiteSpace(p.Value)).ToDictionary(p => p.Key, p => p.Value);
+                if (providers == null || providers.Count == 0) return false;
+                return _libraryManager.GetItemList(new InternalItemsQuery
+                {
+                    IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Series },
+                    HasAnyProviderId = providers,
+                    Recursive = true,
+                }).Any(s => s.Id != series.Id);
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 

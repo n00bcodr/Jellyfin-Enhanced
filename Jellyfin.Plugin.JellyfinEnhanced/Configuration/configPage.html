@@ -6,16 +6,32 @@
 <body style="background: black;">
 <div class="page type-interior pluginConfigurationPage" data-role="page" id="JellyfinEnhancedPage">
     <script>
-        // The stylesheet is served with long-lived immutable caching, so version the URLs
-        // (same key as the injected client script) to make each release fetch a fresh copy.
-        var jeScriptTag = document.querySelector('script[plugin="Jellyfin Enhanced"]');
-        var jeCssVersion = jeScriptTag && jeScriptTag.getAttribute('version');
+        // jeAdmin.css/.js, the font and the Media Tags files are served with long-lived immutable caching, so their ?v=
+        // must be the key of the build the server runs now. The script tag in index.html keeps the key from when this tab
+        // loaded: after an update it still names the old copies, which do not match this page (#1150). So ask the server,
+        // and use the tag (or a one-off value) only when that fails.
+        var jeCssVersion = (function () {
+            try {
+                var xhr = new XMLHttpRequest();
+                xhr.open('GET', ApiClient.getUrl('/JellyfinEnhanced/cache-key'), false);
+                xhr.send();
+                // Only something shaped like a key: a proxy or sign-in page can answer 200 with HTML.
+                var key = xhr.status === 200 ? xhr.responseText.trim() : '';
+                if (/^[\w.-]{1,64}$/.test(key)) return key;
+            } catch (e) {
+                console.warn('🪼 Jellyfin Enhanced: could not read the asset cache key', e);
+            }
+            var tag = document.querySelector('script[plugin="Jellyfin Enhanced"]');
+            return (tag && tag.getAttribute('version')) || String(Date.now());
+        })();
 
         // Admin styles and the settings engine (jeAdmin.css/.js). Loaded synchronously so JEAdmin exists before the
         // page script below queries ids. ponytail: sync XHR is a migration-phase shim; it goes away once the
         // whole page is mounted by jeAdmin.js from a stub.
         (function () {
-            var v = jeCssVersion ? { v: jeCssVersion } : undefined;
+            var v = { v: jeCssVersion };
+            // The head outlives the page: drop the sheet an earlier visit added, which may be from before an update.
+            document.head.querySelectorAll('link[href*="/JellyfinEnhanced/Configuration/jeAdmin.css"]').forEach(function (old) { old.remove(); });
             var css = document.createElement('link');
             css.rel = 'stylesheet';
             css.href = ApiClient.getUrl('/JellyfinEnhanced/Configuration/jeAdmin.css', v);
@@ -39,7 +55,7 @@
         // icons use the private .je-msym-rounded class so theme rules on Google's
         // class never restyle them.
         var jeFontStyle = document.createElement('style');
-        jeFontStyle.textContent = "@font-face{font-family:'JE Material Symbols Rounded';font-style:normal;font-weight:100 700;font-display:block;src:url(" + ApiClient.getUrl('/JellyfinEnhanced/fonts/materialsymbolsrounded-subset.woff2', jeCssVersion ? { v: jeCssVersion } : undefined) + ") format('woff2');}";
+        jeFontStyle.textContent = "@font-face{font-family:'JE Material Symbols Rounded';font-style:normal;font-weight:100 700;font-display:block;src:url(" + ApiClient.getUrl('/JellyfinEnhanced/fonts/materialsymbolsrounded-subset.woff2', { v: jeCssVersion }) + ") format('woff2');}";
         document.head.appendChild(jeFontStyle);
     </script>
     <style>
@@ -249,6 +265,7 @@
                     <div data-je-section="arr-reclaimerr"></div>
                     <div data-je-section="arr-leaving-soon"></div>
                     <div data-je-section="arr-links"></div>
+                    <div data-je-section="arr-search"></div>
                     <div data-je-section="arr-tags"></div>
                 </div>
 
@@ -753,6 +770,7 @@
                 ['badges', 'Status badges'], ['server', 'Server']
             ];
             var _jeMtLoaded = null;
+            var JE_MT_STALE = 'Jellyfin Enhanced was updated since this browser tab was opened';
             var _jeMtMounting = null;
 
             /** @returns {boolean} Whether the JE client bundle the tab runs on (JE.t, the layout controller, the hub's preview) is loaded. */
@@ -768,6 +786,12 @@
              */
             function jeLoadMediaTags() {
                 if (_jeMtLoaded) return _jeMtLoaded;
+                // The tab's modules stay in memory for the life of the browser tab. Ones loaded before an update cannot
+                // be replaced in place, so only a reload gets the new editor.
+                var je0 = window.JellyfinEnhanced;
+                if (je0 && je0.adminTags && je0.adminTags.mountTab && window.jeAdminTagsKey !== window.jeCssVersion) {
+                    return Promise.reject(new Error(JE_MT_STALE));
+                }
                 var query = window.jeCssVersion ? { v: window.jeCssVersion } : undefined;
                 var started = Date.now();
                 _jeMtLoaded = new Promise(function (resolve, reject) {
@@ -797,7 +821,7 @@
                     var scripted = je.adminTags && je.adminTags.mountTab ? Promise.resolve() : new Promise(function (resolve, reject) {
                         var sc = document.createElement('script');
                         sc.src = ApiClient.getUrl('/JellyfinEnhanced/js/enhanced/admintags/admin-tags.js', query);
-                        sc.onload = function () { resolve(); };
+                        sc.onload = function () { window.jeAdminTagsKey = window.jeCssVersion; resolve(); };
                         sc.onerror = function () { reject(new Error('could not load admin-tags.js')); };
                         document.head.appendChild(sc);
                     });
@@ -812,15 +836,22 @@
                 return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             }
 
-            /** The tab could not be drawn: say so in it, with Retry. */
-            function jeMediaTagsUnavailable() {
+            /**
+             * The tab could not be drawn: say so in it, with Retry, or with Reload when its loaded modules are outdated.
+             * @param {boolean} stale
+             */
+            function jeMediaTagsUnavailable(stale) {
                 var root = page && page.querySelector('#' + JE_MT_TAB + ' > .je-tag-admin');
                 if (!root) return;
                 root.innerHTML = '<div class="je-ta-wait" role="alert">'
-                    + jeMtEsc('Jellyfin Enhanced has not finished loading in this browser, so the Media Tags settings cannot be shown. '
+                    + jeMtEsc(stale ? JE_MT_STALE + '. Reload the page to see the Media Tags settings.'
+                    : 'Jellyfin Enhanced has not finished loading in this browser, so the Media Tags settings cannot be shown. '
                     + 'Retry, and if this stays, check that the plugin is active and see the browser console.')
-                    + ' <button type="button" class="jea-btn" data-je-mt-retry>' + jeMtEsc('Retry') + '</button></div>';
-                root.querySelector('[data-je-mt-retry]').addEventListener('click', function () { jeMountMediaTags(); }, { once: true });
+                    + ' <button type="button" class="jea-btn" data-je-mt-retry>' + jeMtEsc(stale ? 'Reload' : 'Retry') + '</button></div>';
+                root.querySelector('[data-je-mt-retry]').addEventListener('click', function () {
+                    if (stale) window.location.reload();
+                    else jeMountMediaTags();
+                }, { once: true });
             }
 
             /**
@@ -837,7 +868,7 @@
                     return window.JellyfinEnhanced.adminTags.mountTab(tab, window.jeCssVersion || '');
                 }).catch(function (err) {
                     console.error('🪼 Jellyfin Enhanced: the Media Tags tab failed to load', err);
-                    jeMediaTagsUnavailable();
+                    jeMediaTagsUnavailable(err && err.message === JE_MT_STALE);
                     return null;
                 }).then(function (ctx) {
                     _jeMtMounting = null;
@@ -2324,6 +2355,56 @@
             return el;
         }
 
+        // A Sonarr/Radarr instance's Path Mappings (PathMappings, read by download progress and import pickup):
+        // one "jellyfin_path|arr_path" per line, both sides absolute (/data/tv, D:\Media, \\server\share, \media\tv), with
+        // no control character inside and no "." or ".." folder. These are the rules of the server's
+        // ArrPathMapping.Parse and BridgePaths.IsAbsoluteSafe, applied to the line as it is saved. Returns one
+        // message per line the server would ignore (blank lines are fine).
+        function pathMappingProblems(text) {
+            // What .NET's Trim() strips around each side (char.IsWhiteSpace): JavaScript's \s without U+FEFF, plus U+0085.
+            var serverTrim = /^(?:[^\S\uFEFF]|\u0085)+|(?:[^\S\uFEFF]|\u0085)+$/g;
+            var segmentsOf = function(side) { return side.replace(/\\/g, '/').split('/'); };
+            var problems = [];
+            String(text || '').split(/\r?\n/).forEach(function(raw, index) {
+                var line = raw.trim();
+                if (!line) return;
+                var where = 'Line ' + (index + 1) + ' (' + line + ')';
+                var parts = line.split('|');
+                if (parts.length !== 2) {
+                    problems.push(where + ': put exactly one | between the Jellyfin path and the Sonarr/Radarr path.');
+                    return;
+                }
+                var sides = [parts[0].replace(serverTrim, ''), parts[1].replace(serverTrim, '')];
+                if (!sides[0] || !sides[1]) {
+                    problems.push(where + ': both paths are needed, jellyfin_path|arr_path.');
+                    return;
+                }
+                // As the server: every "\" becomes "/" first, then a path starts with "/" (Unix, UNC, or root-relative
+                // such as \media\tv) or with a drive letter, ":" and "/".
+                if (sides.some(function(side) { return !/^(\/|[A-Za-z]:\/)/.test(side.replace(/\\/g, '/')); })) {
+                    problems.push(where + ': both paths must be absolute, such as /data/tv or D:\\Media.');
+                    return;
+                }
+                if (sides.some(function(side) { return /[\u0000-\u001F\u007F-\u009F]/.test(side); })) {
+                    problems.push(where + ': a path may not contain control characters such as a tab.');
+                    return;
+                }
+                if (sides.some(function(side) { return segmentsOf(side).indexOf('..') !== -1; })) {
+                    problems.push(where + ': a path may not contain "..".');
+                    return;
+                }
+                if (sides.some(function(side) { return segmentsOf(side).indexOf('.') !== -1; })) {
+                    problems.push(where + ': a path may not contain "." as a folder name.');
+                }
+            });
+            return problems;
+        }
+
+        // Path Mappings as saved: each line trimmed, blank lines dropped.
+        function normalizePathMappings(text) {
+            return String(text || '').split(/\r?\n/).map(function(line) { return line.trim(); }).filter(Boolean).join('\n');
+        }
+
         function createInstanceCard(type, instance, startOpen) {
             var defaultName = type === 'sonarr' ? 'Sonarr' : 'Radarr';
             var namePlaceholder = type === 'sonarr' ? 'e.g., TV Shows, Anime' : 'e.g., Movies, 4K Movies';
@@ -2397,7 +2478,26 @@
             var mappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Map Jellyfin access URLs to this instance\'s URL. Format: jellyfin_url|arr_url (one per line). Useful for reverse-proxy setups.' });
             var mappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [mappingsLabel, mappingsTextarea, mappingsDesc]);
 
-            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer]);
+            // Path Mappings: where Jellyfin sees this instance's media when its folders differ from the
+            // instance's own (Docker volumes, a NAS share). Download progress and import pickup match files by path.
+            var serviceName = type === 'sonarr' ? 'Sonarr' : 'Radarr';
+            var pathMappingsLabel = createEl('label', { className: 'inputLabel inputLabelUnfocused', textContent: 'Path Mappings (optional)' });
+            var pathMappingsTextarea = createEl('textarea', { className: 'arr-instance-pathmappings jea-input', style: 'display:block; min-height: 4em; margin-top: 0.25em;', placeholder: 'jellyfin_path|arr_path (one per line)', 'aria-label': serviceName + ' path mappings' });
+            pathMappingsTextarea.value = instance.PathMappings || '';
+            var pathMappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Only needed when Jellyfin sees this instance\'s media under different folders than ' + serviceName + ' does. Format: jellyfin_path|arr_path, one per line, for example ' + (type === 'sonarr' ? '/media/tv|/data/tv' : '/media/movies|/data/movies') + '. Used by download progress and import pickup (Search & Manage).' });
+            var pathMappingsError = createEl('div', { className: 'fieldDescription arr-instance-pathmappings-error', style: 'color: #e5a00d; white-space: pre-line; display: none;', 'aria-live': 'polite' });
+            var pathMappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [pathMappingsLabel, pathMappingsTextarea, pathMappingsDesc, pathMappingsError]);
+            function showPathMappingProblems() {
+                var problems = pathMappingProblems(pathMappingsTextarea.value);
+                pathMappingsError.textContent = problems.join('\n');
+                pathMappingsError.style.display = problems.length ? '' : 'none';
+                if (problems.length) pathMappingsTextarea.setAttribute('aria-invalid', 'true');
+                else pathMappingsTextarea.removeAttribute('aria-invalid');
+            }
+            pathMappingsTextarea.addEventListener('input', showPathMappingProblems);
+            showPathMappingProblems();
+
+            var body = createEl('div', { className: 'arr-instance-card-body' }, [header, urlContainer, apiContainer, mappingsContainer, pathMappingsContainer]);
 
             // The card is a <details> element
             var card = document.createElement('details');
@@ -2617,16 +2717,26 @@
         function collectInstancesFromDom(selector, defaultName) {
             var out = [];
             var incomplete = [];
+            var pathProblems = [];
+            // Saved as written (trimmed); a line the server would ignore is named to the admin.
+            function pathMappingsOf(card, name) {
+                var area = card.querySelector('.arr-instance-pathmappings');
+                var text = area ? area.value : '';
+                pathMappingProblems(text).forEach(function(problem) { pathProblems.push({ name: name, problem: problem }); });
+                return normalizePathMappings(text);
+            }
             document.querySelectorAll(selector).forEach(function(card) {
                 var url = card.querySelector('.arr-instance-url').value.trim();
                 var apiKey = card.querySelector('.arr-instance-apikey').value.trim();
+                var name = card.querySelector('.arr-instance-name').value.trim() || defaultName;
                 if (url && apiKey) {
                     var enabledCb = card.querySelector('.arr-instance-enabled');
                     out.push({
-                        Name: card.querySelector('.arr-instance-name').value.trim() || defaultName,
+                        Name: name,
                         Url: url,
                         ApiKey: apiKey,
                         UrlMappings: card.querySelector('.arr-instance-urlmappings').value || '',
+                        PathMappings: pathMappingsOf(card, name),
                         // Default to true when the checkbox is missing (shouldn't happen, but
                         // guards against DOM surgery from another script).
                         Enabled: enabledCb ? enabledCb.checked : true
@@ -2637,7 +2747,7 @@
                     incomplete.push(card.querySelector('.arr-instance-name').value.trim() || defaultName);
                 }
             });
-            return { instances: out, incomplete: incomplete };
+            return { instances: out, incomplete: incomplete, pathProblems: pathProblems };
         }
 
         function saveArrInstances(config) {
@@ -2650,6 +2760,9 @@
                 var sonarrInstances = sonarrResult.instances;
                 sonarrResult.incomplete.forEach(function(name) {
                     incompleteWarnings.push('Sonarr instance "' + name + '" has a URL but no API key, so it was not saved.');
+                });
+                sonarrResult.pathProblems.forEach(function(p) {
+                    incompleteWarnings.push('Sonarr instance "' + p.name + '", Path Mappings: ' + p.problem + ' Download progress and import pickup ignore that line until it is fixed.');
                 });
                 config.SonarrInstances = JSON.stringify(sonarrInstances);
                 if (sonarrInstances.length > 0) {
@@ -2668,6 +2781,9 @@
                 var radarrInstances = radarrResult.instances;
                 radarrResult.incomplete.forEach(function(name) {
                     incompleteWarnings.push('Radarr instance "' + name + '" has a URL but no API key, so it was not saved.');
+                });
+                radarrResult.pathProblems.forEach(function(p) {
+                    incompleteWarnings.push('Radarr instance "' + p.name + '", Path Mappings: ' + p.problem + ' Download progress and import pickup ignore that line until it is fixed.');
                 });
                 config.RadarrInstances = JSON.stringify(radarrInstances);
                 if (radarrInstances.length > 0) {
@@ -3941,9 +4057,9 @@
             // Save multi-instance Sonarr/Radarr
             var arrIncompleteWarnings = saveArrInstances(config);
             if (arrIncompleteWarnings.length > 0) {
-                // Surface each incomplete-card warning to the admin before the save completes.
+                // Surface each incomplete-card or path-mapping warning to the admin before the save completes.
                 arrIncompleteWarnings.forEach(function(msg) {
-                    Dashboard.alert({ title: '⚠ Incomplete *arr instance', message: msg });
+                    Dashboard.alert({ title: '⚠ Check your Sonarr/Radarr instances', message: msg });
                 });
             }
             config.DefaultLanguage = document.querySelector('#DefaultLanguage').value || '';
@@ -5414,7 +5530,7 @@
         var PARENT_DEPS = [
             { parent: 'elsewhereEnabled', label: 'Enable Elsewhere', children: ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', 'ElsewhereUseSeerrRegion', 'ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'showReviews'] },
             { parent: 'doesTheDogDieEnabled', label: 'Show Content Warnings', children: ['doesTheDogDieApiKey'] },
-            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale'] },
+            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale', 'mdblistRatingsScaleOnPosters'] },
             { parent: 'showReviews', anyOf: ['showReviews', 'showUserReviews', 'showAnilistReviews'], label: 'Show TMDB Reviews" / "Enable User Written Reviews" / "Show AniList Reviews', children: ['reviewsExpandedByDefault'] },
             { parent: 'reviewTranslationEnabled', label: 'Enable Review Translation', children: ['reviewTranslationUrl', 'reviewTranslationApiKey'] },
             { parent: 'showUserReviews', label: 'Enable User Reviews', children: ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers', 'mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters'] },
@@ -5429,8 +5545,8 @@
             { parent: 'downloadsPageEnabled', label: 'Enable Requests Page', children: ['showDownloadsInRequests', 'downloadsPageShowIssues', 'downloadsShowHistory', 'downloadsUsePluginPages', 'downloadsUseNativeTab', 'downloadsUseCustomTabs', 'downloadsPagePollingEnabled'] },
             { parent: 'showDownloadsInRequests', label: 'Show Downloads in Requests Page', children: ['downloadsFilterByUserRequests'] },
             { parent: 'downloadsShowHistory', label: 'Show Download History Section', children: ['downloadsHistoryAdminOnly'] },
-            { parent: 'downloadsPagePollingEnabled', label: 'Enable Auto-Refresh', children: ['downloadsPollIntervalSeconds'] },
             { parent: 'arrLinksEnabled', label: 'Enable *arr Links', children: ['showArrLinksAsText', 'arrLinksShowStatusSingle'] },
+            { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] },
             { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter'] },
             { parent: 'arrTagsShowAsLinks', label: 'Show synced tags as links', children: ['arrTagsLinksFilter', 'arrTagsLinksHideFilter'] },
             { parent: 'audioLanguageTagSyncEnabled', label: 'Enable Audio Language Tags Sync', children: ['audioLanguageTagPrefix', 'audioLanguageTagShowAsLinks'] },
@@ -6224,12 +6340,14 @@
                 var el = document.getElementById(id);
                 return el ? (el.value || '').trim() : '';
             }
-            function anyArrConfigured() {
+            function anyArrConfigured(requireEnabled) {
                 var cards = document.querySelectorAll('#sonarrInstancesList .arr-instance-card, #radarrInstancesList .arr-instance-card');
                 for (var i = 0; i < cards.length; i++) {
                     var url = cards[i].querySelector('.arr-instance-url');
                     var key = cards[i].querySelector('.arr-instance-apikey');
-                    if (url && key && url.value.trim() && key.value.trim()) return true;
+                    var enabled = cards[i].querySelector('.arr-instance-enabled');
+                    if (url && key && url.value.trim() && key.value.trim()
+                        && (!requireEnabled || !enabled || enabled.checked)) return true;
                 }
                 return false;
             }
@@ -6327,6 +6445,10 @@
             feat('*arr detail-page links', bool('arrLinksEnabled'), 'arr',
                 arrLinksWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 arrLinksWarn);
+            var arrSearchWarn = bool('arrSearchEnabled') && !anyArrConfigured(true);
+            feat('*arr Search & Manage', bool('arrSearchEnabled'), 'arr',
+                arrSearchWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
+                arrSearchWarn);
             var tagsSyncWarn = bool('arrTagsSyncEnabled') && !anyArrConfigured();
             feat('*arr tags sync', bool('arrTagsSyncEnabled'), 'arr',
                 tagsSyncWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',

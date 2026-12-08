@@ -297,6 +297,13 @@
             });
         }
 
+        // A TV remote's OK is Enter, which does not tick a checkbox by itself.
+        seasonList.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || !e.target.classList.contains('jellyseerr-season-checkbox')) return;
+            e.preventDefault();
+            if (!e.repeat) e.target.click();
+        });
+
         // Single-season mode: ticking a season unticks the others
         if (singleSeasonOnly) {
             seasonList.addEventListener('change', (e) => {
@@ -519,10 +526,6 @@
             const { labelKey, cssClass: statusClass } = JE.seerrStatus.getDisplayInfo(effectiveApiStatus, hasSeasonDownloads);
             const statusText = JE.t(labelKey);
 
-            // Update the content but preserve the checkbox state if it exists
-            const existingCheckbox = seasonItem.querySelector('.jellyseerr-season-checkbox');
-            const isChecked = existingCheckbox ? existingCheckbox.checked : false;
-
             // Disable checkbox if partial requests are disabled OR if the season can't be requested
             const checkboxDisabled = !partialRequestsEnabled || !canRequest;
 
@@ -536,26 +539,30 @@
                 : (seasonNumber === 0 ? JE.t('jellyseerr_season_specials') : JE.t('jellyseerr_season_name', { number: seasonNumber }));
 
             // All interpolated values are escaped via escapeHtml() to prevent XSS
-            seasonItem.innerHTML = `
-                <input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}" ${checkboxDisabled ? 'disabled' : ''} style="${!partialRequestsEnabled ? 'cursor: not-allowed;' : ''}">
+            // The checkbox is never replaced: a redraw would take a TV remote's focus with it,
+            // and the next arrow press would then move around the page behind the window.
+            let checkbox = seasonItem.querySelector('.jellyseerr-season-checkbox');
+            if (!checkbox) {
+                seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}" style="${!partialRequestsEnabled ? 'cursor: not-allowed;' : ''}">`;
+                checkbox = seasonItem.firstElementChild;
+            }
+            if (checkboxDisabled && document.activeElement === checkbox) {
+                checkbox.closest('.jellyseerr-season-modal')?.querySelector('.jellyseerr-modal-button')?.focus();
+            }
+            checkbox.disabled = checkboxDisabled;
+            while (checkbox.nextSibling) checkbox.nextSibling.remove();
+            checkbox.insertAdjacentHTML('afterend', `
                 <div class="jellyseerr-season-info">
                     <div class="jellyseerr-season-name">${escapeHtml(displayName)}</div>
                     <div class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || '').substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(season.episodeCount || 0)} ep</span></div>
                 </div>
                 <div class="jellyseerr-season-episodes">${escapeHtml(season.episodeCount || 0)} ep</div>
                 <div class="jellyseerr-season-status jellyseerr-season-status-${escapeHtml(statusClass)}">${escapeHtml(statusText)}</div>
-            `;
-
-            if(existingCheckbox) {
-                seasonItem.querySelector('.jellyseerr-season-checkbox').checked = isChecked;
-            }
+            `);
 
             seasonItem.classList.toggle('disabled', !canRequest);
 
-            // Add/Update inline download progress
-            const existingProgress = seasonItem.querySelector('.jellyseerr-inline-progress');
-            if (existingProgress) existingProgress.remove();
-
+            // Add inline download progress
             if (hasSeasonDownloads && modeDownloads.length > 0) {
                 const seasonDownloads = modeDownloads.filter(ds => ds.episode?.seasonNumber === seasonNumber);
                 if (seasonDownloads.length > 0) {

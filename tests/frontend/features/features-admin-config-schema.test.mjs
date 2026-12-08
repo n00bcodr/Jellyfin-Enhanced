@@ -146,3 +146,45 @@ test('linked copies show the analytics icon like their originals', (t) => {
     }
     assert.equal(icon('mdblistRatingsScale--mirror'), null);
 });
+
+// Runs the page's head loader and returns the URLs it asked for. serverKey null means the cache-key request fails.
+function runLoader(t, { tagVersion, serverKey }) {
+    const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
+        .querySelector('#JellyfinEnhancedPage > script').textContent;
+    const tag = tagVersion ? `<script plugin="Jellyfin Enhanced" version="${tagVersion}"></script>` : '';
+    const dom = new JSDOM(`<!doctype html><head>${tag}</head><body></body>`, { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    dom.window.console.warn = () => {};
+    const urls = [];
+    dom.window.ApiClient = { getUrl: (path, query) => (query ? `${path}?v=${query.v}` : path) };
+    dom.window.XMLHttpRequest = class {
+        open(method, url) { this.url = url; urls.push(url); }
+        send() {
+            const isKey = this.url === '/JellyfinEnhanced/cache-key';
+            if (isKey && serverKey === null) throw new Error('offline');
+            this.status = 200;
+            this.responseText = isKey ? serverKey : '';
+        }
+    };
+    dom.window.eval(source);
+    urls.push(dom.window.document.querySelector('link[rel="stylesheet"]').getAttribute('href'));
+    return { urls, window: dom.window };
+}
+
+test('the page asks for the running build\'s assets when the tab\'s script tag is from before an update (#1150)', (t) => {
+    const { urls, window } = runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '12.19.0.0-2' });
+    assert.ok(urls.includes('/JellyfinEnhanced/Configuration/jeAdmin.js?v=12.19.0.0-2'));
+    assert.ok(urls.includes('/JellyfinEnhanced/Configuration/jeAdmin.css?v=12.19.0.0-2'));
+    // The Media Tags tab loads its files with this same value.
+    assert.equal(window.jeCssVersion, '12.19.0.0-2');
+});
+
+test('without a cache key from the server the assets still carry a ?v=', (t) => {
+    const tagged = runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: null });
+    assert.equal(tagged.window.jeCssVersion, '12.18.0.0-1');
+    const bare = runLoader(t, { serverKey: null });
+    assert.match(bare.window.jeCssVersion, /^\d+$/);
+    assert.ok(bare.urls.includes(`/JellyfinEnhanced/Configuration/jeAdmin.js?v=${bare.window.jeCssVersion}`));
+    const html = runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '<!DOCTYPE html><title>Sign in</title>' });
+    assert.equal(html.window.jeCssVersion, '12.18.0.0-1');
+});

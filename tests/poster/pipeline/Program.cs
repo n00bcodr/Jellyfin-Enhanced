@@ -154,7 +154,7 @@ void Tokens()
         }
     }
     Check("verify: every single-char MAC tamper rejected", true);
-    Check("parse: unknown flag bits rejected", !PosterTagVariantToken.TryParse("4" + token[1..], out _) && !PosterTagVariantToken.TryParse("8" + token[1..], out _));
+    Check("parse: unknown flag bits rejected", !PosterTagVariantToken.TryParse("8" + token[1..], out _) && !PosterTagVariantToken.TryParse("c" + token[1..], out _));
     Check("parse: wrong length / uppercase rejected", !PosterTagVariantToken.TryParse(token[..22], out _) && !PosterTagVariantToken.TryParse(token.ToUpperInvariant(), out _) && !PosterTagVariantToken.TryParse(null, out _));
     var weak = tokens.Mint(user, item, digest, version, PosterTagVariantFlags.None, PosterTagVariantToken.WeakDataHash);
     Check("weak token parses as weak", PosterTagVariantToken.TryParse(weak, out var weakParsed) && weakParsed.IsWeak);

@@ -145,15 +145,16 @@
                     if (dialogBackdrop) dialogBackdrop.remove();
                     if (dialogContainer) dialogContainer.remove();
                 } else {
-                    // Subtitle menu is not open, open it
-                    document.querySelector('button.btnSubtitles')?.click();
+                    JE.openTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found');
                 }
                 break;
             case activeShortcuts.AudioMenu:
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 // An open menu (Escape closes it) is not stacked on.
-                if (!document.querySelector('.actionSheet')) document.querySelector('button.btnAudio')?.click();
+                if (!document.querySelector('.actionSheet')) {
+                    JE.openTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found');
+                }
                 break;
             case activeShortcuts.CycleSubtitleTracks:
                 e.preventDefault();

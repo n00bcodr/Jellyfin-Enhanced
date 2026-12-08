@@ -263,8 +263,9 @@
      * @param {HTMLElement|null} opener
      * @param {'postpone'|'mark'} [mode] 'mark' schedules a removal (Reclaimerr): the same chooser, with a date and no reset.
      * @param {string} [mediaSourceId] The version picked on the item page, sent with a mark.
+     * @param {{copies: {id: number, name: string, path?: string|null}[], guess: number|null}|null} [copyInfo] A series or season kept in several Sonarr copies: adds a choice of which to remove.
      */
-    function postpone(itemId, state, opener, mode = 'postpone', mediaSourceId = undefined) {
+    function postpone(itemId, state, opener, mode = 'postpone', mediaSourceId = undefined, copyInfo = null) {
         document.getElementById('je-mt-dialog')?.remove();
         JE.core?.ui?.injectCss?.('je-maintainerr-menu', CSS);
         const backdrop = document.createElement('div');
@@ -280,6 +281,7 @@
         const tool = exactDates() ? 'reclaimerr' : 'maintainerr';
         dialog.innerHTML = `<div class="je-mt-head"><h2 id="je-mt-title" class="je-mt-title"><img class="je-mt-logo" alt="" width="34" height="34" /><span class="je-mt-titletext"></span></h2>`
             + `<button type="button" class="je-mt-x" aria-label="Close"><i class="material-icons" aria-hidden="true">close</i></button></div>`
+            + (mode === 'mark' && (copyInfo?.copies?.length ?? 0) > 1 ? `<div class="je-mt-section"><label class="je-mt-copylabel"><span class="je-mt-copytext"></span><select class="je-mt-copy"></select></label></div>` : '')
             + `<div class="je-mt-current"><i class="material-icons" aria-hidden="true">event</i><div><p class="je-mt-hint"></p><div class="je-mt-when"></div></div></div>`
             + `<div class="je-mt-section"><div class="je-mt-quick"></div></div>`
             + `<div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-label"></span><input type="number" min="1" max="${MAX_DAYS}" step="1" inputmode="numeric" class="je-mt-input" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-apply"></button></div></div>`
@@ -313,6 +315,20 @@
                 }
             }
         } catch { /* default accent */ }
+        // Which Sonarr copy a series or season is removed from (HD and UHD are separate copies); the item's own is preselected when known.
+        const copySelect = /** @type {HTMLSelectElement|null} */ (dialog.querySelector('.je-mt-copy'));
+        if (copySelect && copyInfo) {
+            text('.je-mt-copytext', JE.t('reclaimerr_copy_label'));
+            const add = (/** @type {string} */ value, /** @type {string} */ label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; copySelect.appendChild(o); };
+            if (copyInfo.guess == null) add('', JE.t('reclaimerr_copy_choose'));
+            for (const c of copyInfo.copies) add(String(c.id), c.name);
+            add('all', JE.t('reclaimerr_copy_all'));
+            copySelect.value = copyInfo.guess == null ? '' : String(copyInfo.guess);
+        }
+        /** What a mark sends for the chosen copy: nothing without a choice to make. */
+        const copyPart = () => (!copySelect ? {} : copySelect.value === 'all' ? { allCopies: true } : { copyIds: [Number(copySelect.value)] });
+        /** A mark needs a copy chosen when there is a choice. */
+        const copyMissing = () => { if (copySelect && copySelect.value === '') { copySelect.focus(); return true; } return false; };
         const quick = /** @type {HTMLElement} */ (dialog.querySelector('.je-mt-quick'));
         const shortDate = (/** @type {number} */ ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
         // The day it leaves now, or today for a removal not yet scheduled: what a day count is added to.
@@ -330,10 +346,11 @@
             try { opener?.focus?.(); } catch { /* gone */ }
         };
         const run = (/** @type {number|null} */ count) => {
+            if (mode === 'mark' && copyMissing()) return;
             close();
             if (mode === 'mark') {
                 const at = new Date(Date.now() + (count ?? 30) * DAY_MS).toISOString();
-                act('mark', exactDates() ? { itemId, date: at, mediaSourceId } : { itemId, mediaSourceId }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
+                act('mark', exactDates() ? { itemId, date: at, mediaSourceId, ...copyPart() } : { itemId, mediaSourceId }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
                 return;
             }
             act('postpone', count === null ? { itemId } : { itemId, days: count }, count === null ? 'maintainerr_reset' : 'maintainerr_postponed', null);
@@ -341,8 +358,9 @@
         const runDate = (/** @type {string} */ day) => {
             const iso = dayToIso(day);
             if (!iso) return;
+            if (mode === 'mark' && copyMissing()) return;
             close();
-            if (mode === 'mark') act('mark', { itemId, date: iso, mediaSourceId }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
+            if (mode === 'mark') act('mark', { itemId, date: iso, mediaSourceId, ...copyPart() }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
             else act('postpone', { itemId, date: iso }, 'maintainerr_postponed', null);
         };
         for (const count of QUICK_DAYS) {
@@ -439,11 +457,16 @@
         } else {
             const mark = buildRow(scroller, ROWS.mark, 'auto_delete', JE.t('maintainerr_mark'));
             mark.addEventListener('click', () => {
-                setTimeout(() => {
+                setTimeout(async () => {
                     // The version picked on the item page (tells apart the 4K and 1080p copies of one movie).
                     const mediaSourceId = document.querySelector('#itemDetailPage:not(.hide) .selectSource')?.value || undefined;
+                    // A series or season kept in several Sonarr copies (HD and UHD): the dialog asks which to remove.
+                    let copyInfo = null;
+                    if (exactDates() && (type === 'Series' || type === 'Season')) {
+                        try { copyInfo = await request('GET', `item/${itemId}/copies`); } catch (err) { console.warn(LOG, 'could not read the copies:', err); }
+                    }
                     // Reclaimerr schedules for an exact day: choose it (30 days is only the default).
-                    if (exactDates()) postpone(itemId, /** @type {ItemState} */ (state), opener, 'mark', mediaSourceId);
+                    if (exactDates()) postpone(itemId, /** @type {ItemState} */ (state), opener, 'mark', mediaSourceId, copyInfo);
                     else act('mark', { itemId, mediaSourceId }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
                 }, 0);
             });
@@ -481,10 +504,10 @@
 .je-mt-primary{background:var(--je-mt-accent);border-color:transparent;color:var(--je-mt-on-accent,#fff);font-weight:600;padding:9px 16px}
 .je-mt-primary:hover,.je-mt-primary:focus-visible{filter:brightness(1.12);background:var(--je-mt-accent)}
 .je-mt-custom{display:flex;align-items:flex-end;gap:10px}
-.je-mt-custom label{display:flex;flex-direction:column;gap:5px;flex:1}
-.je-mt-label,.je-mt-datelabel{font-size:.8em;opacity:.7;text-transform:uppercase;letter-spacing:.04em}
-.je-mt-input,.je-mt-date{background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 11px;font:inherit;width:100%;box-sizing:border-box;color-scheme:dark}
-.je-mt-input:focus,.je-mt-date:focus{border-color:var(--je-mt-accent);outline:none}
+.je-mt-custom label,.je-mt-copylabel{display:flex;flex-direction:column;gap:5px;flex:1}
+.je-mt-label,.je-mt-datelabel,.je-mt-copytext{font-size:.8em;opacity:.7;text-transform:uppercase;letter-spacing:.04em}
+.je-mt-input,.je-mt-date,.je-mt-copy{background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 11px;font:inherit;width:100%;box-sizing:border-box;color-scheme:dark}
+.je-mt-input:focus,.je-mt-date:focus,.je-mt-copy:focus{border-color:var(--je-mt-accent);outline:none}
 .je-mt-preview{min-height:1.4em;margin:-4px 0 12px;text-align:center;font-size:.9em;color:var(--je-mt-accent);font-weight:600}
 @media (max-width:420px){.je-mt-quick{grid-template-columns:repeat(2,1fr)}}
 `;

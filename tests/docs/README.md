@@ -63,7 +63,7 @@ The runner writes commands, exit status, durations, and log locations to `artifa
 
 Coverage includes unexecuted production modules; thresholds prevent measured coverage from silently dropping but do not certify feature completeness. Backend floors are 47% lines and 35% branches and frontend global floors are 28% statements, 20% branches, 29% functions and 30% lines, each below the measured values recorded in [validation](validation.md). The frontend runner declares its global and core-module floors alongside report generation. No production code is excluded merely to raise these values. Review the behavioral matrix alongside reports. The generated inventory is a lexical list of production files, routes, settings, tasks, and storage references—not a behavioral test.
 
-The [historical issue/PR audit](history-audit.md) records proven existing catches, newly repaired blind spots, and unproven reports. Historical replay also runs in scheduled/manual extended CI and the full `all` suite.
+The [historical issue/PR audit](history-audit.md) records proven existing catches, newly repaired blind spots, and unproven reports. Historical replay also runs in the Past bugs CI job and the full `all` suite.
 
 ## Visual baseline changes
 
@@ -71,7 +71,20 @@ Run visual tests in the pinned Playwright Linux environment. Review the failed s
 
 ## CI and troubleshooting
 
-`regression.yml` runs backend checks for both targets, JavaScript coverage, and browser checks on pull requests, plus the offline poster parity harness when a pull request touches tag code. A pull request that only changes translated locale files (not `en.json`) skips the backend, JavaScript and browser jobs. Scheduled/manual runs additionally execute real-host compatibility and the broader checks. Existing security, translation, and static-analysis workflows remain in place. Failed test commands fail their jobs; artifacts are uploaded even on failure.
+`regression.yml` ("Tests") runs every suite on pull requests, pushes, weekly and on demand. Each job has its own name in the run graph:
+
+| Job | What it checks |
+| --- | --- |
+| Backend (Jellyfin 12 / 10.11) | C# logic, endpoints and permissions, built for each version |
+| Frontend | Production JavaScript in jsdom, with coverage |
+| Chromium / Firefox / Mobile Chromium | Layout and behaviour in real browsers against a mock host page |
+| Real server (Jellyfin 12 / 10.11) | The built plugin in an official Jellyfin container |
+| Poster tags | Web/server tag parity, image pipeline and bundled assets |
+| Mutation | Injected faults must make their tests fail |
+| Past bugs | Selected historical faults must still be caught |
+| Inventory | The production inventory is current (not on pushes to `main`, where `inventory-sync.yml` regenerates it) |
+
+A pull request that only changes translated locale files (not `en.json`) runs only Inventory. The browser jobs also skip a pull request that touches no web files. Existing security, translation, and static-analysis workflows remain in place. Failed test commands fail their jobs; artifacts are uploaded even on failure.
 
 Missing runtimes, dependencies, browser executables, or Docker access are failures, not skips. Check `dotnet --list-runtimes`, run `npm ci`, install the pinned Playwright browsers, or check `docker info` as appropriate. A host-startup failure should be investigated using the saved build/server logs. The host runner removes resources it created; it must never prune unrelated containers or networks.
 

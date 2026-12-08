@@ -176,6 +176,19 @@ test('the tab: after the form, between Display and Elsewhere in the sidebar with
   assert.equal(h.root.dataset.tab, 'colours');
 });
 
+test('the tab: modules loaded before a plugin update ask for a page reload instead of drawing the old editor (#1150)', async (t) => {
+  const h = boot(t);
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  // The modules are in memory, loaded under another build's key.
+  h.window.jeAdminTagsKey = '12.18.0.0-1';
+  h.window.jeCssVersion = '12.19.0.0-2';
+  h.tabButton('media-tags').click();
+  await h.until(() => h.root.querySelector('[role=alert]'), 'the tab said it is outdated');
+  assert.match(h.root.querySelector('[role=alert]').textContent, /was updated since this browser tab was opened/);
+  assert.equal(h.root.querySelector('[data-je-mt-retry]').textContent, 'Reload');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null);
+});
+
 test('addresses open the tab at their section: the tab\'s own, older jeSection ids, and tab= for any tab', async (t) => {
   const groups = boot(t, { url: `${PAGE_URL}&jeSection=media-tags&tab=groups&group=rating` });
   await groups.until(() => groups.root.querySelector('.je-ta-grow[data-group="rating"][data-open="true"]'), 'Groups › Rating opened');

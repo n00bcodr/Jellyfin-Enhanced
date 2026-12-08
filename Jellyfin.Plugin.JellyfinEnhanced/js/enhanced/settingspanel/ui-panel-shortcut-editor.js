@@ -96,6 +96,13 @@
 
                 keyElement.addEventListener('click', () => keyElement.focus());
 
+                // Leaves "Waiting" by handing focus to the panel. A plain blur() goes to nothing, and the
+                // panel's focus guard (ui-panel.js) then puts focus back on this key, which reads Waiting again.
+                const leaveEditMode = () => {
+                    if (help.isConnected) help.focus({ preventScroll: true });
+                    if (document.activeElement === keyElement) keyElement.blur();
+                };
+
                 keyElement.addEventListener('focus', () => {
                     keyElement.textContent = JE.t('panel_shortcuts_listening');
                     keyElement.style.borderColor = primaryAccentColor;
@@ -116,13 +123,13 @@
 
                     if (e.key === 'Backspace') {
                         setShortcutDisabled(action, false);
-                        keyElement.blur(); // Exit the "Listening..." mode
+                        leaveEditMode();
                         return;
                     }
 
                     if (e.key === 'Delete') {
                         setShortcutDisabled(action, true);
-                        keyElement.blur(); // Exit the "Listening..." mode
+                        leaveEditMode();
                         return;
                     }
 
@@ -139,7 +146,9 @@
                     // Player actions can't take keys Jellyfin's own player already handles,
                     // otherwise both would fire on one press.
                     const isReservedPlayerKey = PLAYER_ACTIONS.has(action) && JELLYFIN_PLAYER_KEYS.has(combo);
-                    if (isReservedPlayerKey || (existingAction && existingAction !== action)) {
+                    // '?' (with or without modifiers) opens this panel (events.js), so it can never be bound.
+                    const isPanelKey = e.key === '?';
+                    if (isPanelKey || isReservedPlayerKey || (existingAction && existingAction !== action)) {
                         keyElement.style.background = 'rgb(255 0 0 / 60%)';
                         keyElement.classList.add('shake-error');
                         setTimeout(() => {
@@ -176,7 +185,7 @@
                         labelWrapper.prepend(indicator);
                     }
                     applyDisabledVisuals(action);
-                    keyElement.blur(); // Triggers the blur event to clean up styles
+                    leaveEditMode();
                 });
             });
 
