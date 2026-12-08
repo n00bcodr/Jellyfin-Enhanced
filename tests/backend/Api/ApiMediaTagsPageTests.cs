@@ -125,6 +125,35 @@ public class ApiMediaTagsPageTests
     };
 
     [Fact]
+    public void TheSettingsPatchSavesAnyPageSettingForAnAdministratorAndNothingTheServerOwns()
+    {
+        using var f = new ApiPluginFixture();
+        var (controller, signIn) = PatchController(f);
+        signIn(false);
+        Assert.IsType<ForbidResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true })));
+        signIn(true);
+
+        // Not a Media Tags field, and longer than a Media Tags text may be.
+        var links = new string('a', 5000);
+        f.Plugin.Configuration.ShowFileSizes = false;
+        Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true, CustomPluginLinks = links }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+        Assert.Equal(links, f.Plugin.Configuration.CustomPluginLinks);
+
+        // A Media Tags field keeps its own contract here too.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { LogoTagsMaxLogos = 9999 })));
+
+        // Changed since it was read: refused, nothing written.
+        Assert.IsType<ConflictObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = false }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+
+        foreach (var field in new[] { "AnalyticsInstallId", "AnalyticsInstallSecret", "AnalyticsLastPayloadJson", "CustomTagRuleKey", "NoSuchSetting" })
+            Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new Dictionary<string, object> { [field] = "x" })));
+        // The wrong type is refused, not coerced.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = "yes" })));
+    }
+
+    [Fact]
     public void TheMaintainerrSourceBelongsToTheServicesFormNotTheMediaTagsPatch()
     {
         using var f = new ApiPluginFixture();

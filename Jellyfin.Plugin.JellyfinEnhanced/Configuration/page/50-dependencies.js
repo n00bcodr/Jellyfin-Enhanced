@@ -224,8 +224,8 @@
                 tabSelector: '#seerr',
                 checkFn: hasJellyseerrConfigured,
                 bannerIcon: 'link_off',
-                bannerTitle: 'Enable "Seerr integration" to configure',
-                bannerHint: 'Provide a Seerr URL and API key in the Setup section above, then enable the integration.',
+                bannerTitle: 'Connect Seerr to use these settings',
+                bannerHint: 'In Seerr Connection Setup, turn on "Enable Seerr integration", then enter a Seerr URL and API key.',
                 lockHint: 'Needs Seerr',
                 bannerId: 'dep-banner-jellyseerr'
             },
@@ -234,7 +234,7 @@
                 checkFn: hasAnyArrService,
                 bannerIcon: 'link_off',
                 bannerTitle: 'Enable a *arr service to configure',
-                bannerHint: 'Add a URL and API key for Sonarr or Radarr above to enable these features.',
+                bannerHint: 'Add a URL and API key to a Sonarr or Radarr instance to use these features.',
                 lockHint: 'Needs a *arr service',
                 bannerId: 'dep-banner-arr'
             }

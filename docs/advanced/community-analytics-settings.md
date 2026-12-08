@@ -51,7 +51,7 @@ JE checks whether a report is due at startup and through the **Send Anonymous Us
 
 To stop reporting:
 
-1. Turn off **Share Anonymous Usage Statistics** and save.
+1. Turn off **Share Anonymous Usage Statistics** and click **Apply**.
 
 !!! note "Opting out and remote history"
 

@@ -10150,6 +10150,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         }
 
         /// <summary>
+        /// Saves a few settings on top of the configuration the server holds now: the configuration page saves each
+        /// change as it is made. Like <c>admin/configuration</c> (same lock, conflict check and side effects), but any
+        /// setting the page owns (<see cref="PluginConfigurationPatch.PageFields"/>) is accepted. Admin only.
+        /// </summary>
+        /// <param name="request">The changed fields and, per field, the value read before the edit.</param>
+        /// <returns>200 with the stored values, 400 for a refused field or value, 409 with the conflicts.</returns>
+        [HttpPost("admin/settings")]
+        [Authorize]
+        [RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)]
+        [Produces("application/json")]
+        public IActionResult PatchSettings([FromBody] ConfigurationPatchRequest? request)
+        {
+            if (!IsAdminUser()) return Forbid();
+            var plugin = JellyfinEnhanced.Instance;
+            if (plugin == null) return StatusCode(503);
+            if (request?.Changes == null || request.Changes.Count == 0) return BadRequest(new { error = "No changes." });
+
+            var result = PluginConfigurationPatch.Apply(plugin, request.Changes, request.Expected, PluginConfigurationPatch.PageFields);
+            if (result.Error != null) return BadRequest(new { error = result.Error });
+            if (result.Conflicts.Count > 0) return Conflict(new { conflicts = result.Conflicts });
+            return Ok(new { values = result.Values });
+        }
+
+        /// <summary>
         /// The server-wide Media Tags settings as a portable document (<see cref="MediaTagsPortable.ExportAdmin"/>):
         /// every field the Media Tags tab writes except signals and secrets (API keys and the custom rule key are
         /// never part of it). Admin only.

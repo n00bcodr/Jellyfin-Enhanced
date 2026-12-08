@@ -38,11 +38,22 @@
             return stored || '';
         }
 
-        async function buildConfigFromForm() {
-            const config = await ApiClient.getPluginConfiguration(pluginId);
-            // Checked before anything is changed, so a refused save leaves the page as it was.
-            const affectedUsers = chosenMaintenanceUsers(config.MaintenanceModeAffectedUsers);
-            const ratingSources = chosenRatingSources(config.MdblistRatingsSources);
+        /**
+         * The configuration the controls amount to, written over `config` (a copy of the stored one).
+         * `notes` collects what is refused (the stored value is kept) and what the administrator should be told.
+         */
+        async function buildConfigFromForm(config, notes) {
+            const attempt = (choose, stored) => {
+                try {
+                    return choose(stored);
+                } catch (e) {
+                    if (!e.jeRefusal) throw e;
+                    notes.refused.push(e.jeRefusal);
+                    return stored;
+                }
+            };
+            const affectedUsers = attempt(chosenMaintenanceUsers, config.MaintenanceModeAffectedUsers);
+            const ratingSources = attempt(chosenRatingSources, config.MdblistRatingsSources);
             const finalShortcuts = [...defaultShortcuts];
             shortcutOverrides.forEach(override => {
                 const index = finalShortcuts.findIndex(s => s.Name === override.Name);
@@ -58,8 +69,8 @@
             const mmServerEnabled = String(config.MaintenanceModeEnabled === true);
             if (String(mmToggle.checked) === mmToggle.dataset.jeLoaded && mmServerEnabled !== mmToggle.dataset.jeLoaded) {
                 mmToggle.checked = config.MaintenanceModeEnabled === true;
+                mmToggle.dataset.jeLoaded = mmServerEnabled;
             }
-            mmToggle.dataset.jeLoaded = String(mmToggle.checked);
             config.MaintenanceModeEnabled = mmToggle.checked;
             config.MaintenanceModeMessage = document.querySelector('#maintenanceModeMessage').value;
             config.MaintenanceModeNotificationMessage = document.querySelector('#maintenanceModeNotificationMessage').value;
@@ -127,12 +138,7 @@
                 }
                 if (invalid.length > 0) {
                     console.warn('Jellyfin Enhanced: dropping invalid Seerr URL(s) on save (must start with http:// or https://):', invalid);
-                    if (typeof Dashboard !== 'undefined' && Dashboard.alert) {
-                        Dashboard.alert({
-                            title: 'Invalid Seerr URL(s)',
-                            message: 'These lines were dropped because they do not start with http:// or https://:\n\n' + invalid.join('\n')
-                        });
-                    }
+                    notes.warnings.push({ title: 'Invalid Seerr URL(s)', message: 'These lines were dropped because they do not start with http:// or https://:\n\n' + invalid.join('\n') });
                 }
                 config.JellyseerrUrls = valid.join('\n');
             })();
@@ -167,13 +173,8 @@
 
 
             // Save multi-instance Sonarr/Radarr
-            var arrIncompleteWarnings = saveArrInstances(config);
-            if (arrIncompleteWarnings.length > 0) {
-                // Surface each incomplete-card or path-mapping warning to the admin before the save completes.
-                arrIncompleteWarnings.forEach(function(msg) {
-                    Dashboard.alert({ title: '⚠ Check your Sonarr/Radarr instances', message: msg });
-                });
-            }
+            // Incomplete instance cards and path mappings are reported when the change is applied.
+            notes.warnings.push(...saveArrInstances(config).map((message) => ({ title: '⚠ Check your Sonarr/Radarr instances', message })));
             config.DefaultLanguage = document.querySelector('#DefaultLanguage').value || '';
             config.MetadataIconsEnabled = !!document.querySelector('#metadataIconsEnabled').checked;
             // If metadata icons are enabled, ensure icons are shown for Letterboxd and *arr links
@@ -388,137 +389,69 @@
             }
         }
 
-        // Re-entrancy guard. `Dashboard.showLoadingMsg()` provides only a visual
-        // overlay, not an input block, so two rapid Enter presses or a second
-        // click on the save dock can still fire saveConfig in parallel — the
-        // second one's `buildConfigFromForm` reads a server state that the
-        // first one has already mutated, and Save#1's deferred owned-flag write
-        // (step 2) can land after Save#2 and silently revert the admin's
-        // between-save form changes. Treat saves as serial.
-        var _jeSaveInFlight = false;
-
-        /**
-         * Save the form (submit, the save dock, Seerr's user import). Inside jeHoldMediaTags: Media Tags
-         * changes not saved yet go first, and the ones made meanwhile wait until this write is done.
-         * @param {Event} e
-         * @returns {Promise<boolean>}
-         */
-        function saveConfig(e) {
-            e.preventDefault();
-            return jeHoldMediaTags(() => saveConfigNow(e));
-        }
-
-        async function saveConfigNow(e) {
-            e.preventDefault();
-            if (_jeSaveInFlight) return false;
-            _jeSaveInFlight = true;
-            let saved = false;
-            enforceTabExclusivity();
-            Dashboard.showLoadingMsg();
-            var saveBtns = document.querySelectorAll('.je-save-dock-btn');
-            saveBtns.forEach(function(b) { b.disabled = true; });
-
+        // Turn maintenance mode on or off to match what was just applied.
+        async function applyMaintenance(config) {
             try {
-                const config = await buildConfigFromForm();
-                const result = await ApiClient.updatePluginConfiguration(pluginId, config);
-                saved = true;
-                // After JE config is persisted, sync any managed Custom Tabs entries.
-                // We surface non-OK results to the admin via Dashboard.alert so a
-                // partial failure doesn't hide behind the green "saved" toast.
-                const syncResult = await runCustomTabsSync(config);
-
-                // Apply maintenance mode: enable/disable users to match the toggle
-                try {
-                    if (config.MaintenanceModeEnabled) {
-                        const affectedIds = config.MaintenanceModeAffectedUsers === 'all'
-                            ? []
-                            : JSON.parse(config.MaintenanceModeAffectedUsers || '[]');
+                if (config.MaintenanceModeEnabled) {
+                    const affectedIds = config.MaintenanceModeAffectedUsers === 'all'
+                        ? []
+                        : JSON.parse(config.MaintenanceModeAffectedUsers || '[]');
+                    await ApiClient.ajax({
+                        type: 'POST',
+                        url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Enable'),
+                        contentType: 'application/json',
+                        data: JSON.stringify({
+                            message: config.MaintenanceModeMessage || '',
+                            notificationMessage: config.MaintenanceModeNotificationMessage || '',
+                            durationMinutes: config.MaintenanceModeDurationMinutes || 0,
+                            action: config.MaintenanceModeAction || 'disable_accounts',
+                            affectedUserIds: affectedIds
+                        })
+                    });
+                    // Broadcast a native Jellyfin message to all active sessions
+                    // (reaches non-web clients like TV apps too; works regardless of the Active Streams setting)
+                    const mmMsg = (config.MaintenanceModeNotificationMessage || '').trim()
+                        || (config.MaintenanceModeMessage || '').trim()
+                        || 'Server maintenance is starting. Please finish up and try again later.';
+                    try {
                         await ApiClient.ajax({
                             type: 'POST',
-                            url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Enable'),
+                            url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Broadcast'),
                             contentType: 'application/json',
                             data: JSON.stringify({
-                                message: config.MaintenanceModeMessage || '',
-                                notificationMessage: config.MaintenanceModeNotificationMessage || '',
-                                durationMinutes: config.MaintenanceModeDurationMinutes || 0,
-                                action: config.MaintenanceModeAction || 'disable_accounts',
-                                affectedUserIds: affectedIds
+                                header: 'Server Maintenance',
+                                text: mmMsg,
+                                timeoutMs: 30000
                             })
                         });
-                        // Broadcast a native Jellyfin message to all active sessions
-                        // (reaches non-web clients like TV apps too — works regardless of Active Streams setting)
-                        const mmMsg = (config.MaintenanceModeNotificationMessage || '').trim()
-                            || (config.MaintenanceModeMessage || '').trim()
-                            || 'Server maintenance is starting. Please finish up and try again later.';
-                        try {
-                            await ApiClient.ajax({
-                                type: 'POST',
-                                url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Broadcast'),
-                                contentType: 'application/json',
-                                data: JSON.stringify({
-                                    header: 'Server Maintenance',
-                                    text: mmMsg,
-                                    timeoutMs: 30000
-                                })
-                            });
-                        } catch (bcErr) {
-                            console.warn('[JE] Maintenance broadcast failed (no active sessions?):', bcErr);
-                        }
-                    } else {
-                        // With the daily schedule on, "manual off" must leave a scheduled window running;
-                        // with it off, nothing should be active, so end a scheduled window right away too.
-                        await ApiClient.ajax({
-                            type: 'POST',
-                            url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Disable', {
-                                includeScheduled: !config.MaintenanceScheduleEnabled
-                            })
-                        });
+                    } catch (bcErr) {
+                        console.warn('[JE] Maintenance broadcast failed (no active sessions?):', bcErr);
                     }
-                } catch (mmErr) {
-                    console.warn('[JE] Maintenance mode apply failed:', mmErr);
-                }
-
-                Dashboard.processPluginConfigurationUpdateResult(result);
-                // The form now is the just-saved state, so re-snapshot immediately.
-                jeMarkSaved();
-                if (syncResult && syncResult.ok === false) {
-                    try {
-                        Dashboard.alert({
-                            title: 'Custom Tabs sync issue',
-                            message: 'Your Jellyfin Enhanced settings were saved, but the Custom Tabs entry could not be updated.\n\n' +
-                                     (syncResult.detail || 'See browser console for details.')
-                        });
-                    } catch (alertErr) { console.warn('[JE] Dashboard.alert threw:', alertErr); }
-                }
-            } catch (saveErr) {
-                Dashboard.hideLoadingMsg();
-                console.error('[JE] saveConfig failed:', saveErr);
-                try {
-                    Dashboard.alert({
-                        title: 'Save failed',
-                        message: saveErr.jeRefusal || 'Could not save Jellyfin Enhanced settings. Check the browser console and server logs, then try again.'
+                } else {
+                    // With the daily schedule on, "manual off" must leave a scheduled window running;
+                    // with it off, nothing should be active, so end a scheduled window right away too.
+                    await ApiClient.ajax({
+                        type: 'POST',
+                        url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/Disable', {
+                            includeScheduled: !config.MaintenanceScheduleEnabled
+                        })
                     });
-                } catch (alertErr) { console.warn('[JE] Dashboard.alert threw:', alertErr); }
-            } finally {
-                _jeSaveInFlight = false;
-                saveBtns.forEach(function(b) { b.disabled = false; });
+                }
+            } catch (mmErr) {
+                console.warn('[JE] Maintenance mode apply failed:', mmErr);
             }
-            return saved;
         }
 
         // Apply only the changed per-user settings to every user (backend copies just those properties).
-        JEAdmin.onDocument('jea-apply-selected', (e) => jeHoldMediaTags(async () => {
+        JEAdmin.onDocument('jea-apply-selected', async (e) => {
             const props = (e.detail && e.detail.props) || [];
             const labels = (e.detail && e.detail.labels) || [];
             if (!props.length) return;
-            const ok = await JEAdmin.confirm('Apply these settings to every user?\n\n<ul>' + labels.map((l) => '<li>' + l.replace(/</g, '&lt;') + '</li>').join('') + '</ul>\nThis saves your configuration first. Only these settings change; every other personal setting stays as it is.', 'Apply to all users');
+            const ok = await JEAdmin.confirm('Apply these settings to every user?\n\n<ul>' + labels.map((l) => '<li>' + l.replace(/</g, '&lt;') + '</li>').join('') + '</ul>\nChanges waiting for Apply are not included. Only these settings change; every other personal setting stays as it is.', 'Apply to all users');
             if (!ok) return;
             Dashboard.showLoadingMsg();
             try {
-                const config = await buildConfigFromForm();
-                await ApiClient.updatePluginConfiguration(pluginId, config);
-                jeMarkSaved();
-                await runCustomTabsSync(config);
+                await jeSaveNow();
                 const r = await ApiClient.ajax({
                     type: 'POST',
                     url: ApiClient.getUrl('/JellyfinEnhanced/apply-user-settings'),
@@ -536,25 +469,14 @@
                 console.error('[JE] apply-user-settings failed:', err);
                 Dashboard.alert({ title: 'Error', message: err.jeRefusal || 'Could not apply the settings to all users. Check the server logs for details.' });
             }
-        }));
+        });
 
-        // Saves current config and applies it to all users (inside jeHoldMediaTags, as Save).
-        function resetAllUserSettings() {
-            return jeHoldMediaTags(resetAllUserSettingsNow);
-        }
-
-        async function resetAllUserSettingsNow() {
-            if (await JEAdmin.confirm("Are you sure?\n\nThis saves the current configuration, then copies these Display/Playback/etc. values into every user's Enhanced Panel settings, replacing anything they've customized for themselves. This cannot be undone per-user; each user would have to re-apply their own preferences afterward.")) {
+        // Saves pending changes and copies the configuration to all users.
+        async function resetAllUserSettings() {
+            if (await JEAdmin.confirm("Are you sure?\n\nThis copies the saved Display/Playback/etc. values into every user's Enhanced Panel settings, replacing anything they've customized for themselves. This cannot be undone per-user; each user would have to re-apply their own preferences afterward.")) {
                 Dashboard.showLoadingMsg();
                 try {
-                    // First, save the current configuration
-                    const config = await buildConfigFromForm();
-                    await ApiClient.updatePluginConfiguration(pluginId, config);
-                    jeMarkSaved();
-
-                    // Sync managed Custom Tabs entries — same flow as a normal save,
-                    // so "Apply to all users" doesn't silently skip the side-effect.
-                    const syncResult = await runCustomTabsSync(config);
+                    await jeSaveNow();
 
                     // Then reset all user settings to match the saved config
                     await ApiClient.ajax({
@@ -565,10 +487,7 @@
 
                     JEAdmin.markApplied();
                     Dashboard.hideLoadingMsg();
-                    let msg = 'Configuration saved and applied to all users successfully!\n\nSettings will take effect after users refresh their browsers.';
-                    if (syncResult && syncResult.ok === false) {
-                        msg += '\n\n(Custom Tabs sync did not complete: ' + (syncResult.detail || 'see console') + ')';
-                    }
+                    const msg = 'Applied to all users.\n\nSettings will take effect after users refresh their browsers.';
                     Dashboard.alert({ title: 'Success', message: msg });
                 } catch (e) {
                     Dashboard.hideLoadingMsg();

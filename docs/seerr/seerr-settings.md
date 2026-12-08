@@ -70,7 +70,7 @@ Enter your connection details in JE to enable Seerr features.
 3. Enter **Seerr URL(s) (One per line)** and **Seerr API Key**. The configuration help points to Seerr's **Settings** → **General Settings** → **API Key** for the key.
 4. Press **Test** beside the Seerr key.
 5. Leave **Show Seerr Results in Search** enabled if you want search integration. Add a **TMDB API Key** for the features that need it.
-6. Press **Save Settings**, then verify user access with [Permission Audit](permission-audit.md).
+6. Press **Apply**, then verify user access with [Permission Audit](permission-audit.md).
 
 ![Seerr connection setup and successful test](../images/admin/seerr.webp)
 
@@ -102,8 +102,8 @@ Let JE create missing Seerr accounts automatically, or import users when you cho
 
 **How to use:**
 
-1. For automatic import, enable **Auto import Jellyfin users to Seerr** and save.
-2. For an immediate import, press **Import Users Now**. This saves the current configuration and imports unblocked users.
+1. For automatic import, enable **Auto import Jellyfin users to Seerr** and click **Apply**.
+2. For an immediate import, press **Import Users Now**. Apply or discard anything waiting for **Apply** first; it then imports unblocked users.
 3. Read the imported/total counts and any returned errors. Reaching Seerr does not mean every account was imported.
 
 ![Seerr user import controls and blocked user selection](../images/admin/seerr-users.webp)

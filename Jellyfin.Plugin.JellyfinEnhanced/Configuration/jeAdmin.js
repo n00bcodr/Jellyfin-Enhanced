@@ -578,6 +578,11 @@
 
     window.JEAdmin = {
         onDocument,
+        // The label of the field that edits a configuration property.
+        labelOf: (prop) => (all().find((f) => f.label && propOf(f) === prop) || {}).label,
+        // The id of that field's control, and the title of a card.
+        idOf: (prop) => (all().find((f) => f.id && propOf(f) === prop) || {}).id,
+        sectionTitle,
         sections,
         mountShell,
         alert: alertBox,

@@ -83,6 +83,7 @@
                 });
 
                 inner.appendChild(grid);
+                if (_jeStored && maintenanceUserIds(_jeStored.MaintenanceModeAffectedUsers).length) jeListArrived('MaintenanceModeAffectedUsers');
             }).catch(function() {
                 const inner = document.getElementById('je-mm-users-inner');
                 if (!inner) return;
@@ -505,7 +506,8 @@
             }
         })();
 
-        page.addEventListener('pageshow', loadConfig);
-        form.addEventListener('submit', saveConfig);
+        page.addEventListener('pageshow', jeReload);
+        // Enter in a field saves like leaving it does.
+        form.addEventListener('submit', (e) => { e.preventDefault(); jeAutosave(); });
         resetAllUserSettingsBtn.addEventListener('click', resetAllUserSettings);
         initAutoMovieQualityMode();

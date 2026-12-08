@@ -149,7 +149,7 @@ Scope lets you choose which content automatic modes protect. The same saved scop
 
 ??? note "Library picker and internal values"
 
-    The picker includes TV, movie, and mixed libraries, with their actual names and type suffixes. Deleted selections are flagged and dropped on save. Until then, an allowlist containing only deleted valid IDs can match nothing. If the picker cannot load, saving preserves the previous selection.
+    The picker includes TV, movie, and mixed libraries, with their actual names and type suffixes. Deleted selections are flagged and dropped when you change the selection. Until then, an allowlist containing only deleted valid IDs can match nothing. If the picker cannot load, saving preserves the previous selection.
 
 ## Guarding titles already in the library
 
@@ -157,7 +157,7 @@ Use **Apply to existing titles now…** for a one-time pass over existing shows 
 
 **How to use:**
 
-1. Enable the master, then choose and save scope. Unsaved configuration blocks the preview.
+1. Enable the master, then choose and save scope. Anything not yet saved is saved first; a refused change blocks the preview.
 2. Optionally check **Also skip titles a user has already started watching**.
 3. Click **Apply to existing titles now…** and inspect the preview counts. A preview with no eligible additions shows **Nothing to apply**.
 4. Confirm the run. You can follow progress or cancel it from the dashboard.

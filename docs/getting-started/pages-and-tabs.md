@@ -8,7 +8,7 @@ Native Home tabs need no companion plugin and work on Jellyfin 12 and 10.11.
 
 1. Open admin **Dashboard → Plugins → Jellyfin Enhanced →** [**Pages**](../open-in-jellyfin.md?tab=pages).
 2. Enable the feature and its **Add … as a native Home tab** option.
-3. Click **Save Settings** and refresh the user's web client.
+3. Refresh the user's web client.
 
 Other placements are listed below.
 
@@ -245,7 +245,7 @@ Plugin Pages adds registered page entries through its companion plugin. Use it w
 
 1. Install and activate Plugin Pages with its prerequisites.
 2. Enable the JE feature and its Plugin Pages option above.
-3. Click **Save Settings**.
+3. The change saves on its own.
 4. Refresh users' web clients.
 
 !!! note "Some registration changes need a restart"
@@ -270,7 +270,7 @@ Let JE create a matching companion entry when you save.
 
 1. Install and activate a compatible Custom Tabs version with its prerequisites, including File Transformation.
 2. Enable the JE feature, its Custom Tabs option (for example, **Use Custom Tabs for Bookmarks**), and **Add the Custom Tabs entry for me**.
-3. Click **Save Settings**.
+3. The change saves on its own.
 
 !!! note "The automatic control depends on detection"
 

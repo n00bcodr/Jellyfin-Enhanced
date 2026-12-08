@@ -198,7 +198,7 @@ If tag data is stale or missing, also check the server's cache configuration und
 | **Exclude libraries from the tag cache** | Off | `TagCacheExcludeLibraries`: enables library exclusions. |
 | **Libraries to exclude** | Empty | `TagCacheExcludedLibraryIds`: selected libraries to skip; an empty selection excludes nothing. |
 
-Exclusion changes affect the next cache rebuild. Click **Save Settings**, then open [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server) and click **Rebuild Server Tag Cache**. Confirm the full rebuild. See [Tags & Badges](../enhanced/tags.md) for cache operation; CSS only styles the resulting elements.
+Exclusion changes affect the next cache rebuild. Then open [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server) and click **Rebuild Server Tag Cache**. Confirm the full rebuild. See [Tags & Badges](../enhanced/tags.md) for cache operation; CSS only styles the resulting elements.
 
 Use the **Position** pills on the **Groups** tab and the layout tiles on the **Layout** tab of **Media Tags** to move tag containers.
 

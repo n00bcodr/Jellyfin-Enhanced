@@ -69,7 +69,7 @@ A pink person-with-heart chip shows the average star rating from reviews visible
 **How to use:**
 
 1. As an administrator, open [**Elsewhere & Reviews** → **User Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews).
-2. Turn on **Enable User Written Reviews** and **Show average user rating on poster cards**, then click **Save Settings**.
+2. Turn on **Enable User Written Reviews** and **Show average user rating on poster cards**.
 3. Each viewer must also turn on the **Rating** group. There is no separate personal review-chip switch.
 
 To contribute, open an eligible detail page and click **Write a Review**. Choose stars, enter review text, or both.

@@ -19,7 +19,7 @@ Open a movie or series in Sonarr, Radarr, or Bazarr from its Jellyfin detail pag
 2. Use **+ Add Sonarr instance** or **+ Add Radarr instance** and enter **URL** and **API Key**. The URL must be reachable from the Jellyfin server.
 3. Optionally enter **Bazarr URL**.
 4. Turn on **Enable \*arr Links on Detail Pages** and choose the link presentation below.
-5. Click **Save Settings**, then reload the Jellyfin web client.
+5. Click **Apply**, then reload the Jellyfin web client.
 
 ### Usage
 
@@ -54,9 +54,9 @@ Add separate servers (instances) for TV, anime, HD, or 4K libraries. Give them d
 
 1. Add an instance under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr).
 2. Give it a distinct name.
-3. Click **Save Settings**.
+3. Click **Apply**.
 
-Use the checkbox in a card's summary to enable or disable that instance. Click **Save Settings** after changing the checkbox, adding a card, or confirming **Remove**.
+Use the checkbox in a card's summary to enable or disable that instance. Click **Apply** after changing the checkbox, adding a card, or confirming **Remove**.
 
 With one matching instance, you get a direct link. With multiple matches, click the service button to open a dropdown containing instance names, download status, and available sizes. Sonarr includes episode-file counts.
 
@@ -114,7 +114,7 @@ Start a Sonarr or Radarr search, pick a release yourself, or change what an inst
 1. Configure at least one enabled, named Sonarr (TV) or Radarr (movies) instance under [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. In [**Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**.
 3. Optionally turn on **Enable Manage (monitor and add)**.
-4. Click **Save Settings**, then reload the Jellyfin web client.
+4. Reload the Jellyfin web client.
 
 ### Usage
 
@@ -242,7 +242,7 @@ Copy Sonarr and Radarr tags into Jellyfin metadata, then display them as clickab
 
 1. Configure at least one complete, enabled Sonarr or Radarr instance under [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. In [**Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, choose a nonempty **Tag Prefix**, and review cleanup and filters.
-3. Click **Save Settings**.
+3. The change saves on its own.
 4. Open Jellyfin's **Scheduled Tasks** and run **Sync Tags from \*arr to Jellyfin**, in the **Jellyfin Enhanced** category.
 5. Add a task trigger if you want recurring synchronization, then reload item pages to see the updated tags.
 
@@ -350,7 +350,7 @@ See upcoming episodes and cinema, digital, and physical movie releases in one Ca
 
 1. Configure an enabled Sonarr or Radarr instance, or enter **Shoko URL** and **Shoko API Key**, under **\*arr**.
 2. Open [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page) and turn on **Enable Calendar Page**.
-3. Choose a navigation mode, then click **Save Settings** and reload the web client.
+3. Choose a navigation mode, then reload the web client.
 
 !!! note "Calendar data needs no companion plugin"
     Calendar data does not require **Enable \*arr Links on Detail Pages** or a companion plugin. Placement through Plugin Pages or Custom Tabs requires the corresponding plugin.
@@ -452,7 +452,7 @@ Downloads are part of the shared **Requests** page, alongside Seerr **Requests**
 1. Configure complete, enabled Sonarr/Radarr instances under **\*arr**.
 2. Open [**Pages** → **Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page) and turn on **Enable Requests Page**.
 3. Keep **Show Downloads in Requests Page** on and review ownership and History controls below.
-4. Choose standalone, native Home tab, Plugin Pages, or Custom Tabs placement, then click **Save Settings** and reload.
+4. Choose standalone, native Home tab, Plugin Pages, or Custom Tabs placement, then reload.
 
 ??? info "Placement and connection requirements"
     With placement modes off, open **Requests** from JE navigation or `/web/index.html#/downloads`, including any Jellyfin base path. **Add Requests as a native Home tab** needs no companion plugin. **Use Plugin Pages for Requests** and **Use Custom Tabs for Requests** require their respective plugins. Native and Custom Tabs modes are mutually exclusive for Requests; Plugin Pages live registration/restart rules are the same as Calendar. See [JE pages and tabs](../getting-started/pages-and-tabs.md).

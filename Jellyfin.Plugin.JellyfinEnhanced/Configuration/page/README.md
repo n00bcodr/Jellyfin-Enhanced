@@ -11,3 +11,14 @@
 - No build step. A new file here is picked up without a csproj or route change.
 
 Settings cards are defined in `../admin/sections.js` and rendered by `../jeAdmin.js`.
+
+## Saving
+
+There is no Save button. `42-autosave.js` compares what the form would write (`buildConfigFromForm` in `40-save.js`) with
+what it showed after loading, and posts only the settings that differ to `POST /JellyfinEnhanced/admin/settings` with the
+values it expects to replace. A change event schedules this; a once a second check catches widgets that fire none.
+
+- Do not write the whole configuration from this page. Call `jeSaveNow()` before an action that needs the server to hold
+  what is on screen.
+- A setting whose name matches `JE_HELD` (maintenance, usage statistics, user auto-import, addresses, keys, instances, mappings) waits for
+  **Apply** and is not undoable. Check that a new setting of that kind matches.

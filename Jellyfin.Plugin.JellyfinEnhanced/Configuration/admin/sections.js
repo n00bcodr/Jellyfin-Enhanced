@@ -113,22 +113,6 @@ JEAdmin.define({
                 + '</div>' }]
         },
 
-        // Media Tags settings (quality, genre, language, rating and the other tag groups, layout, rules, colours, the tag
-        // cache and native poster tags) live on the Media Tags tab (#media-tags, outside this page's form, saved one field
-        // at a time). This card has no fields, so this page's load, Save and apply-to-users never read or write any of
-        // them; its links open that tab in place (configPage.html handles links to this page itself).
-        'media-tags': {
-            title: 'Media Tags', icon: 'sell', id: 'mediaTagsCard',
-            items: [{ type: 'custom', html: '<div class="je-media-tags-card"><div class="je-media-tags-card-text">'
-                + '<div class="fieldDescription">Poster tags (quality, genre, language, rating, age rating, status, people), their default layout, rules and colours, the tag cache and Native Poster Tags have their own tab, Media Tags, which saves each change as you make it.</div>'
-                + '<dl class="je-media-tags-card-facts" id="jeMediaTagsCardFacts" aria-live="polite"></dl></div>'
-                + '<a class="jea-btn jea-btn-primary je-media-tags-open" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags"><i class="material-icons" aria-hidden="true">sell</i><span>Open Media Tags</span></a>'
-                + '<div class="je-media-tags-card-links">'
-                + [['layout', 'Layout defaults'], ['groups', 'Groups'], ['rules', 'Rules'], ['colours', 'Colours and text'], ['badges', 'Status badges'], ['server', 'Tag cache &amp; native posters']]
-                    .map(([section, label]) => '<a class="je-media-tags-card-link" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags&amp;tab=' + section + '">' + label + '</a>').join('')
-                + '</div></div>' }]
-        },
-
         'spoiler-guard': {
             title: 'Spoiler Guard', icon: 'blur_on',
             items: [

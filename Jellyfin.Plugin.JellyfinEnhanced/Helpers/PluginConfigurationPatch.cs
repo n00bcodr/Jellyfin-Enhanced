@@ -33,6 +33,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
         /// </summary>
         public const int MaxRequestBytes = 8 * 1024 * 1024;
 
+        // Written by the server for itself; a settings page has no business changing them.
+        private static readonly string[] ServerOwned = { "AnalyticsInstallId", "AnalyticsInstallSecret", "AnalyticsForbiddenSinceLastSuccess", "CustomTagRuleKey" };
+
+        /// <summary>Every field the configuration page may save one at a time.</summary>
+        public static IReadOnlySet<string> PageFields { get; } = typeof(PluginConfiguration)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.DeclaringType == typeof(PluginConfiguration) && p.GetSetMethod() != null && p.GetIndexParameters().Length == 0)
+            .Select(p => p.Name)
+            .Where(n => !ServerOwned.Contains(n) && !n.StartsWith("AnalyticsLast", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+
         private static readonly MethodInfo MemberwiseCloneMethod = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         /// <summary>The outcome of <see cref="Apply"/>.</summary>
@@ -64,7 +75,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
             // Every name is checked before anything is read or written.
             foreach (var key in changes.Keys)
             {
-                if (!allowed.Contains(key)) return new Result { Error = $"'{key}' is not a Media Tags setting; this endpoint saves only those." };
+                if (!allowed.Contains(key)) return new Result { Error = ReferenceEquals(allowed, PageFields) ? $"'{key}' is not a setting this endpoint saves." : $"'{key}' is not a Media Tags setting; this endpoint saves only those." };
             }
 
             foreach (var key in changes.Keys)
@@ -90,7 +101,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
                     continue;
                 }
 
-                if (!TryRead(property, changes[key], out var normalized, out var problem))
+                // Media Tags fields keep their own contract; the others are read by type, as a full save reads them.
+                var read = MediaTagsPageFields.Allowed.Contains(key)
+                    ? TryRead(property, changes[key], out var normalized, out var problem)
+                    : TryReadByType(property, changes[key], out normalized, out problem);
+                if (!read)
                 {
                     return new Result { Error = problem == null ? $"Invalid value for '{key}'." : $"Invalid value for '{key}': {problem}." };
                 }
@@ -208,20 +223,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
         /// <returns>True when the value is accepted.</returns>
         public static bool TryRead(PropertyInfo property, JsonElement value, out object? normalized, out string? error)
         {
-            normalized = null;
+            // The field's own contract (ranges, known values, document normalisation, length).
+            if (!TryReadByType(property, value, out normalized, out error)) return false;
+            return MediaTagsPageFields.TryNormalize(property.Name, normalized, out normalized, out error);
+        }
+
+        private static bool TryReadByType(PropertyInfo property, JsonElement value, out object? read, out string? error)
+        {
+            read = null;
             error = null;
-            object? read;
             try
             {
                 read = value.Deserialize(property.PropertyType, JsonDefaults.Options);
+                return true;
             }
             catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
             {
                 return false;
             }
-
-            // The field's own contract (ranges, known values, document normalisation, length).
-            return MediaTagsPageFields.TryNormalize(property.Name, read, out normalized, out error);
         }
 
         /// <summary>A value as the configuration API's JSON (the shape the patch compares and returns).</summary>

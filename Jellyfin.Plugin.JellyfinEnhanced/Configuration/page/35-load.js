@@ -3,8 +3,12 @@
 
         function loadConfig() {
             Dashboard.showLoadingMsg();
+            // Nothing is saved while the controls are being filled.
+            clearTimeout(_jeSaveTimer);
+            _jeSaveTimer = null;
+            _jeShown = null;
             checkInstalledPlugins();
-            ApiClient.getPluginConfiguration(pluginId).then((config) => {
+            return ApiClient.getPluginConfiguration(pluginId).then(async (config) => {
                 CUSTOM_TAB_MANAGED_ENTRIES.forEach(function(entry) {
                     _jeCustomTabOwnedCache[entry.ownedKey] = config[entry.ownedKey] === true;
                 });
@@ -62,15 +66,15 @@
                 const tmdbKeyField = document.querySelector('#TMDB_API_KEY');
                 const jellyseerrTmdbKeyField = document.querySelector('#jellyseerr_TMDB_API_KEY');
 
-                tmdbKeyField.addEventListener('input', function() {
+                tmdbKeyField.oninput = function() {
                     jellyseerrTmdbKeyField.value = this.value;
-                });
+                };
 
-                jellyseerrTmdbKeyField.addEventListener('input', function() {
+                jellyseerrTmdbKeyField.oninput = function() {
                     tmdbKeyField.value = this.value;
-                });
-                // Media Tags settings live on the Media Tags tab; the card shows a summary.
-                renderMediaTagsCard(config);
+                };
+                // Media Tags settings live on the Media Tags tab.
+                noteMediaTagsConfig(config);
                 document.querySelector('#mdblistRatingsEnabled').checked = !!config.MdblistRatingsEnabled;
                 document.querySelector('#mdblistApiKey').value = config.MdblistApiKey || '';
                 document.querySelector('#mdblistRatingsShowOnItemDetails').checked = config.MdblistRatingsShowOnItemDetails !== false;
@@ -152,7 +156,7 @@
                         lastSentEl.textContent = 'No report has been sent yet.';
                     }
 
-                    masterEl.addEventListener('change', function() {
+                    masterEl.onchange = function() {
                         subContainer.style.display = this.checked ? '' : 'none';
                         // Once the admin has turned the master on this session,
                         // the save handler must persist AnalyticsHasBeenConfigured
@@ -179,7 +183,7 @@
                             // never show less than what would now be sent.
                             if (previewContainer.style.display !== 'none') runPreview();
                         }
-                    });
+                    };
 
                     // Monotonic token: runPreview has several auto-triggers
                     // (button, sub-toggle changes, the first-enable cascade),
@@ -219,13 +223,13 @@
                         }
                     }
 
-                    previewBtn.addEventListener('click', runPreview);
+                    previewBtn.onclick = runPreview;
                     // Re-run automatically once a preview has been shown, so toggling a
                     // sub-option updates it live instead of looking stuck until re-clicked.
                     [flagsEl, countsEl, sizesEl].forEach(function(el) {
-                        el.addEventListener('change', function() {
+                        el.onchange = function() {
                             if (previewContainer.style.display !== 'none') runPreview();
-                        });
+                        };
                     });
                 })();
 
@@ -359,15 +363,20 @@
                 updateAllDependencies();
                 // After the generic dependency pass, so these two rows follow the removal mode as well.
                 updateWatchlistMemoryVisibility();
-                document.querySelector('#preventWatchlistReAddition').addEventListener('change', updateWatchlistMemoryVisibility);
-                document.querySelector('#watchlistRemovalSync').addEventListener('change', updateWatchlistMemoryVisibility);
+                document.querySelector('#preventWatchlistReAddition').onchange = updateWatchlistMemoryVisibility;
+                document.querySelector('#watchlistRemovalSync').onchange = updateWatchlistMemoryVisibility;
 
                 // Refresh the Requests Page requirements banner off freshly-
                 // rendered instance cards and loaded Seerr fields.
                 updateRequestsRequirementsBanner();
 
                 Dashboard.hideLoadingMsg();
-                // Delay so late-finishing sub-populations (maintenance users, branding previews) settle first.
-                setTimeout(jeMarkSaved, 500);
+                // Lists still loading keep their stored values, so this is already what the page would save.
+                await jeBaseline(config);
+            }).catch((err) => {
+                console.error('[JE] Could not load the settings:', err);
+                Dashboard.hideLoadingMsg();
+                _jeProblem = 'The settings did not load, so changes are not saved. Reload the page.';
+                jeRenderChanges();
             });
         }

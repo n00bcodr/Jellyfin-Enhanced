@@ -66,7 +66,7 @@ Give the unavailable-provider heading your own message and optional icon. It app
 #### How to use
 
 1. As an admin, open [**Custom Branding** in the **Elsewhere & Reviews** tab](../open-in-jellyfin.md?tab=elsewhere&card=elsewhere-streaming-providers).
-2. Enter a message, then click **Save Settings**. For an icon, upload an image under **Upload Icon** or enter an image URL; an uploaded icon is used in place of the URL.
+2. Enter a message; it saves when you leave the box. For an icon, upload an image under **Upload Icon** or enter an image URL; an uploaded icon is used in place of the URL.
 3. Reload the detail page.
 
 Every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
@@ -81,7 +81,7 @@ Share your thoughts and star ratings with other viewers on your Jellyfin server.
 
 ### How to use
 
-1. An admin opens [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews), turns on **Enable User Written Reviews**, and clicks **Save Settings**. Reload the client after changing the configuration.
+1. An admin opens [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews), turns on **Enable User Written Reviews**. Reload the client after changing the configuration.
 2. Open an eligible item and expand **Reviews ({count})**.
 3. Click **Write a Review** (shown only when you have no review for this item), enter text and/or choose a rating, then click the save icon. Click a star's left half for a half-star value or its right half for a full value. Use the close icon beside the stars to clear a rating, or the form's close icon to cancel.
 4. Use your card's **Edit** icon to update the review or **Delete** to remove it after confirmation. You have one review per movie, series, season, or episode; saving again updates it.
@@ -122,7 +122,7 @@ Read TMDB community reviews on movie and series detail pages. You can browse the
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb-reviews) tab.
 2. Enter and test the shared **TMDB API Key**. Keep **Enable Elsewhere** on to edit the TMDB-review controls in the admin UI.
-3. Turn on **Show TMDB Reviews**, optionally turn on **Expand reviews by default**, and click **Save Settings**.
+3. Turn on **Show TMDB Reviews** and optionally turn on **Expand reviews by default**.
 4. Reload the client, open a movie or series with a TMDB ID, and expand **Reviews ({count})**. Scroll horizontally through the cards; use **Read More** or **Read Less** for long text.
 
 Admin settings in **Elsewhere & Reviews**; every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
@@ -155,7 +155,7 @@ Read the top AniList user reviews for anime on movie and series detail pages. Th
 ### How to use
 
 1. Make sure AniList is a metadata provider for your anime library (for example with the Jellyfin AniList plugin), so each item has an AniList ID.
-2. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=anilist) tab, turn on **Show AniList Reviews**, and click **Save Settings**.
+2. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=anilist) tab, turn on **Show AniList Reviews**.
 3. Reload the client, open an anime movie or series that has an AniList ID, and expand **Reviews ({count})**.
 
 Every option and default is in [Elsewhere settings → AniList Reviews](elsewhere-settings.md#anilist-reviews).
@@ -190,7 +190,7 @@ Translate English TMDB and AniList reviews into your Jellyfin language. Each rev
 
 ### How to use
 
-1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=review-translation) tab, turn on **Enable Review Translation**, and click **Save Settings**.
+1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**, then the [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=review-translation) tab, turn on **Enable Review Translation**.
 2. Optionally set a **LibreTranslate URL** so browsers without a built-in translator can translate too.
 3. Make sure your Jellyfin display language is **not English** (the button never shows for English), then reload the client and expand **Reviews ({count})** on a title that has reviews.
 
@@ -226,7 +226,7 @@ See movie release dates or television air dates beside the item's other metadata
 ### How to use
 
 1. In [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb), configure the shared **TMDB API Key**.
-2. Under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates), turn on **Show Release/Air Date** and click **Save Settings**.
+2. Under [**Release Dates**](../open-in-jellyfin.md?tab=elsewhere&card=release-dates), turn on **Show Release/Air Date**.
 3. Reload the client and open a movie, series, season, or episode with the required TMDB metadata. Hover over a movie chip to see **Cinema Release**, **Digital Release**, or **Physical Release**; television chips use **Episode**.
 
 Admin settings in **Elsewhere & Reviews**; every option and default is in [Elsewhere settings → Configuration Options](elsewhere-settings.md#configuration-options).
@@ -254,7 +254,7 @@ Provider logos on Jellyfin Enhanced's Seerr cards help you check subscription av
 
 1. Complete [Seerr connection setup](../seerr/seerr-settings.md).
 2. Configure the shared **TMDB API Key** in [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb).
-3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**, and click **Save Settings**.
+3. Open [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras), turn on **Show Streaming Providers on Posters**.
 4. Reload the client and browse JE's Seerr cards.
 
 Every option and default is in [Elsewhere settings → Integration with Seerr](elsewhere-settings.md#integration-with-seerr).

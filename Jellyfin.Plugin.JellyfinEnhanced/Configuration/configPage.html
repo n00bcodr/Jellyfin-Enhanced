@@ -205,8 +205,6 @@
 
                     <div data-je-section="ui-preferences"></div>
 
-                    <div data-je-section="media-tags"></div>
-
                     <div data-je-section="spoiler-guard"></div>
                     <div data-je-section="icons-theme"></div>
 
@@ -374,16 +372,6 @@
                     Settings require a page refresh to take effect. Clear browser cache if changes persist.
                 </div>
 
-                <div class="je-save-dock" role="toolbar" aria-label="Save settings">
-                    <span class="je-unsaved-badge" role="status" aria-live="polite">
-                        <i class="material-icons" aria-hidden="true">fiber_manual_record</i>
-                        Unsaved changes
-                    </span>
-                    <button class="je-save-dock-btn" type="submit">
-                        <i class="material-icons je-save-dock-icon" aria-hidden="true">save</i>
-                        <span>Save Settings</span>
-                    </button>
-                </div>
             </form>
 
             <!-- Media Tags: drawn by js/enhanced/admintags/ the first time the tab opens, and saved one field at a time.
@@ -391,6 +379,31 @@
             <div id="jeMtSearchResults" class="je-mt-search-results" hidden></div>
             <div id="media-tags" class="jellyfin-tab-content je-mt-tab">
                 <div class="je-tag-admin"><p class="je-ta-wait" role="status">Loading Media Tags settings…</p></div>
+            </div>
+
+            <!-- Changes save as they are made (page/42-autosave.js): the card in the corner, Apply, and the history panel. -->
+            <div class="je-changes" id="jeChanges">
+                <div class="je-changes-stack" id="jeStack">
+                    <div class="je-changes-card je-changes-warn" id="jeHeld" hidden>
+                        <i class="material-icons je-changes-icon" aria-hidden="true">priority_high</i>
+                        <div class="je-changes-text" role="status"><b>Waiting for Apply</b><span id="jeHeldText"></span></div>
+                        <button type="button" class="je-changes-btn je-changes-primary" id="jeApplyBtn">Apply</button>
+                        <button type="button" class="je-changes-btn je-changes-quiet" id="jeDiscardBtn">Discard</button>
+                    </div>
+                    <div class="je-changes-card" id="jeChangesBar" hidden>
+                        <i class="material-icons je-changes-icon" id="jeChangesIcon" aria-hidden="true">check</i>
+                        <div class="je-changes-text" id="jeChangesText" role="status" aria-live="polite"><b></b><span></span></div>
+                        <button type="button" class="je-changes-btn" id="jeUndoBtn">Undo</button>
+                        <button type="button" class="je-changes-btn je-changes-history" id="jeChangesToggle" aria-expanded="false" aria-controls="jePanel"><i class="material-icons" aria-hidden="true">history</i>History<span class="je-changes-count"></span></button>
+                    </div>
+                </div>
+                <aside class="je-changes-panel" id="jePanel" aria-label="Changes made this visit" hidden>
+                    <header><b>Changes this visit</b><button type="button" class="je-changes-btn je-changes-quiet" id="jePanelClose" aria-label="Close history"><i class="material-icons" aria-hidden="true">close</i></button></header>
+                    <div id="jePanelHeld"></div>
+                    <p id="jePanelProblem" role="status" hidden></p>
+                    <div id="jeChangesList"></div>
+                    <footer><span>Cleared when the page reloads</span><button type="button" class="je-changes-btn" id="jeUndoAllBtn">Undo all</button></footer>
+                </aside>
             </div>
         </div>
     </div>

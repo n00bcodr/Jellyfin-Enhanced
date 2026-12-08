@@ -389,14 +389,14 @@ Use the admin configuration page to turn server features on and set starting pre
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**.
 2. Select the appropriate tab, or use **Search settings...** to find controls across tabs. Clear the search to restore normal navigation.
-3. Change the controls and click **Save Settings**.
+3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**.
 4. Refresh affected web clients to load the new configuration.
 
 **Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; watch the unsaved indicator before leaving.
 
 ??? info "How it works"
 
-    The tabs are [**Overview**](../open-in-jellyfin.md?tab=overview), [**Display**](../open-in-jellyfin.md?tab=display), [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags), [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere), [**Playback**](../open-in-jellyfin.md?tab=playback), [**Pages**](../open-in-jellyfin.md?tab=pages), [**Extras**](../open-in-jellyfin.md?tab=extras), [**Keyboard**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts), [**Services**](../open-in-jellyfin.md?tab=services), [**Seerr**](../open-in-jellyfin.md?tab=seerr), [**\*arr**](../open-in-jellyfin.md?tab=arr), [**Admin**](../open-in-jellyfin.md?tab=admin), **Credits**, and **Docs**. The sidebar groups them and lists each tab's cards (for Media Tags, its sections) underneath. The **Media Tags** tab saves each change as you make it, so it has no **Save Settings**; **Save Settings** on the other tabs never changes a Media Tags setting. See [Tags & badges](tags.md).
+    The tabs are [**Overview**](../open-in-jellyfin.md?tab=overview), [**Display**](../open-in-jellyfin.md?tab=display), [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags), [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere), [**Playback**](../open-in-jellyfin.md?tab=playback), [**Pages**](../open-in-jellyfin.md?tab=pages), [**Extras**](../open-in-jellyfin.md?tab=extras), [**Keyboard**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts), [**Services**](../open-in-jellyfin.md?tab=services), [**Seerr**](../open-in-jellyfin.md?tab=seerr), [**\*arr**](../open-in-jellyfin.md?tab=arr), [**Admin**](../open-in-jellyfin.md?tab=admin), **Credits**, and **Docs**. The sidebar groups them and lists each tab's cards (for Media Tags, its sections) underneath. Saving a setting on the other tabs never changes a Media Tags setting. See [Tags & badges](tags.md).
 
     Some server effects happen immediately. Page integrations can have additional requirements, described below.
 
@@ -408,7 +408,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
 #### Server defaults and overwriting personal settings
 
-Admin Display/Playback preferences generally supply starting values when a user settings file is missing. Existing personal values take precedence; ordinary **Save Settings** does not keep enforcing those defaults.
+Admin Display/Playback preferences generally supply starting values when a user settings file is missing. Existing personal values take precedence; saving them does not keep enforcing those defaults.
 
 To change existing users, a setting that users also hold personally (marked with a small people icon) shows a banner in its card when you change it. **Apply the above** copies only the listed settings to every user. **Apply all plugin settings** replaces all personal preferences with the admin values.
 
@@ -563,7 +563,7 @@ The editable action labels and stock keys match the [Shortcuts table](#shortcuts
 
 [Pages](../open-in-jellyfin.md?tab=pages){ .je-open }
 
-Enable the page, choose its placement, and click **Save Settings**. Bookmarks, Hidden Content, Activity, Leaving Soon, and Catch Up controls are listed below. Follow [JE Pages & Tabs](../getting-started/pages-and-tabs.md) for native Home links, Plugin Pages registration, and automatic or manual Custom Tabs setup.
+Enable the page, choose its placement. Bookmarks, Hidden Content, Activity, Leaving Soon, and Catch Up controls are listed below. Follow [JE Pages & Tabs](../getting-started/pages-and-tabs.md) for native Home links, Plugin Pages registration, and automatic or manual Custom Tabs setup.
 
 ### Bookmarks
 
@@ -813,7 +813,7 @@ Open **Docs** to load **Documentation** from the GitHub Pages site, or choose **
 
 ### Awards poster group
 
-[**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) enables chart and winner chips, with the usual position, priority and cap controls (default two). Existing users start off. Administrators first enable Awards under [**Display → Media Tags → Awards Tags**](../open-in-jellyfin.md?tab=display&card=media-tags), choose ribbons, configure the two MDBList lists and a freshness interval (24 hours), and run **Refresh Awards Tags**. IMDb/Letterboxd charts and Certified Fresh require the server MDBList key; Wikidata Oscar/Emmy wins do not. Native posters follow the same group preference. See [Awards Tags](tags-groups.md#awards-tags).
+[**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) enables chart and winner chips, with the usual position, priority and cap controls (default two). Existing users start off. Administrators first enable Awards under [**Media Tags → Groups → Awards**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups&group=awards), choose ribbons, configure the two MDBList lists and a freshness interval (24 hours), and run **Refresh Awards Tags**. IMDb/Letterboxd charts and Certified Fresh require the server MDBList key; Wikidata Oscar/Emmy wins do not. Native posters follow the same group preference. See [Awards Tags](tags-groups.md#awards-tags).
 
 
 ### Quality stream display

@@ -18,7 +18,7 @@ You can choose tags for your own account. If you administer the server, you can 
 **How to use — admin defaults:**
 
 1. Open [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) on your server's Jellyfin Enhanced configuration page. Its sections are [Overview](../open-in-jellyfin.md?jeSection=media-tags&tab=overview){ .je-quiet }, [Layout defaults](../open-in-jellyfin.md?jeSection=media-tags&tab=layout){ .je-quiet }, [Groups](../open-in-jellyfin.md?jeSection=media-tags&tab=groups){ .je-quiet }, [Rules](../open-in-jellyfin.md?jeSection=media-tags&tab=rules){ .je-quiet }, [Colours](../open-in-jellyfin.md?jeSection=media-tags&tab=colours){ .je-quiet }, [Status badges](../open-in-jellyfin.md?jeSection=media-tags&tab=badges){ .je-quiet } and [Server](../open-in-jellyfin.md?jeSection=media-tags&tab=server){ .je-quiet }.
-2. Change settings. Each change saves on its own; this tab has no **Save Settings**.
+2. Change settings. Each change saves on its own and joins the page's [history](../getting-started/settings-overview.md#saving-and-undo).
 3. Refresh affected web clients.
 
 ![The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards](../images/media-tags-admin-overview.png)
@@ -29,7 +29,7 @@ A live preview shows the cards a brand-new account would get from the current se
 
     The card header shows **Saving…**, then **All changes saved**. If a save fails, a bar at the bottom says **Not saved**, lists the settings and offers **Retry**. They stay queued while you move between sections, tabs and links, and the sidebar entry shows a dot until they are saved. Leaving with unsaved changes offers to take you back.
 
-    **Save Settings** and **Apply to all users** on the other tabs wait for these changes and never undo them. Signing out or switching server drops unsaved changes; the next administrator never sees them.
+    Saves and **Apply to all users** on the other tabs wait for these changes and never undo them. Signing out or switching server drops unsaved changes; the next administrator never sees them.
 
     Only the settings you change are saved, so another administrator's changes elsewhere are kept. If someone changed the same setting since you opened the page, the bar says **Changed elsewhere** with both values and offers **Keep mine** or **Take theirs**.
 

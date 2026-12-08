@@ -1,8 +1,8 @@
 // Unsaved-changes marker and keyboard shortcut overrides.
 // Part of the configuration page script: see Configuration/page/README.md.
 
-            // Unsaved-changes indicator: diffs a snapshot of every form control against the last saved snapshot.
-            const saveDock = document.querySelector('.je-save-dock');
+            // Changes save as they are made (42-autosave.js). Most controls announce them with a change event; rows being
+            // added, removed or reordered and the shortcut keys do not, so a snapshot of the form is compared as well.
             let _jeSavedSnapshot = null;
 
             function jeSnapshotFormState() {
@@ -14,37 +14,36 @@
                     const key = el.id || el.name || ('#' + i);
                     parts.push(key + '=' + (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value));
                 });
+                // Rows reordered without any value changing (the MDBList sources).
+                form.querySelectorAll('[data-source-key]').forEach((row) => parts.push(row.dataset.sourceKey));
                 // shortcutOverrides is JS state, not bound to persistent <input> elements.
                 parts.push('shortcuts=' + JSON.stringify(shortcutOverrides));
-                return parts.join('');
+                return parts.join('');
             }
 
             /** Call once the form reflects a known-saved state. */
             function jeMarkSaved() {
                 _jeSavedSnapshot = jeSnapshotFormState();
-                jeUpdateDirtyIndicator();
             }
 
-            // Until the admin really edits something, any difference is late async population (selects, lists,
-            // status cards finishing after the baseline), not a change, so it re-baselines instead of flagging.
-            let _jeUserEdited = false;
-
-            function jeUpdateDirtyIndicator() {
-                if (_jeSavedSnapshot === null) return;
+            function jeWatchForm() {
+                if (_jeSavedSnapshot === null || !form.isConnected) return;
+                // Text still being typed is saved when the field is left (its change event).
+                const typing = document.activeElement;
+                if (typing && form.contains(typing) && typing.matches('textarea, input:not([type="checkbox"]):not([type="radio"])')) return;
                 const now = jeSnapshotFormState();
-                if (!_jeUserEdited && now !== _jeSavedSnapshot) _jeSavedSnapshot = now;
-                if (saveDock) saveDock.classList.toggle('je-dirty', now !== _jeSavedSnapshot);
+                if (now === _jeSavedSnapshot) return;
+                _jeSavedSnapshot = now;
+                jeScheduleSave();
             }
 
-            ['input', 'change', 'keydown'].forEach((t) => form.addEventListener(t, (e) => {
-                if (e.isTrusted && !(t === 'keydown' && e.key === 'Tab')) _jeUserEdited = true;
-                if (t !== 'keydown') jeUpdateDirtyIndicator();
-            }, true));
-            // Fallback poll for structural changes that don't fire input/change (adding/removing a row).
-            setInterval(jeUpdateDirtyIndicator, 1000);
+            form.addEventListener('change', () => { jeMarkSaved(); jeScheduleSave(); });
+            setInterval(jeWatchForm, 1000);
 
             window.addEventListener('beforeunload', (e) => {
-                if (!saveDock || !saveDock.classList.contains('je-dirty')) return;
+                if (!form.isConnected || _jeSavedSnapshot === null) return;
+                // Saving, waiting for Apply, refused, or still in a box that has not been left.
+                if (!_jeBusy && !_jeHeld.length && !_jeSaveTimer && !_jeProblem && jeSnapshotFormState() === _jeSavedSnapshot) return;
                 e.preventDefault();
                 e.returnValue = '';
             });
