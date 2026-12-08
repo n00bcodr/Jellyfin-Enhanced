@@ -333,6 +333,8 @@
 
             /** Flash the rounded card wrapping a control, not the bare control itself. */
             function jeResolveFlashTarget(rawEl) {
+                const listed = rawEl && rawEl.closest('fieldset.jea-listed:not(.jea-focus)');
+                if (listed) return listed.parentElement.querySelector(':scope > .je-locked-list') || listed;
                 return (rawEl && rawEl.tagName !== 'FIELDSET')
                     ? (rawEl.closest('.checkboxContainer, .inputContainer, .selectContainer') || rawEl)
                     : rawEl;
@@ -359,7 +361,7 @@
                         openAncestors(rawTarget);
                         const target = jeResolveFlashTarget(rawTarget);
                         if (target) {
-                            if (target.tagName === 'FIELDSET') {
+                            if (target.tagName === 'FIELDSET' || target.classList.contains('je-locked-list')) {
                                 jeScrollFieldsetIntoView(target);
                             } else {
                                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });

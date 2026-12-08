@@ -166,14 +166,6 @@
                 console.warn('[JE] renderFeaturesDashboard threw:', e);
             }
             try {
-                // Re-sync banner parent gating. loadConfig sets .checked
-                // programmatically, which DOESN'T fire the change event our
-                // banner listener uses — so we need an explicit refresh here.
-                if (typeof syncAllBannerParents === 'function') syncAllBannerParents();
-            } catch (e) {
-                console.warn('[JE] syncAllBannerParents threw:', e);
-            }
-            try {
                 // Don't auto-expand when triggered by a bulk dep sync —
                 // that would fire `open = true` on every tick the parent
                 // is checked, which is noisy. Real off→on transitions

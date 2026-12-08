@@ -284,7 +284,7 @@
                 const index = _jeHistory.indexOf(entry);
                 if (index < 0) return [];
                 if (jeCanUndoAlone(index)) return [entry];
-                Dashboard.alert({ title: 'Changed again since', message: 'A later change touched the same setting. Use "Undo this and everything after" on it.' });
+                Dashboard.alert({ title: 'Changed again since', message: 'A later change touched the same setting. Use "Undo this and everything above" on it.' });
                 return [];
             });
         }
@@ -395,12 +395,23 @@
         }
 
         // The corner card announces a change, then shrinks to the History button. Problems stay.
+        /** Starts the six seconds the card stays open, and the bar that shows them running out. */
         function jeShrinkLater() {
             clearTimeout(_jeCardTimer);
+            const bar = page.querySelector('#jeChangesBar');
+            if (bar) {
+                bar.classList.remove('je-changes-timing');
+                void bar.offsetWidth; // so the bar starts again from full
+                bar.classList.add('je-changes-timing');
+                // Pointing at the card holds it open; the time starts over on leaving.
+                bar.onmouseleave = bar.onfocusout = () => { if (bar.classList.contains('je-changes-timing')) jeShrinkLater(); };
+            }
             _jeCardTimer = setTimeout(() => {
                 const card = page.querySelector('#jeChangesBar');
-                if (card && !card.matches(':hover, :focus-within') && !_jeProblem) card.classList.add('je-changes-compact');
-                else if (card) jeShrinkLater();
+                if (card && !card.matches(':hover, :focus-within') && !_jeProblem) {
+                    card.classList.remove('je-changes-timing');
+                    card.classList.add('je-changes-compact');
+                } else if (card) jeShrinkLater();
             }, 6000);
         }
 
@@ -436,7 +447,8 @@
             const key = _jeProblem || (latest ? latest.id + ':' + _jeUndone : '');
             if (key !== _jeCardKey) {
                 _jeCardKey = key;
-                card.classList.remove('je-changes-compact');
+                card.classList.remove('je-changes-compact', 'je-changes-timing');
+                clearTimeout(_jeCardTimer);
                 if (key && !_jeProblem) jeShrinkLater();
             }
         }
@@ -458,7 +470,7 @@
             text.appendChild(chips);
             row.appendChild(text);
             if (jeCanUndoAlone(index)) row.appendChild(jeButton('Undo', () => jeUndoOne(entry)));
-            if (index < _jeHistory.length - 1) row.appendChild(jeButton('Undo this and everything after', () => jeUndoBackTo(entry), 'je-changes-back'));
+            if (index < _jeHistory.length - 1) row.appendChild(jeButton('Undo this and everything above', () => jeUndoBackTo(entry), 'je-changes-back'));
             return row;
         }
 

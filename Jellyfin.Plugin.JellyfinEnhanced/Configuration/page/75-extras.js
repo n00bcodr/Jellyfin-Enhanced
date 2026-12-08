@@ -159,187 +159,93 @@
             }
         })();
 
-        // Collapsible info banners
+        // Long descriptions
         //
-        // When the "Descriptions" toggle is off, every inline info banner is
-        // folded into a small (i) icon next to its anchor (fieldset legend, or
-        // the parent container of the checkbox the banner describes). Clicking
-        // the icon toggles the banner(s) open in place; clicking outside closes
-        // them. Multiple banners sharing an anchor toggle together under a
-        // single icon.
-        //
-        // Anchor detection:
-        //  - Banner inside a <div class="je-setting-description" data-desc-for="id">
-        //    → anchor is the nearest .checkboxContainer / .inputContainer that
-        //      contains the input with that id. We attach to the container (as a
-        //      sibling of the <label>) so clicking the trigger can't forward to
-        //      the checkbox via the label's click behavior.
-        //  - Otherwise → anchor is the nearest <legend class="sectionTitle">
-        //    inside the same <fieldset>.
-        //
-        // All banners matching are marked .je-banner-managed; the CSS in
-        // jeAdmin.css handles visibility keyed off body.je-hide-descriptions
-        // and the .je-banner-open toggle.
-        // Tracks every wired banner group so we can re-sync the parent-
-        // checkbox gating (see below) when loadConfig runs AFTER wiring.
-        var _jeBannerGroups = [];
+        // Setting descriptions, card notes and tab intros show their first
+        // sentence with "More" for the rest. The Descriptions switch decides
+        // whether they show at all; while it is off, each card gets an (i) that
+        // shows that card's text. Warning notes are always shown whole.
 
-        /**
-         * Re-syncs every gated banner group's parent-off state. Called from
-         * updateAllDependencies so programmatic `checkbox.checked = x` applied
-         * during loadConfig picks up correctly (a direct assignment doesn't
-         * fire the 'change' event we listen to otherwise).
-         */
-        function syncAllBannerParents() {
-            _jeBannerGroups.forEach(function(group) {
-                if (!group.parentCheckbox) return;
-                _jeSyncBannerParent(group);
-            });
+        /** Where the text after the first sentence of el starts, or null when there is only one. */
+        function jeSecondSentence(el) {
+            var nodes = Array.prototype.slice.call(el.childNodes);
+            var hasText = function(list) { return list.some(function(n) { return n.textContent.trim() !== ''; }); };
+            for (var i = 0; i < nodes.length; i++) {
+                var node = nodes[i];
+                var after = nodes.slice(i + 1);
+                if (node.nodeName === 'BR' || node.nodeName === 'UL') {
+                    return hasText(nodes.slice(0, i)) && hasText(nodes.slice(i)) ? node : null;
+                }
+                if (node.nodeType === 3) {
+                    var stop = /[.!?](?=\s+["(]?[A-Z]|\s*$)/g;
+                    var match;
+                    while ((match = stop.exec(node.textContent))) {
+                        var end = match.index + 1;
+                        if (/(e\.g|i\.e|etc|vs|cf)\.$/i.test(node.textContent.slice(0, end))) continue;
+                        if (node.textContent.slice(end).trim() === '' && !hasText(after)) return null;
+                        return node.splitText(end);
+                    }
+                } else if (node.nodeName !== 'KBD' && node.nodeName !== 'CODE' && /[.!?]$/.test(node.textContent.trim()) && hasText(after)) {
+                    return after[0];
+                }
+            }
+            return null;
         }
 
-        function _jeSyncBannerParent(group) {
-            var off = !group.parentCheckbox.checked;
-            group.banners.forEach(function(b) {
-                b.classList.toggle('je-banner-parent-off', off);
-                if (off) b.classList.remove('je-banner-open');
+        function jeShortenDescription(el) {
+            if (el.dataset.jeShortened) return;
+            el.dataset.jeShortened = '1';
+            var from = jeSecondSentence(el);
+            if (!from) return;
+            // A few words more ("Default: 2.", a "Full list" link) are not worth hiding.
+            var hidden = from.textContent;
+            for (var sibling = from.nextSibling; sibling; sibling = sibling.nextSibling) hidden += sibling.textContent;
+            if (hidden.trim().length < 40) return;
+            var rest = document.createElement('span');
+            rest.className = 'je-more-rest';
+            while (from) {
+                var next = from.nextSibling;
+                rest.appendChild(from);
+                from = next;
+            }
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'je-more';
+            button.textContent = 'More';
+            button.setAttribute('aria-expanded', 'false');
+            button.addEventListener('click', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                var open = el.classList.toggle('je-more-open');
+                button.textContent = open ? 'Less' : 'More';
+                button.setAttribute('aria-expanded', open ? 'true' : 'false');
             });
-            group.trigger.classList.toggle('je-banner-parent-off', off);
-            if (off) group.trigger.setAttribute('aria-expanded', 'false');
+            el.appendChild(rest);
+            el.appendChild(button);
         }
 
-        (function wireCollapsibleBanners() {
-            var banners = document.querySelectorAll('.je-info-banner-inline, .je-info-banner-inline-center');
-            if (!banners.length) return;
+        (function wireDescriptions() {
+            var form = document.getElementById('JellyfinEnhancedForm');
+            if (!form) return;
+            form.querySelectorAll('.je-setting-description > .fieldDescription, .jea-note-info, .je-tab-intro > div, .je-overview-intro > div')
+                .forEach(jeShortenDescription);
 
-            function findAnchor(banner) {
-                // Explicit overrides on the banner itself:
-                //   data-banner-anchor="legend"       → force fieldset legend
-                //   data-banner-anchor="#elementId"   → force arbitrary element
-                // Used for banners that live inside one setting's description
-                // wrapper but are semantically about the whole fieldset (e.g.
-                // "How to Use Bookmarks:" under bookmarksUseCustomTabs).
-                var override = banner.getAttribute('data-banner-anchor');
-                if (override === 'legend') {
-                    var fsOverride = banner.closest('fieldset');
-                    if (fsOverride) {
-                        var legendOverride = fsOverride.querySelector('legend.sectionTitle');
-                        if (legendOverride) return legendOverride;
-                    }
-                } else if (override && override.charAt(0) === '#') {
-                    var el = document.querySelector(override);
-                    if (el) return el;
-                }
-
-                var descWrapper = banner.closest('.je-setting-description[data-desc-for]');
-                if (descWrapper) {
-                    var targetId = descWrapper.getAttribute('data-desc-for');
-                    var target = document.getElementById(targetId);
-                    if (target) {
-                        var container = target.closest('.checkboxContainer, .inputContainer');
-                        if (container) return container;
-                    }
-                }
-                var fieldset = banner.closest('fieldset');
-                if (fieldset) {
-                    var legend = fieldset.querySelector('legend.sectionTitle');
-                    if (legend) return legend;
-                }
-                return null;
-            }
-
-            // Find the parent checkbox whose "checked" state gates this banner
-            // (auto-detect via nearest .je-setting-description[data-desc-for="X"]
-            // where #X is a checkbox). Explicit opt-out: data-banner-no-gate="true"
-            // on the banner disables the gating for that specific banner.
-            function findParentCheckbox(banner) {
-                if (banner.getAttribute('data-banner-no-gate') === 'true') return null;
-                var descWrapper = banner.closest('.je-setting-description[data-desc-for]');
-                if (!descWrapper) return null;
-                var targetId = descWrapper.getAttribute('data-desc-for');
-                var target = document.getElementById(targetId);
-                if (target && target.type === 'checkbox') return target;
-                return null;
-            }
-
-            // Group banners by anchor; also capture the shared parent checkbox
-            // (we assume all banners under one anchor share the same gate —
-            // currently true because they live in the same .je-setting-description).
-            var anchorMap = new Map();
-            banners.forEach(function(banner, idx) {
-                banner.classList.add('je-banner-managed');
-                if (!banner.id) banner.id = 'je-banner-' + idx + '-' + Math.random().toString(36).slice(2, 8);
-                var anchor = findAnchor(banner);
-                if (!anchor) {
-                    // Future contributors adding a banner outside a fieldset / outside
-                    // any .je-setting-description[data-desc-for] will end up here —
-                    // the banner gets `je-banner-managed` (so CSS hides it when
-                    // descriptions-off) but no trigger icon. Without a log, the
-                    // banner would just disappear when the admin toggles
-                    // descriptions off with no way to get it back.
-                    console.warn('[JE] banner has no anchor — collapse trigger will not be wired:', banner.id || banner);
-                    return;
-                }
-                if (!anchorMap.has(anchor)) {
-                    anchorMap.set(anchor, { banners: [], parentCheckbox: findParentCheckbox(banner) });
-                }
-                anchorMap.get(anchor).banners.push(banner);
-            });
-
-            anchorMap.forEach(function(data, anchor) {
-                if (anchor.dataset.jeBannerWired === '1') return;
-                anchor.dataset.jeBannerWired = '1';
-
-                var trigger = document.createElement('button');
-                trigger.type = 'button';
-                trigger.className = 'je-banner-trigger';
-                trigger.setAttribute('aria-expanded', 'false');
-                var labelText = data.banners.length > 1 ? 'Show ' + data.banners.length + ' info panels' : 'Show info';
-                trigger.setAttribute('aria-label', labelText);
-                trigger.title = labelText;
-                var icon = document.createElement('i');
-                icon.className = 'material-icons';
-                icon.setAttribute('aria-hidden', 'true');
-                icon.textContent = 'info';
-                trigger.appendChild(icon);
-                anchor.appendChild(trigger);
-
-                var group = { banners: data.banners, trigger: trigger, parentCheckbox: data.parentCheckbox };
-                _jeBannerGroups.push(group);
-
-                trigger.addEventListener('click', function(e) {
+            form.querySelectorAll('fieldset').forEach(function(card) {
+                var legend = card.querySelector(':scope > legend.sectionTitle');
+                if (!legend || legend.querySelector('.je-card-info') || !card.querySelector('.je-setting-description, .jea-note-info')) return;
+                // The icon is drawn by CSS so the legend's text stays the card's name.
+                var info = document.createElement('button');
+                info.type = 'button';
+                info.className = 'je-card-info';
+                info.title = 'Show descriptions for this card';
+                info.setAttribute('aria-label', info.title);
+                info.setAttribute('aria-pressed', 'false');
+                info.addEventListener('click', function(e) {
                     e.preventDefault();
                     e.stopPropagation();
-                    var nextOpen = trigger.getAttribute('aria-expanded') !== 'true';
-                    trigger.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-                    data.banners.forEach(function(b) {
-                        b.classList.toggle('je-banner-open', nextOpen);
-                    });
+                    info.setAttribute('aria-pressed', card.classList.toggle('je-desc-open') ? 'true' : 'false');
                 });
-
-                // Gate on the parent checkbox: when unchecked, hide banners
-                // and surface the trigger icon (same UX as descriptions-off
-                // mode). Initial sync runs here; syncAllBannerParents() is
-                // also called from updateAllDependencies so loadConfig's
-                // programmatic .checked assignments pick up correctly.
-                if (data.parentCheckbox) {
-                    _jeSyncBannerParent(group);
-                    data.parentCheckbox.addEventListener('change', function() {
-                        _jeSyncBannerParent(group);
-                    });
-                }
-            });
-
-            // Outside-click closes every open banner. Clicks inside an open
-            // banner (e.g. code copy button, links) don't close it.
-            JEAdmin.onDocument('click', function(e) {
-                if (!e.target) return;
-                if (e.target.closest('.je-banner-trigger, .je-banner-managed')) return;
-                document.querySelectorAll('.je-banner-trigger[aria-expanded="true"]').forEach(function(t) {
-                    t.setAttribute('aria-expanded', 'false');
-                });
-                document.querySelectorAll('.je-banner-managed.je-banner-open').forEach(function(b) {
-                    b.classList.remove('je-banner-open');
-                });
+                legend.appendChild(info);
             });
         })();
 

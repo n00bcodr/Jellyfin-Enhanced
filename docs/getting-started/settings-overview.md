@@ -6,7 +6,7 @@ Use the admin configuration page for server features, service connections, and s
 
 Open **Dashboard → Plugins → Jellyfin Enhanced** as an administrator. On Jellyfin 12 the plugin's navigation entry goes straight there; on 10.11, open the installed plugin's configuration. [Open it on your server](../open-in-jellyfin.md?tab=overview)
 
-1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text.
+1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text; while it is off, the information icon in a card's title shows that card's text. Longer descriptions show their first sentence, and **More** shows the rest.
 2. Change it. It saves on its own; see [Saving and undo](#saving-and-undo).
 3. Refresh affected web clients.
 
@@ -17,7 +17,7 @@ The **Media Tags** tab previews what a new user will see, and its changes join t
 There is no Save button. Switches and lists save as soon as you change them, and text boxes when you leave them. A card in the corner says what was saved, then shrinks to a **History** button:
 
 - **Undo** takes back the latest change. Press it again to take back the one before.
-- **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything after** (shown when you point at a change) and **Undo all** first show you what will revert.
+- **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
 - If someone else changed the same setting in the meantime, you are asked before it is overwritten.
 
 Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list.
@@ -66,7 +66,9 @@ The list is forgotten when the page is reloaded. Undo restores the setting only:
 
     ![Admin tab with maintenance and diagnostic groups](../images/admin/admin.webp)
 
-In **Overview**, the What's New notice links to the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed as **Media Tags > _section_** and open the Media Tags tab at that section. Use the release-notes link for the full changelog.
+In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
+
+Until Seerr is connected, the Seerr tab lists the names of the cards that become available. Search and the sidebar still show them.
 
 ![Administrator What's New notice with links to settings groups](../images/other/whats-new.webp)
 
