@@ -188,3 +188,35 @@ test('without a cache key from the server the assets still carry a ?v=', (t) => 
     const html = runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '<!DOCTYPE html><title>Sign in</title>' });
     assert.equal(html.window.jeCssVersion, '12.18.0.0-1');
 });
+
+test('only one copy of the page keeps its content when jellyfin-web holds several', (t) => {
+    const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
+        .querySelector('#JellyfinEnhancedPage > script').textContent;
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { document } = dom.window;
+    dom.window.ApiClient = { getUrl: (path) => path };
+    dom.window.XMLHttpRequest = class { open() {} send() { this.status = 404; this.responseText = ''; } };
+    // jellyfin-web appends the page, then runs its head script.
+    const load = (name) => {
+        const page = document.createElement('div');
+        page.id = 'JellyfinEnhancedPage';
+        page.setAttribute('data-je-config-page', '');
+        page.innerHTML = `<input id="showFileSizes" value="${name}">`;
+        document.body.appendChild(page);
+        dom.window.eval(source);
+        return page;
+    };
+    const live = () => [...document.querySelectorAll('#showFileSizes')].map((e) => e.value);
+    const first = load('first');
+    const second = load('second');
+    assert.deepEqual(live(), ['second']);
+    assert.equal(document.querySelectorAll('#JellyfinEnhancedPage').length, 1);
+    assert.equal(first.isConnected, true, 'jellyfin-web removes the element itself later');
+    // Going back: jellyfin-web restores the earlier view.
+    first.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['first']);
+    assert.equal(first.id, 'JellyfinEnhancedPage');
+    second.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['second']);
+});
