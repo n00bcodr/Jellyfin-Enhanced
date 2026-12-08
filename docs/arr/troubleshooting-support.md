@@ -167,7 +167,7 @@ Requests can refresh itself while you follow a download. If its status looks sta
 
     Queue and History have separate shared server caches with a lifetime tied to the interval, clamped to 5–300 seconds internally. A manual refresh may still return cached data.
 
-**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
+**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. A finished download that Sonarr/Radarr won't import (import blocked) or flags as an error shows as **Warning**, not **Completed**; one they have marked as failed shows **Failed**. **Delayed**, **Download client unavailable** and **Fallback** are shown as Sonarr/Radarr report them. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
 
 #### History missing or shorter than expected
 
@@ -179,6 +179,54 @@ History shows recent import results, rather than a full archive. Check section a
 
 ??? info "History record limits"
     JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID, and keeps at most 200 merged cards before viewer filtering and pagination. **Imported**, **Import Failed**, and mixed **Partially Imported** groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. Check server logs for History errors; these do not appear as the named instance errors shown for the queue.
+
+### Search and Manage not working
+
+The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage** rows are administrator tools. Check the switches and the item first if they are missing.
+
+1. Sign in as a Jellyfin administrator.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**. **Manage** also needs **Enable Manage (monitor and add)**. Click **Save Settings** and reload the web client.
+3. Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has **URL** and **API Key**.
+4. Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. **Interactive Search** isn't offered for a whole series; open a season or an episode.
+5. On the TV layout, if a card's menu has no rows, open the item's details page and use its **More** button.
+
+| Message or symptom | What to check |
+|---|---|
+| **This item has no TMDB, TVDB or IMDb id…** | Identify the item in Jellyfin. Sonarr matches by TVDB id, then TMDB, then IMDb; since Jellyfin 10.9 TVDB ids need the separate TVDB plugin, so TMDB-only libraries rely on the TMDB or IMDb id. |
+| **This item isn't in any configured Sonarr or Radarr instance yet.** | Add the movie or series with **Manage** → **Add to**, or in the arr. For a season or episode, add its series first. |
+| Interactive Search, **Add**, or a Monitored switch fails after about 60 seconds, often with HTTP 504 (524 behind Cloudflare) | A reverse proxy stopped waiting for Jellyfin. The server gives Interactive Search up to about 2 minutes (indexers alone can take 90 seconds), **Add** up to 60 seconds, which is exactly nginx's default `proxy_read_timeout`, and a monitoring change or **Search** up to 45 seconds. Raise the proxy's read timeout for `/JellyfinEnhanced/arr/search/` to at least 120 seconds (for nginx, `proxy_read_timeout 120s;` in that location). Cloudflare's proxy waits at most 100 seconds on most plans, so a long Interactive Search can still end with 524 there. An add or a monitoring change cut off by the proxy may still have gone through; JE says so instead of reporting a failure. |
+| `redirected (redirects are not followed)` | Search and Manage don't follow HTTP redirects, so the API key never goes to another address. Enter the final address in the instance's **URL**: the right scheme (`https://`), host, port, and base path. Item links and Downloads may still work with the old address because they follow redirects. |
+| `two instances share this name; rename one in the *arr settings` | Give each Sonarr or Radarr instance its own name and save. Instances that share a name are skipped. |
+| **This release list has expired.** | Click **Search again**. Lists expire after 30 minutes, after many newer searches, when JE's settings are saved, or when the arr no longer has the release. |
+| **Couldn't confirm the result. The action may still have gone through…** or **Couldn't confirm the search on {instance}…** | The action may have reached the arr. Check **Downloads** or the arr's queue before trying again. |
+| **Add** or a Sonarr season or episode switch says it **couldn't confirm** the change after an upstream HTTP 500 | JE received an error on the write and could not confirm the result by reading the title or monitoring state back. Check the title or switch directly in Sonarr or Radarr. |
+| **A monitoring change was refused because the instance settings changed** | Manage reloads the tracking check. Review the new instance’s switch before trying again. |
+| **A previous change to this series hasn't settled yet** | JE deferred a series, season or episode monitoring change because Sonarr may still apply the earlier write for that series. Wait about two minutes after the original warning, then check the series and retry if needed. |
+| **Some Sonarr or Radarr instances couldn't be read.** | The named lines below the message identify the incomplete tracking or queue checks. The tracking check has 15 seconds to resolve instances and returns the ones it found by then. Use **Test** on that card. Manage keeps the rows it already read if a later page fails or it reaches the 1,000-record read limit or ten-second budget for an instance. The combined response can show up to 500 matching rows. |
+| Season or episode actions hit the wrong season | Jellyfin's season and episode numbers differ from Sonarr's, for example DVD order against aired order. Episodes with their own TVDB id still match correctly. |
+
+??? info "What Search and Manage read and send"
+    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout, a dropped connection, or a proxy's gateway timeout or bad gateway (408, 502, 504, 520, 524) after the request was sent shows the "no answer" message instead of an error. JE’s definite grab and add failures use HTTP 502 with `outcomeUnknown: false`. Manage refreshes the tracking instances’ download queues every 10 seconds for about 10 minutes while the dialog is visible. If the tracking check is incomplete and found no targets, use **Try again** to reload it.
+
+### Download progress or page refresh not working
+
+The download ring and the import pickup are administrator tools that ride on Search and Manage.
+
+1. Sign in as a Jellyfin administrator.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), check that **Enable Search in the item menu** is on, and **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages** is on. Click **Save Settings** and reload the web client.
+3. Check that an enabled Sonarr or Radarr card has **URL** and **API Key**, and that the title is in that instance's download queue (**Downloads** page or the arr's **Activity** → **Queue**).
+
+| Symptom | What to check |
+|---|---|
+| No ring on any card or poster | The switches and administrator sign-in above. After changing settings, reload the web client. |
+| The ring shows on both copies of a title (HD and 4K) | Add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so JE can match the download to one copy. |
+| The ring stays after the download finished | It shows **Almost ready** until the arr imports the file and Jellyfin reads it. An import that needs attention in the arr's queue keeps it there. |
+| The file was imported but the open page doesn't change | JE waits while you type, click, have a dialog or menu open, or play something. A season or series page refreshes once per visit; open it again, or come back to it with Back, for later episodes. Check [Path Mappings](arr-settings.md#path-mappings-per-instance) when Jellyfin and the arr use different folders. |
+| A brand-new movie or series doesn't appear | Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring. |
+| **Path Mappings** shows a line in red, or **Save Settings** names a line | Each line needs exactly one `|` and an absolute path on both sides, with no `.` or `..` folder name and no control character such as a tab. The server ignores that line until it is fixed. |
+
+??? info "What the ring and the refresh read"
+    The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until the web client is reloaded. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.
 
 ### Hidden Content filtering
 
@@ -210,6 +258,7 @@ Use the signed-in web client's network panel to inspect responses when the check
     | `GET arr/series-slugs?tvdbId=…` | Administrator; one title across enabled Sonarr instances, with matches/errors. |
     | `GET arr/movie-instances?tmdbId=…` | Administrator; one movie across enabled Radarr instances, with matches/errors. |
     | `GET arr/links?tmdbIds=…&tvdbIds=…` | Administrator; batches comma-separated positive IDs, ignoring malformed/duplicate entries; requires at least one and permits at most 100 distinct parsed IDs combined. |
+    | `GET arr/search/context?itemId=…`, `GET arr/search/status?itemId=…` | Administrator, with **Enable Search in the item menu** on (otherwise `404`); what the Search and Manage dialogs read: matched instances with per-instance errors, and the item's queue rows. |
     | `GET arr/queue` | Signed-in viewer; applies request-ownership filtering. |
     | `GET arr/history?take=…&skip=…` | Signed-in viewer; applies History enablement, administrator restriction, and ownership gates. `take` defaults 20, capped at 50; `skip` defaults 0 and cannot be negative. |
     | `GET arr/requests?take=…&skip=…&filter=…&userOnly=…&fields=…` | Signed-in linked viewer with configured Seerr for data; `take` defaults 20, capped at 200, `skip` defaults 0/nonnegative, `userOnly` defaults false; `fields=keys` returns only `type` and `tmdbId` per request (not for `processing`/`comingsoon`). See Seerr features for visibility permissions. |

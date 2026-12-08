@@ -400,6 +400,36 @@
             ]
         },
         {
+            "id": "arr-progress",
+            "note": "Download progress on artwork and arrival pickup (the ring on cards and the details poster, and an open page refreshing once a Sonarr/Radarr import lands). Loaded at boot for administrators when the server has either on (ArrProgressActive or ArrArrivalActive: Search & Manage on, the switch on, an enabled instance).",
+            "modules": [
+                "arr/progress/progress-core.js",
+                "arr/progress/progress-styles.js",
+                "arr/progress/progress-cards.js",
+                "arr/progress/arrival.js",
+                "arr/progress/progress-details.js"
+            ]
+        },
+        {
+            "id": "arr-search",
+            "note": "Search / Interactive Search / Manage rows in the item menu (administrators). Loaded at boot when arr Search is on, the user is an administrator and a Sonarr or Radarr instance is enabled.",
+            "modules": [
+                "arr/search/arr-search-core.js",
+                "arr/search/arr-search-menu.js"
+            ]
+        },
+        {
+            "id": "arr-search-dialogs",
+            "after": [
+                "arr-search"
+            ],
+            "note": "The Interactive Search and Manage dialogs. Loaded when one is opened from the item menu.",
+            "modules": [
+                "arr/search/arr-search-interactive.js",
+                "arr/search/arr-search-manage.js"
+            ]
+        },
+        {
             "id": "requests-page-entry",
             "note": "The Requests page's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
             "modules": [

@@ -1,4 +1,4 @@
-name: Regression tests
+name: Tests
 
 on:
   pull_request:
@@ -16,146 +16,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Separate job: a stale inventory fails this check without skipping the tests.
-  # Pushes to main are handled by inventory-sync instead.
-  inventory:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-      - name: Check inventory
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # The PR merge commit's first parent is the base branch; drift already there only warns.
-            git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
-            python3 tests/inventory/generate.py --check --base "$RUNNER_TEMP/base"
-          else
-            python3 tests/inventory/generate.py --check
-          fi
-
-  # Commits a regenerated inventory when a push to main left it stale.
-  inventory-sync:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'n00bcodr/Jellyfin-Enhanced'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Generate bot token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.BOT_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-          token: ${{ steps.app-token.outputs.token }}
-      - name: Regenerate and commit if stale
-        run: |
-          git config user.name 'jellyfin-enhanced-bot[bot]'
-          git config user.email '340227967+jellyfin-enhanced-bot[bot]@users.noreply.github.com'
-          # Regenerate against the latest main and retry if another push lands first.
-          for attempt in 1 2 3; do
-            git fetch -q --depth=1 origin main
-            git reset -q --hard FETCH_HEAD
-            python3 tests/inventory/generate.py
-            git add tests/docs/production-inventory.json
-            if git diff --cached --quiet; then
-              echo 'Production inventory is current.'
-              exit 0
-            fi
-            git commit -q -m 'chore(tests): regenerate production inventory'
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            sleep $((attempt * 5))
-          done
-          exit 1
-
-  backend:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [jf10, jf12]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          dotnet-version: |
-            9.0.x
-            10.0.x
-      # Dependabot bumps package versions but cannot update the per-target lock files
-      # (packages.jf10/jf12.lock.json), so the locked restore below would stop with NU1004.
-      # Regenerate this target's lock files and fail with the fix instead.
-      - name: Check NuGet lock files (Dependabot)
-        if: github.event.pull_request.user.login == 'dependabot[bot]'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
-            dotnet restore "$project" -p:JellyfinTarget="$TARGET" --force-evaluate
-          done
-          if ! git diff --quiet -- '*.lock.json'; then
-            git --no-pager diff -- '*.lock.json'
-            echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate both targets' lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
-            exit 1
-          fi
-      # The item-look HTTP tests drive the production page/store/transport in jsdom.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '22.14.0'
-          cache: npm
-      - run: npm ci
-      - run: python3 tests/run.py backend --target ${{ matrix.target }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: backend-${{ matrix.target }}
-          path: |
-            artifacts/regression/*.log
-            artifacts/regression/summary.json
-            artifacts/regression/backend/
-          retention-days: 14
-
-  frontend:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '22.14.0'
-          cache: npm
-      - run: npm ci
-      - run: python3 -m unittest discover -s tests/runner/tests -v
-      - run: python3 tests/run.py frontend
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: frontend-coverage
-          path: |
-            artifacts/regression/*.log
-            artifacts/regression/summary.json
-            artifacts/frontend-coverage/
-            coverage/
-          retention-days: 14
-
   # A pull request that only changes translated locale files skips the backend, frontend and
   # browser tests; en.json does not count as translated. The browser suite only exercises the
   # injected web files, the admin pages and its own fixtures, so it also skips a PR that touches
   # none of them (backend C#, docs). Pushes, the weekly schedule and manual runs run everything.
+  # The weekly run matters because the real-server jobs pull the newest Jellyfin images.
   # A job skipped by `if` counts as passing for required checks.
   changes:
+    name: Detect changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -177,30 +45,114 @@ jobs:
           fi
           { echo "code=$code"; echo "browser=$browser"; } >> "$GITHUB_OUTPUT"
 
-  # One job per Playwright project so the three run in parallel, each installing only its own browser.
-  browser:
+  backend-jf12:
+    name: Backend (Jellyfin 12)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TARGET: jf12
+    steps: &backend-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+      # Dependabot bumps package versions but cannot update the per-target lock files
+      # (packages.jf10/jf12.lock.json), so the locked restore below would stop with NU1004.
+      # Regenerate this target's lock files and fail with the fix instead.
+      - name: Check NuGet lock files (Dependabot)
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
+            dotnet restore "$project" -p:JellyfinTarget="$TARGET" --force-evaluate
+          done
+          if ! git diff --quiet -- '*.lock.json'; then
+            git --no-pager diff -- '*.lock.json'
+            echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate both targets' lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
+            exit 1
+          fi
+      # The item-look HTTP tests drive the production page/store/transport in jsdom.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.14.0'
+          cache: npm
+      - run: npm ci
+      - run: python3 tests/run.py backend --target ${{ env.TARGET }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-${{ env.TARGET }}
+          path: |
+            artifacts/regression/*.log
+            artifacts/regression/summary.json
+            artifacts/regression/backend/
+          retention-days: 14
+
+  backend-jf10:
+    name: Backend (Jellyfin 10.11)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TARGET: jf10
+    steps: *backend-steps
+
+  frontend:
+    name: Frontend
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.14.0'
+          cache: npm
+      - run: npm ci
+      - run: python3 -m unittest discover -s tests/runner/tests -v
+      - run: python3 tests/run.py frontend
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: frontend-coverage
+          path: |
+            artifacts/regression/*.log
+            artifacts/regression/summary.json
+            artifacts/frontend-coverage/
+            coverage/
+          retention-days: 14
+
+  # One job per Playwright project, so each shows by name in the run graph and installs only its own browser.
+  chromium:
+    name: Chromium
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.browser != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        project: [chromium, mobile-chromium, firefox]
-    steps:
+    env:
+      PROJECT: chromium
+      ENGINE: chromium
+    steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.14.0'
           cache: npm
       - run: npm ci
       - name: Install Playwright browser
-        run: npx playwright install --with-deps ${{ matrix.project == 'firefox' && 'firefox' || 'chromium' }}
-      - run: python3 tests/run.py browser --project ${{ matrix.project }}
+        run: npx playwright install --with-deps ${{ env.ENGINE }}
+      - run: python3 tests/run.py browser --project ${{ env.PROJECT }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: browser-results-${{ matrix.project }}
+          name: browser-results-${{ env.PROJECT }}
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
@@ -209,104 +161,169 @@ jobs:
             test-results/
           retention-days: 14
 
-  host:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  firefox:
+    name: Firefox
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.browser != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PROJECT: firefox
+      ENGINE: firefox
+    steps: *browser-steps
+
+  mobile-chromium:
+    name: Mobile Chromium
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.browser != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PROJECT: mobile-chromium
+      ENGINE: chromium
+    steps: *browser-steps
+
+  # The built plugin installed in a real Jellyfin container.
+  server-jf12:
+    name: Real server (Jellyfin 12)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [jf10, jf12]
-    steps:
+    env:
+      TARGET: jf12
+    steps: &server-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.14.0'
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: python3 tests/run.py host --target ${{ matrix.target }}
+      - run: python3 tests/run.py host --target ${{ env.TARGET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: host-${{ matrix.target }}
+          name: host-${{ env.TARGET }}
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
             artifacts/regression/host/
           retention-days: 14
 
-  # Web/native identity on pull requests that touch tag code: the offline poster parity harness
-  # (the scheduled extended job runs it again with the rendering and pipeline checks).
-  parity:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-      - name: Changed tag code
-        id: touched
-        run: |
-          # The PR merge commit's first parent is the base branch.
-          if git diff --name-only HEAD^1 HEAD | grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js/(tags|core)/|js/locales/en\.json|Services/|Model/|Configuration/|Helpers/|Assets/PosterTags/)|tests/(poster/parity|fixtures)/|scripts/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        if: steps.touched.outputs.run == 'true'
-        with:
-          dotnet-version: |
-            9.0.x
-            10.0.x
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: steps.touched.outputs.run == 'true'
-        with:
-          # Matches the ICU version used to generate poster language tables.
-          node-version: '26.2.0'
-          cache: npm
-      - run: npm ci
-        if: steps.touched.outputs.run == 'true'
-      - run: node tests/poster/parity/run.mjs --offline
-        if: steps.touched.outputs.run == 'true'
-        env:
-          LANG: en_US.UTF-8
-
-  extended:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  server-jf10:
+    name: Real server (Jellyfin 10.11)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      TARGET: jf10
+    steps: *server-steps
+
+  # Server-drawn poster tags: web parity, image pipeline and bundled assets.
+  poster:
+    name: Poster tags
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LANG: en_US.UTF-8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      - &deep-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &deep-dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: |
             9.0.x
             10.0.x
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - &deep-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           # Matches the ICU version used to generate poster language tables.
           node-version: '26.2.0'
           cache: npm
-      - run: npm ci
+      - &deep-install
+        run: npm ci
       - run: python3 tests/run.py poster --artifacts artifacts/regression/poster-run
-      - run: python3 tests/run.py mutation --artifacts artifacts/regression/mutation-run
-        if: always()
-      - run: python3 tests/run.py history --artifacts artifacts/regression/history-run
-        if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: extended-results
+          name: poster-results
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
             artifacts/regression/poster-run/
+          retention-days: 14
+
+  # Breaks code on purpose and expects the tests to notice.
+  mutation:
+    name: Mutation
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *deep-checkout
+      - *deep-dotnet
+      - *deep-node
+      - *deep-install
+      - run: python3 tests/run.py mutation --artifacts artifacts/regression/mutation-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-results
+          path: |
+            artifacts/regression/*.log
+            artifacts/regression/summary.json
             artifacts/regression/mutation-run/
+          retention-days: 14
+
+  # Puts selected old bugs back and expects the tests to catch them.
+  history:
+    name: Past bugs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *deep-checkout
+      - *deep-dotnet
+      - *deep-node
+      - *deep-install
+      - run: python3 tests/run.py history --artifacts artifacts/regression/history-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: history-results
+          path: |
+            artifacts/regression/*.log
+            artifacts/regression/summary.json
             artifacts/regression/history-run/
           retention-days: 14
+
+  # A stale inventory fails this check without affecting the regression tests.
+  # Pushes to main are handled by inventory-sync.yml instead.
+  inventory:
+    name: Inventory
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - name: Check inventory
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # The PR merge commit's first parent is the base branch; drift already there only warns.
+            git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+            python3 tests/inventory/generate.py --check --base "$RUNNER_TEMP/base"
+          else
+            python3 tests/inventory/generate.py --check
+          fi

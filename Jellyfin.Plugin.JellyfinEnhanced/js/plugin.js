@@ -1213,6 +1213,7 @@
         ['tags', 'initializeUserReviewTags', (c, s) => c.ShowUserReviews && c.ShowUserRatingOnPosters && s.ratingTagsEnabled],
         ['arr-links', 'initializeArrLinksScript', (c) => c.ArrLinksEnabled],
         ['arr-tag-links', 'initializeArrTagLinksScript', (c) => c.ArrTagsShowAsLinks],
+        ['arr-progress', 'initializeArrProgress', (c) => c.ArrProgressActive === true || c.ArrArrivalActive === true],
         ['seerr', 'initializeSeerrDetailLinkScript', (c) => c.JellyseerrEnabled && c.JellyseerrShowDetailPageLink],
         ['letterboxd', 'initializeLetterboxdLinksScript', (c) => c.LetterboxdEnabled],
         ['reviews', 'initializeReviewsScript', (c) => c.ShowReviews || c.ShowUserReviews || c.ShowAnilistReviews],
@@ -1494,7 +1495,7 @@
             needed: playerWanted,
             // The player shortcuts (enhanced/events.js): one pressed while the
             // group is still arriving is carried out when it has.
-            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
+            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'openTrackMenu', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
                 'skipIntroOutro', 'frameStep', 'adjustSubtitleOffset', 'jumpToLastPosition', 'jumpToPercentage', 'toggleSubtitleSync']
         },
         // Listens for the first "playing" event, which can come before the video page.
@@ -1528,6 +1529,26 @@
         // Administrators only (its start-up checks), and it reports a broken
         // Sonarr/Radarr setup as it starts, so it keeps starting at boot.
         'arr-links': { needed: () => !!(JE.pluginConfig || {}).ArrLinksEnabled && userSetting('isAdmin') },
+        // Administrators only, when the server has the download ring or arrival pickup on
+        // (both derived: Search & Manage on, the switch on, an enabled instance). Cards
+        // anywhere can show the ring, so it loads at boot.
+        'arr-progress': {
+            needed: () => {
+                const c = JE.pluginConfig || {};
+                return userSetting('isAdmin') && (c.ArrProgressActive === true || c.ArrArrivalActive === true);
+            }
+        },
+        // Administrators only, with an enabled Sonarr or Radarr instance (the private
+        // config's lists). Its item-menu hook has to see the first menu that opens.
+        'arr-search': {
+            needed: () => {
+                const c = JE.pluginConfig || {};
+                const anyEnabled = (list) => Array.isArray(list) && list.some(i => !!i && i.Enabled !== false && String(i.Url || '').trim() !== '');
+                return c.ArrSearchEnabled === true && userSetting('isAdmin') && (anyEnabled(c.SonarrInstances) || anyEnabled(c.RadarrInstances));
+            }
+        },
+        // Opened from the item menu (JE.loader.ensure), never by a page.
+        'arr-search-dialogs': { needed: () => false },
         'seerr-api': { needed: () => !!(JE.pluginConfig || {}).JellyseerrEnabled },
         // Seerr's own stylesheets also style the Requests page's download rows and Spoiler
         // Guard's More Info toggle, by load order. A standalone Recommendations page booted

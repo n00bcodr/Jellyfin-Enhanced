@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 {
-    /// <summary>What the Maintainerr and Reclaimerr item-menu controllers share: who is asking and which item they mean.</summary>
+    /// <summary>What the Maintainerr, Reclaimerr and arr Search item-menu controllers share: who is asking and which item they mean.</summary>
     public abstract class RemovalControllerBase : ControllerBase
     {
         protected IUserManager UserManager { get; }

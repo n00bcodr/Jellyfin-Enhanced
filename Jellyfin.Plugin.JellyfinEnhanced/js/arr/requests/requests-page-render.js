@@ -9,6 +9,7 @@
   const P = (JE.internals.requestsPage = JE.internals.requestsPage || {});
 
   const state = P.state;
+  const escapeHtml = JE.escapeHtml;
   const translateStatus = P.translateStatus;
   const getDownloadStatuses = P.getDownloadStatuses;
   const getFilteredDownloads = P.getFilteredDownloads;
@@ -195,22 +196,44 @@
   }
 
   /**
+   * The container a render without an explicit target goes to, picked by the
+   * surface on screen: the standalone #/downloads page when it is showing (its
+   * own #je-downloads-container, never the copy a cached Plugin Pages view may
+   * hold); else the Home or Custom Tabs tab container while it is still in the
+   * document (Jellyfin keeps the Home view cached and hidden after leaving it,
+   * so being connected alone does not mean visible), except on the Plugin
+   * Pages route; else the default #je-downloads-container. The tab container
+   * is kept while the standalone page shows, so the tab can render into it
+   * again; the tab's own remount passes its container explicitly anyway.
+   * @returns {HTMLElement|null}
+   */
+  function activeContainer() {
+    if (state.pageVisible) {
+      const page = document.getElementById("je-downloads-page");
+      const own = page && !page.classList.contains("hide") ? page.querySelector("#je-downloads-container") : null;
+      if (own) return own;
+    }
+    if (state._customTabContainer && document.contains(state._customTabContainer)
+      && window.location.hash.indexOf('userpluginsettings') === -1) {
+      return state._customTabContainer;
+    }
+    state._customTabContainer = null;
+    return document.getElementById("je-downloads-container");
+  }
+
+  /**
    * Render the full page.
    * @param {HTMLElement} [targetContainer] - Optional container to render into
-   *   (used by custom-tab mode to avoid duplicate-ID conflicts).
+   *   (used by custom-tab mode to avoid duplicate-ID conflicts). Without one,
+   *   the surface on screen decides (activeContainer).
    */
   function renderPage(targetContainer) {
     let container;
     if (targetContainer) {
       state._customTabContainer = targetContainer;
       container = targetContainer;
-    } else if (state._customTabContainer && document.contains(state._customTabContainer)
-      && window.location.hash.indexOf('userpluginsettings') === -1) {
-      // Re-use stored custom tab container, but not on Plugin Pages route
-      container = state._customTabContainer;
     } else {
-      state._customTabContainer = null;
-      container = document.getElementById("je-downloads-container");
+      container = activeContainer();
       if (!container) return;
     }
 
@@ -232,6 +255,59 @@
       </div>
     `;
 
+    // Controls first, whatever the queue looks like: a picked status keeps All and its own tab on screen
+    // (also while loading or empty), and an open search keeps its toggle so it can be closed.
+    const picked = state.downloadsActiveTab !== "all";
+    const statuses = state.downloads.length > 0 ? getDownloadStatuses() : [];
+    // A refresh can empty the selected status (its rows moved on, or that instance failed this time).
+    // Keep the selection, and its tab with a count of 0; nothing here changes what the user picked.
+    if (picked && !statuses.some(([status]) => status === state.downloadsActiveTab)) {
+      statuses.push([state.downloadsActiveTab, 0]);
+    }
+    const showSearchBar = state.downloads.length > 0 || state.downloadsSearchVisible;
+    const showTabs = statuses.length > 1 || picked || state.downloadsSearchVisible;
+
+    if (showTabs || (showSearchBar && state.downloadsSearchVisible)) {
+      html += `<div class="je-downloads-controls">`;
+
+      if (showTabs) {
+        // Calculate total count from grouped downloads
+        const totalGroupedCount = statuses.reduce((sum, [_, count]) => sum + count, 0);
+
+        html += `<div class="je-downloads-tabs">`;
+        html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${picked ? "" : "active"}" data-tab="all">
+          <span>${escapeHtml(translateStatus("All"))}</span>
+          <span class="je-downloads-tab-count">${totalGroupedCount}</span>
+        </button>`;
+
+        for (const [status, count] of statuses) {
+          html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${escapeHtml(status)}">
+            <span>${escapeHtml(translateStatus(status))}</span>
+            <span class="je-downloads-tab-count">${count}</span>
+          </button>`;
+        }
+
+        // Add search icon button after tabs
+        if (showSearchBar) {
+          html += `<button class="je-downloads-search-toggle ${state.downloadsSearchVisible ? 'active' : ''}">
+            <span class="material-icons">search</span>
+          </button>`;
+        }
+
+        html += `</div>`;
+      }
+
+      // Render search input if visible
+      if (showSearchBar && state.downloadsSearchVisible) {
+        html += `<div class="je-downloads-search-container">
+          <span class="material-icons je-downloads-search-icon">search</span>
+          <input type="text" class="je-downloads-search-input" value="${escapeHtml(state.downloadsSearchQuery)}" autofocus>
+        </div>`;
+      }
+
+      html += `</div>`;
+    }
+
     if (state.isLoading && state.downloads.length === 0) {
       html += JE.core.ui.skeletonGridHtml(6);
     } else if (state.downloads.length === 0) {
@@ -242,53 +318,6 @@
         </div>
       `;
     } else {
-      // Get statuses and pagination info
-      const statuses = getDownloadStatuses();
-      const showSearchBar = state.downloads.length > 0; // Show search when there are any downloads
-
-      // Render tabs and search
-      if (statuses.length > 1 || showSearchBar) {
-        html += `<div class="je-downloads-controls">`;
-
-        // Render tabs if there are multiple statuses
-        if (statuses.length > 1) {
-          // Calculate total count from grouped downloads
-          const totalGroupedCount = statuses.reduce((sum, [_, count]) => sum + count, 0);
-
-          html += `<div class="je-downloads-tabs">`;
-          html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === "all" ? "active" : ""}" data-tab="all">
-            <span>${translateStatus("All")}</span>
-            <span class="je-downloads-tab-count">${totalGroupedCount}</span>
-          </button>`;
-
-          for (const [status, count] of statuses) {
-            html += `<button is="emby-button" type="button" class="je-downloads-tab emby-button ${state.downloadsActiveTab === status ? "active" : ""}" data-tab="${status}">
-              <span>${translateStatus(status)}</span>
-              <span class="je-downloads-tab-count">${count}</span>
-            </button>`;
-          }
-
-          // Add search icon button after tabs
-          if (showSearchBar) {
-            html += `<button class="je-downloads-search-toggle ${state.downloadsSearchVisible ? 'active' : ''}">
-              <span class="material-icons">search</span>
-            </button>`;
-          }
-
-          html += `</div>`;
-        }
-
-        // Render search input if visible
-        if (showSearchBar && state.downloadsSearchVisible) {
-          html += `<div class="je-downloads-search-container">
-            <span class="material-icons je-downloads-search-icon">search</span>
-            <input type="text" class="je-downloads-search-input" value="${state.downloadsSearchQuery}" autofocus>
-          </div>`;
-        }
-
-        html += `</div>`;
-      }
-
       // Get filtered downloads
       const filteredDownloads = getFilteredDownloads();
 
@@ -384,13 +413,13 @@
 
         // Debounce rendering to avoid losing focus
         state.searchDebounceTimer = setTimeout(() => {
-          const currentInput = document.querySelector('.je-downloads-search-input');
+          const currentInput = activeContainer()?.querySelector('.je-downloads-search-input');
           const cursorPosition = currentInput ? currentInput.selectionStart : 0;
 
           renderPage();
 
-          // Restore focus and cursor position
-          const newInput = document.querySelector('.je-downloads-search-input');
+          // Restore focus and cursor position (in the surface on screen, not a cached hidden tab)
+          const newInput = activeContainer()?.querySelector('.je-downloads-search-input');
           if (newInput) {
             newInput.focus();
             newInput.setSelectionRange(cursorPosition, cursorPosition);
@@ -525,10 +554,7 @@
    * @param {"requests"|"issues"|"history"} name
    */
   function renderSection(name) {
-    const container = state._customTabContainer && document.contains(state._customTabContainer)
-      && window.location.hash.indexOf('userpluginsettings') === -1
-      ? state._customTabContainer
-      : document.getElementById("je-downloads-container");
+    const container = activeContainer();
     const current = container?.querySelector(SECTIONS[name].selector);
     if (!current) {
       renderPage();

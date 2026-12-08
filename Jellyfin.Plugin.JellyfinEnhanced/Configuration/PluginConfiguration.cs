@@ -317,6 +317,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             RadarrUrlMappings = "";
             BazarrUrlMappings = "";
 
+            // Arr Search Settings
+            ArrSearchEnabled = false;
+            ArrSearchManageEnabled = false;
+
             // Multi-Instance Sonarr/Radarr Support
             SonarrInstances = "[]";
             RadarrInstances = "[]";
@@ -1180,6 +1184,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string SonarrUrlMappings { get; set; }
         public string RadarrUrlMappings { get; set; }
         public string BazarrUrlMappings { get; set; }
+
+        // Arr Search Settings
+        public bool ArrSearchEnabled { get; set; }
+        public bool ArrSearchManageEnabled { get; set; }
+
+        /// <summary>Shows download progress on Jellyfin artwork when Search &amp; Manage is enabled.</summary>
+        public bool ArrStatusArtworkProgressEnabled { get; set; } = true;
+
+        /// <summary>Picks up imported files and refreshes open details when Search &amp; Manage is enabled.</summary>
+        public bool ArrArrivalEnabled { get; set; } = true;
+
+        /// <summary>Seconds a file's stamp must remain stable before pickup (0–60).</summary>
+        public int ArrBridgeStableSeconds { get; set; } = 3;
+
+        /// <summary>Maximum minutes to wait for the imported item's metadata (1–120).</summary>
+        public int ArrBridgeMetadataWaitMinutes { get; set; } = 10;
 
         // Multi-Instance Sonarr/Radarr Support (JSON arrays of ArrInstance)
         public string SonarrInstances { get; set; } = "[]";

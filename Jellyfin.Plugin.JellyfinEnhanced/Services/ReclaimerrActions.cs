@@ -42,6 +42,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         [property: JsonIgnore] IReadOnlyList<Guid>? ItemIds = null,
         [property: JsonIgnore] IReadOnlyList<Guid>? RequesterIds = null);
 
+    /// <summary>One Sonarr instance Reclaimerr holds a series in (a series kept in HD and UHD has one copy each).</summary>
+    public sealed record SeriesCopy(
+        [property: JsonPropertyName("id")] int Id,
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("path")] string? Path);
+
+    /// <summary>A series' copies, and the one this Jellyfin item is when that can be shown (null when it cannot).</summary>
+    public sealed record SeriesCopies(
+        [property: JsonPropertyName("copies")] IReadOnlyList<SeriesCopy> Copies,
+        [property: JsonPropertyName("guess")] int? Guess);
+
     /// <summary>
     /// The Reclaimerr counterpart of <see cref="MaintainerrActions"/>, same answers for the item menu, all through Reclaimerr's
     /// token API (<see cref="ReclaimerrApi"/>):
@@ -91,7 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             => Enabled(config) && ReclaimerrApi.RequestsAsUser(config);
 
         /// <summary>Reclaimerr's media type for an item, or null for a kind the actions do not handle.</summary>
-        public static string? MediaType(BaseItem item) => item switch { Movie => "movie", Series => "series", _ => null };
+        public static string? MediaType(BaseItem item) => item switch { Movie => "movie", Series => "series", Season => "series", _ => null };
 
         /// <summary>The item's state from the last read (cache-only).</summary>
         public MaintainerrItemState State(BaseItem item, PluginConfiguration config)
@@ -122,24 +133,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// Schedule a manual deletion of the whole title on <paramref name="at"/> (administrators), or <see cref="MarkDays"/> days
         /// ahead when no date is given. A movie kept in several versions is scheduled by the version picked only.
         /// </summary>
-        public async Task<MaintainerrItemState> MarkAsync(BaseItem item, PluginConfiguration config, DateTimeOffset? at, string? mediaSourceId, string? actingUser, CancellationToken token, Guid? actingUserId = null)
+        public async Task<MaintainerrItemState> MarkAsync(BaseItem item, PluginConfiguration config, DateTimeOffset? at, string? mediaSourceId, string? actingUser, CancellationToken token, Guid? actingUserId = null, IReadOnlyList<int>? copyIds = null, bool allCopies = false)
         {
-            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies and series can be marked.");
+            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies, series and seasons can be marked.");
             if (_leaving.CollectionOf(item.Id, config) != null) throw new MaintainerrActions.ActionException("This item is already marked for removal.");
             var (mediaId, media) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
+            var seasonId = item is Season season ? await ResolveSeasonIdAsync(season, mediaId, config, actingUserId, token).ConfigureAwait(false) : (int?)null;
+            var copies = type == "series" ? ReadCopies(media) : (IReadOnlyList<SeriesCopy>)Array.Empty<SeriesCopy>();
+            var limit = ChosenCopies(item, copies, copyIds, allCopies);
             var when = at is { } exact ? CheckedDate(exact) : Now().AddDays(MarkDays);
             // A movie kept in several versions (1080p and 4K): schedule only the file this item or the picked version is,
             // so the movie and its other copies stay. A single-version movie is scheduled whole (the Radarr entry goes too).
             var versionId = type == "movie" ? VersionId(item, mediaSourceId, media) : null;
-            using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, "/api/v1/scheduled-deletions", new { media_type = type, media_id = mediaId, movie_version_id = versionId, scheduled_at = Iso(when) }, token).ConfigureAwait(false)) { }
-            _logger.Info($"[Reclaimerr] {actingUser ?? "An administrator"} scheduled '{item.Name}'{(versionId != null ? " (one version)" : string.Empty)} for deletion on {when:yyyy-MM-dd}.");
+            using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, "/api/v1/scheduled-deletions", ScheduleBody(type, mediaId, versionId, seasonId, limit, when), token).ConfigureAwait(false)) { }
+            _logger.Info($"[Reclaimerr] {actingUser ?? "An administrator"} scheduled '{item.Name}'{(versionId != null ? " (one version)" : string.Empty)}{(limit != null ? $" ({string.Join(", ", copies.Where(c => limit.Contains(c.Id)).Select(c => c.Name))} only)" : string.Empty)} for deletion on {when:yyyy-MM-dd}.");
             return await AfterAsync(item, config, token).ConfigureAwait(false);
         }
 
         /// <summary>Keep the item: protect its candidate, or cancel its scheduled deletion.</summary>
         public async Task<MaintainerrItemState> UnmarkAsync(BaseItem item, PluginConfiguration config, string? actingUser, CancellationToken token, Guid? actingUserId = null)
         {
-            if (MediaType(item) == null) throw new MaintainerrActions.ActionException("Only movies and series can be kept.");
+            if (MediaType(item) == null) throw new MaintainerrActions.ActionException("Only movies, series and seasons can be kept.");
             var owner = await OwnerAsync(item, config, token).ConfigureAwait(false);
             var path = owner > 0 ? $"/api/v1/candidates/{owner}/protect" : $"/api/v1/scheduled-deletions/{-owner}/cancel";
             using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, path, owner > 0 ? new { reason = "Kept from Jellyfin" } : new { }, token).ConfigureAwait(false)) { }
@@ -153,7 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         public async Task<MaintainerrItemState> PostponeAsync(BaseItem item, int? days, DateTimeOffset? until, PluginConfiguration config, string? actingUser, CancellationToken token, Guid? actingUserId = null)
         {
-            if (MediaType(item) == null) throw new MaintainerrActions.ActionException("Only movies and series can be postponed.");
+            if (MediaType(item) == null) throw new MaintainerrActions.ActionException("Only movies, series and seasons can be postponed.");
             if (days is { } d && (d < 1 || d > MaxPostponeDays)) throw new MaintainerrActions.ActionException($"Days must be between 1 and {MaxPostponeDays}.");
             var owner = await OwnerAsync(item, config, token).ConfigureAwait(false);
             var fact = _leaving.Get(item.Id, config);
@@ -185,19 +199,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// </summary>
         public async Task<(MaintainerrItemState State, string? Existing)> RequestRemovalAsync(BaseItem item, Guid userId, string userName, string? reason, PluginConfiguration config, CancellationToken token)
         {
-            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies and series can be requested for removal.");
+            var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies, series and seasons can be requested for removal.");
             if (!RequestsEnabled(config)) throw new MaintainerrActions.ActionException("Removal requests are off.");
             if (_leaving.CollectionOf(item.Id, config) != null) throw new MaintainerrActions.ActionException("This item is already marked for removal.");
-            var (mediaId, _) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
+            var (mediaId, requested) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
+            // A removal request cannot name one copy, so asking for a series kept twice would be about both: an administrator picks the copy.
+            if (type == "series" && ReadCopies(requested) is { Count: > 1 } kept)
+                throw new MaintainerrActions.ActionException($"This is kept in {string.Join(" and ", kept.Select(c => c.Name))}. A request cannot name one copy, so ask an administrator to remove the copy you mean.");
             var who = await ReclaimerrUserAsync(config, userId, token).ConfigureAwait(false)
                 ?? throw new MaintainerrActions.ActionException("Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
+            var season = item as Season;
+            var seasonId = season != null ? await ResolveSeasonIdAsync(season, mediaId, config, userId, token).ConfigureAwait(false) : (int?)null;
             // Already asked for (by this user or another) and still waiting: say so instead of failing on a duplicate.
-            var waiting = await PendingRequestAsync(mediaId, type, userId, config, token).ConfigureAwait(false);
+            var waiting = await PendingRequestAsync(mediaId, type, userId, season?.IndexNumber, config, token).ConfigureAwait(false);
             if (waiting != null) return (State(item, config), waiting);
             var text = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
             try
             {
-                using (await ReclaimerrApi.SendAsUserAsync(_http, config, who, HttpMethod.Post, "/api/delete-requests", new { media_type = type, media_id = mediaId, reason = text == null || text.Length <= 500 ? text : text[..500] }, Timeout, token).ConfigureAwait(false)) { }
+                using (await ReclaimerrApi.SendAsUserAsync(_http, config, who, HttpMethod.Post, "/api/delete-requests", new { media_type = type, media_id = mediaId, season_id = seasonId, reason = text == null || text.Length <= 500 ? text : text[..500] }, Timeout, token).ConfigureAwait(false)) { }
             }
             catch (MaintainerrHttp.MaintainerrException e) when (e.Status == 401 && RefusedForAccountOnly(e.Reason))
             {
@@ -230,14 +249,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// null when none (a request for one season, episode or version is another target), or when it could not be read or
         /// timed out: the request is then tried and Reclaimerr's own answer is shown.
         /// </summary>
-        private async Task<string?> PendingRequestAsync(int mediaId, string type, Guid userId, PluginConfiguration config, CancellationToken token)
+        private async Task<string?> PendingRequestAsync(int mediaId, string type, Guid userId, int? seasonNumber, PluginConfiguration config, CancellationToken token)
         {
             try
             {
                 string? found = null;
                 foreach (var r in Parse(await ListAllAsync(config, "/api/v1/delete-requests?status=pending", token).ConfigureAwait(false), null))
                 {
-                    if (r.MediaId != mediaId || r.MediaType != type || r.Status != "pending" || r.Scope is not ("movie" or "series")) continue;
+                    if (r.MediaId != mediaId || r.MediaType != type || r.Status != "pending") continue;
+                    // A request for a season is its own target: only the same season counts, and a request for the whole series does not.
+                    if (seasonNumber != null ? r.Scope != "season" || r.SeasonNumber != seasonNumber : r.Scope is not ("movie" or "series")) continue;
                     if (r.RequesterIds?.Contains(userId) == true) return "mine";
                     found = "other";
                 }
@@ -984,13 +1005,128 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             return known ?? throw new MaintainerrActions.ActionException("This item is not marked for removal.");
         }
 
+        /// <summary>The Sonarr copies Reclaimerr lists for a series (none from a Reclaimerr that predates them).</summary>
+        private static List<SeriesCopy> ReadCopies(JsonElement media)
+        {
+            var copies = new List<SeriesCopy>();
+            if (media.ValueKind != JsonValueKind.Object || !media.TryGetProperty("copies", out var list) || list.ValueKind != JsonValueKind.Array) return copies;
+            foreach (var c in list.EnumerateArray())
+            {
+                if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("arr_config_id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var n)) continue;
+                var name = c.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String ? nm.GetString() : null;
+                var path = c.TryGetProperty("path", out var pt) && pt.ValueKind == JsonValueKind.String ? pt.GetString() : null;
+                copies.Add(new SeriesCopy(n, string.IsNullOrWhiteSpace(name) ? $"Sonarr {n}" : name!, path));
+            }
+
+            return copies;
+        }
+
+        /// <summary>The path's folder names, root first, any separator.</summary>
+        private static string[] Folders(string? path)
+            => (path ?? string.Empty).Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        /// <summary>
+        /// The copy this item's folder belongs to: the one whose Sonarr folder ends with the same two names (library folder and series folder)
+        /// and none other does as well. Null when that is not shown, so callers ask instead of guessing.
+        /// </summary>
+        internal static int? GuessCopy(BaseItem item, IReadOnlyList<SeriesCopy> copies)
+        {
+            var folder = Folders(item is Season season ? season.Series?.Path : item.Path);
+            if (folder.Length < 2 || copies.Count == 0) return null;
+            int Score(SeriesCopy c)
+            {
+                var theirs = Folders(c.Path);
+                var n = 0;
+                while (n < folder.Length && n < theirs.Length && string.Equals(folder[^(n + 1)], theirs[^(n + 1)], StringComparison.OrdinalIgnoreCase)) n++;
+                return n;
+            }
+
+            var ranked = copies.Select(c => (Copy: c, Score: Score(c))).OrderByDescending(x => x.Score).ToList();
+            return ranked[0].Score >= 2 && (ranked.Count == 1 || ranked[0].Score > ranked[1].Score) ? ranked[0].Copy.Id : null;
+        }
+
+        /// <summary>A series' copies and this item's, for the item menu to offer a choice.</summary>
+        public async Task<SeriesCopies> CopiesAsync(BaseItem item, PluginConfiguration config, CancellationToken token)
+        {
+            if (item is not (Series or Season)) return new SeriesCopies(Array.Empty<SeriesCopy>(), null);
+            var (_, media) = await ResolveMediaAsync(item, "series", config, token).ConfigureAwait(false);
+            var copies = ReadCopies(media);
+            return new SeriesCopies(copies, copies.Count > 1 ? GuessCopy(item, copies) : null);
+        }
+
+        /// <summary>
+        /// The Sonarr instances a series schedule is limited to, or null for every copy. A series kept once (or by a Reclaimerr that lists no
+        /// copies) is whole as before. With several copies the caller names them, or says all, or this item's own copy is used when it can be
+        /// shown; otherwise nothing is sent, because sending no copy would remove every one of them.
+        /// </summary>
+        internal static int[]? ChosenCopies(BaseItem item, IReadOnlyList<SeriesCopy> copies, IReadOnlyList<int>? copyIds, bool allCopies)
+        {
+            if (copies.Count < 2 || allCopies) return null;
+            if (copyIds is { Count: > 0 })
+            {
+                var chosen = copyIds.Distinct().ToArray();
+                if (chosen.Any(id => copies.All(c => c.Id != id))) throw new MaintainerrActions.ActionException("That copy is not one Reclaimerr holds for this series.");
+                return chosen.Length == copies.Count ? null : chosen;
+            }
+
+            if (GuessCopy(item, copies) is { } own) return new[] { own };
+            throw new MaintainerrActions.ActionException($"This is kept in {string.Join(" and ", copies.Select(c => c.Name))}, and this item could not be matched to one of them. Choose which copy to remove, or all of them.");
+        }
+
+        /// <summary>The scheduled-deletion request body; <c>arr_config_ids</c> only when limited, so a Reclaimerr without copies sees what it always did.</summary>
+        private static Dictionary<string, object?> ScheduleBody(string type, int mediaId, int? versionId, int? seasonId, int[]? limit, DateTimeOffset when)
+        {
+            var body = new Dictionary<string, object?>
+            {
+                ["media_type"] = type,
+                ["media_id"] = mediaId,
+                ["movie_version_id"] = versionId,
+                ["season_id"] = seasonId,
+                ["scheduled_at"] = Iso(when),
+            };
+            if (limit != null) body["arr_config_ids"] = limit;
+            return body;
+        }
+
+        /// <summary>
+        /// Reclaimerr's own id for <paramref name="season"/> within its series (<paramref name="seriesMediaId"/>). The token API lists no
+        /// seasons, so this reads the season list the web app uses, signed in as the Reclaimerr account linked to the acting Jellyfin user
+        /// (the trusted-proxy sign-in "Let users request removals" sets up).
+        /// </summary>
+        private async Task<int> ResolveSeasonIdAsync(Season season, int seriesMediaId, PluginConfiguration config, Guid? actingUserId, CancellationToken token)
+        {
+            if (!RequestsEnabled(config)) throw new MaintainerrActions.ActionException("Seasons need Reclaimerr's trusted-proxy sign-in (turn on \"Let users request removals\"), because Reclaimerr's token API cannot list a series' seasons.");
+            var who = actingUserId is { } id ? await ReclaimerrUserAsync(config, id, token).ConfigureAwait(false) : null;
+            if (who == null) throw new MaintainerrActions.ActionException("Acting on a season needs a Reclaimerr account linked to you. Ask an administrator to import Jellyfin users into Reclaimerr.");
+            try
+            {
+                using var doc = await ReclaimerrApi.SendAsUserAsync(_http, config, who, HttpMethod.Get, $"/api/media/series/{seriesMediaId}/seasons", null, Timeout, token).ConfigureAwait(false);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var row in doc.RootElement.EnumerateArray())
+                    {
+                        if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("season_number", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var n) && n == season.IndexNumber
+                            && row.TryGetProperty("id", out var seasonId) && seasonId.ValueKind == JsonValueKind.Number && seasonId.TryGetInt32(out var found)) return found;
+                    }
+                }
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (e.Status is 401 or 403)
+            {
+                throw new MaintainerrActions.ActionException($"Reclaimerr would not let this server read the seasons as {who} ({Said(e.Reason)}). Check that account and the trusted-proxy sign-in in the plugin's Reclaimerr card.");
+            }
+
+            throw new MaintainerrActions.ActionException("Reclaimerr does not have this season (run its Sync Media first).");
+        }
+
         /// <summary>
         /// Reclaimerr's own id for the title (with its answer, for a movie's versions), by its TMDB id. When several of Reclaimerr's titles
         /// share that id, the movie holding this item (by media server id) is the one; with none of them provably this item, it refuses.
         /// </summary>
         private async Task<(int Id, JsonElement Media)> ResolveMediaAsync(BaseItem item, string type, PluginConfiguration config, CancellationToken token)
         {
-            var tmdb = item.GetProviderId(MetadataProvider.Tmdb);
+            // A season is matched through its series (Reclaimerr's title is the series; the season is a target inside it).
+            var source = item is Season of ? of.Series ?? throw new MaintainerrActions.ActionException("This season's series could not be found.") : item;
+            var tmdb = source.GetProviderId(MetadataProvider.Tmdb);
             if (string.IsNullOrWhiteSpace(tmdb)) throw new MaintainerrActions.ActionException("This item has no TMDB id, so Reclaimerr cannot match it.");
             using var doc = await TokenAsync(config, HttpMethod.Get, $"/api/v1/{(type == "movie" ? "movies" : "series")}?tmdb_id={Uri.EscapeDataString(tmdb)}&per_page=5", null, token).ConfigureAwait(false);
             var found = new List<(int, JsonElement)>();

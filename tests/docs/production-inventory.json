@@ -147,6 +147,14 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "category": "Controllers"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "category": "Controllers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs",
       "category": "Controllers"
     },
@@ -259,6 +267,10 @@
       "category": "Helpers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/LibrarySeriesResolver.cs",
+      "category": "Helpers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MatroskaLanguageCache.cs",
       "category": "Helpers"
     },
@@ -328,6 +340,18 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrItem.cs",
+      "category": "Model"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrPathMapping.cs",
+      "category": "Model"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrResolvedItem.cs",
+      "category": "Model"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrSearchModels.cs",
       "category": "Model"
     },
     {
@@ -491,6 +515,26 @@
       "category": "ScheduledTasks"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeHydration.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeImportReadiness.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgePaths.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinBridge.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinLibraryAccess.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ActivityFavoriteMonitor.cs",
       "category": "Services"
     },
@@ -508,6 +552,54 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/AnilistReviewsService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrActionService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrArrivalService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrHttp.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrInstanceConfiguration.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrItemResolver.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrManageQueue.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressConfiguration.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressService.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrQueueSnapshot.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrReleaseHandles.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrSearchMapping.cs",
+      "category": "Services"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrTargetResolver.cs",
       "category": "Services"
     },
     {
@@ -1043,6 +1135,26 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-cards.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-custom-tab.js",
       "category": "js"
     },
@@ -1076,6 +1188,22 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-styles.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
       "category": "js"
     },
     {
@@ -2086,6 +2214,90 @@
   "routes": [
     {
       "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/progress",
+      "method": "Batch",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/rev",
+      "method": "Revision",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/item/{id}",
+      "method": "Item",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/progress/arrival",
+      "method": "Arrival",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/context",
+      "method": "GetContext",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/auto",
+      "method": "AutoSearch",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/releases",
+      "method": "ListReleases",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/grab",
+      "method": "Grab",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/monitor",
+      "method": "Monitor",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/add-options",
+      "method": "GetAddOptions",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/search/add",
+      "method": "Add",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/search/status",
+      "method": "GetStatus",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "POST",
       "path": "/JellyfinEnhanced/catchup/event",
       "method": "PostEvent",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs",
@@ -2767,6 +2979,13 @@
       "verb": "GET",
       "path": "/JellyfinEnhanced/version",
       "method": "GetVersion",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/cache-key",
+      "method": "GetCacheKey",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
       "following_attributes": []
     },
@@ -4131,6 +4350,16 @@
       "verb": "POST",
       "path": "/JellyfinEnhanced/reclaimerr/mark",
       "method": "Mark",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+      "following_attributes": [
+        "Authorize",
+        "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/reclaimerr/item/{itemId}/copies",
+      "method": "GetCopies",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
       "following_attributes": [
         "Authorize",
@@ -6647,6 +6876,54 @@
       "type": "string",
       "initializer": null,
       "constructor_assignment": "\"\"",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrSearchEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrSearchManageEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrStatusArtworkProgressEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrArrivalEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrBridgeStableSeconds",
+      "type": "int",
+      "initializer": "3",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "ArrBridgeMetadataWaitMinutes",
+      "type": "int",
+      "initializer": "10",
+      "constructor_assignment": null,
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -11234,9 +11511,9 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 517,
-    "routes": 227,
-    "configuration_properties": 808,
+    "files": 549,
+    "routes": 241,
+    "configuration_properties": 814,
     "storage_references": 92,
     "scheduled_tasks": 17,
     "locales": 33

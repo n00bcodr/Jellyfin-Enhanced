@@ -23,7 +23,7 @@ test('history issue 55 Command-R preserves browser refresh without selecting ran
 });
 
 test('history issue 1 subtitle shortcut closes an existing sheet rather than reopening it',t=>{
-  const h=setup(t);h.JE.isVideoPage=()=>true;let opens=0;h.document.querySelector('.btnSubtitles').onclick=()=>opens++;
+  const h=setup(t);h.load('enhanced/player/playback.js');h.JE.isVideoPage=()=>true;let opens=0;h.document.querySelector('.btnSubtitles').onclick=()=>opens++;
   h.document.body.insertAdjacentHTML('beforeend','<div class="dialogBackdrop dialogBackdropOpened"></div><div class="dialogContainer"><div class="actionSheetContent"><div class="actionSheetTitle">Subtitles</div></div></div>');
   h.press('s');assert.equal(opens,0);assert.equal(h.document.querySelector('.dialogContainer'),null);assert.equal(h.document.querySelector('.dialogBackdrop'),null);
   h.press('s');assert.equal(opens,1);

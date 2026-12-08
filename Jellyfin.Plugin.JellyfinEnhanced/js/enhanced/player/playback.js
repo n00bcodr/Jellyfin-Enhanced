@@ -1629,10 +1629,8 @@
         const type = kind === 'subtitle' ? 'Subtitle' : 'Audio';
         const streams = ((session.NowPlayingItem && session.NowPlayingItem.MediaStreams) || [])
             .filter(s => s && s.Type === type && typeof s.Index === 'number');
-        if (streams.length === 0) {
-            JE.toast(JE.t(kind === 'subtitle' ? 'toast_no_subtitles_found' : 'toast_no_audio_tracks_found'));
-            return true;
-        }
+        // The session may list no streams while the player has some: the OSD menu decides then.
+        if (streams.length === 0) return false;
         // Subtitles cycle through Off (-1); audio has no Off state.
         const candidates = kind === 'subtitle'
             ? [-1].concat(streams.map(s => s.Index))
@@ -1756,6 +1754,26 @@
             cycleTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found', 'audio');
         }
     }
+
+    /**
+     * Opens the player's own subtitle or audio menu, also while the controls are hidden.
+     * @param {string} selector The OSD button that owns the menu.
+     * @param {string} missingKey Toast shown when the player offers no such button.
+     */
+    JE.openTrackMenu = (selector, missingKey) => {
+        // Own display only: a menu opened from a hidden button (no tracks) lands top left.
+        const button = [...document.querySelectorAll(selector)].find((el) => getComputedStyle(el).display !== 'none');
+        if (!button) return JE.toast(JE.t(missingKey));
+        // The sheet is placed beside its button, which has no place while the controls are
+        // hidden: they are unhidden until the sheet is up.
+        const osd = button.closest('.videoOsdBottom');
+        const hidden = ['hide', 'videoOsdBottom-hidden'].filter((name) => osd?.classList.contains(name));
+        if (!hidden.length) return button.click();
+        osd.classList.remove(...hidden);
+        button.click();
+        JE.core.dom.waitForElement('.actionSheet', { timeout: 3000, quiet: true })
+            .then(() => osd.classList.add(...hidden));
+    };
 
     let _subOffsetHideTimer = null;
 
