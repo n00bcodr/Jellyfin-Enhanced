@@ -156,7 +156,7 @@
                     tree.appendChild(a);
                 });
                 btn.after(tree);
-                document.addEventListener('je-media-tags-section', function (e) {
+                JEAdmin.onDocument('je-media-tags-section', function (e) {
                     var id = e.detail && e.detail.section;
                     tree.querySelectorAll('.jea-nav-leaf').forEach(function (a) {
                         var on = a.dataset.jeMtSection === id;
@@ -168,7 +168,7 @@
 
             // A Media Tags change that is not saved (refused, failed, changed by another administrator) marks the tab's
             // sidebar entry, so it is seen from any tab. A save updates the Display card's summary.
-            document.addEventListener('je-media-tags-store', function (e) {
+            JEAdmin.onDocument('je-media-tags-store', function (e) {
                 var d = e.detail || {};
                 var btn = page && page.querySelector('.jellyfin-tab-button[data-tab="' + JE_MT_TAB + '"]');
                 if (btn) {
@@ -228,7 +228,7 @@
             // Links to this page itself (the Display card, the Media Tags tab's own links, What's New, the Enhanced panel's
             // pointers to the Media Tags tab) open in place: navigating would rebuild the whole page (leaving an older view
             // behind) and drop unsaved changes on its other tabs. Only while this view is the one shown.
-            document.addEventListener('click', function (e) {
+            JEAdmin.onDocument('click', function (e) {
                 if (!page || !page.isConnected || page.classList.contains('hide')) return;
                 var inPage = e.target.closest && e.target.closest('[data-role="page"]');
                 if (inPage && inPage !== page) return;
@@ -278,7 +278,7 @@
             // followed once: showing the page again keeps the tab the administrator moved to since.
             const JE_SECTION_LINKS = ['mdblistRatingsEnabled', 'TMDB_API_KEY'];
             const JE_MEDIA_TAGS_SECTIONS = { tagLayoutAdminDetails: ['layout'], tagScale: ['layout'], tagGap: ['layout'], tagEdgeSpacing: ['layout'], awardsTagsAdminDetails: ['groups', 'awards'], logoTagsAdminDetails: ['groups', 'logos'], customTagsAdminDetails: ['groups', 'custom'], statusTagsAdminDetails: ['badges'], tagStylesEnabled: ['colours'], tagCacheServerMode: ['server'], nativePosterTagsEnabled: ['server'] };
-            document.addEventListener('je-media-tags-section', function (e) { JEAdmin.setHash('tab', e.detail.section); });
+            JEAdmin.onDocument('je-media-tags-section', function (e) { JEAdmin.setHash('tab', e.detail.section); });
             let _jeOpenedAddress = null;
             function jeOpenRequestedSection() {
                 let params;

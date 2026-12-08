@@ -224,6 +224,40 @@ test('a page script that cannot be loaded is reported and the bare form is not s
     }
 });
 
+test('a listener on document acts only while its copy of the page is the live one', (t) => {
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { window } = dom;
+    const { document } = window;
+    window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
+    const heard = [];
+    const add = (name) => {
+        document.querySelectorAll('#JellyfinEnhancedPage').forEach((old) => old.removeAttribute('id'));
+        const copy = document.createElement('div');
+        copy.id = 'JellyfinEnhancedPage';
+        document.body.appendChild(copy);
+        window.JEAdmin.onDocument('click', () => heard.push(name));
+        return copy;
+    };
+    const click = () => { heard.length = 0; document.body.click(); return [...heard]; };
+    const first = add('first');
+    const second = add('second');
+    first.jeParked = true;
+    assert.deepEqual(click(), ['second']);
+    first.jeParked = null;
+    second.jeParked = true;
+    assert.deepEqual(click(), ['first']);
+    first.remove();
+    assert.deepEqual(click(), []);
+});
+
+test('no settings page script adds a lasting document listener of its own', () => {
+    const own = (file) => readFileSync(join(config, file), 'utf8').split('\n').filter((line) => line.includes('document.addEventListener('));
+    // The two left remove themselves again: the dialog's and the panel preview's Escape key.
+    const lines = [...readdirSync(join(config, 'page')).filter((f) => f.endsWith('.js')).map((f) => `page/${f}`), 'admin/sections.js', 'jeAdmin.js'].flatMap(own);
+    assert.deepEqual(lines.map((l) => l.trim()).filter((l) => !l.includes('onKey') && !l.includes('copy.isConnected')), []);
+});
+
 test('only one copy of the page keeps its content when jellyfin-web holds several', (t) => {
     const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
         .querySelector('#JellyfinEnhancedPage > script').textContent;

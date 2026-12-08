@@ -41,7 +41,10 @@
                 document.getElementById('mmAction_remote').checked   = savedAction === 'disable_remote'   || savedAction === 'both';
                 // Restore user selection radio + checkboxes
                 const savedUsers = config.MaintenanceModeAffectedUsers || 'all';
-                if (savedUsers === 'all') {
+                // An empty selection means every user to the server, so it is shown as that.
+                const savedUserIds = maintenanceUserIds(savedUsers);
+                document.getElementById('je-mm-user-list').dataset.preselect = '';
+                if (!savedUserIds.length) {
                     document.querySelector('#mmUsers_all').checked = true;
                     document.getElementById('je-mm-user-list').style.display = 'none';
                 } else {
@@ -92,9 +95,10 @@
                 document.querySelector('#autoMovieRequestTriggerOnStart').checked = (triggerType === 'OnStart' || triggerType === 'Both');
                 document.querySelector('#autoMovieRequestTriggerOnMinutesWatched').checked = (triggerType === 'OnMinutesWatched' || triggerType === 'Both');
                 document.querySelector('#autoMovieRequestMinutesWatched').value = config.AutoMovieRequestMinutesWatched || 20;
+                _autoMovieStored = config;
                 if ((config.AutoMovieRequestQualityMode || 'default') === 'custom') {
                     document.querySelector('#autoMovieRequestCustomSettings').style.display = 'block';
-                    loadAutoMovieRadarrServers(config);
+                    loadAutoMovieRadarrServers();
                 }
                 document.querySelector('#jellyseerrImportBlockedUsers').value = config.JellyseerrImportBlockedUsers || '';
                 loadBlockedUsersList(config.JellyseerrImportBlockedUsers || '');
@@ -108,7 +112,7 @@
 
                 // Load multi-instance Sonarr/Radarr
                 loadArrInstances(config);
-                document.querySelector('#DefaultLanguage').value = config.DefaultLanguage || '';
+                selectStoredValue(document.querySelector('#DefaultLanguage'), config.DefaultLanguage || '');
                 // Tie icon display settings
                 if (config.MetadataIconsEnabled) {
                     // Force icon display where applicable

@@ -220,13 +220,13 @@
         }
 
         (function () {
-            document.addEventListener('change', function (e) {
+            JEAdmin.onDocument('change', function (e) {
                 var cb = e.target;
                 if (!cb || !cb.classList || !(cb.classList.contains('je-mdblist-source-toggle') || cb.classList.contains('je-mdblist-source-scale'))) return;
                 var list = cb.closest('#mdblistRatingsSourcesAdmin, #mdblistRatingsSourcesAdmin--mirror');
                 if (list) syncMdblistSources(list);
             });
-            document.addEventListener('click', function (e) {
+            JEAdmin.onDocument('click', function (e) {
                 var arrows = MDBLIST_SOURCES_LIST_IDS.map(function (id) {
                     return '#' + id + ' .je-cat-up, #' + id + ' .je-cat-down';
                 }).join(', ');
@@ -304,6 +304,7 @@
         // untouched instead of silently resetting it to "every library".
         var _spoilerAutoEnableLibrariesRaw = '';
         var _spoilerAutoEnableLibrariesRendered = false;
+        var _spoilerAutoEnableLibrariesRequest = 0;
 
         /**
          * Renders the Spoiler Guard auto-enable library allow-list as one
@@ -317,8 +318,10 @@
             if (!host) return;
             _spoilerAutoEnableLibrariesRaw = String(selectedRaw || '');
             _spoilerAutoEnableLibrariesRendered = false;
+            var request = ++_spoilerAutoEnableLibrariesRequest;
             var selected = _spoilerAutoEnableLibrariesRaw.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
             ApiClient.getJSON(ApiClient.getUrl('Library/VirtualFolders')).then(function (folders) {
+                if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '';
                 var eligible = (folders || []).filter(function (f) {
                     var t = (f.CollectionType || '').toLowerCase();
@@ -347,12 +350,26 @@
                     host.appendChild(wrap);
                 });
                 if (!eligible.length) {
-                    host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found.</div>';
+                    // Left unrendered: an empty answer must not save as "every library".
+                    host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found. Saving keeps the current selection.</div>';
+                    return;
                 }
                 // Ids saved earlier whose library has since been deleted: the
                 // server can't match them (so, if they were the only ones,
                 // nothing auto-enables) until the admin saves again.
                 var stale = selected.filter(function (id) { return !known[id]; });
+                var allStale = stale.length > 0 && stale.length === selected.length;
+                if (allStale) {
+                    var gone = document.createElement('div');
+                    gone.className = 'fieldDescription';
+                    gone.textContent = 'None of the previously selected libraries exist any more, so nothing is switched on automatically. Tick libraries to change that.';
+                    host.appendChild(gone);
+                    // Nothing ticked is stored as "every library", so the stored value stays until a box is changed.
+                    host.querySelectorAll('input.spoilerAutoEnableLibrary').forEach(function (box) {
+                        box.addEventListener('change', function () { _spoilerAutoEnableLibrariesRendered = true; });
+                    });
+                    return;
+                }
                 if (stale.length) {
                     var note = document.createElement('div');
                     note.className = 'fieldDescription';
@@ -363,6 +380,7 @@
                 }
                 _spoilerAutoEnableLibrariesRendered = true;
             }).catch(function () {
+                if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '<div class="fieldDescription">Could not load the library list. Saving keeps the current selection.</div>';
             });
         }

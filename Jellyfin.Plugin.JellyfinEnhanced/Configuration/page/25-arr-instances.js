@@ -20,6 +20,41 @@
             addSelectOption(selectEl, value, message);
         }
 
+        // Select a saved value even when the list it comes from does not (or not yet) offer it: setting a select to a
+        // value it has no option for leaves it empty, and Save would then erase what was stored.
+        function selectStoredValue(selectEl, value, label) {
+            var offered = Array.from(selectEl.options).some(function (o) { return o.value === String(value); });
+            if (!offered) addSelectOption(selectEl, value, label || value);
+            selectEl.value = value;
+        }
+
+        // The saved custom choice, and which of its lists are filled. Save only reads a select whose list arrived.
+        var _autoMovieStored = {};
+        var _autoMovieServersListed = false;
+        var _autoMovieDetailsFor = null;
+        // The latest request of each list: an older answer, success or failure, is ignored.
+        var _autoMovieServersRequest = 0;
+        var _autoMovieDetailsRequest = 0;
+
+        function saveAutoMovieChoice(config) {
+            // Not listed (default quality mode, still loading, failed): the configuration keeps what is stored.
+            if (!_autoMovieServersListed) return;
+            var picked = parseInt(document.querySelector('#autoMovieRequestServer').value, 10);
+            var serverId = picked >= 0 ? picked : -1;
+            var sameServer = serverId === config.AutoMovieRequestCustomServerId;
+            config.AutoMovieRequestCustomServerId = serverId;
+            if (_autoMovieDetailsFor === serverId) {
+                var profile = parseInt(document.querySelector('#autoMovieRequestProfile').value, 10);
+                config.AutoMovieRequestCustomProfileId = profile > 0 ? profile : 0;
+                config.AutoMovieRequestCustomRootFolder = document.querySelector('#autoMovieRequestRootFolder').value || '';
+            } else if (!sameServer) {
+                config.AutoMovieRequestCustomProfileId = 0;
+                config.AutoMovieRequestCustomRootFolder = '';
+            }
+            // Reloading the lists (switching the quality mode back and forth) selects this choice, not the one loaded.
+            _autoMovieStored = config;
+        }
+
         function initAutoMovieQualityMode() {
             var qualityModeSelect = document.querySelector('#autoMovieRequestQualityMode');
             var customSettingsDiv = document.querySelector('#autoMovieRequestCustomSettings');
@@ -34,12 +69,16 @@
         }
 
         var _autoMovieServerListenerAdded = false;
-        function loadAutoMovieRadarrServers(savedConfig) {
+        function loadAutoMovieRadarrServers() {
             var serverSelect = document.querySelector('#autoMovieRequestServer');
             var profileSelect = document.querySelector('#autoMovieRequestProfile');
             var folderSelect = document.querySelector('#autoMovieRequestRootFolder');
             if (!serverSelect) return;
 
+            var request = ++_autoMovieServersRequest;
+            _autoMovieDetailsRequest++;
+            _autoMovieDetailsFor = null;
+            _autoMovieServersListed = false;
             resetSelectWithMessage(serverSelect, '-1', 'Loading...');
 
             ApiClient.ajax({
@@ -47,6 +86,7 @@
                 url: ApiClient.getUrl('/JellyfinEnhanced/jellyseerr/radarr'),
                 dataType: 'json'
             }).then(function(servers) {
+                if (request !== _autoMovieServersRequest) return;
                 resetSelectWithMessage(serverSelect, '-1', 'Select Server...');
                 var serverList = Array.isArray(servers) ? servers : [servers];
                 serverList.forEach(function(server) {
@@ -55,12 +95,14 @@
                     }
                 });
 
-                var savedServerId = savedConfig ? savedConfig.AutoMovieRequestCustomServerId : null;
-                if (savedServerId !== null && savedServerId !== undefined && savedServerId >= 0) {
-                    serverSelect.value = savedServerId;
-                    loadAutoMovieServerDetails(savedServerId, savedConfig);
+                _autoMovieServersListed = true;
+                var savedServerId = _autoMovieStored.AutoMovieRequestCustomServerId;
+                if (savedServerId >= 0) {
+                    selectStoredValue(serverSelect, savedServerId, 'Server ' + savedServerId + ' (not found)');
+                    loadAutoMovieServerDetails(savedServerId);
                 }
             }).catch(function(err) {
+                if (request !== _autoMovieServersRequest) return;
                 resetSelectWithMessage(serverSelect, '-1', 'Failed to load servers');
                 console.warn('[Auto-Movie-Request] Failed to load Radarr servers:', err);
             });
@@ -72,6 +114,8 @@
                     if (!isNaN(serverId) && serverId >= 0) {
                         loadAutoMovieServerDetails(serverId);
                     } else {
+                        _autoMovieDetailsRequest++;
+                        _autoMovieDetailsFor = null;
                         resetSelectWithMessage(profileSelect, '0', 'Select a server first...');
                         resetSelectWithMessage(folderSelect, '', 'Select a server first...');
                     }
@@ -79,11 +123,13 @@
             }
         }
 
-        function loadAutoMovieServerDetails(serverId, savedConfig) {
+        function loadAutoMovieServerDetails(serverId) {
             var profileSelect = document.querySelector('#autoMovieRequestProfile');
             var folderSelect = document.querySelector('#autoMovieRequestRootFolder');
             if (!profileSelect || !folderSelect) return;
 
+            var request = ++_autoMovieDetailsRequest;
+            _autoMovieDetailsFor = null;
             resetSelectWithMessage(profileSelect, '0', 'Loading...');
             resetSelectWithMessage(folderSelect, '', 'Loading...');
 
@@ -92,6 +138,7 @@
                 url: ApiClient.getUrl('/JellyfinEnhanced/jellyseerr/radarr/' + serverId),
                 dataType: 'json'
             }).then(function(details) {
+                if (request !== _autoMovieDetailsRequest) return;
                 resetSelectWithMessage(profileSelect, '0', 'Select Profile...');
                 (details.profiles || []).forEach(function(profile) {
                     addSelectOption(profileSelect, profile.id, profile.name || ('Profile ' + profile.id));
@@ -102,11 +149,15 @@
                     addSelectOption(folderSelect, folder.path, folder.path);
                 });
 
-                var savedProfileId = (savedConfig && savedConfig.AutoMovieRequestCustomProfileId) || 0;
-                if (savedProfileId > 0) profileSelect.value = savedProfileId;
-                var savedRootFolder = (savedConfig && savedConfig.AutoMovieRequestCustomRootFolder) || '';
-                if (savedRootFolder) folderSelect.value = savedRootFolder;
+                if (serverId === _autoMovieStored.AutoMovieRequestCustomServerId) {
+                    var savedProfileId = _autoMovieStored.AutoMovieRequestCustomProfileId || 0;
+                    if (savedProfileId > 0) selectStoredValue(profileSelect, savedProfileId, 'Profile ' + savedProfileId + ' (not found)');
+                    var savedRootFolder = _autoMovieStored.AutoMovieRequestCustomRootFolder || '';
+                    if (savedRootFolder) selectStoredValue(folderSelect, savedRootFolder);
+                }
+                _autoMovieDetailsFor = serverId;
             }).catch(function(err) {
+                if (request !== _autoMovieDetailsRequest) return;
                 resetSelectWithMessage(profileSelect, '0', 'Failed to load');
                 resetSelectWithMessage(folderSelect, '', 'Failed to load');
                 console.warn('[Auto-Movie-Request] Failed to load server details:', err);

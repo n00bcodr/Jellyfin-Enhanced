@@ -490,12 +490,16 @@
                 });
 
                 options.sort((a, b) => a.displayName.localeCompare(b.displayName));
+                // The saved language may already be listed under its code (selectStoredValue): replace it by name.
+                const chosen = defaultLanguageSelect.value;
                 options.forEach(({ code, displayName }) => {
+                    Array.from(defaultLanguageSelect.options).find((o) => o.value === code)?.remove();
                     const option = document.createElement('option');
                     option.value = code;
                     option.textContent = displayName;
                     defaultLanguageSelect.appendChild(option);
                 });
+                defaultLanguageSelect.value = chosen;
             } catch (err) {
                 console.warn('Jellyfin Enhanced: Failed to load language options:', err);
             }
