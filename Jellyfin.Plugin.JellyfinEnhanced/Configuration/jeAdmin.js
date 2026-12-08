@@ -308,9 +308,11 @@
         toggle.innerHTML = '<i class="material-icons" aria-hidden="true">menu</i><span class="jea-nav-current"></span>';
         const main = document.createElement('div');
         main.className = 'jea-main';
-        const ver = (document.querySelector('script[plugin="Jellyfin Enhanced"]') || {}).getAttribute && document.querySelector('script[plugin="Jellyfin Enhanced"]').getAttribute('version');
+        // The page's cache key is the running build's; the script tag may be from before an update.
+        const tag = document.querySelector('script[plugin="Jellyfin Enhanced"]');
+        const ver = window.jeCssVersion || (tag && tag.getAttribute('version'));
         const title = header.querySelector('h2.sectionTitle');
-        if (ver && title && !title.querySelector('.jea-ver')) {
+        if (ver && ver.includes('.') && title && !title.querySelector('.jea-ver')) {
             const chip = document.createElement('span');
             chip.className = 'jea-ver';
             chip.textContent = 'v' + ver.split('-')[0];

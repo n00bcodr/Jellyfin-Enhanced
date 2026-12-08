@@ -4257,6 +4257,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("version")]
         public ActionResult GetVersion() => Content(JellyfinEnhanced.Instance?.Version.ToString() ?? "unknown");
 
+        /// <summary>
+        /// The ?v= value for assets served as immutable: the same key the injected script tag carries, read live so
+        /// that a tab opened before an update can still ask for the new files. Anonymous like the tag itself.
+        /// </summary>
+        [HttpGet("cache-key")]
+        public ActionResult GetCacheKey()
+        {
+            Response.Headers["Cache-Control"] = "no-store";
+            return Content(JellyfinEnhanced.Instance?.ScriptCacheKey ?? "unknown");
+        }
+
         [HttpGet("private-config")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]

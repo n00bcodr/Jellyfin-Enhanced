@@ -2984,6 +2984,13 @@
     },
     {
       "verb": "GET",
+      "path": "/JellyfinEnhanced/cache-key",
+      "method": "GetCacheKey",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": []
+    },
+    {
+      "verb": "GET",
       "path": "/JellyfinEnhanced/private-config",
       "method": "GetPrivateConfig",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
@@ -11505,7 +11512,7 @@
   "counts": {
     "build_targets": 2,
     "files": 549,
-    "routes": 240,
+    "routes": 241,
     "configuration_properties": 814,
     "storage_references": 92,
     "scheduled_tasks": 17,

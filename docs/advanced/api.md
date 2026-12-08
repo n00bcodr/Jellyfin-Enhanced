@@ -4,7 +4,7 @@ Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal sett
 
 To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.
 
-This reference covers the 240 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
+This reference covers the 241 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
 
 Paths in endpoint tables are relative to `/JellyfinEnhanced/`. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.
 
@@ -1503,6 +1503,7 @@ The injected web client uses these endpoints to load resources and its initial s
 | GET | `Configuration/jeAdmin.css` | Anonymous | Admin stylesheet (page styles plus every `Configuration/admin/*.css`), `text/css`. |
 | GET | `Configuration/jeAdmin.js` | Anonymous | Settings engine followed by every `Configuration/admin/*.js` section file, JavaScript. |
 | GET | `version` | Anonymous | Unquoted version text. |
+| GET | `cache-key` | Anonymous | Unquoted `?v=` value of the running build (version and DLL timestamp), `no-store`. The configuration page uses it for its immutable assets. |
 | GET | `public-config` | Anonymous | Curated public configuration; anonymous Seerr URLs redacted. |
 | GET | `private-config` | Authenticated | Selected private configuration for admins; `{}` for other users. |
 | GET | `bootstrap` | Caller, parseable claim | Initial state described below, `no-store`. |
@@ -2121,7 +2122,7 @@ These are resource URLs, separate from Jellyfin web hash navigation or placement
 
 ## Full Endpoint Index
 
-The endpoint tables above enumerate all 240 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
+The endpoint tables above enumerate all 241 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
 
 For implementation details, [JellyfinEnhancedController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs) implements all indexed routes except `catchup/*`, which is in [CatchUpController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs). These upstream source links may advance beyond this versioned reference.
 
