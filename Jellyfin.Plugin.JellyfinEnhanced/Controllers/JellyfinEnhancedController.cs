@@ -4226,17 +4226,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("Configuration/jeAdmin.js")]
         public ActionResult GetAdminScript() => ServeConcatenated("jeAdmin.js", ".js", "application/javascript");
 
+        /// <summary>
+        /// The configuration page's own script: every Configuration/page/*.js in name order, inside one function so the
+        /// files share a scope and add nothing to the window.
+        /// </summary>
+        [HttpGet("Configuration/page.js")]
+        public ActionResult GetAdminPageScript() => ServeEmbedded(AdminResources("page.", ".js"), "application/javascript", "(() => {\n", "})();\n");
+
+        private const string AdminResourcePrefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.";
+
+        private static IEnumerable<string> AdminResources(string folder, string ext)
+            => Assembly.GetExecutingAssembly().GetManifestResourceNames()
+                .Where(n => n.StartsWith(AdminResourcePrefix + folder, StringComparison.Ordinal) && n.EndsWith(ext, StringComparison.Ordinal))
+                .OrderBy(n => n, StringComparer.Ordinal);
+
         // Engine file first, then every embedded Configuration/admin/*<ext> file (sorted), so adding a tab's sections or
         // styles never needs a route or csproj change.
         private ActionResult ServeConcatenated(string engineFile, string ext, string contentType)
+            => ServeEmbedded(new[] { AdminResourcePrefix + engineFile }.Concat(AdminResources("admin.", ext)), contentType);
+
+        private ActionResult ServeEmbedded(IEnumerable<string> names, string contentType, string before = "", string after = "")
         {
-            const string prefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.";
             var asm = Assembly.GetExecutingAssembly();
-            var names = new[] { prefix + engineFile }
-                .Concat(asm.GetManifestResourceNames()
-                    .Where(n => n.StartsWith(prefix + "admin.", StringComparison.Ordinal) && n.EndsWith(ext, StringComparison.Ordinal))
-                    .OrderBy(n => n, StringComparer.Ordinal));
-            var sb = new System.Text.StringBuilder();
+            var sb = new System.Text.StringBuilder(before);
             foreach (var name in names)
             {
                 using var stream = asm.GetManifestResourceStream(name);
@@ -4245,6 +4257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 sb.Append(reader.ReadToEnd()).Append('\n');
             }
 
+            sb.Append(after);
             var devMode = JellyfinEnhanced.Instance?.Configuration?.DevMode == true;
             Response.Headers["Cache-Control"] = devMode ? "no-store" : "public, max-age=31536000, immutable";
             return Content(sb.ToString(), contentType);

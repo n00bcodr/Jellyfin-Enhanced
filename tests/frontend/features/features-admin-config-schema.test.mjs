@@ -189,6 +189,41 @@ test('without a cache key from the server the assets still carry a ?v=', (t) => 
     assert.equal(html.window.jeCssVersion, '12.18.0.0-1');
 });
 
+// Runs the loader at the bottom of the page, which fetches and runs the page script.
+function runPageLoader(t, respond) {
+    const parsed = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document;
+    const source = [...parsed.querySelectorAll('#JellyfinEnhancedPage > script')].at(-1).textContent;
+    const dom = new JSDOM('<!doctype html><body><div data-je-config-page><form></form></div></body>', { runScripts: 'dangerously' });
+    t.after(() => dom.window.close());
+    dom.window.console.error = () => {};
+    const urls = [];
+    dom.window.jeCssVersion = '12.19.0.0-2';
+    dom.window.ApiClient = { getUrl: (path, query) => `${path}?v=${query.v}` };
+    dom.window.XMLHttpRequest = class {
+        open(method, url) { urls.push(url); }
+        send() { Object.assign(this, respond()); }
+    };
+    dom.window.eval(source);
+    return { urls, window: dom.window };
+}
+
+test('the page runs the page script served for the running build', (t) => {
+    const { urls, window } = runPageLoader(t, () => ({ status: 200, responseText: 'window.jeRan = true;' }));
+    assert.deepEqual(urls, ['/JellyfinEnhanced/Configuration/page.js?v=12.19.0.0-2']);
+    assert.equal(window.jeRan, true);
+    assert.equal(window.document.querySelector('[role="alert"]'), null);
+});
+
+test('a page script that cannot be loaded is reported and the bare form is not submitted', (t) => {
+    for (const respond of [() => ({ status: 404, responseText: 'no' }), () => { throw new Error('offline'); }]) {
+        const { window } = runPageLoader(t, respond);
+        assert.match(window.document.querySelector('[role="alert"]').textContent, /Reload the page/);
+        const submit = new window.Event('submit', { bubbles: true, cancelable: true });
+        window.document.querySelector('form').dispatchEvent(submit);
+        assert.equal(submit.defaultPrevented, true);
+    }
+});
+
 test('only one copy of the page keeps its content when jellyfin-web holds several', (t) => {
     const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
         .querySelector('#JellyfinEnhancedPage > script').textContent;

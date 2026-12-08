@@ -49,10 +49,12 @@ public class ApiMediaTagsPageTests
         var html = await Read(main.EmbeddedResourcePath);
         Assert.Contains("data-tab=\"media-tags\"", html);
         Assert.True(html.IndexOf("id=\"media-tags\"", StringComparison.Ordinal) > html.IndexOf("</form>", StringComparison.Ordinal), "the tab sits after the form");
-        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.js", html);
-        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.css", html);
-
+        Assert.Contains("/JellyfinEnhanced/Configuration/page.js", html);
         var controller = ApiAssetTests.Controller(f.Core);
+        var script = Assert.IsType<ContentResult>(controller.GetAdminPageScript()).Content!;
+        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.js", script);
+        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.css", script);
+
         foreach (var (path, type) in new[] { ("enhanced/admintags/admin-tags.js", "application/javascript"), ("enhanced/admintags/admin-tags.css", "text/css"), ("enhanced/admintags/sections/layout.js", "application/javascript") })
         {
             var result = Assert.IsType<FileStreamResult>(controller.GetScript(path));

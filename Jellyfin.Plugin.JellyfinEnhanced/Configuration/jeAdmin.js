@@ -3,7 +3,7 @@
  * JEAdmin.define({ key: spec }). A <div data-je-section="key"> placeholder in configPage.html is replaced by the rendered
  * fieldset. Markup keeps the ids and class names the legacy page code keys on (.checkboxContainer, .inputContainer,
  * .je-setting-description[data-desc-for], fieldset/.sectionTitle), so search, NEW badges and the overview keep working.
- * A field here owns its load and save: delete the matching lines from configPage.html when adding one.
+ * A field here owns its load and save: delete the matching lines from page/*.js when adding one.
  *
  * Section: { title, icon?, items: [item] }          (`fields` is accepted as an alias of `items`)
  * Item is one of:

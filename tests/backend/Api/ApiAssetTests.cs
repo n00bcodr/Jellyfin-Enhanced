@@ -10,6 +10,15 @@ namespace JE.Tests;
 
 public class ApiAssetTests
 {
+    // The page script is useless unless every Configuration/page/*.js file is embedded and served, in name order.
+    private static void AssertPageScriptHoldsEveryPageFile(string script, [System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "..", "Jellyfin.Plugin.JellyfinEnhanced", "Configuration", "page");
+        var files = Directory.GetFiles(folder, "*.js").OrderBy(p => p, StringComparer.Ordinal).Select(File.ReadAllText).ToArray();
+        Assert.NotEmpty(files);
+        Assert.Equal("(() => {\n" + string.Concat(files.Select(text => text + "\n")) + "})();\n", script);
+    }
+
     internal static JellyfinEnhancedController Controller(CoreFixture fixture, params object[] services)
     {
         // Asset actions use only the logger and HTTP context; unrelated host services are deliberately absent.
@@ -408,6 +417,7 @@ public class ApiAssetTests
         using var fixture = new CoreFixture();
         var controller = Controller(fixture);
 
+        AssertPageScriptHoldsEveryPageFile(Assert.IsType<ContentResult>(controller.GetAdminPageScript()).Content!);
         var script = Assert.IsType<ContentResult>(controller.GetAdminScript());
         Assert.Equal("application/javascript", script.ContentType);
         // Engine first, then every embedded Configuration/admin/*.js section file.

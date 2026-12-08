@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, plain, jsRoot } from '../helpers/harness.mjs';
 import { setup, OLD_FORM, POSITION_GROUPS, ALSO_WRITES, PAGE_FIELDS } from '../helpers/admin-tags-page.mjs';
+import { pageScript } from '../helpers/config-page.mjs';
 
 test('every old-form control writes exactly its own field (oracle from the old form, payload delta per control)', async t => {
   const declared = new Map();
@@ -259,7 +260,7 @@ test('the hub preview draws a supplied document and hands the signed-in user\'s 
 
 test('What\'s New on the main page lists new Media Tags settings with a link to their tab', () => {
   // configPage.html's own helpers, run as the page runs them.
-  const page = readFileSync(resolve(jsRoot, '../Configuration/configPage.html'), 'utf8');
+  const page = pageScript();
   const humanize = /function jeHumanizeSettingId\(id\) \{[\s\S]*?\n        \}/.exec(page)[0];
   const helper = page.slice(page.indexOf('// jeMediaTagsWhatsNewEntries: begin'), page.indexOf('// jeMediaTagsWhatsNewEntries: end'));
   assert.ok(helper.includes('function jeMediaTagsWhatsNewEntries'));
