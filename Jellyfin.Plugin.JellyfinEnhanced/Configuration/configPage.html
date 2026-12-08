@@ -4,8 +4,34 @@
     <title>Jellyfin Enhanced</title>
 </head>
 <body style="background: black;">
-<div class="page type-interior pluginConfigurationPage" data-role="page" id="JellyfinEnhancedPage">
+<div class="page type-interior pluginConfigurationPage" data-role="page" id="JellyfinEnhancedPage" data-je-config-page>
     <script>
+        // jellyfin-web keeps up to three views, so an earlier copy of this page can still be in the document (opening
+        // it at a second address does that). Every id would then exist twice and lookups would hit the hidden copy:
+        // no new layout, and Save did nothing. Only one copy keeps its content; the others are set aside until
+        // jellyfin-web shows them again. The page elements themselves stay, as jellyfin-web removes them itself.
+        (function () {
+            var copies = document.querySelectorAll('[data-je-config-page]');
+            var mine = copies[copies.length - 1];
+            if (!mine) return;
+            function park(copy) {
+                if (copy.jeParked) return;
+                var held = document.createDocumentFragment();
+                while (copy.firstChild) held.appendChild(copy.firstChild);
+                copy.jeParked = held;
+                copy.removeAttribute('id');
+            }
+            function show() {
+                document.querySelectorAll('[data-je-config-page]').forEach(function (copy) { if (copy !== mine) park(copy); });
+                if (!mine.jeParked) return;
+                mine.id = 'JellyfinEnhancedPage';
+                mine.appendChild(mine.jeParked);
+                mine.jeParked = null;
+            }
+            show();
+            mine.addEventListener('viewbeforeshow', show);
+        })();
+
         // jeAdmin.css/.js, the font and the Media Tags files are served with long-lived immutable caching, so their ?v=
         // must be the key of the build the server runs now. The script tag in index.html keeps the key from when this tab
         // loaded: after an update it still names the old copies, which do not match this page (#1150). So ask the server,
