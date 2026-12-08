@@ -510,7 +510,7 @@
                         // so that the admin can manage it manually if they later
                         // turn auto-create off.
                         ownedUpdates.push({ ownedKey: entry.ownedKey, value: isOwned });
-                    } else if (!shouldExist && idx !== -1 && isOwned) {
+                    } else if (idx !== -1 && isOwned) {
                         // We created this; safe to remove.
                         cfg.Tabs.splice(idx, 1);
                         changed = true;
