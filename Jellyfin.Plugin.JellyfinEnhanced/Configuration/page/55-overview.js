@@ -432,12 +432,20 @@
             banner.id = 'je-whats-new-banner';
             banner.className = 'je-info-banner je-fieldset-wide je-whats-new-banner';
 
+            var materialIcon = function(name) {
+                var el = document.createElement('i');
+                el.className = 'material-icons';
+                el.setAttribute('aria-hidden', 'true');
+                el.textContent = name;
+                return el;
+            };
+
             var closeBtn = document.createElement('button');
             closeBtn.type = 'button';
             closeBtn.className = 'je-whats-new-close';
             closeBtn.title = 'Dismiss';
             closeBtn.setAttribute('aria-label', 'Dismiss');
-            closeBtn.innerHTML = '&#x2715;';
+            closeBtn.appendChild(materialIcon('close'));
             closeBtn.addEventListener('click', dismissWhatsNew);
             banner.appendChild(closeBtn);
 
@@ -459,7 +467,7 @@
             var heading = document.createElement('strong');
             heading.textContent = unseen.length === 0
                 ? ("No new settings in v" + pluginVersion + '.')
-                : (singleVersion ? ("What's new in v" + singleVersion + ':') : "What's new since you last checked:");
+                : (singleVersion ? ('New in v' + singleVersion) : 'New since you last checked');
             headingRow.appendChild(heading);
             if (pluginVersion) {
                 var releaseLink = document.createElement('a');
@@ -476,7 +484,7 @@
                 releaseLinkIcon.setAttribute('aria-hidden', 'true');
                 releaseLinkIcon.textContent = 'open_in_new';
                 releaseLink.appendChild(releaseLinkIcon);
-                releaseLink.appendChild(document.createTextNode('Read the release notes for entire changelog'));
+                releaseLink.appendChild(document.createTextNode('Release notes'));
                 headingRow.appendChild(releaseLink);
             }
             body.appendChild(headingRow);
@@ -484,18 +492,62 @@
             if (unseen.length > 0) {
                 var list = document.createElement('div');
                 list.className = 'je-whats-new-list';
+                var rows = new Map();
                 unseen.forEach(function(f) {
+                    var chips = rows.get(f.tabLabel);
+                    if (!chips) {
+                        var row = document.createElement('div');
+                        row.className = 'je-whats-new-row';
+                        var name = document.createElement('span');
+                        name.className = 'je-whats-new-tab';
+                        name.textContent = f.tabLabel;
+                        chips = document.createElement('div');
+                        chips.className = 'je-whats-new-chips';
+                        row.appendChild(name);
+                        row.appendChild(chips);
+                        list.appendChild(row);
+                        rows.set(f.tabLabel, chips);
+                    }
                     var chip = document.createElement('button');
                     chip.type = 'button';
                     chip.className = 'je-whats-new-chip';
-                    chip.textContent = f.tabLabel + ' > ' + f.title;
+                    chip.textContent = f.title;
+                    chip.setAttribute('aria-label', f.tabLabel + ': ' + f.title);
                     chip.addEventListener('click', function() {
                         // Settings on the Media Tags tab: open it at their section, in place.
                         if (f.mediaTags) jeOpenMediaTags(f.mediaTags.section, f.mediaTags.group, true);
                         else jeJumpToTab(f.tab, f.selector, f.flashSelectors);
                     });
-                    list.appendChild(chip);
+                    chips.appendChild(chip);
                 });
+
+                // Collapsing lasts until the next plugin version.
+                var summary = document.createElement('span');
+                summary.className = 'je-whats-new-summary';
+                summary.textContent = unseen.length === 1 ? '1 area has new settings' : unseen.length + ' areas have new settings';
+                var toggle = document.createElement('button');
+                toggle.type = 'button';
+                toggle.className = 'je-whats-new-toggle';
+                var show = function(collapsed) {
+                    list.hidden = collapsed;
+                    summary.hidden = !collapsed;
+                    toggle.textContent = collapsed ? 'Show' : 'Hide';
+                    toggle.appendChild(materialIcon(collapsed ? 'expand_more' : 'expand_less'));
+                    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                };
+                var collapsedFor = null;
+                try { collapsedFor = localStorage.getItem('je-whats-new-collapsed'); } catch (e) { /* private mode */ }
+                show(collapsedFor === pluginVersion);
+                toggle.addEventListener('click', function() {
+                    var collapsed = !list.hidden;
+                    show(collapsed);
+                    try {
+                        if (collapsed) localStorage.setItem('je-whats-new-collapsed', pluginVersion);
+                        else localStorage.removeItem('je-whats-new-collapsed');
+                    } catch (e) { /* private mode: not remembered */ }
+                });
+                headingRow.insertBefore(summary, headingRow.children[1] || null);
+                headingRow.appendChild(toggle);
                 body.appendChild(list);
             }
 

@@ -1241,14 +1241,20 @@
 }
 .je-whats-new-release-link:hover { text-decoration: underline; }
 .je-whats-new-release-link .material-icons { font-size: 15px !important; }
-.je-whats-new-list { display: flex; flex-direction: column; gap: 8px; }
+.je-whats-new-close .material-icons { font-size: 18px; }
+.je-whats-new-summary { color: var(--je-text-muted); font-size: .9em; }
+.je-whats-new-toggle { display: inline-flex; align-items: center; margin-left: auto; padding: 0; border: 0; background: none; color: var(--je-text-muted); font: inherit; font-size: .85em; font-weight: 600; cursor: pointer; }
+.je-whats-new-toggle .material-icons { font-size: 18px; }
+.je-whats-new-list { display: flex; flex-direction: column; }
+.je-whats-new-banner .je-whats-new-list[hidden], .je-whats-new-banner .je-whats-new-summary[hidden] { display: none; }
+.je-whats-new-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--je-border); }
+.je-whats-new-tab { padding-top: 4px; color: var(--je-text-muted); font-size: .9em; }
+.je-whats-new-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .je-whats-new-chip {
-    display: block;
-    text-align: left;
     background: var(--je-surface-2);
     border: 1px solid var(--je-border);
-    border-radius: 8px;
-    padding: 8px 12px;
+    border-radius: 999px;
+    padding: 4px 12px;
     color: inherit;
     font: inherit;
     font-size: 0.9em;
@@ -1259,6 +1265,7 @@
     background: var(--je-surface-3);
     border-color: var(--primary-accent-color, #00a4dc);
 }
+@media (max-width: 540px) { .je-whats-new-row { grid-template-columns: 1fr; gap: 4px; } }
 .je-new-badge {
     display: inline-flex;
     align-items: center;
@@ -1548,10 +1555,14 @@
 /* ---------------------------------------------------------------------------
    Setting description visibility toggle
    --------------------------------------------------------------------------- */
-body.je-hide-descriptions .je-setting-description,
+body.je-hide-descriptions fieldset:not(.je-desc-open) .je-setting-description,
+body.je-hide-descriptions #JellyfinEnhancedForm fieldset:not(.je-desc-open) .jea-note-info,
 body.je-hide-descriptions .je-optional-plugin-purpose { display: none !important; }
 body.je-hide-descriptions .je-overview-intro,
 body.je-hide-descriptions .je-tab-intro { display: none !important; }
+/* A search match inside hidden text shows that text. */
+body.je-hide-descriptions #JellyfinEnhancedForm.je-search-mode :is(.je-setting-description, .jea-note-info, .je-optional-plugin-purpose):has(.je-search-match) { display: block !important; }
+body.je-hide-descriptions #JellyfinEnhancedForm.je-search-mode :is(.je-overview-intro, .je-tab-intro):has(.je-search-match) { display: flex !important; }
 
 /* Per-service action row on the *arr tab — [+ Add instance] [Validate Mappings] */
 .je-arr-action-row {
@@ -1664,60 +1675,17 @@ body.je-hide-descriptions .je-tab-intro { display: none !important; }
 .je-desc-toggle-off { opacity: 0.85; }
 .je-desc-toggle-off:hover { opacity: 1; }
 
-/* ---------------------------------------------------------------------------
-   Collapsible info banners
-   When "Descriptions" is off, every .je-info-banner-inline(-center) folds
-   into a small clickable (i) next to its anchor (fieldset legend or the
-   checkbox label container). Clicking the icon expands the banner(s) in
-   place; clicking outside closes them. Banners inside a .je-setting-
-   description are re-surfaced via :has() without also revealing the plain
-   fieldDescription text in the same container.
-   --------------------------------------------------------------------------- */
-.je-banner-trigger {
-    display: none;
-    align-items: center;
-    vertical-align: middle;
-    margin-left: 6px;
-    padding: 2px;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--primary-accent-color, #00a4dc);
-    cursor: pointer;
-    opacity: 0.75;
-    transition: opacity 0.15s ease, background 0.15s ease;
-}
-.je-banner-trigger:hover { opacity: 1; }
-.je-banner-trigger[aria-expanded="true"] {
-    background: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 20%, transparent);
-    opacity: 1;
-}
-.je-banner-trigger .material-icons {
-    font-size: 18px !important;
-    line-height: 1;
-    vertical-align: middle;
-}
-
-body.je-hide-descriptions .je-banner-trigger { display: inline-flex; }
-body.je-hide-descriptions .je-banner-managed { display: none; }
-body.je-hide-descriptions .je-banner-managed.je-banner-open { display: block; }
-
-/* Per-banner gating: hide the banner + surface the trigger icon when the
-   gating parent checkbox (.je-setting-description[data-desc-for="X"] where
-   #X is a checkbox) is unchecked. Same UX as descriptions-off, but scoped
-   to a single banner group rather than global. */
-.je-banner-managed.je-banner-parent-off:not(.je-banner-open) { display: none; }
-.je-banner-managed.je-banner-parent-off.je-banner-open { display: block; }
-.je-banner-trigger.je-banner-parent-off { display: inline-flex; }
-
-/* Surface the parent description container only for sections whose banner
-   is explicitly opened, and suppress the plain description text within. */
-body.je-hide-descriptions .je-setting-description:has(.je-banner-managed.je-banner-open) {
-    display: block !important;
-}
-body.je-hide-descriptions .je-setting-description:has(.je-banner-managed.je-banner-open) > .fieldDescription {
-    display: none;
-}
+/* Long descriptions: first sentence, "More" for the rest. Search shows the whole text. */
+.je-more { background: none; border: 0; padding: 0; margin-left: 6px; font: inherit; font-weight: 600; cursor: pointer; color: var(--primary-accent-color, #00a4dc); }
+.je-more-rest { display: none; }
+.je-more-open > .je-more-rest, .je-search-mode .je-more-rest { display: inline; }
+.je-search-mode .je-more { display: none; }
+/* While Descriptions is off, the (i) in a card's title shows that card's text. */
+.je-card-info { display: none; margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; line-height: 1; color: var(--primary-accent-color, #00a4dc); opacity: .75; }
+.je-card-info::before { content: 'info'; font-family: 'Material Icons'; font-size: 18px; font-weight: 400; }
+.je-card-info:hover, .je-card-info[aria-pressed="true"] { opacity: 1; }
+body.je-hide-descriptions .je-card-info { display: inline-flex; }
+body.je-hide-descriptions fieldset.jea-locked .je-card-info { display: none; }
 
 /* ---------------------------------------------------------------------------
    Gated help blocks
@@ -2635,7 +2603,9 @@ div#bazarrMappingsValidationResult {
 .jea-nav { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 25%, transparent) transparent; }
 
 /* Header: version chip next to the title */
-.jea-ver { margin-left: 10px; padding: 2px 9px; font-size: .62em; font-weight: 600; letter-spacing: .02em; border-radius: 999px; vertical-align: middle; white-space: nowrap;
+/* Some themes zero every span's margin in a section title with !important, which would glue the pill to the name. */
+#JellyfinEnhancedPage .sectionTitleContainer h2 > .jea-ver { margin-left: 10px !important; }
+.jea-ver { padding: 2px 9px; font-size: .62em; font-weight: 600; letter-spacing: .02em; border-radius: 999px; vertical-align: middle; white-space: nowrap;
     background: color-mix(in srgb, var(--jea-accent) 18%, transparent); color: var(--jea-accent); }
 
 /* Switch: springier knob */
@@ -2735,6 +2705,14 @@ div#bazarrMappingsValidationResult {
     background: color-mix(in srgb, currentColor 10%, transparent); opacity: .85;
 }
 #JellyfinEnhancedForm.je-search-mode fieldset.jea-locked > .configSection { display: block; }
+/* Where a tab lists its locked cards by name, the cards show only when searched or picked in the sidebar. */
+#JellyfinEnhancedForm:not(.je-search-mode) fieldset.jea-listed:not(.jea-focus) { display: none !important; }
+.je-locked-list { background: var(--je-surface-2); border: 1px solid var(--je-border); border-radius: 14px; }
+.je-search-mode .je-locked-list { display: none; }
+.je-locked-list-title { display: flex; align-items: center; gap: 10px; padding: 14px 20px; font-weight: 600; border-bottom: 1px solid var(--je-border); }
+.je-locked-list ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 20px; margin: 0; padding: 8px 20px 12px; list-style: none; }
+.je-locked-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; opacity: .8; }
+.je-locked-list li .material-icons { font-size: 19px; color: var(--primary-accent-color, #00a4dc); }
 
 /* Collapsible group headers: some themes give every <summary> a pill radius; keep ours square inside the rounded group */
 #JellyfinEnhancedForm .jea-group > summary, #JellyfinEnhancedForm details.je-details-section > summary { border-radius: 0 !important; }

@@ -21,7 +21,22 @@
 .je-changes-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; overflow-wrap: anywhere; }
 .je-changes-text span { font-size: 0.85em; opacity: 0.7; }
 .je-changes-warn .je-changes-text span { opacity: 1; }
+/* In the corner the cards sit over other cards of the same shade, so they carry a coloured edge. */
+.je-changes-stack .je-changes-card {
+    border: 2px solid var(--primary-accent-color, #00a4dc);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-accent-color, #00a4dc) 18%, transparent), 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+.je-changes-stack .je-changes-card.je-changes-warn { border-color: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.18), 0 14px 36px rgba(0, 0, 0, 0.65); }
+/* The time left before the card shrinks. */
+.je-changes-timing::after {
+    content: ''; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 3px; border-radius: 2px;
+    background: var(--primary-accent-color, #00a4dc); transform-origin: left; animation: je-changes-drain 6s linear forwards;
+}
+.je-changes-timing:hover::after, .je-changes-timing:focus-within::after { animation: none; }
+@keyframes je-changes-drain { to { transform: scaleX(0); } }
+.je-changes-card.je-changes-timing { padding-bottom: 14px; }
 .je-changes-compact { padding: 4px; border-radius: 24px; }
+.je-changes-stack .je-changes-compact { border-radius: 24px; }
 .je-changes-compact > :not(.je-changes-history) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .je-changes-compact > button:not(.je-changes-history) { display: none; }
 .je-changes-card.je-changes-under { display: none; }

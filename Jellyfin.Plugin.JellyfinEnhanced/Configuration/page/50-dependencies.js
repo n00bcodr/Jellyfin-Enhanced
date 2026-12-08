@@ -227,6 +227,7 @@
                 bannerTitle: 'Connect Seerr to use these settings',
                 bannerHint: 'In Seerr Connection Setup, turn on "Enable Seerr integration", then enter a Seerr URL and API key.',
                 lockHint: 'Needs Seerr',
+                lockedList: 'Available once Seerr is connected',
                 bannerId: 'dep-banner-jellyseerr'
             },
             {
@@ -458,6 +459,48 @@
         }
 
         /**
+         * Lists the locked cards by name in one card, in their place. The cards stay in the
+         * page: search and the sidebar still show them.
+         * @param {Object} dep - Section dependency rule with lockedList
+         * @param {HTMLElement} tab - The tab holding the cards
+         * @param {HTMLElement[]} cards - The cards the rule locks
+         * @param {boolean} isMet - Whether the dependency is met
+         */
+        function updateLockedList(dep, tab, cards, isMet) {
+            cards.forEach(function(card) { card.classList.toggle('jea-listed', !isMet); });
+            var list = tab.querySelector(':scope > .je-locked-list');
+            if (isMet || !cards.length) {
+                if (list) list.remove();
+                return;
+            }
+            if (list) return;
+            var icon = function(name) {
+                var el = document.createElement('i');
+                el.className = 'material-icons';
+                el.setAttribute('aria-hidden', 'true');
+                el.textContent = name;
+                return el;
+            };
+            list = document.createElement('div');
+            list.className = 'je-locked-list je-fieldset-wide';
+            var title = document.createElement('div');
+            title.className = 'je-locked-list-title';
+            title.appendChild(icon('lock'));
+            title.appendChild(document.createTextNode(dep.lockedList));
+            list.appendChild(title);
+            var names = document.createElement('ul');
+            cards.forEach(function(card) {
+                var item = document.createElement('li');
+                var own = card.querySelector(':scope > legend .je-legend-icon');
+                item.appendChild(icon(own ? own.textContent : 'tune'));
+                item.appendChild(document.createTextNode(JEAdmin.sectionTitle(card)));
+                names.appendChild(item);
+            });
+            list.appendChild(names);
+            tab.insertBefore(list, cards[0]);
+        }
+
+        /**
          * Evaluates one section-level dependency rule, showing/hiding banners and disabling inputs.
          * @param {Object} dep - Section dependency rule with checkFn, tabSelector, and banner config
          */
@@ -483,6 +526,8 @@
             } else if (banner) {
                 banner.classList.add('je-hidden');
             }
+
+            if (dep.lockedList) updateLockedList(dep, tab, targets, isMet);
 
             targets.forEach(function(fieldset) {
                 fieldset.classList.toggle('jea-locked', !isMet);

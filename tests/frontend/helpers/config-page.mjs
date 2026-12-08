@@ -10,6 +10,7 @@ import { jsRoot } from './harness.mjs';
 export const configDir = resolve(jsRoot, '../Configuration');
 export const pageHtml = readFileSync(join(configDir, 'configPage.html'), 'utf8');
 export const clone = (v) => JSON.parse(JSON.stringify(v));
+export const change = (window, el, value) => { el.value = value; el.dispatchEvent(new window.Event('change', { bubbles: true })); };
 
 /** The page's own script as the server serves it: Configuration/page/*.js in name order, inside one function. */
 export function pageScript() {
