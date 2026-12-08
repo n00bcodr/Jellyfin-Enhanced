@@ -13,15 +13,17 @@ public sealed class IntegrationArrArrivalServiceTests
 {
     [Theory]
     [InlineData("downloading", "downloading", "ok", 20d, "pct", 80d)]
-    [InlineData("downloading", "downloading", "warning", 20d, "busy", null)]
-    [InlineData("warning", "importBlocked", "warning", 0d, "almost", null)]
+    [InlineData("downloading", "downloading", "warning", 20d, "warning", null)]
+    [InlineData("warning", "importBlocked", "warning", 0d, "warning", null)]
     [InlineData("completed", "importPending", "ok", 0d, "almost", null)]
     [InlineData("completed", "importing", "ok", 0d, "almost", null)]
     [InlineData("downloading", "downloading", "ok", null, "busy", null)]
-    [InlineData("delay", "downloading", "ok", 20d, "busy", null)]
-    [InlineData("paused", "downloading", "ok", 20d, "busy", null)]
-    [InlineData("downloadClientUnavailable", "downloading", "ok", 20d, "busy", null)]
+    [InlineData("delay", "downloading", "ok", 20d, "delayed", null)]
+    [InlineData("paused", "downloading", "ok", 20d, "paused", null)]
+    [InlineData("downloadClientUnavailable", "downloading", "ok", 20d, "unavailable", null)]
     [InlineData("failed", "importPending", "warning", 20d, null, null)]
+    [InlineData("fallback", "downloading", "ok", 20d, "delayed", null)]
+    [InlineData("queued", "downloading", "ok", 20d, "busy", null)]
     public void QueueMappingKeepsRawImportStateSeparateFromDownloadWarnings(
         string status, string state, string trackedStatus, double? left, string? mode, double? pct)
     {

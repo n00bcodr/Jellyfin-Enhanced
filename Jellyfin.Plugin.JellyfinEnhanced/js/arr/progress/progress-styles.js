@@ -20,6 +20,9 @@
 .je-arr-art-track { fill: rgba(0,0,0,0.55); stroke: rgba(255,255,255,0.28); stroke-width: 3; }
 .je-arr-art-bar { fill: none; stroke: #4a9eff; stroke-width: 3; stroke-linecap: round; transition: stroke-dasharray 0.4s ease; }
 .je-arr-art-almost .je-arr-art-bar { stroke: #a78bfa; }
+.je-arr-art-delayed .je-arr-art-bar, .je-arr-art-paused .je-arr-art-bar, .je-arr-art-unavailable .je-arr-art-bar { stroke: #9ca3af; }
+.je-arr-art-warning .je-arr-art-bar { stroke: #f59e0b; }
+.je-arr-art-warning .je-arr-art-icon { color: #f59e0b; }
 .je-arr-art-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff;
   font-weight: 700; font-size: 1em; font-size: 27cqi; line-height: 1; text-shadow: 0 1px 2px rgba(0,0,0,0.8); font-variant-numeric: tabular-nums; }
 .je-arr-art-icon { font-size: 1.3em; }

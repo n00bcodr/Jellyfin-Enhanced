@@ -200,8 +200,14 @@ A ring sits over the poster of a movie, series, season, or episode that is in a 
 | Ring | Meaning |
 |---|---|
 | A ring that fills, with **Downloading N%** | One download has a known percentage, including a season pack or a file that covers multiple episodes. |
-| A spinning ring, **Downloading** | The download has no percentage yet, or several downloads cover the item (a series or season with episodes queued separately). |
-| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. An import Sonarr or Radarr has blocked shows this ring only for movies or episodes that are still missing. |
+| A spinning ring, **Downloading** | The download is queued or has no percentage yet, or several downloads cover the item and at least one is running (a series or season with episodes queued separately). |
+| A pulsing ring, **Almost ready** | The file is downloaded and waiting for import or for Jellyfin to read it. |
+| A still ring with a clock, **Delayed** | A delay profile is holding the release, or it is a fallback release. |
+| A still ring with a pause sign, **Paused** | The download is paused. |
+| A still ring with a crossed-out cloud, **Download client unavailable** | Sonarr or Radarr can't reach the download client. |
+| A still amber ring, **Needs attention** | Sonarr or Radarr report a warning or error, such as a blocked import. A blocked import shows only for movies or episodes that are still missing. |
+
+When several downloads cover an item and none is running, the ring shows the first of **Needs attention**, **Download client unavailable**, **Paused** and **Delayed** that applies. A failed download shows no ring. While Jellyfin reads a newly imported movie or episode, **Almost ready** takes priority over a waiting download.
 
 The artwork is dimmed behind the ring, except when the item already has a playable file, such as an upgrade or a re-download: then only the ring shows. A series also counts an upgrade as playable when Sonarr numbers the episode differently from Jellyfin, for example with absolute anime numbering, as long as both have the same TVDB episode. The ring goes away when the download leaves the queue. A season or series rolls up its episodes' downloads. With two copies of a title, for example an HD and a 4K library, the ring shows on the copy whose folder matches the download, using the instance's [Path Mappings](arr-settings.md#path-mappings-per-instance); without a match it shows on every copy.
 

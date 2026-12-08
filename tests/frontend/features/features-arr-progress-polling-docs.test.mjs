@@ -20,7 +20,7 @@ test('Arr background polling docs describe both feature gates and separate histo
 test('Arr ring table names season packs as filling and limits blocked imports to missing media', () => {
   const ring = docs.split('| Ring | Meaning |')[1].split('??? info')[0];
   assert.match(ring, /Downloading N%\*\* \| One download has a known percentage, including a season pack/);
-  assert.match(ring, /blocked shows this ring only for movies or episodes that are still missing/);
+  assert.match(ring, /A blocked import shows only for movies or episodes that are still missing/);
 });
 
 test('Arr polling docs claim no live queue cadence below the 5-second floor', () => {
