@@ -2512,7 +2512,7 @@
 <p>Service links let you open a title in Sonarr, Radarr, or Bazarr. Check your account, connection, and detail page if they are missing.</p>
 <ol>
 <li>Sign in as a Jellyfin administrator. Sonarr/Radarr/Bazarr links and request-card service icons are administrator-only.</li>
-<li>Under <strong>Jellyfin Enhanced</strong> → <strong>*arr</strong> → <a href="../../open-in-jellyfin/?tab=arr&amp;card=arr-ui-links"><strong>*arr UI Links</strong></a>, turn on <strong>Enable *arr Links on Detail Pages</strong> and click <strong>Save Settings</strong>.</li>
+<li>Under <strong>Jellyfin Enhanced</strong> → <strong>*arr</strong> → <a href="../../open-in-jellyfin/?tab=arr&amp;card=arr-ui-links"><strong>*arr UI Links</strong></a>, turn on <strong>Enable *arr Links on Detail Pages</strong>.</li>
 <li>Check that the relevant Sonarr/Radarr card is enabled and has both <strong>URL</strong> and <strong>API Key</strong>. Use <strong>Test</strong> to check the current connection.</li>
 <li>Open a movie or series detail page with a visible TMDB external link. Season and episode pages do not get these service links.</li>
 <li>Confirm the title exists in that upstream instance. Instances without a matching title are omitted.</li>
@@ -2569,7 +2569,7 @@
 <p>The URL guard rejects specified cloud-metadata hosts/IPs, unspecified addresses such as <code>0.0.0.0</code>, and IPv4 <code>169.254.0.0/16</code>. The container aliases <code>host.containers.internal</code> and <code>host.docker.internal</code> have limited exceptions for host mappings in that range; metadata ranges remain blocked. Use the alias rather than a literal link-local IP where your container runtime provides it.</p>
 <p>Queue, Calendar, and title-lookup errors identify the affected instance. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.</p>
 </details>
-<p>If settings show an unreadable Sonarr/Radarr instance list, ordinary <strong>Save Settings</strong> preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.</p>
+<p>If settings show an unreadable Sonarr/Radarr instance list, saving other settings preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.</p>
 <div class="admonition warning">
 <p class="admonition-title">Reset replaces the unreadable configuration</p>
 <p><strong>Reset Sonarr instances (clears stored value)</strong> or <strong>Reset Radarr instances (clears stored value)</strong> asks for confirmation. Saving afterward clears the unreadable entries. Recreate the cards and save only when you are ready to replace that configuration.</p>
@@ -2577,7 +2577,7 @@
 <h3 id="tags-not-syncing">Tags Not Syncing<a class="headerlink" href="#tags-not-syncing" title="Permanent link">&para;</a></h3>
 <p>Tag sync copies source tags into Jellyfin metadata. Check the task first, then distinguish missing metadata from missing tag links.</p>
 <ol>
-<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=tags-sync"><strong>*arr</strong> → <strong>Tags Sync</strong></a>, turn on <strong>Enable Tags Sync</strong>, configure complete enabled Sonarr/Radarr instances, then click <strong>Save Settings</strong>.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=tags-sync"><strong>*arr</strong> → <strong>Tags Sync</strong></a>, turn on <strong>Enable Tags Sync</strong>, configure complete enabled Sonarr/Radarr instances, then click <strong>Apply</strong>.</li>
 <li>Run <strong>Sync Tags from *arr to Jellyfin</strong> from <strong>Scheduled Tasks</strong>. Saving alone does not run it, and the task has no default triggers. Add your own trigger for recurring runs.</li>
 <li>Check that source tags exist.</li>
 <li>If <strong>Sync to Jellyfin Filter</strong> is set, use comma- or semicolon-separated source names without the prefix. Putting each name on a new line does not work for sync, even though the form suggests it.</li>
@@ -2603,7 +2603,7 @@
 <h3 id="calendar-not-loading">Calendar Not Loading<a class="headerlink" href="#calendar-not-loading" title="Permanent link">&para;</a></h3>
 <p>A blank Calendar page and a Calendar with no events need different checks. Start by confirming the page is enabled and opens from the right place.</p>
 <ol>
-<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Pages</strong> → <strong>Calendar Page</strong></a>, turn on <strong>Enable Calendar Page</strong>, click <strong>Save Settings</strong>, and reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Pages</strong> → <strong>Calendar Page</strong></a>, turn on <strong>Enable Calendar Page</strong>, and reload the web client.</li>
 <li>Verify at least one source: a complete enabled Sonarr/Radarr instance, or both <strong>Shoko URL</strong> and <strong>Shoko API Key</strong>. A Shoko-only Calendar needs neither Sonarr nor Radarr. <strong>Enable *arr Links on Detail Pages</strong> is not required.</li>
 <li>Check how you are opening it: standalone, Plugin Pages, native Home tab, or Custom Tabs. Use the matching entry point; see <a href="../arr-settings/#page-placement">page placement</a>.</li>
 <li>Distinguish a blank/unready page from <strong>No upcoming releases</strong>. The former points to client injection or placement; the latter can be successful loading with no visible events.</li>
@@ -2708,7 +2708,7 @@
 <p>The item-menu <strong>Search in Sonarr/Radarr</strong>, <strong>Interactive Search</strong>, and <strong>Manage</strong> rows are administrator tools. Check the switches and the item first if they are missing.</p>
 <ol>
 <li>Sign in as a Jellyfin administrator.</li>
-<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, turn on <strong>Enable Search in the item menu</strong>. <strong>Manage</strong> also needs <strong>Enable Manage (monitor and add)</strong>. Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, turn on <strong>Enable Search in the item menu</strong>. <strong>Manage</strong> also needs <strong>Enable Manage (monitor and add)</strong>. Reload the web client.</li>
 <li>Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has <strong>URL</strong> and <strong>API Key</strong>.</li>
 <li>Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. <strong>Interactive Search</strong> isn't offered for a whole series; open a season or an episode.</li>
 <li>On the TV layout, if a card's menu has no rows, open the item's details page and use its <strong>More</strong> button.</li>
@@ -2779,7 +2779,7 @@
 <p>The download ring and the import pickup are administrator tools that ride on Search and Manage.</p>
 <ol>
 <li>Sign in as a Jellyfin administrator.</li>
-<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, check that <strong>Enable Search in the item menu</strong> is on, and <strong>Show download progress on artwork</strong> or <strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong> is on. Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, check that <strong>Enable Search in the item menu</strong> is on, and <strong>Show download progress on artwork</strong> or <strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong> is on. Reload the web client.</li>
 <li>Check that an enabled Sonarr or Radarr card has <strong>URL</strong> and <strong>API Key</strong>, and that the title is in that instance's download queue (<strong>Downloads</strong> page or the arr's <strong>Activity</strong> → <strong>Queue</strong>).</li>
 </ol>
 <table>
@@ -2811,7 +2811,7 @@
 <td>Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring.</td>
 </tr>
 <tr>
-<td><strong>Path Mappings</strong> shows a line in red, or <strong>Save Settings</strong> names a line</td>
+<td><strong>Path Mappings</strong> shows a line in red, or <strong>Apply</strong> names a line</td>
 <td>Each line needs exactly one <code>|</code> and an absolute path on both sides, with no <code>.</code> or <code>..</code> folder name and no control character such as a tab. The server ignores that line until it is fixed.</td>
 </tr>
 </tbody>

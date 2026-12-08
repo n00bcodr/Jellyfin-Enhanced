@@ -3025,7 +3025,7 @@
 <details class="info">
 <summary>Shortcut behavior and admin bindings</summary>
 <p>Modifier-only presses are ignored. Conflicts and reserved native player bindings are rejected with a red shake; a dot marks personal overrides. Changes save in your server-side <code>shortcuts.json</code>. If your overrides could not be loaded when the page opened, the keys are shown read-only until you reload.</p>
-<p>Administrators can set server bindings in <a href="../../open-in-jellyfin/?tab=keyboard&amp;card=keyboard-shortcuts"><strong>Keyboard → Keyboard Shortcuts</strong></a> using its recorder, then <strong>Save Settings</strong>. While recording there, <span class="keys"><kbd class="key-delete">Del</kbd></span> disables an action and <span class="keys"><kbd class="key-backspace">Backspace</kbd></span> restores its stock binding. Existing personal overrides still take precedence.</p>
+<p>Administrators can set server bindings in <a href="../../open-in-jellyfin/?tab=keyboard&amp;card=keyboard-shortcuts"><strong>Keyboard → Keyboard Shortcuts</strong></a> using its recorder. While recording there, <span class="keys"><kbd class="key-delete">Del</kbd></span> disables an action and <span class="keys"><kbd class="key-backspace">Backspace</kbd></span> restores its stock binding. Existing personal overrides still take precedence.</p>
 <p>Held <span class="keys"><kbd class="key-c">C</kbd></span> or <span class="keys"><kbd class="key-v">V</kbd></span> does not repeatedly cycle tracks. Frame stepping uses media frame-rate metadata. When it is missing, JE falls back to 24 fps and shows a notice.</p>
 <p><strong>Cycle Aspect Ratio</strong> stores Jellyfin's aspect ratio in this browser and adjusts graphical-subtitle canvases. <strong>Show Playback Info</strong> refreshes the statistics overlay every second while open. <strong>Skip Intro/Outro</strong> seeks past the segment containing the current position, including other segment types, and falls back to an available native skip button. It is independent of auto-skip settings.</p>
 </details>
@@ -3328,7 +3328,7 @@
 <h3 id="player-ratings">Player Ratings<a class="headerlink" href="#player-ratings" title="Permanent link">&para;</a></h3>
 <p>See Jellyfin's community/critic scores in the player or briefly show age-rating information when playback starts. These are admin controls, independent of poster-tag switches.</p>
 <p><strong>How to use:</strong> Start playback to see the optional startup badge; reveal the player controls to see score chips beside the time information.</p>
-<p>Admin <a href="../../open-in-jellyfin/?tab=display&amp;card=media-tags"><strong>Display → Media Tags</strong></a> and <a href="../../open-in-jellyfin/?tab=playback&amp;card=player-behaviour"><strong>Playback → Player Behaviour</strong></a>, respectively; every option and default is in <a href="../enhanced-settings/#playback-defaults">Enhanced settings → Playback defaults</a>.</p>
+<p>Admin <a href="../../open-in-jellyfin/?jeSection=media-tags"><strong>Media Tags</strong></a> and <a href="../../open-in-jellyfin/?tab=playback&amp;card=player-behaviour"><strong>Playback → Player Behaviour</strong></a>, respectively; every option and default is in <a href="../enhanced-settings/#playback-defaults">Enhanced settings → Playback defaults</a>.</p>
 <details class="note">
 <summary>Rating metadata and visibility</summary>
 <p>Available metadata determines what appears. Episodes can use series data for missing age rating/genres and incorporate series advisory tags. These controls have no personal-panel toggle. <a href="../../spoiler-guard/spoiler-guard-features/">Spoiler Guard</a> can suppress protected information.</p>
@@ -3721,9 +3721,9 @@
 <p>Add Material icons and image logos to supported dashboard plugin links, plus optional links to other configuration pages.</p>
 <p><strong>How to use:</strong></p>
 <ol>
-<li>Enable <strong>Custom Plugin Menu Icons</strong> and save/reload.</li>
+<li>Enable <strong>Custom Plugin Menu Icons</strong> and reload.</li>
 <li>For additional links, fill in <strong>Sidebar Custom Links</strong> using the format below.</li>
-<li>Use <strong>Test Links</strong> to preview temporary sidebar entries until refresh. <strong>Save Settings</strong> persists them.</li>
+<li>Use <strong>Test Links</strong> to preview temporary sidebar entries until refresh. The links themselves save when you leave the box.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/other/plugin-icons.webp"><img alt="Dashboard plugin icons and custom-link configuration" src="../../images/other/plugin-icons.webp" /></a></p>
 <table>

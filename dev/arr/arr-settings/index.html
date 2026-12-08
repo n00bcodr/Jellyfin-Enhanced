@@ -2663,7 +2663,7 @@
 <ol>
 <li>Configure your services under <strong>Jellyfin Enhanced</strong> → <a href="../../open-in-jellyfin/?tab=arr"><strong>*arr</strong></a>.</li>
 <li>Choose the features you want to enable.</li>
-<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Addresses and keys wait for <strong>Apply</strong>; everything else saves on its own. Reload the web client.</li>
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Back up your connections</p>
@@ -2714,7 +2714,7 @@
 <li>Expand the card and enter its name, <strong>URL</strong>, and <strong>API Key</strong>.</li>
 <li>Optionally add <strong>URL Mappings (optional)</strong>.</li>
 <li>Click <strong>Test</strong> to check the current <strong>URL</strong> and <strong>API Key</strong>.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Complete both connection fields</p>
@@ -2779,7 +2779,7 @@
 <li>Save an enabled, complete Seerr connection under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=seerr-connection-setup"><strong>Seerr</strong></a>. It needs <strong>Enable Seerr integration</strong> (default off), <strong>Seerr URL(s) (One per line)</strong> (default empty), and <strong>Seerr API Key</strong> (default empty). See <a href="../../seerr/seerr-settings/">Seerr settings</a>.</li>
 <li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=sonarr"><strong>Sonarr</strong></a> or <a href="../../open-in-jellyfin/?tab=arr&amp;card=radarr"><strong>Radarr</strong></a>, click <strong>Import from Seerr</strong>.</li>
 <li>Select the instances and review the <strong>Internal</strong> and <strong>External</strong> Jellyfin addresses used for mapping rows.</li>
-<li>Click <strong>Import Selected</strong>, review the resulting cards, then click <strong>Save Settings</strong>. <strong>Cancel</strong> closes the picker without importing.</li>
+<li>Click <strong>Import Selected</strong>, review the resulting cards, then click <strong>Apply</strong>. <strong>Cancel</strong> closes the picker without importing.</li>
 </ol>
 <details class="info">
 <summary>What the import copies</summary>
@@ -2789,18 +2789,18 @@
 <p>Disable an instance to skip it while keeping its connection.</p>
 <ol>
 <li>Uncheck the summary checkbox.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <details class="info">
 <summary>Editing and removing a disabled instance</summary>
-<p>The card body becomes disabled. Re-enable the checkbox to edit it or use <strong>Remove</strong>. Removal asks for confirmation and takes effect only after <strong>Save Settings</strong>.</p>
+<p>The card body becomes disabled. Re-enable the checkbox to edit it or use <strong>Remove</strong>. Removal asks for confirmation and takes effect only after <strong>Apply</strong>.</p>
 </details>
 <h3 id="url-mappings-per-instance">URL Mappings (per-instance)<a class="headerlink" href="#url-mappings-per-instance" title="Permanent link">&para;</a></h3>
 <p>Use mappings when your browser needs a different service address from the Jellyfin server.</p>
 <ol>
 <li>Open <strong>URL Mappings (optional)</strong> on the instance.</li>
 <li>Enter one <code>jellyfin_url|service_url</code> pair per line. Put the Jellyfin address on the left and the browser-facing service address on the right.</li>
-<li>Click <strong>Validate Mappings</strong>, then <strong>Save Settings</strong>.</li>
+<li>Click <strong>Validate Mappings</strong>, then <strong>Apply</strong>.</li>
 </ol>
 <p>For example:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>https://jellyfin.example.com/jellyfin|https://sonarr.example.com
@@ -2816,7 +2816,7 @@
 <ol>
 <li>Open the instance card and find <strong>Path Mappings (optional)</strong> under <strong>URL Mappings (optional)</strong>.</li>
 <li>Enter one <code>jellyfin_path|arr_path</code> pair per line: the folder as Jellyfin sees it on the left, the same folder as this instance sees it on the right.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <p>For example:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>/media/tv|/data/tv
@@ -2824,14 +2824,14 @@
 </span></code></pre></div>
 <details class="info">
 <summary>Path mapping rules</summary>
-<p>Each line needs exactly one <code>|</code> and a path on both sides. Both paths must be absolute: <code>/media/tv</code> or <code>\media\tv</code>, <code>D:\Movies</code> or <code>D:/Movies</code>, or a network share such as <code>\\nas\tv</code>. A path may not have <code>.</code> or <code>..</code> as a folder name (<code>/media/./tv</code>, <code>/media/../tv</code>) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and <strong>Save Settings</strong> names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.</p>
+<p>Each line needs exactly one <code>|</code> and a path on both sides. Both paths must be absolute: <code>/media/tv</code> or <code>\media\tv</code>, <code>D:\Movies</code> or <code>D:/Movies</code>, or a network share such as <code>\\nas\tv</code>. A path may not have <code>.</code> or <code>..</code> as a folder name (<code>/media/./tv</code>, <code>/media/../tv</code>) and may not contain a control character such as a tab. Blank lines and spaces around a line are dropped. The card flags a bad line as you type and <strong>Apply</strong> names it; the setting is still saved, and the server ignores that line until it is fixed. Mappings are independent per instance. When Jellyfin and the instance use the same paths, leave the field empty.</p>
 </details>
 <h2 id="link-behaviour">Link Behaviour<a class="headerlink" href="#link-behaviour" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=arr&amp;card=arr-ui-links">*arr &gt; *arr UI Links</a></p>
 <p>Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jellyfin. These links are for administrators.</p>
 <ol>
 <li>Turn on <strong>Enable *arr Links on Detail Pages</strong> and choose icons or text.</li>
-<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Reload the web client.</li>
 </ol>
 <table>
 <thead>
@@ -2884,7 +2884,7 @@
 <ol>
 <li>Configure an enabled, named Sonarr or Radarr instance under <a href="../../open-in-jellyfin/?tab=arr&amp;card=sonarr"><strong>Sonarr</strong></a> or <a href="../../open-in-jellyfin/?tab=arr&amp;card=radarr"><strong>Radarr</strong></a>.</li>
 <li>Turn on <strong>Enable Search in the item menu</strong>, and <strong>Enable Manage (monitor and add)</strong> if you want it.</li>
-<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Reload the web client.</li>
 </ol>
 <table>
 <thead>
@@ -2939,7 +2939,7 @@
 <p>Bazarr adds links to its movie and series overviews so you can manage subtitles. You can configure one Bazarr connection.</p>
 <ol>
 <li>Enter <strong>Bazarr URL</strong> and, if needed, <strong>Bazarr URL Mappings</strong>.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <table>
 <thead>
@@ -2982,7 +2982,7 @@
 <ol>
 <li>Open <a href="../../open-in-jellyfin/?tab=arr&amp;card=shoko"><strong>*arr</strong> → <strong>Shoko</strong></a> and enter <strong>Shoko URL</strong> and <strong>Shoko API Key</strong>.</li>
 <li>Optionally configure <strong>Shoko URL Mappings</strong>.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>Click <strong>Apply</strong>.</li>
 <li>Enable Calendar under <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Pages</strong></a>. No Sonarr/Radarr connection is needed for a Shoko-only Calendar.</li>
 </ol>
 <h3 id="instance-fields_1">Instance Fields<a class="headerlink" href="#instance-fields_1" title="Permanent link">&para;</a></h3>
@@ -3054,7 +3054,7 @@
 <ol>
 <li>Turn on <strong>Enable Tags Sync</strong>.</li>
 <li>Choose a nonempty <strong>Tag Prefix</strong> and review cleanup. Filters are under <strong>Tag Filters</strong>.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>The change saves on its own.</li>
 <li>Run <strong>Sync Tags from *arr to Jellyfin</strong> from <strong>Scheduled Tasks</strong>.</li>
 <li>Add your own trigger for recurring runs; there are no default triggers.</li>
 </ol>
@@ -3119,7 +3119,7 @@
 <ol>
 <li>Turn on <strong>Enable Calendar Page</strong>.</li>
 <li>Choose page placement and display options.</li>
-<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Reload the web client.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/calendar-options.webp"><img alt="Calendar weekday, time and visibility defaults" src="../../images/admin/calendar-options.webp" /></a></p>
 <table>
@@ -3206,7 +3206,7 @@
 <ol>
 <li>Turn on <strong>Enable Requests Page</strong>.</li>
 <li>Choose sections, access rules, placement, and refresh options.</li>
-<li>Click <strong>Save Settings</strong> and reload the web client.</li>
+<li>Reload the web client.</li>
 </ol>
 <p>These are admin (server) settings:</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/requests-options.webp"><img alt="Requests page downloads, issues and history settings" src="../../images/admin/requests-options.webp" /></a></p>

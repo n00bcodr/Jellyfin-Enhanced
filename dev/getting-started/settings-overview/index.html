@@ -768,6 +768,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The admin configuration page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saving-and-undo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Saving and undo
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2419,11 +2436,20 @@
 <h2 id="the-admin-configuration-page">The admin configuration page<a class="headerlink" href="#the-admin-configuration-page" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Dashboard → Plugins → Jellyfin Enhanced</strong> as an administrator. On Jellyfin 12 the plugin's navigation entry goes straight there; on 10.11, open the installed plugin's configuration. <a href="../../open-in-jellyfin/?tab=overview">Open it on your server</a></p>
 <ol>
-<li>Find a setting with <strong>Search settings...</strong> or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. <strong>Descriptions</strong> shows or hides the explanatory text.</li>
-<li>Check the unsaved indicator, then click <strong>Save Settings</strong>.</li>
+<li>Find a setting with <strong>Search settings...</strong> or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. <strong>Descriptions</strong> shows or hides the explanatory text; while it is off, the information icon in a card's title shows that card's text. Longer descriptions show their first sentence, and <strong>More</strong> shows the rest.</li>
+<li>Change it. It saves on its own; see <a href="#saving-and-undo">Saving and undo</a>.</li>
 <li>Refresh affected web clients.</li>
 </ol>
-<p>The <strong>Media Tags</strong> tab is the exception: it saves each change as you make it and previews what a new user will see. See <a href="../../enhanced/tags/">Tags &amp; badges</a>.</p>
+<p>The <strong>Media Tags</strong> tab previews what a new user will see, and its changes join the same list. See <a href="../../enhanced/tags/">Tags &amp; badges</a>.</p>
+<h3 id="saving-and-undo">Saving and undo<a class="headerlink" href="#saving-and-undo" title="Permanent link">&para;</a></h3>
+<p>There is no Save button. Switches and lists save as soon as you change them, and text boxes when you leave them. A card in the corner says what was saved, then shrinks to a <strong>History</strong> button:</p>
+<ul>
+<li><strong>Undo</strong> takes back the latest change. Press it again to take back the one before.</li>
+<li><strong>History</strong> opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. <strong>Undo</strong> takes back only that change; it is not offered when a later change touched the same setting. <strong>Undo this and everything above</strong> (shown when you point at a change) and <strong>Undo all</strong> first show you what will revert.</li>
+<li>If someone else changed the same setting in the meantime, you are asked before it is overwritten.</li>
+</ul>
+<p>Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click <strong>Apply</strong>, so you can enter an address and its key together. <strong>Discard</strong> drops them. Applied changes are not in the undo list.</p>
+<p>The list is forgotten when the page is reloaded. Undo restores the setting only: anything the change already caused, such as a request sent or a file written, stays.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/overview.webp"><img alt="Enhanced administrator Overview tab" src="../../images/admin/overview.webp" /></a></p>
 <table>
 <thead>
@@ -2523,7 +2549,8 @@
 </div>
 </div>
 </div>
-<p>In <strong>Overview</strong>, the What's New notice links to the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed as <strong>Media Tags &gt; <em>section</em></strong> and open the Media Tags tab at that section. Use the release-notes link for the full changelog.</p>
+<p>In <strong>Overview</strong>, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed under <strong>Media Tags</strong> and open the Media Tags tab at that section. <strong>Hide</strong> collapses the notice until the next plugin version, and the close button dismisses it. Use <strong>Release notes</strong> for the full changelog.</p>
+<p>Until Seerr is connected, the Seerr tab lists the names of the cards that become available. Search and the sidebar still show them.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/other/whats-new.webp"><img alt="Administrator What's New notice with links to settings groups" src="../../images/other/whats-new.webp" /></a></p>
 <details class="info">
 <summary>Admin page details</summary>
@@ -2579,7 +2606,7 @@
   </figure></p>
 </li>
 <li>
-<p>Change a preference using its control. Personal changes save as you make them; there is no admin-style <strong>Save Settings</strong> button here.</p>
+<p>Change a preference using its control. Personal changes save as you make them; there is no Save button here.</p>
 </li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/getting-started/panel-desktop.webp"><img alt="Enhanced user panel with section navigation and search" src="../../images/getting-started/panel-desktop.webp" /></a></p>
@@ -2662,7 +2689,7 @@
 </details>
 <h2 id="admin-defaults-and-personal-overrides">Admin defaults and personal overrides<a class="headerlink" href="#admin-defaults-and-personal-overrides" title="Permanent link">&para;</a></h2>
 <p>JE saves your starting preferences the first time your account loads JE. Changing admin defaults later doesn't replace those saved preferences, even if you never customize anything. To push new defaults to existing users, use <a href="#apply-defaults-to-existing-users">Apply defaults to existing users</a>.</p>
-<p>To set starting preferences for accounts that haven't loaded JE yet, change them on the admin page and click <strong>Save Settings</strong>. To customize your own account, use the personal Enhanced panel.</p>
+<p>To set starting preferences for accounts that haven't loaded JE yet, change them on the admin page. To customize your own account, use the personal Enhanced panel.</p>
 <div class="admonition note">
 <p class="admonition-title">Server features control availability</p>
 <p>A personal preference can't enable a page or integration that's disabled on the server. If a child control is disabled, turn on or configure its required parent switch, key, or companion plugin first.</p>
@@ -2701,7 +2728,7 @@
 <details class="info">
 <summary>How starting values are chosen</summary>
 <p>JE creates a missing <code>settings.json</code> using current admin defaults. Settings without admin defaults use built-in defaults.</p>
-<p>Client fallbacks fill in missing values. An ordinary <strong>Save Settings</strong> updates the server configuration. <strong>Default UI Language → System Default</strong> stores an empty value.</p>
+<p>Client fallbacks fill in missing values. Saving a setting updates the server configuration. <strong>Default UI Language → System Default</strong> stores an empty value.</p>
 </details>
 <h3 id="apply-defaults-to-existing-users">Apply defaults to existing users<a class="headerlink" href="#apply-defaults-to-existing-users" title="Permanent link">&para;</a></h3>
 <p>Saving admin defaults changes what new users start with. Existing users keep their saved choices until you apply the change.</p>

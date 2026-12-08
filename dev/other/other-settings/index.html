@@ -2696,7 +2696,7 @@
 
 <h1 id="other-settings">Other Settings<a class="headerlink" href="#other-settings" title="Permanent link">&para;</a></h1>
 <p>Use these controls to personalize Jellyfin and manage your server. Unless marked per-user, they are administrator settings. See <a href="../other-features/">Other Features</a> for usage and <a href="../../getting-started/settings-overview/">Settings Overview</a> for personal defaults and overrides.</p>
-<p>Click <strong>Save Settings</strong> and reload the web client after changing configuration fields. Branding uploads and cache actions apply separately.</p>
+<p>Changes save as you make them (addresses, keys, maintenance mode and usage statistics wait for <strong>Apply</strong>). Reload the web client after changing configuration fields. Branding uploads and cache actions apply separately.</p>
 <table>
 <thead>
 <tr>
@@ -2737,7 +2737,7 @@
 <li>Check the preview and measured dimensions where available, then reload. Use <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-f5">F5</kbd></span> if an old image remains cached.</li>
 <li>Upload again to replace a slot, or use its trash button to delete the custom file immediately. Reload after either action.</li>
 </ol>
-<p><strong>Save Settings</strong> applies configuration fields; uploads do not wait for it.</p>
+<p>Configuration fields save from the settings page; uploads are stored as soon as you pick them.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/branding-assets.webp"><img alt="Custom Image Assets with five branding slots showing uploaded previews and measured sizes" src="../../images/admin/branding-assets.webp" /></a></p>
 <table>
 <thead>
@@ -2820,7 +2820,7 @@
 <h2 id="icon-settings">Icon Settings<a class="headerlink" href="#icon-settings" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=display">Display</a></p>
 <p>Choose the icons you see in JE's panel headings and toast notifications.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=icons-theme"><strong>Display</strong> → <strong>Icons &amp; Theme</strong></a>, turn on <strong>Use Icons in UI</strong>, and choose <strong>Icon Style</strong>. Click <strong>Save Settings</strong> and reload.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=icons-theme"><strong>Display</strong> → <strong>Icons &amp; Theme</strong></a>, turn on <strong>Use Icons in UI</strong>, and choose <strong>Icon Style</strong>. Reload.</p>
 <table>
 <thead>
 <tr>
@@ -2861,7 +2861,7 @@
 <li>
 <p>Use <strong>Test Links</strong> to preview entered links in the current window until refresh.</p>
 </li>
-<li>Click <strong>Save Settings</strong> to persist your configuration, then reload.</li>
+<li>Leave the box so the links save, then reload.</li>
 </ol>
 <table>
 <thead>
@@ -2923,7 +2923,7 @@
 <h2 id="active-streams-widget">Active Streams Widget<a class="headerlink" href="#active-streams-widget" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras">Extras</a></p>
 <p>See who is watching and open their current session details from Jellyfin's header.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=active-streams"><strong>Extras</strong> → <strong>Active Streams</strong></a> and turn on <strong>Active Streams Header Widget</strong>. Click <strong>Save Settings</strong>, reload, and open the widget; use <strong>Refresh</strong> for current data.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=active-streams"><strong>Extras</strong> → <strong>Active Streams</strong></a> and turn on <strong>Active Streams Header Widget</strong>. Reload, and open the widget; use <strong>Refresh</strong> for current data.</p>
 <table>
 <thead>
 <tr>
@@ -2960,7 +2960,7 @@
 <ol>
 <li>Open admin <a href="../../open-in-jellyfin/?tab=playback&amp;card=shortcuts-panel-toast-timing"><strong>Playback</strong> → <strong>Shortcuts Panel &amp; Toast Timing</strong></a> and enter durations in milliseconds.</li>
 <li>Try <strong>Preview autoclose</strong> and <strong>Preview toast</strong>. They use your unsaved inputs.</li>
-<li>Click <strong>Save Settings</strong> and reload.</li>
+<li>Reload.</li>
 </ol>
 <table>
 <thead>
@@ -2991,7 +2991,7 @@
 <h2 id="letterboxd-integration">Letterboxd Integration<a class="headerlink" href="#letterboxd-integration" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras">Extras</a></p>
 <p>Add a <strong>Letterboxd</strong> link to supported movie and person detail pages.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a>, turn on <strong>Enable Letterboxd Links</strong>, and optionally enable <strong>Show link as text</strong>. Click <strong>Save Settings</strong> and reload.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a>, turn on <strong>Enable Letterboxd Links</strong>, and optionally enable <strong>Show link as text</strong>. Reload.</p>
 <table>
 <thead>
 <tr>
@@ -3024,7 +3024,7 @@
 <h2 id="metadata-icons">Metadata Icons<a class="headerlink" href="#metadata-icons" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras&amp;card=metadata-icons-sidebar-links">Extras &gt; Metadata Icons &amp; Sidebar Links</a></p>
 <p>Show supported metadata and external links as icons on item detail pages.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a> and turn on <strong>Enable Metadata Icons (Druidblack)</strong>. Click <strong>Save Settings</strong>, reload, and inspect an item's metadata and external links.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a> and turn on <strong>Enable Metadata Icons (Druidblack)</strong>. Reload, and inspect an item's metadata and external links.</p>
 <table>
 <thead>
 <tr>
@@ -3054,13 +3054,13 @@
 <li>Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=mdblist-ratings"><strong>Display</strong> → <strong>MDBList Ratings</strong></a> and turn on <strong>Enable MDBList Ratings</strong>.</li>
 <li>Enter <strong>MDBList API Key</strong> and click <strong>Check</strong>. This tests the entered key before saving and shows account quota/reset information.</li>
 <li>Leave <strong>Show Ratings Row on Item Details</strong> on for badges. Open <strong>Configure ratings shown</strong> to select and reorder them with the up/down controls.</li>
-<li>Click <strong>Save Settings</strong> and reload.</li>
+<li>Click <strong>Apply</strong> and reload.</li>
 </ol>
 <h3 id="fetch-then-sync">Fetch, then sync<a class="headerlink" href="#fetch-then-sync" title="Permanent link">&para;</a></h3>
 <p>After setting up the master switch and key above:</p>
 <ol>
 <li>Enable <strong>Fetch Ratings from MDBList</strong>, choose a reserve, and enable <strong>Sync Ratings from MDBList to Jellyfin</strong> if you want Jellyfin fields populated.</li>
-<li>Choose primary/fallback sources, review overwrite behavior, and click <strong>Save Settings</strong>.</li>
+<li>Choose primary/fallback sources and review overwrite behavior.</li>
 <li>Under <strong>Dashboard</strong> → <strong>Scheduled Tasks</strong>, run <strong>Fetch Ratings from MDBList</strong>, then <strong>Sync Ratings from MDBList to Jellyfin</strong>. Add your own triggers for recurring runs; neither supplies one by default.</li>
 </ol>
 <h3 id="display-controls">Display controls<a class="headerlink" href="#display-controls" title="Permanent link">&para;</a></h3>
@@ -3259,7 +3259,7 @@
 <ol>
 <li>Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=content-warnings-doesthedogdie"><strong>Display</strong> → <strong>Content Warnings (DoesTheDogDie)</strong></a> and turn on <strong>Show Content Warnings</strong>.</li>
 <li>Enter <strong>DoesTheDogDie API Key</strong>, from your account profile on doesthedogdie.com.</li>
-<li>Click <strong>Save Settings</strong> and reload.</li>
+<li>Click <strong>Apply</strong> and reload.</li>
 </ol>
 <table>
 <thead>
@@ -3294,7 +3294,7 @@
 <h2 id="splash-screen">Splash Screen<a class="headerlink" href="#splash-screen" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras">Extras</a></p>
 <p>Show your logo on JE's loading overlay, with a decorative progress bar.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=custom-image-assets"><strong>Extras</strong> → <strong>Custom Image Assets</strong></a>, turn on <strong>Enable Splash Screen Override</strong>, and enter <strong>Splash Screen Image URL</strong>. Check that the URL opens an image in your browser, then click <strong>Save Settings</strong> and reload.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=custom-image-assets"><strong>Extras</strong> → <strong>Custom Image Assets</strong></a>, turn on <strong>Enable Splash Screen Override</strong>, and enter <strong>Splash Screen Image URL</strong>. Check that the URL opens an image in your browser, then reload.</p>
 <table>
 <thead>
 <tr>
@@ -3327,7 +3327,7 @@
 <p>Choose a starting language for JE's interface. Users can save a personal choice that overrides the admin default.</p>
 <p><strong>How to use:</strong></p>
 <ul>
-<li><strong>Administrator default:</strong> Choose <strong>Default UI Language</strong>, and click <strong>Save Settings</strong>.</li>
+<li><strong>Administrator default:</strong> Choose <strong>Default UI Language</strong>.</li>
 <li><strong>Personal choice:</strong> Open the Enhanced panel → <strong>Language Settings</strong> and choose <strong>Display Language</strong>. A change saves your preference and browser language key, then reloads.</li>
 </ul>
 <p><strong>Administrator setting:</strong></p>
@@ -3461,7 +3461,7 @@
 <ol>
 <li>Enter the banner and session messages, then choose <strong>Action</strong> and <strong>Affected Users</strong>.</li>
 <li>Set <strong>Duration (minutes)</strong> and turn on <strong>Enable Maintenance Mode</strong>.</li>
-<li>Click <strong>Save Settings</strong>. To end the window, turn off <strong>Enable Maintenance Mode</strong> and save again.</li>
+<li>Click <strong>Apply</strong>. To end the window, turn off <strong>Enable Maintenance Mode</strong> and click <strong>Apply</strong> again.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/maintenance.webp"><img alt="Maintenance Mode settings with manual and scheduled window controls, both switched off" src="../../images/admin/maintenance.webp" /></a>
 <em>The capture has both manual <strong>Action</strong> boxes unchecked; <strong>Disable user accounts</strong> is on by default.</em></p>
@@ -3532,7 +3532,7 @@
 <ol>
 <li>Turn on <strong>Enable daily maintenance window</strong> and choose <strong>Start time</strong> and <strong>End time</strong>.</li>
 <li>Check the server time and UTC offset shown under the time fields.</li>
-<li>Choose scheduled messages and <strong>Scheduled Action</strong>, then click <strong>Save Settings</strong>.</li>
+<li>Choose scheduled messages and <strong>Scheduled Action</strong>, then click <strong>Apply</strong>.</li>
 </ol>
 <table>
 <thead>
@@ -3600,7 +3600,7 @@
 <ol>
 <li>Open admin <a href="../../open-in-jellyfin/?tab=admin&amp;card=usage-statistics"><strong>Admin</strong> → <strong>Usage Statistics</strong></a> and turn on <strong>Share Anonymous Usage Statistics</strong>. On first enabling it, the form selects all three categories.</li>
 <li>Uncheck any categories you do not want and inspect <strong>Preview</strong>.</li>
-<li>Click <strong>Save Settings</strong> to opt in.</li>
+<li>Click <strong>Apply</strong> to opt in.</li>
 </ol>
 <table>
 <thead>
@@ -3650,7 +3650,7 @@
 <h2 id="developer-settings">Developer Settings<a class="headerlink" href="#developer-settings" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=admin&amp;card=developer-settings">Admin &gt; Developer Settings</a></p>
 <p>Use <strong>Dev Mode</strong> when developing JE scripts. Leave it off for normal use.</p>
-<p><strong>How to use:</strong> Change <strong>Dev Mode</strong>, click <strong>Save Settings</strong>, and reload.</p>
+<p><strong>How to use:</strong> Change <strong>Dev Mode</strong>, and reload.</p>
 <table>
 <thead>
 <tr>

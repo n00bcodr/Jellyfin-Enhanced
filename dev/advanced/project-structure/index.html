@@ -3192,67 +3192,68 @@
 </span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>│   ├── TagHiddenValues.cs         # Hidden tags: the hidden Tag Styles labels, validation and each chip's label
 </span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│   ├── TagTextOverrides.cs        # Tag text: the words a Tag Styles label's chips show instead of their own
 </span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>│   ├── UserConfigurationManager.cs
-</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│   ├── configPage.html
-</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│   ├── mediaTagsPage.html          # Old Media Tags page address: forwards to the Media Tags tab
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│   ├── jeAdmin.js                      # Settings engine: sidebar, rendering, load/save, dialogs
-</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│   ├── jeAdmin.css
-</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│   ├── admin/
-</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>│   │   ├── sections.js                 # Every settings card
-</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>│   │   ├── sections.css
-</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>│   │   └── per-user.js                 # Generated list of settings users also hold personally
-</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>│   └── whats-new-seed.json
-</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>├── Controllers/
-</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>│   ├── JellyfinEnhancedController.cs  # Most plugin endpoints
-</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>│   └── CatchUpController.cs           # Catch Up event recording and admin reads
-</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>├── PluginPages/                      # Seven embedded page wrappers
-</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>├── Helpers/
-</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>│   └── Jellyseerr/                   # Seerr HTTP, permissions, imports, parental rules
-</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>├── Extensions/                       # Repository, database and user API adapters
-</span><span id="__span-0-33"><a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>├── EventHandlers/                    # Playback and user topology consumers/hooks
-</span><span id="__span-0-34"><a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>├── Model/
-</span><span id="__span-0-35"><a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>│   ├── Arr/
-</span><span id="__span-0-36"><a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>│   └── Jellyseerr/
-</span><span id="__span-0-37"><a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>├── ScheduledTasks/                   # Dashboard tasks and MDBList fetch runner
-</span><span id="__span-0-38"><a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>├── Services/
-</span><span id="__span-0-39"><a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>│   ├── Identity/
-</span><span id="__span-0-40"><a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>│   ├── PosterTags/
-</span><span id="__span-0-41"><a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>│   │   ├── Rendering/
-</span><span id="__span-0-42"><a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>│   │   └── Resolution/
-</span><span id="__span-0-43"><a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>│   └── SpoilerGuard/
-</span><span id="__span-0-44"><a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>├── Assets/
-</span><span id="__span-0-45"><a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>│   ├── PosterTags/                   # Generated, embedded rendering assets
-</span><span id="__span-0-46"><a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>│   └── TagPresets/                   # Built-in Media Tags presets (embedded JSON)
-</span><span id="__span-0-47"><a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>└── js/
-</span><span id="__span-0-48"><a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>    ├── plugin.js
-</span><span id="__span-0-49"><a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>    ├── component-scripts.json        # Ordered list of every component module
-</span><span id="__span-0-50"><a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>    ├── component-groups.json         # Which modules load together, and when (see Component groups)
-</span><span id="__span-0-51"><a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>    ├── fonts/                        # Full and subset Material Symbols WOFF2 files
-</span><span id="__span-0-52"><a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>    ├── locales/                      # 33 bundled JSON files, including regional variants
-</span><span id="__span-0-53"><a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>    ├── core/                         # Shared browser primitives
-</span><span id="__span-0-54"><a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>    ├── enhanced/
-</span><span id="__span-0-55"><a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>    │   ├── bookmarks/
-</span><span id="__span-0-56"><a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>    │   ├── catchup/
-</span><span id="__span-0-57"><a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>    │   ├── hiddencontent/
-</span><span id="__span-0-58"><a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>    │   ├── homeremoval/
-</span><span id="__span-0-59"><a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>    │   ├── itemdetails/
-</span><span id="__span-0-60"><a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>    │   ├── player/
-</span><span id="__span-0-61"><a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>    │   ├── admintags/              # Media Tags tab of the configuration page (admin, not in the bundle)
-</span><span id="__span-0-62"><a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>    │   │   └── sections/
-</span><span id="__span-0-63"><a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>    │   ├── settingspanel/
-</span><span id="__span-0-64"><a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>    │   └── spoilerguard/
-</span><span id="__span-0-65"><a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>    ├── jellyseerr/
-</span><span id="__span-0-66"><a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>    │   ├── discovery/
-</span><span id="__span-0-67"><a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>    │   ├── moreinfo/
-</span><span id="__span-0-68"><a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>    │   ├── recommendations/
-</span><span id="__span-0-69"><a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>    │   └── ui/
-</span><span id="__span-0-70"><a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>    ├── arr/
-</span><span id="__span-0-71"><a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>    │   ├── calendar/
-</span><span id="__span-0-72"><a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>    │   └── requests/
-</span><span id="__span-0-73"><a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>    ├── awards/
-</span><span id="__span-0-74"><a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>    ├── tags/
-</span><span id="__span-0-75"><a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>    ├── elsewhere/
-</span><span id="__span-0-76"><a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>    ├── extras/
-</span><span id="__span-0-77"><a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>    └── others/
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│   ├── configPage.html                 # Page markup; loads page.js and jeAdmin.js
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│   ├── page/                           # The page script, served as one file (see page/README.md)
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│   ├── mediaTagsPage.html          # Old Media Tags page address: forwards to the Media Tags tab
+</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│   ├── jeAdmin.js                      # Settings engine: sidebar, rendering, load/save, dialogs
+</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│   ├── jeAdmin.css
+</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>│   ├── admin/
+</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>│   │   ├── sections.js                 # Every settings card
+</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>│   │   ├── sections.css
+</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>│   │   └── per-user.js                 # Generated list of settings users also hold personally
+</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>│   └── whats-new-seed.json
+</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>├── Controllers/
+</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>│   ├── JellyfinEnhancedController.cs  # Most plugin endpoints
+</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>│   └── CatchUpController.cs           # Catch Up event recording and admin reads
+</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>├── PluginPages/                      # Seven embedded page wrappers
+</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>├── Helpers/
+</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>│   └── Jellyseerr/                   # Seerr HTTP, permissions, imports, parental rules
+</span><span id="__span-0-33"><a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>├── Extensions/                       # Repository, database and user API adapters
+</span><span id="__span-0-34"><a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>├── EventHandlers/                    # Playback and user topology consumers/hooks
+</span><span id="__span-0-35"><a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>├── Model/
+</span><span id="__span-0-36"><a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>│   ├── Arr/
+</span><span id="__span-0-37"><a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>│   └── Jellyseerr/
+</span><span id="__span-0-38"><a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>├── ScheduledTasks/                   # Dashboard tasks and MDBList fetch runner
+</span><span id="__span-0-39"><a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>├── Services/
+</span><span id="__span-0-40"><a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>│   ├── Identity/
+</span><span id="__span-0-41"><a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>│   ├── PosterTags/
+</span><span id="__span-0-42"><a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>│   │   ├── Rendering/
+</span><span id="__span-0-43"><a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>│   │   └── Resolution/
+</span><span id="__span-0-44"><a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>│   └── SpoilerGuard/
+</span><span id="__span-0-45"><a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>├── Assets/
+</span><span id="__span-0-46"><a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>│   ├── PosterTags/                   # Generated, embedded rendering assets
+</span><span id="__span-0-47"><a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>│   └── TagPresets/                   # Built-in Media Tags presets (embedded JSON)
+</span><span id="__span-0-48"><a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>└── js/
+</span><span id="__span-0-49"><a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>    ├── plugin.js
+</span><span id="__span-0-50"><a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>    ├── component-scripts.json        # Ordered list of every component module
+</span><span id="__span-0-51"><a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>    ├── component-groups.json         # Which modules load together, and when (see Component groups)
+</span><span id="__span-0-52"><a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>    ├── fonts/                        # Full and subset Material Symbols WOFF2 files
+</span><span id="__span-0-53"><a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>    ├── locales/                      # 33 bundled JSON files, including regional variants
+</span><span id="__span-0-54"><a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>    ├── core/                         # Shared browser primitives
+</span><span id="__span-0-55"><a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>    ├── enhanced/
+</span><span id="__span-0-56"><a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>    │   ├── bookmarks/
+</span><span id="__span-0-57"><a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>    │   ├── catchup/
+</span><span id="__span-0-58"><a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>    │   ├── hiddencontent/
+</span><span id="__span-0-59"><a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>    │   ├── homeremoval/
+</span><span id="__span-0-60"><a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>    │   ├── itemdetails/
+</span><span id="__span-0-61"><a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>    │   ├── player/
+</span><span id="__span-0-62"><a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>    │   ├── admintags/              # Media Tags tab of the configuration page (admin, not in the bundle)
+</span><span id="__span-0-63"><a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>    │   │   └── sections/
+</span><span id="__span-0-64"><a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>    │   ├── settingspanel/
+</span><span id="__span-0-65"><a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>    │   └── spoilerguard/
+</span><span id="__span-0-66"><a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>    ├── jellyseerr/
+</span><span id="__span-0-67"><a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>    │   ├── discovery/
+</span><span id="__span-0-68"><a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>    │   ├── moreinfo/
+</span><span id="__span-0-69"><a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>    │   ├── recommendations/
+</span><span id="__span-0-70"><a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>    │   └── ui/
+</span><span id="__span-0-71"><a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>    ├── arr/
+</span><span id="__span-0-72"><a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>    │   ├── calendar/
+</span><span id="__span-0-73"><a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>    │   └── requests/
+</span><span id="__span-0-74"><a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>    ├── awards/
+</span><span id="__span-0-75"><a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>    ├── tags/
+</span><span id="__span-0-76"><a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>    ├── elsewhere/
+</span><span id="__span-0-77"><a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>    ├── extras/
+</span><span id="__span-0-78"><a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>    └── others/
 </span></code></pre></div>
 <h3 id="build-targets-and-logging">Build targets and logging<a class="headerlink" href="#build-targets-and-logging" title="Permanent link">&para;</a></h3>
 <p><code>JellyfinEnhanced.csproj</code> uses the root namespace and assembly name <code>Jellyfin.Plugin.JellyfinEnhanced</code>. Directory organization does not always match C# namespaces: for example, services in <code>Services/SpoilerGuard/</code> and <code>Services/Identity/</code> use <code>Jellyfin.Plugin.JellyfinEnhanced.Services</code>. Check declarations rather than deriving namespaces from folders.</p>
@@ -3297,11 +3298,11 @@
 <td>Server settings and administrator defaults.</td>
 </tr>
 <tr>
-<td><code>Configuration/configPage.html</code></td>
-<td>Admin page shell, tab buttons, page script (connection tests, Overview dashboards, load/save for fields the schema marks <code>manual</code>). Media Tags settings are not in its form: they are the <strong>Media Tags</strong> tab, whose content sits after the form and is drawn by <code>js/enhanced/admintags/</code> the first time it opens (<code>jeMountMediaTags</code>). The page's whole-configuration writes run inside <code>JE.adminTags.holdSaves</code>, and links to the page itself open in place. The Display tab's <strong>Media Tags</strong> card summarises it and has no fields.</td>
+<td><code>Configuration/configPage.html</code>, <code>page/*.js</code></td>
+<td>Admin page shell and tab buttons (<code>configPage.html</code>); the page script (connection tests, Overview dashboards, load/save for fields the schema marks <code>manual</code>, and saving as you go with undo in <code>page/42-autosave.js</code>) in <code>page/*.js</code>, served as one script in file name order inside one function. Media Tags settings are not in its form: they are the <strong>Media Tags</strong> tab, whose content sits after the form and is drawn by <code>js/enhanced/admintags/</code> the first time it opens (<code>jeMountMediaTags</code>). The page has no Save button: it posts the settings that changed to <code>admin/settings</code> (maintenance mode, usage statistics, user auto-import, addresses and keys wait for <strong>Apply</strong>), inside <code>JE.adminTags.holdSaves</code>. Links to the page itself open in place.</td>
 </tr>
 <tr>
-<td><code>Configuration/jeAdmin.js</code>, <code>jeAdmin.css</code>, <code>admin/sections.js</code>, <code>admin/sections.css</code>, <code>admin/per-user.js</code></td>
+<td><code>Configuration/jeAdmin.js</code>, <code>jeAdmin.css</code>, <code>admin/sections.js</code>, <code>admin/sections.css</code>, <code>admin/autosave.css</code>, <code>admin/per-user.js</code></td>
 <td>The settings UI: the engine renders every card from <code>sections.js</code>, builds the sidebar and phone drawer, and owns load/save, dialogs and the apply-to-all-users banner. Tabs: <strong>Overview</strong>, <strong>Display</strong>, <strong>Media Tags</strong>, <strong>Elsewhere &amp; Reviews</strong>, <strong>Playback</strong>, <strong>Pages</strong>, <strong>Extras</strong>, <strong>Keyboard</strong>, <strong>Services</strong>, <strong>Seerr</strong>, <strong>*arr</strong>, <strong>Admin</strong>, <strong>Credits</strong>, <strong>Docs</strong>. <code>per-user.js</code> is generated by <code>scripts/generate_per_user_props.py</code>.</td>
 </tr>
 <tr>
@@ -3570,7 +3571,7 @@
 </tr>
 <tr>
 <td><code>admintags/</code></td>
-<td>The configuration page's Media Tags tab, loaded by <code>Configuration/configPage.html</code> when the tab first opens (not listed in <code>component-scripts.json</code>): <code>admin-tags.js</code> (section registry, declarative fields, auto-save, <code>holdSaves</code> for the page's whole-configuration writes, sections, addresses, preview hand-over), <code>admin-tags.css</code>, <code>tag-styles-editor.js</code> (the Tag Styles editor) and <code>sections/*.js</code>, one module per section or Groups panel. See <a href="../admin-media-tags/">Admin Media Tags tab</a>.</td>
+<td>The configuration page's Media Tags tab, loaded by <code>Configuration/page/05-media-tags-tab.js</code> when the tab first opens (not listed in <code>component-scripts.json</code>): <code>admin-tags.js</code> (section registry, declarative fields, auto-save, <code>holdSaves</code> for the page's whole-configuration writes, sections, addresses, preview hand-over), <code>admin-tags.css</code>, <code>tag-styles-editor.js</code> (the Tag Styles editor) and <code>sections/*.js</code>, one module per section or Groups panel. See <a href="../admin-media-tags/">Admin Media Tags tab</a>.</td>
 </tr>
 <tr>
 <td><code>settingspanel/</code></td>

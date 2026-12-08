@@ -3121,7 +3121,7 @@
 <h1 id="jellyfin-enhanceds-api">Jellyfin Enhanced's API<a class="headerlink" href="#jellyfin-enhanceds-api" title="Permanent link">&para;</a></h1>
 <p>Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal settings, retrieve metadata, and work with integrations through HTTP(S) requests. Install and enable the plugin on your server first.</p>
 <p>To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.</p>
-<p>This reference covers the 241 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
+<p>This reference covers the 243 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
 <p>Paths in endpoint tables are relative to <code>/JellyfinEnhanced/</code>. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.</p>
 <details class="note">
 <summary>Which IDs to use</summary>
@@ -5643,6 +5643,12 @@ filter's shape, or not offered on that page.</p>
 <td><code>{Changes:{Field:value}, Expected?:{Field:value}}</code> (PluginConfiguration field names, values as <code>GET /Plugins/{id}/Configuration</code> returns them) → <code>{values:{Field:stored}}</code>. Writes only these fields on top of the configuration the server holds now, through the normal configuration save and inside its critical section: a full configuration save that lands while the request waits is kept, never put back, and so is the server's own write of a field in place (maintenance toggle clear, translation refresh signal, analytics state), which takes the same lock. A field in <code>Expected</code> is the value read before editing it: when the server's value differs from it and from the new value, nothing is written and the answer is <code>409</code> <code>{conflicts:{Field:serverValue}}</code>. Only the Media Tags tab's own fields are accepted (those its section modules declare, <code>Helpers/MediaTagsPageFields.cs</code>); any other field, API keys included, is <code>400</code> naming it, and nothing is written. Each value is checked with the normalisers the server uses for that field (<code>TagLayoutRules</code>, <code>TagShapeRules</code>, <code>LanguageTagDisplay</code>, <code>TagLookValidation</code>, <code>RatingSourceSettings</code>, <code>TagStyleSet</code>, the anchor positions): an unknown, empty or blank layout, density, position, target, preset or source (none of the server's own values has an empty "inherit"), a number outside its range (day windows and cache lifetime 1–365, order 1–99, minimum score 0–10, caps 0–10), a text over its limit (1024 characters unless the field has its own), more than 500 server-wide item looks (<code>TagLookItemOverrides</code>, also refused when an entry would be dropped or merged) or a document the normaliser would drop is <code>400</code> <code>{error:"Invalid value for 'Field': reason."}</code>; accepted values are stored in their canonical spelling and returned. The entire body, including <code>Changes</code>, <code>Expected</code> and JSON escaping, is limited to 8 MiB: a larger one is refused while it is read, before anything is checked or written (Jellyfin's exception middleware answers <code>500</code> "Error processing request."). Used by the Media Tags admin tab and by the item editor's <strong>For everyone</strong> (<code>TagLookItemOverrides</code> only, using the per-entry mutation below).</td>
 </tr>
 <tr>
+<td>POST</td>
+<td><code>admin/settings</code></td>
+<td>Administrator</td>
+<td>Body as <code>admin/configuration</code>, for any setting the configuration page owns (everything except what the server writes for itself: the analytics install credentials and report state, and the custom tag rule key). The page saves each change through it as it is made. Same lock, conflict check (409 with <code>conflicts</code>), side effects and limits; Media Tags fields keep their own contract, others are read by type. 400 for a refused field or value.</td>
+</tr>
+<tr>
 <td>GET</td>
 <td><code>tag-cache/summary</code></td>
 <td>Administrator</td>
@@ -6071,6 +6077,12 @@ filter's shape, or not offered on that page.</p>
 <td><code>Configuration/jeAdmin.js</code></td>
 <td>Anonymous</td>
 <td>Settings engine followed by every <code>Configuration/admin/*.js</code> section file, JavaScript.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>Configuration/page.js</code></td>
+<td>Anonymous</td>
+<td>The configuration page's script: every <code>Configuration/page/*.js</code> inside one function, JavaScript.</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -7282,7 +7294,7 @@ filter's shape, or not offered on that page.</p>
 <p>The authenticated HTML catch-all recognizes exact names <code>calendarPage</code>, <code>downloadsPage</code>, <code>bookmarksPage</code>, <code>hiddenContentPage</code>, <code>recommendationsPage</code>, <code>activityPage</code>, <code>catchUpPage</code>.</p>
 <p>These are resource URLs, separate from Jellyfin web hash navigation or placement in Plugin Pages/Custom Tabs. Unknown names/missing resources return <code>404</code>; absent plugin instance <code>400</code>. See <a href="../../getting-started/pages-and-tabs/">JE Pages &amp; Tabs</a> for placement options.</p>
 <h2 id="full-endpoint-index">Full Endpoint Index<a class="headerlink" href="#full-endpoint-index" title="Permanent link">&para;</a></h2>
-<p>The endpoint tables above enumerate all 241 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
+<p>The endpoint tables above enumerate all 243 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
 <p>For implementation details, <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs">JellyfinEnhancedController.cs</a> implements all indexed routes except <code>catchup/*</code>, which is in <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs">CatchUpController.cs</a>. These upstream source links may advance beyond this versioned reference.</p>
 <h3 id="awards-tag-settings-and-refresh">Awards tag settings and refresh<a class="headerlink" href="#awards-tag-settings-and-refresh" title="Permanent link">&para;</a></h3>
 <p>Admin <code>AwardsTagsEnabled</code> (false) gates enrichment and seeds the per-user <code>AwardsTagsEnabled</code> default. Both settings and <code>AwardsTagsPosition</code> (<code>top-left</code>) follow new-user and reset-all defaults. <code>TagGroupCaps.Awards</code> defaults to 2, supports 0–10 (0 means all), and <code>awards</code> is a valid group in layout profiles, priority order, shape profiles and locked looks.</p>

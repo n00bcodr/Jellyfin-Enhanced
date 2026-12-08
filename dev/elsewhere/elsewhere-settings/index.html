@@ -2863,7 +2863,7 @@
 <li>Enter your <strong>TMDB API Key</strong>. Click <strong>Test</strong> beside it and read the feedback. This checks the entered key through Jellyfin, including an unsaved key; it does not save configuration.</li>
 <li>Turn on <strong>Enable Elsewhere</strong>. Enter the key first if this checkbox is disabled.</li>
 <li>Choose <strong>Default Region</strong>, such as <code>US</code>, <code>GB</code>, <code>DE</code>, or <code>AU</code>. Optionally configure <strong>Default Providers</strong>, <strong>Ignore Providers</strong>, and <strong>Custom Branding</strong>.</li>
-<li>Turn on any review or release-date features you want, then click <strong>Save Settings</strong>.</li>
+<li>Turn on any review or release-date features you want, then click <strong>Apply</strong> to save the key.</li>
 <li>Reload the client and open a supported item detail page.</li>
 </ol>
 <details class="note">
@@ -2938,7 +2938,7 @@
 </table>
 <h3 id="default-region">Default Region<a class="headerlink" href="#default-region" title="Permanent link">&para;</a></h3>
 <p>Choose the main country for your server's provider results.</p>
-<p>Choose <strong>Default Region</strong> and click <strong>Save Settings</strong>. Viewers inherit it until they save <strong>Default Search Country</strong> in the provider panel's <a href="#search-settings">Search Settings</a>.</p>
+<p>Choose <strong>Default Region</strong>. Viewers inherit it until they save <strong>Default Search Country</strong> in the provider panel's <a href="#search-settings">Search Settings</a>.</p>
 <details class="info">
 <summary>Country defaults and suggestions</summary>
 <p>Seerr provider logos and movie release-date preference use the admin country. Your personal country override does not affect them.</p>
@@ -2948,7 +2948,7 @@
 <p>Limit automatic results and Seerr poster logos to the services you want. Leave <strong>Default Providers</strong> blank to allow all TMDB subscription providers.</p>
 <ol>
 <li>Enter provider names, separated by commas or newlines. Copy names exactly, including capitalization.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>The change saves on its own.</li>
 </ol>
 <p>For example:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Netflix,Amazon Prime Video,Disney Plus
@@ -2964,7 +2964,7 @@
 <p>Hide services from automatic results and Seerr poster logos. <strong>Ignore Providers</strong> applies after <strong>Default Providers</strong>, so an exclusion wins even if you allowed that service.</p>
 <ol>
 <li>Enter names or patterns in <strong>Ignore Providers</strong>, separated by commas or newlines.</li>
-<li>Click <strong>Save Settings</strong>.</li>
+<li>The change saves on its own.</li>
 </ol>
 <p>For simple exclusions:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Apple TV,Google Play Movies
@@ -3104,7 +3104,7 @@
 <li>Optionally add an icon, either way:
     - <strong>Upload Icon:</strong> drop or pick a PNG, JPG, GIF, WebP or SVG file. It is stored on the server straight away and used instead of the icon URL; the bin button removes it.
     - <strong>Custom Branding Icon URL:</strong> each viewer's browser loads the icon, so use a web address it can open, such as <code>https://example.com/logo.png</code>, or a path Jellyfin serves, such as <code>/web/favicons/touchicon.png</code>. A file path on the server, such as <code>/config/logo.png</code>, doesn't work. If the admin page can't load the image, a warning appears under the field.</li>
-<li>Click <strong>Save Settings</strong> and reload the client.</li>
+<li>Reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3148,7 +3148,7 @@
 <ol>
 <li>Configure and test <strong>TMDB API Key</strong>. Keep <strong>Enable Elsewhere</strong> on to edit the review controls.</li>
 <li>Turn on <strong>Show TMDB Reviews</strong> and, optionally, <strong>Expand reviews by default</strong>.</li>
-<li>Click <strong>Save Settings</strong> and reload the client.</li>
+<li>Reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3183,7 +3183,7 @@
 <h3 id="how-to-use_4">How to use<a class="headerlink" href="#how-to-use_4" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Make sure AniList is a metadata provider for your anime library, so items have an AniList ID.</li>
-<li>Turn on <strong>Show AniList Reviews</strong>, click <strong>Save Settings</strong>, and reload the client.</li>
+<li>Turn on <strong>Show AniList Reviews</strong>, and reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3218,7 +3218,7 @@
 <ol>
 <li>Turn on <strong>Enable Review Translation</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=review-translation"><strong>Elsewhere &amp; Reviews</strong></a>.</li>
 <li>Optionally enter your <strong>LibreTranslate URL</strong> (and <strong>API Key</strong> if your instance needs one) for browsers without a built-in translator.</li>
-<li>Click <strong>Save Settings</strong> and reload the client.</li>
+<li>Click <strong>Apply</strong> and reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3258,7 +3258,7 @@
 <p>Let viewers share text reviews and/or star ratings on your server. Local reviews need no TMDB API key or enabled provider panel.</p>
 <h3 id="how-to-use_6">How to use<a class="headerlink" href="#how-to-use_6" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Turn on <strong>Enable User Written Reviews</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=user-reviews"><strong>Elsewhere &amp; Reviews</strong></a>, click <strong>Save Settings</strong>, and reload the client.</li>
+<li>Turn on <strong>Enable User Written Reviews</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=user-reviews"><strong>Elsewhere &amp; Reviews</strong></a>, and reload the client.</li>
 <li>On an eligible detail page, expand <strong>Reviews ({count})</strong> and click <strong>Write a Review</strong> if you have no review for that item, or <strong>Edit</strong> on your existing review.</li>
 </ol>
 <p>See <a href="../elsewhere-features/#user-reviews">User Reviews</a> for writing, editing, deletion, character limits, and the picker limitation.</p>
@@ -3327,7 +3327,7 @@
 <p>Detail pages show the average of visible rated local reviews out of ten. For example, 3- and 4-star reviews average to 7; text-only reviews do not contribute.</p>
 <ol>
 <li>Keep <strong>Enable User Written Reviews</strong> on and turn on <strong>Show average user rating on poster cards</strong>.</li>
-<li>Enable rating tags: use the admin <strong>Enable Rating Tags</strong> in <strong>Display</strong>, or your personal <strong>Show Rating Tags</strong> preference.</li>
+<li>Enable rating tags: use the admin <strong>Enable Rating Tags</strong> in <strong>Media Tags</strong> → <strong>Groups</strong> → <strong>Rating</strong>, or your personal <strong>Show Rating Tags</strong> preference.</li>
 <li>Choose whether <strong>Show a dash on posters for unrated items</strong> should show a dash when no visible rated-review average exists.</li>
 </ol>
 <p>See <a href="../../enhanced/tags/">Tags</a> for rating-tag placement and supported card contexts.</p>
@@ -3391,7 +3391,7 @@
 <h3 id="how-to-use_7">How to use<a class="headerlink" href="#how-to-use_7" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Configure the shared <strong>TMDB API Key</strong>.</li>
-<li>Turn on <strong>Show Release/Air Date</strong> under <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=release-dates"><strong>Release Dates</strong></a>, then click <strong>Save Settings</strong>.</li>
+<li>Turn on <strong>Show Release/Air Date</strong> under <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=release-dates"><strong>Release Dates</strong></a>.</li>
 <li>Reload the client and open an identifiable movie, series, season, or episode.</li>
 </ol>
 <table>
@@ -3426,7 +3426,7 @@
 <ol>
 <li>Complete <a href="../../seerr/seerr-settings/">Seerr connection setup</a>.</li>
 <li>Configure the shared <strong>TMDB API Key</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=tmdb"><strong>Elsewhere &amp; Reviews</strong></a>.</li>
-<li>Open <a href="../../open-in-jellyfin/?tab=seerr&amp;card=discovery-ui-extras"><strong>Seerr</strong></a>, turn on <strong>Show Streaming Providers on Posters</strong>, and click <strong>Save Settings</strong>.</li>
+<li>Open <a href="../../open-in-jellyfin/?tab=seerr&amp;card=discovery-ui-extras"><strong>Seerr</strong></a>, turn on <strong>Show Streaming Providers on Posters</strong>.</li>
 <li>Reload the client and browse JE's Seerr cards. For Jellyfin search cards, keep <strong>Show Seerr Results in Search</strong> on.</li>
 </ol>
 <p>Admin settings in <strong>Seerr</strong>, except the TMDB key:</p>
@@ -3595,7 +3595,7 @@
 <h3 id="elsewhere-not-showing">Elsewhere Not Showing<a class="headerlink" href="#elsewhere-not-showing" title="Permanent link">&para;</a></h3>
 <p>Check the key and the item's TMDB link first. The server also needs a working connection to TMDB.</p>
 <ol>
-<li>Check <strong>Enable Elsewhere</strong>, test <strong>TMDB API Key</strong>, click <strong>Save Settings</strong>, and reload.</li>
+<li>Check <strong>Enable Elsewhere</strong>, test <strong>TMDB API Key</strong>, click <strong>Apply</strong>, and reload.</li>
 <li>Confirm the detail section has a matching TMDB movie/TV external link. A metadata ID alone is not enough.</li>
 <li>For a season without that link, check the parent TMDB ID, aired/default order, season number, and both season settings.</li>
 <li>Check DNS, internet connectivity, and firewall rules on the server or inside its container. TMDB API access starts from Jellyfin.</li>

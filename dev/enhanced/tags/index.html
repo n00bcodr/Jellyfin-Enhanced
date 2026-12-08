@@ -2374,7 +2374,7 @@
 <p><strong>How to use — admin defaults:</strong></p>
 <ol>
 <li>Open <a href="../../open-in-jellyfin/?jeSection=media-tags"><strong>Media Tags</strong></a> on your server's Jellyfin Enhanced configuration page. Its sections are <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=overview">Overview</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=layout">Layout defaults</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=groups">Groups</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=rules">Rules</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=colours">Colours</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=badges">Status badges</a> and <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=server">Server</a>.</li>
-<li>Change settings. Each change saves on its own; this tab has no <strong>Save Settings</strong>.</li>
+<li>Change settings. Each change saves on its own and joins the page's <a href="../../getting-started/settings-overview/#saving-and-undo">history</a>.</li>
 <li>Refresh affected web clients.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/media-tags-admin-overview.png"><img alt="The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards" src="../../images/media-tags-admin-overview.png" /></a></p>
@@ -2382,7 +2382,7 @@
 <details class="info">
 <summary>How saving works</summary>
 <p>The card header shows <strong>Saving…</strong>, then <strong>All changes saved</strong>. If a save fails, a bar at the bottom says <strong>Not saved</strong>, lists the settings and offers <strong>Retry</strong>. They stay queued while you move between sections, tabs and links, and the sidebar entry shows a dot until they are saved. Leaving with unsaved changes offers to take you back.</p>
-<p><strong>Save Settings</strong> and <strong>Apply to all users</strong> on the other tabs wait for these changes and never undo them. Signing out or switching server drops unsaved changes; the next administrator never sees them.</p>
+<p>Saves and <strong>Apply to all users</strong> on the other tabs wait for these changes and never undo them. Signing out or switching server drops unsaved changes; the next administrator never sees them.</p>
 <p>Only the settings you change are saved, so another administrator's changes elsewhere are kept. If someone changed the same setting since you opened the page, the bar says <strong>Changed elsewhere</strong> with both values and offers <strong>Keep mine</strong> or <strong>Take theirs</strong>.</p>
 </details>
 <p>Sections of the tab:</p>
