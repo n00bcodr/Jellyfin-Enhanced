@@ -751,12 +751,32 @@
         }
     };
 
-    // Jellyfin treats every Home URL (?tab=N included) as the start page, so the Android app's
-    // back button exits the app from one of our tabs. The app's Back calls
-    // NavigationHelper.goBack(), which calls NativeInterface.exitApp() directly when the router
-    // cannot go back (AppHost.exit is not involved). On one of our tabs we select the Home tab
-    // instead (or close an open overlay), and the app exits as usual from there. NavigationHelper is injected by the app,
-    // so it is wrapped once it exists; other clients never define it.
+    // Every Home URL (?tab=N included) is the start page, so Back on our tab exits the app. Close our
+    // window or select the Home tab instead. Returns whether Back was handled here.
+    function backWithinJe() {
+        var router = window.Emby && window.Emby.Page;
+        if (router && typeof router.canGoBack === 'function' && router.canGoBack()) return false;
+        if (document.querySelector('.je-more-info-modal')) {
+            history.back();
+            return true;
+        }
+        var category = document.querySelector('#je-recommendations-category-page:not(.hide) #je-recommendations-category-back');
+        if (category) {
+            category.click();
+            return true;
+        }
+        var active = isOnHomePage() && document.querySelector('.tabContent.pageTabContent.is-active');
+        var home = document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]');
+        if (!active || !home || !isOwnSlot(active)) return false;
+        // The URL still says ?tab=N. Spend that deep link now: Jellyfin only reports
+        // the tab change ~120 ms after the click, and syncDeepLink would re-select N.
+        userPickedHash = linkOf(window.location.hash);
+        home.click();
+        return true;
+    }
+
+    // The Android app's Back calls NavigationHelper.goBack(), which exits directly when the router
+    // cannot go back. The app injects it, so it is wrapped once it exists.
     (function wrapAppBack() {
         var tries = 0;
         function wrap() {
@@ -765,23 +785,7 @@
             if (nav.goBack.__jeTabsBack) return true;
             var original = nav.goBack;
             nav.goBack = function () {
-                var active = isOnHomePage() && document.querySelector('.tabContent.pageTabContent.is-active');
-                var home = document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]');
-                var router = window.Emby && window.Emby.Page;
-                var canGoBack = router && typeof router.canGoBack === 'function' && router.canGoBack();
-                // The Recommendations category page and the More Info modal each hold a history
-                // entry and close on popstate, but this Back never reaches history on a Home URL.
-                if (!canGoBack && document.querySelector('.je-more-info-modal, #je-recommendations-category-page:not(.hide)')) {
-                    history.back();
-                    return;
-                }
-                if (!canGoBack && active && home && isOwnSlot(active)) {
-                    // The URL still says ?tab=N. Spend that deep link now: Jellyfin only reports
-                    // the tab change ~120 ms after the click, and syncDeepLink would re-select N.
-                    userPickedHash = linkOf(window.location.hash);
-                    home.click();
-                    return;
-                }
+                if (backWithinJe()) return;
                 return original.apply(this, arguments);
             };
             nav.goBack.__jeTabsBack = true;
@@ -792,6 +796,16 @@
             if (wrap() || ++tries > 40) clearInterval(timer);
         }, 500);
     })();
+
+    // A TV remote's Back is a key that exits the app on Home. This bubble listener runs before
+    // Jellyfin's, which skips default-prevented keys. Left alone while a window is open: they handle it.
+    document.addEventListener('keydown', function (e) {
+        if (e.defaultPrevented || !JE.core.ui.isTvLayout() || !JE.core.ui.isTvBackKey(e)) return;
+        if (document.querySelector('.je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel, .je-hide-confirm-overlay, .je-catchup:not(.docked) .je-catchup-activity.open') || document.body.classList.contains('jellyseerr-modal-is-open')) return;
+        if (!backWithinJe()) return;
+        e.preventDefault();
+        JE.core.ui.swallowTvBack();
+    });
 
     // A replacement Home root can arrive hidden and be revealed after the
     // view event. Child mutations alone miss that final class-only transition.

@@ -157,7 +157,10 @@
     aside.addEventListener('click', (e) => { if (e.target === aside && !root.classList.contains('docked')) close(); });
     userSel.onchange = load;
     let debounce; search.oninput = () => { clearTimeout(debounce); debounce = setTimeout(load, 300); };
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen() && !root.classList.contains('docked')) close(); });
+    document.addEventListener('keydown', (e) => {
+      if (!JE.core.ui.isTvBackKey(e) || !isOpen() || root.classList.contains('docked')) return;
+      e.preventDefault(); close(); JE.core.ui.swallowTvBack();
+    });
 
     layout();
   }
