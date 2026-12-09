@@ -380,3 +380,17 @@ test('a name stored HTML-escaped reads as its title, and is not rewritten by oth
   assert.equal(h.api.requests.filter(r => r.type === 'GET').length, 1, 'one save, no repeat');
   assert.equal(h.hc.getAllHiddenItems().find(i => i._key === 'tmdb-7').name, 'Tom & Jerry\'s <Show> "Live" &amp;');
 });
+
+test('the hide confirmation closes on a TV remote Back key as well as Escape', async t => {
+  for (const init of [{ key: 'Escape' }, { key: 'Unidentified', keyCode: 10009 }]) {
+    const h = setup(t, { loadedList: list('a'), stored: list('a') });
+    h.window.localStorage.removeItem('je_hide_confirm_suppressed_until:user-a');
+    h.hc.confirmAndHide(item('other'), () => {});
+    assert.ok(h.document.querySelector('.je-hide-confirm-overlay'), 'asked');
+    h.load('core/ui-kit.js');
+    const e = new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    h.document.dispatchEvent(e);
+    assert.equal(h.document.querySelector('.je-hide-confirm-overlay'), null, JSON.stringify(init));
+    assert.equal(e.defaultPrevented, true);
+  }
+});

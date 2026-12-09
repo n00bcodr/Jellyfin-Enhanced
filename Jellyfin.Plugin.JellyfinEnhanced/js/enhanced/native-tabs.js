@@ -751,21 +751,15 @@
         }
     };
 
-    /**
-     * Back where Jellyfin would leave the app: every Home URL (?tab=N included) is its start page, so
-     * Back on one of our tabs, or on a window of ours open over Home, exits. Closes the window instead,
-     * or selects the Home tab, from where Back exits as usual.
-     * @returns {boolean} Whether Back was handled here
-     */
+    // Every Home URL (?tab=N included) is the start page, so Back on our tab exits the app. Close our
+    // window or select the Home tab instead. Returns whether Back was handled here.
     function backWithinJe() {
         var router = window.Emby && window.Emby.Page;
         if (router && typeof router.canGoBack === 'function' && router.canGoBack()) return false;
-        // More Info holds a history entry and closes on popstate, but this Back never reaches history on Home.
         if (document.querySelector('.je-more-info-modal')) {
             history.back();
             return true;
         }
-        // The category page's own arrow knows whether it holds an entry or was opened by its address.
         var category = document.querySelector('#je-recommendations-category-page:not(.hide) #je-recommendations-category-back');
         if (category) {
             category.click();
@@ -781,9 +775,8 @@
         return true;
     }
 
-    // The Android app's Back calls NavigationHelper.goBack(), which calls NativeInterface.exitApp()
-    // directly when the router cannot go back (AppHost.exit is not involved). NavigationHelper is
-    // injected by the app, so it is wrapped once it exists; other clients never define it.
+    // The Android app's Back calls NavigationHelper.goBack(), which exits directly when the router
+    // cannot go back. The app injects it, so it is wrapped once it exists.
     (function wrapAppBack() {
         var tries = 0;
         function wrap() {
@@ -804,13 +797,11 @@
         }, 500);
     })();
 
-    // A TV remote's Back reaches Jellyfin as a key, which exits the app (AppHost.exit) on Home. Bubble
-    // phase on document runs before Jellyfin's window listener, which skips default-prevented keys. Back
-    // is left as it was while a window is open: More Info, a Seerr dialog and Jellyfin's dialogs handle
-    // it, and our settings panel keeps Escape from Jellyfin itself.
+    // A TV remote's Back is a key that exits the app on Home. This bubble listener runs before
+    // Jellyfin's, which skips default-prevented keys. Left alone while a window is open: they handle it.
     document.addEventListener('keydown', function (e) {
         if (e.defaultPrevented || !JE.core.ui.isTvLayout() || !JE.core.ui.isTvBackKey(e)) return;
-        if (document.querySelector('.je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel') || document.body.classList.contains('jellyseerr-modal-is-open')) return;
+        if (document.querySelector('.je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel, .je-hide-confirm-overlay, .je-catchup:not(.docked) .je-catchup-activity.open') || document.body.classList.contains('jellyseerr-modal-is-open')) return;
         if (!backWithinJe()) return;
         e.preventDefault();
         JE.core.ui.swallowTvBack();

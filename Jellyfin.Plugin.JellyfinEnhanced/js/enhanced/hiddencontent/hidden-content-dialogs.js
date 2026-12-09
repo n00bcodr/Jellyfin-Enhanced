@@ -347,7 +347,10 @@
         });
 
         const escHandler = (e) => {
-            if (e.key === 'Escape') closeDialog();
+            if (!JE.core.ui.isTvBackKey(e)) return;
+            e.preventDefault();
+            closeDialog();
+            JE.core.ui.swallowTvBack();
         };
         document.addEventListener('keydown', escHandler);
 

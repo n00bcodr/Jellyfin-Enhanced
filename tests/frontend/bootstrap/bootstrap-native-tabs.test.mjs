@@ -152,6 +152,8 @@ test("on the TV layout Back is left to Jellyfin on its own tabs, where it can go
     { open: '<div class="je-more-info-modal"></div>' },
     { open: '<div class="dialogContainer"></div>' },
     { open: '<div id="jellyfin-enhanced-panel"></div>' },
+    { open: '<div class="je-hide-confirm-overlay"></div>' },
+    { open: '<div class="je-catchup"><div class="je-catchup-activity open"></div></div>' },
     { seerrDialog: true },
     { canGoBack: true },
     { handled: true }
@@ -164,6 +166,9 @@ test("on the TV layout Back is left to Jellyfin on its own tabs, where it can go
     assert.equal(h.back(), !handled, JSON.stringify(options));
     assert.deepEqual(h.clicks, []);
   }
+  const docked = await backSetup(t, { tv: true, open: '<div class="je-catchup docked"><div class="je-catchup-activity open"></div></div>' });
+  docked.back();
+  assert.deepEqual(docked.clicks, ['tab 0'], 'a docked Catch Up panel is not a window over the page');
   const h = await backSetup(t);
   assert.equal(h.back(), true, 'other layouts unchanged');
   assert.deepEqual(h.clicks, []);
