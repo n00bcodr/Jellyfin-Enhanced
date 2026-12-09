@@ -113,8 +113,8 @@
             margin-top: auto;
         }
         .je-download-badge, .je-request-status {
-          font-size: 0.95em;
-          padding: 0.35em 0.7em;
+          font-size: 0.72rem;
+          padding: 0.3rem 0.6rem;
           border-radius: 999px;
           text-transform: uppercase;
           font-weight: 700;

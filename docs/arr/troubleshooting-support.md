@@ -9,7 +9,7 @@ Start with the symptom you see, then work through the checks. See [*arr settings
 Service links let you open a title in Sonarr, Radarr, or Bazarr. Check your account, connection, and detail page if they are missing.
 
 1. Sign in as a Jellyfin administrator. Sonarr/Radarr/Bazarr links and request-card service icons are administrator-only.
-2. Under **Jellyfin Enhanced** → **\*arr** → [**\*arr UI Links**](../open-in-jellyfin.md?tab=arr&card=arr-ui-links), turn on **Enable \*arr Links on Detail Pages** and click **Save Settings**.
+2. Under **Jellyfin Enhanced** → **\*arr** → [**\*arr UI Links**](../open-in-jellyfin.md?tab=arr&card=arr-ui-links), turn on **Enable \*arr Links on Detail Pages**.
 3. Check that the relevant Sonarr/Radarr card is enabled and has both **URL** and **API Key**. Use **Test** to check the current connection.
 4. Open a movie or series detail page with a visible TMDB external link. Season and episode pages do not get these service links.
 5. Confirm the title exists in that upstream instance. Instances without a matching title are omitted.
@@ -49,7 +49,7 @@ Check each connection before investigating individual features. **Test** helps y
 
     Queue, Calendar, and title-lookup errors identify the affected instance. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.
 
-If settings show an unreadable Sonarr/Radarr instance list, ordinary **Save Settings** preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.
+If settings show an unreadable Sonarr/Radarr instance list, saving other settings preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.
 
 !!! warning "Reset replaces the unreadable configuration"
     **Reset Sonarr instances (clears stored value)** or **Reset Radarr instances (clears stored value)** asks for confirmation. Saving afterward clears the unreadable entries. Recreate the cards and save only when you are ready to replace that configuration.
@@ -58,7 +58,7 @@ If settings show an unreadable Sonarr/Radarr instance list, ordinary **Save Sett
 
 Tag sync copies source tags into Jellyfin metadata. Check the task first, then distinguish missing metadata from missing tag links.
 
-1. Under [**\*arr** → **Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, configure complete enabled Sonarr/Radarr instances, then click **Save Settings**.
+1. Under [**\*arr** → **Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, configure complete enabled Sonarr/Radarr instances, then click **Apply**.
 2. Run **Sync Tags from \*arr to Jellyfin** from **Scheduled Tasks**. Saving alone does not run it, and the task has no default triggers. Add your own trigger for recurring runs.
 3. Check that source tags exist.
 4. If **Sync to Jellyfin Filter** is set, use comma- or semicolon-separated source names without the prefix. Putting each name on a new line does not work for sync, even though the form suggests it.
@@ -85,7 +85,7 @@ Seeing existing tag links does not require administrator status or **Enable Tags
 
 A blank Calendar page and a Calendar with no events need different checks. Start by confirming the page is enabled and opens from the right place.
 
-1. Under [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page), turn on **Enable Calendar Page**, click **Save Settings**, and reload the web client.
+1. Under [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page), turn on **Enable Calendar Page**, and reload the web client.
 2. Verify at least one source: a complete enabled Sonarr/Radarr instance, or both **Shoko URL** and **Shoko API Key**. A Shoko-only Calendar needs neither Sonarr nor Radarr. **Enable \*arr Links on Detail Pages** is not required.
 3. Check how you are opening it: standalone, Plugin Pages, native Home tab, or Custom Tabs. Use the matching entry point; see [page placement](arr-settings.md#page-placement).
 4. Distinguish a blank/unready page from **No upcoming releases**. The former points to client injection or placement; the latter can be successful loading with no visible events.
@@ -185,7 +185,7 @@ History shows recent import results, rather than a full archive. Check section a
 The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage** rows are administrator tools. Check the switches and the item first if they are missing.
 
 1. Sign in as a Jellyfin administrator.
-2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**. **Manage** also needs **Enable Manage (monitor and add)**. Click **Save Settings** and reload the web client.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**. **Manage** also needs **Enable Manage (monitor and add)**. Reload the web client.
 3. Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has **URL** and **API Key**.
 4. Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. **Interactive Search** isn't offered for a whole series; open a season or an episode.
 5. On the TV layout, if a card's menu has no rows, open the item's details page and use its **More** button.
@@ -213,7 +213,7 @@ The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage*
 The download ring and the import pickup are administrator tools that ride on Search and Manage.
 
 1. Sign in as a Jellyfin administrator.
-2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), check that **Enable Search in the item menu** is on, and **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages** is on. Click **Save Settings** and reload the web client.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), check that **Enable Search in the item menu** is on, and **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages** is on. Reload the web client.
 3. Check that an enabled Sonarr or Radarr card has **URL** and **API Key**, and that the title is in that instance's download queue (**Downloads** page or the arr's **Activity** → **Queue**).
 
 | Symptom | What to check |
@@ -223,7 +223,7 @@ The download ring and the import pickup are administrator tools that ride on Sea
 | The ring stays after the download finished | It shows **Almost ready** until the arr imports the file and Jellyfin reads it. An import that needs attention in the arr's queue keeps it there. |
 | The file was imported but the open page doesn't change | JE waits while you type, click, have a dialog or menu open, or play something. A season or series page refreshes once per visit; open it again, or come back to it with Back, for later episodes. Check [Path Mappings](arr-settings.md#path-mappings-per-instance) when Jellyfin and the arr use different folders. |
 | A brand-new movie or series doesn't appear | Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring. |
-| **Path Mappings** shows a line in red, or **Save Settings** names a line | Each line needs exactly one `|` and an absolute path on both sides, with no `.` or `..` folder name and no control character such as a tab. The server ignores that line until it is fixed. |
+| **Path Mappings** shows a line in red, or **Apply** names a line | Each line needs exactly one `|` and an absolute path on both sides, with no `.` or `..` folder name and no control character such as a tab. The server ignores that line until it is fixed. |
 
 ??? info "What the ring and the refresh read"
     The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until the web client is reloaded. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.

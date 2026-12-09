@@ -10,6 +10,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { pageScript } from '../helpers/config-page.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
@@ -57,6 +58,11 @@ function bootPage(t) {
         ajax: async (o) => {
             const body = o && typeof o.data === 'string' ? (() => { try { return JSON.parse(o.data); } catch { return o.data; } })() : o && o.data;
             posts.push({ type: o.type, url: o.url, body });
+            if (/admin\/settings/.test(o.url)) {
+                Object.assign(server.config, clone(body.Changes));
+                puts.push(clone(server.config));
+                return { values: clone(body.Changes) };
+            }
             if (/apply-user-settings/.test(o.url)) return { applied: (body.properties || []).length, userCount: 1, unsupported: [] };
             // Lists (plugins, cultures, users, libraries) come back empty; everything else as an empty object.
             return o.type === 'GET' || !o.type ? [] : {};
@@ -82,7 +88,7 @@ function bootPage(t) {
     window.JEAdmin.alert = async () => {};
     const errors = [];
     window.addEventListener('error', (e) => errors.push(e.error || e.message));
-    const script = html.slice(html.indexOf('<script type="text/javascript">') + '<script type="text/javascript">'.length, html.lastIndexOf('</script>'));
+    const script = pageScript();
     window.eval(script);
     return { window, document: window.document, server, puts, posts, errors, logged };
 }
@@ -92,7 +98,7 @@ function assertMediaTagsKept(sent, expected, what) {
     assert.deepEqual(clobbered, [], `${what} wrote Media Tags fields with stale or form values`);
 }
 
-test('the form holds no control for a Media Tags field; the Display card opens the Media Tags tab, which sits after the form', () => {
+test('the form holds no control for a Media Tags field; the Media Tags tab is the one way in and sits after the form', () => {
     const dom = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8'), { runScripts: 'outside-only' });
     try {
         dom.window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
@@ -106,11 +112,9 @@ test('the form holds no control for a Media Tags field; the Display card opens t
         assert.deepEqual(fields.filter((f) => owned.has(propOf(f))).map((f) => f.id), []);
         dom.window.JEAdmin.mount(dom.window.document, { shell: false });
         const document = dom.window.document;
-        const card = document.getElementById('mediaTagsCard');
-        assert.ok(card, 'the Media Tags card is on the page');
-        assert.equal(card.querySelectorAll('input, select, textarea').length, 0, 'the card has no controls');
-        assert.equal(card.querySelector('.je-media-tags-open').getAttribute('href'), '#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags');
-        // The tab: a tab button, and its content after the form (the form's Save, unsaved badge and search never see it).
+        // One way in: the tab itself, with no stand-in card on another tab.
+        assert.equal(document.querySelector('[data-je-section="media-tags"], #mediaTagsCard'), null);
+        // The tab: a tab button, and its content after the form (the form's saves and search never see it).
         assert.ok(document.querySelector('.jellyfin-tab-button[data-tab="media-tags"]'));
         const tab = document.getElementById('media-tags');
         assert.ok(tab && tab.classList.contains('jellyfin-tab-content'));
@@ -122,8 +126,8 @@ test('the form holds no control for a Media Tags field; the Display card opens t
         assert.deepEqual(oldIds.filter((id) => form.querySelector('#' + id)), []);
         assert.deepEqual(oldIds.filter((id) => document.getElementById(id)), [], 'and none on the page until the tab draws');
         // The page script reads none of those ids (the tab owns them once drawn).
-        const html = readFileSync(join(config, 'configPage.html'), 'utf8');
-        const script = html.slice(html.indexOf('<script type="text/javascript">'));
+        const script = pageScript();
+        assert.ok(script.includes('function loadConfig'), 'the whole page script');
         assert.deepEqual(oldIds.filter((id) => new RegExp(`['"#]${id}['"\\]]`).test(script)), []);
     } finally { dom.window.close(); }
 });
@@ -136,7 +140,6 @@ test('Save, Apply the above and Apply all plugin settings keep Media Tags fields
     document.getElementById('JellyfinEnhancedPage').dispatchEvent(new window.Event('pageshow'));
     await settle(window);
     assert.equal(document.getElementById('showFileSizes').checked, false, 'the page loaded the server configuration');
-    assert.ok(document.getElementById('jeMediaTagsCardFacts').children.length > 0, 'the Media Tags card shows its summary');
 
     // Meanwhile, the Media Tags tab (or another administrator) saves every one of its fields.
     MEDIA_TAGS_FIELDS.forEach((f) => { server.config[f] = changed(f, server.config[f], 2); });
@@ -180,7 +183,8 @@ test('Save, Apply the above and Apply all plugin settings keep Media Tags fields
     document.getElementById('resetAllUserSettingsBtn').click();
     await settle(window);
     assert.ok(h.posts.some((p) => /reset-all-users-settings/.test(p.url)), 'Apply all called reset-all-users-settings');
-    assert.ok(h.puts.length > beforeAll, 'Apply all saved first');
-    h.puts.slice(beforeAll).forEach((sent, i) => assertMediaTagsKept(sent, expected, `Apply all plugin settings (write ${i + 1})`));
+    // Nothing was waiting to be saved, so nothing else was written.
+    assert.equal(h.puts.length, beforeAll);
+    assertMediaTagsKept(server.config, expected, 'Apply all plugin settings');
     assert.deepEqual(h.errors, []);
 });

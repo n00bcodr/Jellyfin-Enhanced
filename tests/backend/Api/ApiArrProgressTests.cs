@@ -375,7 +375,7 @@ public sealed class ApiArrProgressTests : IDisposable
         using var watcher = new ArrArrivalService(new ArrHttp(transport, _fixture.Core.Logger), _queue, bridge, _fixture.Core.Logger);
         await watcher.TickAsync(Config, now, default);
         if (elapsed > 0) await watcher.TickAsync(Config, now.AddSeconds(elapsed), default);
-        Assert.Equal("almost", Body(_controller.Item(movie.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+        Assert.Equal(state == "importBlocked" ? "warning" : "almost", Body(_controller.Item(movie.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
         AssertNext(movie.Id, 30, 30, 30);
     }
 
@@ -660,7 +660,7 @@ public sealed class ApiArrProgressTests : IDisposable
             await watcher.TickAsync(Config, now.AddSeconds(second), default);
             Assert.Empty(Body(Batch(imported.Id.ToString())).GetProperty("items").EnumerateArray());
             Assert.Equal(JsonValueKind.Null, Body(_controller.Item(imported.Id.ToString())).GetProperty("progress").ValueKind);
-            Assert.Equal("almost", Body(_controller.Item(blocked.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+            Assert.Equal("warning", Body(_controller.Item(blocked.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
         }
 
         foreach (var second in new[] { 124, 127 })
@@ -668,7 +668,7 @@ public sealed class ApiArrProgressTests : IDisposable
             listed = second == 127;
             await watcher.TickAsync(Config, now.AddSeconds(second), default);
         }
-        Assert.Equal("almost", Body(_controller.Item(imported.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
+        Assert.Equal("warning", Body(_controller.Item(imported.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
     }
 
     [Fact]
@@ -1244,7 +1244,34 @@ public sealed class ApiArrProgressTests : IDisposable
         await watcher.TickAsync(Config, now.AddSeconds(3), default);
         var cards = Body(Batch(missing.Id.ToString(), season.Id.ToString(), series.Id.ToString())).GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(3, cards.Length);
-        Assert.All(cards, card => Assert.Equal("almost", card.GetProperty("mode").GetString()));
+        Assert.All(cards, card => Assert.Equal("warning", card.GetProperty("mode").GetString()));
+    }
+
+    [Theory]
+    [InlineData("delayed,delayed", false, "delayed")]
+    [InlineData("delayed,paused", false, "paused")]
+    [InlineData("paused,unavailable", false, "unavailable")]
+    [InlineData("unavailable,warning", false, "warning")]
+    [InlineData("delayed,queued", false, "delayed")]
+    [InlineData("queued,queued", false, "busy")]
+    [InlineData("warning,busy", false, "busy")]
+    [InlineData("delayed", true, "almost")]
+    [InlineData("delayed,paused", true, "almost")]
+    [InlineData("delayed,busy", true, "busy")]
+    public void WaitingDownloadsSayWhyTheyWait(string modes, bool held, string expected)
+    {
+        Config.SonarrInstances = "[]";
+        var movie = AddMovie("/movies/Dune/Dune.mkv", _root.Id);
+        if (held)
+        {
+            _readiness.Begin(movie.Path!, "radarr:1", "movie:tmdb:42");
+            _readiness.Attach(movie.Path!, "radarr:1", movie.Id);
+        }
+
+        Publish("radarr", modes.Split(',').Select((mode, index) => new ArrProgressRow(10 + index, 7, 42, "/movies/Dune",
+            null, null, null, null, mode == "queued" ? "busy" : mode, null, false) { Queued = mode == "queued" }).ToArray());
+
+        Assert.Equal(expected, Body(_controller.Item(movie.Id.ToString())).GetProperty("progress").GetProperty("mode").GetString());
     }
 
     private Season AddSeason(Series series, int number)

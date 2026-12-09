@@ -49,10 +49,12 @@ public class ApiMediaTagsPageTests
         var html = await Read(main.EmbeddedResourcePath);
         Assert.Contains("data-tab=\"media-tags\"", html);
         Assert.True(html.IndexOf("id=\"media-tags\"", StringComparison.Ordinal) > html.IndexOf("</form>", StringComparison.Ordinal), "the tab sits after the form");
-        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.js", html);
-        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.css", html);
-
+        Assert.Contains("/JellyfinEnhanced/Configuration/page.js", html);
         var controller = ApiAssetTests.Controller(f.Core);
+        var script = Assert.IsType<ContentResult>(controller.GetAdminPageScript()).Content!;
+        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.js", script);
+        Assert.Contains("/JellyfinEnhanced/js/enhanced/admintags/admin-tags.css", script);
+
         foreach (var (path, type) in new[] { ("enhanced/admintags/admin-tags.js", "application/javascript"), ("enhanced/admintags/admin-tags.css", "text/css"), ("enhanced/admintags/sections/layout.js", "application/javascript") })
         {
             var result = Assert.IsType<FileStreamResult>(controller.GetScript(path));
@@ -121,6 +123,35 @@ public class ApiMediaTagsPageTests
         Changes = StjSerializer.Deserialize<Dictionary<string, JsonElement>>(StjSerializer.Serialize(changes)),
         Expected = expected == null ? null : StjSerializer.Deserialize<Dictionary<string, JsonElement>>(StjSerializer.Serialize(expected)),
     };
+
+    [Fact]
+    public void TheSettingsPatchSavesAnyPageSettingForAnAdministratorAndNothingTheServerOwns()
+    {
+        using var f = new ApiPluginFixture();
+        var (controller, signIn) = PatchController(f);
+        signIn(false);
+        Assert.IsType<ForbidResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true })));
+        signIn(true);
+
+        // Not a Media Tags field, and longer than a Media Tags text may be.
+        var links = new string('a', 5000);
+        f.Plugin.Configuration.ShowFileSizes = false;
+        Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = true, CustomPluginLinks = links }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+        Assert.Equal(links, f.Plugin.Configuration.CustomPluginLinks);
+
+        // A Media Tags field keeps its own contract here too.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { LogoTagsMaxLogos = 9999 })));
+
+        // Changed since it was read: refused, nothing written.
+        Assert.IsType<ConflictObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = false }, new { ShowFileSizes = false })));
+        Assert.True(f.Plugin.Configuration.ShowFileSizes);
+
+        foreach (var field in new[] { "AnalyticsInstallId", "AnalyticsInstallSecret", "AnalyticsLastPayloadJson", "CustomTagRuleKey", "NoSuchSetting" })
+            Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new Dictionary<string, object> { [field] = "x" })));
+        // The wrong type is refused, not coerced.
+        Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { ShowFileSizes = "yes" })));
+    }
 
     [Fact]
     public void TheMaintainerrSourceBelongsToTheServicesFormNotTheMediaTagsPatch()

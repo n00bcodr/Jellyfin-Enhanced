@@ -1,0 +1,77 @@
+// Safety net for the configuration page: nothing it loads may be lost or rewritten by saving, and every setting it can
+// edit stays editable. The starting configuration is the dump of PluginConfiguration's defaults.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bootConfigPage } from '../helpers/config-page.mjs';
+import { filled } from '../helpers/config-page-filled.mjs';
+
+const fixture = (name) => new URL(`../fixtures/${name}`, import.meta.url);
+const editedFile = fixture('config-page-edited-settings.json');
+
+/**
+ * Set every control on the page to another valid value. A setting shown twice (a card and its --mirror copy) is changed on
+ * the original only, with the events the page uses to keep the two in step. Other controls get no events: Save reads
+ * them as they are, and firing them for hundreds of controls is slow.
+ */
+function changeEverything({ window, document }) {
+    const page = document.getElementById('JellyfinEnhancedPage');
+    // Two lists read "nothing ticked" as "everything", so only the last rating source changes and the maintenance users
+    // stay as they are.
+    const sources = [...page.querySelectorAll('#mdblistRatingsSourcesAdmin .je-mdblist-source-toggle')];
+    const keep = new Set([...sources.slice(0, -1), ...page.querySelectorAll('.je-mm-user-cb')]);
+    for (const el of page.querySelectorAll('input, select, textarea')) {
+        if (['button', 'submit', 'file', 'search', 'radio'].includes(el.type) || keep.has(el)) continue;
+        if (el.closest('[id$="--mirror"], .arr-instance-card, #media-tags')) continue;
+        if (el.type === 'checkbox') el.checked = !el.checked;
+        else if (el.tagName === 'SELECT') {
+            const other = [...el.options].find((o) => o.value !== el.value && !o.disabled);
+            if (!other) continue;
+            el.value = other.value;
+        } else if (el.type === 'number' || el.type === 'range') {
+            const next = (Number(el.value) || 0) + 1;
+            el.value = String(el.max !== '' && next > Number(el.max) ? next - 2 : next);
+        } else if (el.type === 'color') el.value = '#123456';
+        else if (el.type === 'time') el.value = '03:15';
+        else el.value = `http://changed.example/${el.id || el.name}`;
+        if (el.id && document.getElementById(`${el.id}--mirror`)) {
+            el.dispatchEvent(new window.Event('input', { bubbles: true }));
+            el.dispatchEvent(new window.Event('change', { bubbles: true }));
+        }
+    }
+}
+
+// A map written as "source:scale,..." in whatever order the rows are in.
+const comparable = (key, value) => (key === 'MdblistRatingsSourceScales' ? String(value).split(',').sort().join(',') : JSON.stringify(value));
+
+/** Names of the settings whose value differs. */
+const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((key) => comparable(key, a[key]) !== comparable(key, b[key])).sort();
+
+test('saving an untouched page changes nothing', async (t) => {
+    const saved = await (await bootConfigPage(t, filled)).save();
+    assert.deepEqual(differing(filled, saved), []);
+});
+
+// The controls behind these settings are built from lists the page fetches.
+for (const lists of ['empty', 'fail', 'hang']) {
+    test(`saving while the lists ${{ empty: 'come back empty', fail: 'fail to load', hang: 'are still loading' }[lists]} changes nothing`, async (t) => {
+        const saved = await (await bootConfigPage(t, filled, { lists })).save();
+        assert.deepEqual(differing(filled, saved), []);
+    });
+}
+
+test('what was chosen on the page is loaded back and saved again unchanged', async (t) => {
+    const page = await bootConfigPage(t, filled);
+    const untouched = await page.save();
+    changeEverything(page);
+    const chosen = await page.save();
+    const reloaded = await (await bootConfigPage(t, chosen)).save();
+    assert.deepEqual(differing(chosen, reloaded), [], 'a setting that is saved but not loaded back');
+
+    // A setting the page stops saving would pass the check above, so the editable ones are listed.
+    const edited = differing(untouched, chosen);
+    if (process.env.JE_UPDATE_FIXTURES === '1') writeFileSync(editedFile, `${JSON.stringify(edited, null, 2)}\n`);
+    assert.deepEqual(edited, JSON.parse(readFileSync(editedFile, 'utf8')),
+        'the settings the page can edit changed; if intended, run this file with JE_UPDATE_FIXTURES=1');
+});

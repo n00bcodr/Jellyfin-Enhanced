@@ -1,0 +1,97 @@
+/* Saved changes, undo, history and Apply (Configuration/page/42-autosave.js). */
+.je-changes [hidden] { display: none !important; }
+.je-changes-stack {
+    position: fixed; right: 20px; bottom: 20px; z-index: 2000;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+    max-width: calc(100vw - 40px); pointer-events: none;
+}
+.je-changes-card {
+    pointer-events: auto; position: relative; display: flex; align-items: center; gap: 12px;
+    box-sizing: border-box; max-width: min(520px, 100%); padding: 10px 10px 10px 12px;
+    background: var(--jea-panel, #202124); color: var(--jea-panel-text, #ececec);
+    border: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.je-changes-icon.material-icons {
+    flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 18px;
+    background: rgba(74, 222, 128, 0.16); color: #4ade80;
+}
+.je-changes-warn { border-color: rgba(251, 191, 36, 0.45); }
+.je-changes-warn .je-changes-icon.material-icons { background: rgba(251, 191, 36, 0.16); color: #fbbf24; }
+.je-changes-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; overflow-wrap: anywhere; }
+.je-changes-text span { font-size: 0.85em; opacity: 0.7; }
+.je-changes-warn .je-changes-text span { opacity: 1; }
+/* In the corner the cards sit over other cards of the same shade, so they carry a coloured edge. */
+.je-changes-stack .je-changes-card {
+    border: 2px solid var(--primary-accent-color, #00a4dc);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-accent-color, #00a4dc) 18%, transparent), 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+.je-changes-stack .je-changes-card.je-changes-warn { border-color: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.18), 0 14px 36px rgba(0, 0, 0, 0.65); }
+/* The time left before the card shrinks. */
+.je-changes-timing::after {
+    content: ''; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 3px; border-radius: 2px;
+    background: var(--primary-accent-color, #00a4dc); transform-origin: left; animation: je-changes-drain 6s linear forwards;
+}
+.je-changes-timing:hover::after, .je-changes-timing:focus-within::after { animation: none; }
+@keyframes je-changes-drain { to { transform: scaleX(0); } }
+.je-changes-card.je-changes-timing { padding-bottom: 14px; }
+.je-changes-compact { padding: 4px; border-radius: 24px; }
+.je-changes-stack .je-changes-compact { border-radius: 24px; }
+.je-changes-compact > :not(.je-changes-history) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.je-changes-compact > button:not(.je-changes-history) { display: none; }
+.je-changes-card.je-changes-under { display: none; }
+
+.je-changes-btn {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font: inherit; font-weight: 600; color: var(--primary-accent-color, #00a4dc);
+    background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 6px 11px; cursor: pointer;
+}
+.je-changes-btn:hover, .je-changes-btn:focus-visible { background: rgba(127, 127, 127, 0.18); }
+.je-changes-btn:disabled { opacity: 0.5; cursor: default; }
+.je-changes-btn .material-icons { font-size: 18px; }
+.je-changes-quiet { color: inherit; opacity: 0.75; }
+.je-changes-history { color: inherit; border-color: var(--je-border, rgba(255, 255, 255, 0.2)); }
+.je-changes-compact > .je-changes-history { border-color: transparent; border-radius: 20px; }
+.je-changes-count { min-width: 1.5em; padding: 0 5px; border-radius: 9px; font-size: 0.8em; background: var(--primary-accent-color, #00a4dc); color: #fff; }
+.je-changes-btn.je-changes-primary { background: var(--primary-accent-color, #00a4dc); color: #fff; }
+
+.je-changes-panel {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 2000; width: 340px; max-width: 100%;
+    display: flex; flex-direction: column; box-sizing: border-box; text-align: left;
+    background: var(--jea-panel, #18191b); color: var(--jea-panel-text, #ececec);
+    border-left: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.4);
+}
+.je-changes-panel > header, .je-changes-panel > footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; }
+.je-changes-panel > header { border-bottom: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); }
+.je-changes-panel > footer { border-top: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); font-size: 0.85em; }
+.je-changes-panel > footer > span { opacity: 0.6; }
+#jePanelHeld .je-changes-text { flex: 1 1 calc(100% - 45px); }
+#jePanelHeld > .je-changes-card { flex-wrap: wrap; justify-content: flex-end; max-width: none; margin: 10px; box-shadow: none; background: rgba(251, 191, 36, 0.08); }
+#jePanelProblem { margin: 10px 14px 0; color: #fbbf24; }
+#jeChangesList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.je-changes-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 10px; padding: 10px 14px; }
+.je-changes-row:hover, .je-changes-row:focus-within { background: rgba(127, 127, 127, 0.1); }
+.je-changes-what { grid-column: 1; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.je-changes-what small { opacity: 0.6; }
+.je-changes-values { margin-top: 3px; font-size: 0.85em; }
+.je-changes-chip { display: inline-block; max-width: 100%; padding: 1px 8px; border-radius: 6px; background: rgba(127, 127, 127, 0.2); }
+.je-changes-chip.je-changes-new { background: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 25%, transparent); }
+.je-changes-row > .je-changes-btn { grid-column: 2; }
+.je-changes-row > .je-changes-back { display: none; grid-column: 1; justify-self: start; margin-top: 4px; padding: 4px 0; font-size: 0.85em; text-align: left; }
+.je-changes-row:hover > .je-changes-back, .je-changes-row:focus-within > .je-changes-back { display: inline-flex; }
+.je-changes-empty { margin: 14px; opacity: 0.6; }
+
+/* Without a pointer to hover with, the second action is always there. */
+@media (hover: none) {
+    .je-changes-row > .je-changes-back { display: inline-flex; }
+}
+/* Wide screens: the settings make room, so they stay usable beside the history. */
+@media (min-width: 1300px) {
+    #JellyfinEnhancedPage.je-history-open { padding-right: 350px !important; }
+}
+@media (max-width: 600px) {
+    .je-changes-stack { right: 10px; bottom: 10px; max-width: calc(100vw - 20px); }
+    .je-changes-card { gap: 8px; }
+    .je-changes-btn { padding: 6px 8px; }
+    .je-changes-panel { width: 100%; }
+}

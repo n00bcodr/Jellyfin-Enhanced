@@ -511,7 +511,7 @@ Enable the shared page to browse requests in Jellyfin.
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced** → [**Pages**](../open-in-jellyfin.md?tab=pages) → [**Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page).
 2. Turn on **Enable Requests Page**.
-3. Press **Save Settings**.
+3. The change saves on its own.
 
 Every option and default: [Seerr settings → Requests Page Management](seerr-settings.md#enable-requests-page).
 

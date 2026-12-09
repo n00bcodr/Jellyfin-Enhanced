@@ -3,7 +3,7 @@
  * JEAdmin.define({ key: spec }). A <div data-je-section="key"> placeholder in configPage.html is replaced by the rendered
  * fieldset. Markup keeps the ids and class names the legacy page code keys on (.checkboxContainer, .inputContainer,
  * .je-setting-description[data-desc-for], fieldset/.sectionTitle), so search, NEW badges and the overview keep working.
- * A field here owns its load and save: delete the matching lines from configPage.html when adding one.
+ * A field here owns its load and save: delete the matching lines from page/*.js when adding one.
  *
  * Section: { title, icon?, items: [item] }          (`fields` is accepted as an alias of `items`)
  * Item is one of:
@@ -372,7 +372,7 @@
         };
         backdrop.addEventListener('click', () => setOpen(false));
         head.querySelector('.jea-drawer-close').addEventListener('click', () => setOpen(false));
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('jea-open')) setOpen(false); });
+        onDocument('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('jea-open')) setOpen(false); });
         // Leaving the phone layout (rotate, resize) must not leave the page locked.
         window.addEventListener('resize', () => { if (window.innerWidth > 900 && nav.classList.contains('jea-open')) setOpen(false); });
 
@@ -569,7 +569,20 @@
         form.querySelectorAll('.jellyfin-tab-content.active').forEach((t) => layoutTab(t, true));
     }
 
+    // A listener on document outlives its copy of the settings page, and jellyfin-web may hold several copies. It acts
+    // only while the copy that added it is the live one, so one click is never handled once per visit.
+    function onDocument(type, listener) {
+        const copy = document.getElementById('JellyfinEnhancedPage');
+        document.addEventListener(type, (e) => { if (!copy || (copy.isConnected && !copy.jeParked)) listener(e); });
+    }
+
     window.JEAdmin = {
+        onDocument,
+        // The label of the field that edits a configuration property.
+        labelOf: (prop) => (all().find((f) => f.label && propOf(f) === prop) || {}).label,
+        // The id of that field's control, and the title of a card.
+        idOf: (prop) => (all().find((f) => f.id && propOf(f) === prop) || {}).id,
+        sectionTitle,
         sections,
         mountShell,
         alert: alertBox,
@@ -596,7 +609,7 @@
             });
             while (pendingInits.length) pendingInits.shift()(document);
             if (opts && opts.shell === false) return;
-            document.addEventListener('click', (e) => {
+            onDocument('click', (e) => {
                 const c = e.target.closest && e.target.closest('.jea-pos-cell');
                 if (!c) return;
                 const sel = document.getElementById(c.parentElement.dataset.for);

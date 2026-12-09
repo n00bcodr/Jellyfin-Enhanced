@@ -125,7 +125,7 @@ Connect only the services your chosen features need. The table shows where to se
 
 1. Open the admin page and enter credentials and instance settings in the relevant tab.
 2. Use addresses reachable from the Jellyfin server for API calls. Set browser-facing URL mappings separately.
-3. Click **Save Settings** and refresh your client.
+3. Click **Apply** and refresh your client.
 
 !!! tip "Addresses inside containers"
 
@@ -146,7 +146,7 @@ Connect only the services your chosen features need. The table shows where to se
 | Elsewhere streaming providers and TMDB reviews | **TMDB API Key**, the relevant switches, and appropriate TMDB item IDs | [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb); [Elsewhere & Reviews Settings](../elsewhere/elsewhere-settings.md) |
 | MDBList ratings and rating synchronization | **MDBList API Key** and the relevant display/fetch/sync switches; fetching depends on the account's available allowance | [**Display → MDBList Ratings**](../open-in-jellyfin.md?tab=display&card=mdblist-ratings); [MDBList settings](../other/other-settings.md#mdblist-ratings) |
 | Standalone Letterboxd links | **Enable Letterboxd Links**; movies need an IMDb ID. No Letterboxd account/API key is configured in JE | [**Extras → External Links**](../open-in-jellyfin.md?tab=extras&card=external-links); [Other settings](../other/other-settings.md) |
-| Ordinary poster rating tags | Stored Jellyfin community or critic ratings; no JE TMDB/MDBList key merely to display those values | [**Display → Media Tags**](../open-in-jellyfin.md?tab=display&card=media-tags) or personal **Media Tags**; [Tags & badges](../enhanced/tags.md) |
+| Ordinary poster rating tags | Stored Jellyfin community or critic ratings; no JE TMDB/MDBList key merely to display those values | [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) or personal **Media Tags**; [Tags & badges](../enhanced/tags.md) |
 
 ??? note "Service and network details"
 

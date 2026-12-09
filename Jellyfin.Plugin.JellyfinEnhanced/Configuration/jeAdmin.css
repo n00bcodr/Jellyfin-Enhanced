@@ -1167,77 +1167,6 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Sticky Save Dock
-   --------------------------------------------------------------------------- */
-.je-save-dock {
-    position: fixed;
-    bottom: 30px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    background: rgba(25, 25, 25, 0.9);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid var(--je-border);
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
-    border-radius: 50px;
-    padding: 10px 16px;
-    z-index: 2000;
-}
-.je-save-dock .je-save-dock-btn {
-    margin: 0 !important;
-    border-radius: 50px !important;
-    padding: 10px 28px !important;
-    font-weight: 600;
-    font-size: 1em;
-    letter-spacing: 0.5px;
-    background: var(--primary-accent-color, #00a4dc);
-    color: #fff;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    transition: transform 0.2s, box-shadow 0.2s;
-}
-.je-save-dock .je-save-dock-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 15px rgba(0,0,0,0.3);
-}
-.je-save-dock-icon {
-    font-size: 20px !important;
-    line-height: 1;
-}
-/* Unsaved-changes badge, shown once .je-save-dock gains .je-dirty. */
-.je-unsaved-badge {
-    display: none;
-    align-items: center;
-    gap: 5px;
-    padding-right: 10px;
-    margin-right: 2px;
-    border-right: 1px solid var(--je-border);
-    color: #ffc107;
-    font-size: 0.85em;
-    font-weight: 600;
-    white-space: nowrap;
-}
-.je-unsaved-badge .material-icons {
-    font-size: 10px !important;
-    animation: jeUnsavedPulse 1.6s ease-in-out infinite;
-}
-.je-save-dock.je-dirty .je-unsaved-badge {
-    display: inline-flex;
-}
-/* Draw the eye to the button itself too, not just the badge text. */
-.je-save-dock.je-dirty .je-save-dock-btn {
-    box-shadow: 0 0 0 3px rgba(255, 193, 7, 0.35);
-}
-@keyframes jeUnsavedPulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
-}
-
-/* ---------------------------------------------------------------------------
    Banners & Alerts
    --------------------------------------------------------------------------- */
 .je-info-banner, .je-info-banner-inline, .je-info-banner-inline-center, .je-info-banner-compact,
@@ -1312,14 +1241,20 @@
 }
 .je-whats-new-release-link:hover { text-decoration: underline; }
 .je-whats-new-release-link .material-icons { font-size: 15px !important; }
-.je-whats-new-list { display: flex; flex-direction: column; gap: 8px; }
+.je-whats-new-close .material-icons { font-size: 18px; }
+.je-whats-new-summary { color: var(--je-text-muted); font-size: .9em; }
+.je-whats-new-toggle { display: inline-flex; align-items: center; margin-left: auto; padding: 0; border: 0; background: none; color: var(--je-text-muted); font: inherit; font-size: .85em; font-weight: 600; cursor: pointer; }
+.je-whats-new-toggle .material-icons { font-size: 18px; }
+.je-whats-new-list { display: flex; flex-direction: column; }
+.je-whats-new-banner .je-whats-new-list[hidden], .je-whats-new-banner .je-whats-new-summary[hidden] { display: none; }
+.je-whats-new-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--je-border); }
+.je-whats-new-tab { padding-top: 4px; color: var(--je-text-muted); font-size: .9em; }
+.je-whats-new-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .je-whats-new-chip {
-    display: block;
-    text-align: left;
     background: var(--je-surface-2);
     border: 1px solid var(--je-border);
-    border-radius: 8px;
-    padding: 8px 12px;
+    border-radius: 999px;
+    padding: 4px 12px;
     color: inherit;
     font: inherit;
     font-size: 0.9em;
@@ -1330,6 +1265,7 @@
     background: var(--je-surface-3);
     border-color: var(--primary-accent-color, #00a4dc);
 }
+@media (max-width: 540px) { .je-whats-new-row { grid-template-columns: 1fr; gap: 4px; } }
 .je-new-badge {
     display: inline-flex;
     align-items: center;
@@ -1619,10 +1555,14 @@
 /* ---------------------------------------------------------------------------
    Setting description visibility toggle
    --------------------------------------------------------------------------- */
-body.je-hide-descriptions .je-setting-description,
+body.je-hide-descriptions fieldset:not(.je-desc-open) .je-setting-description,
+body.je-hide-descriptions #JellyfinEnhancedForm fieldset:not(.je-desc-open) .jea-note-info,
 body.je-hide-descriptions .je-optional-plugin-purpose { display: none !important; }
 body.je-hide-descriptions .je-overview-intro,
 body.je-hide-descriptions .je-tab-intro { display: none !important; }
+/* A search match inside hidden text shows that text. */
+body.je-hide-descriptions #JellyfinEnhancedForm.je-search-mode :is(.je-setting-description, .jea-note-info, .je-optional-plugin-purpose):has(.je-search-match) { display: block !important; }
+body.je-hide-descriptions #JellyfinEnhancedForm.je-search-mode :is(.je-overview-intro, .je-tab-intro):has(.je-search-match) { display: flex !important; }
 
 /* Per-service action row on the *arr tab — [+ Add instance] [Validate Mappings] */
 .je-arr-action-row {
@@ -1735,60 +1675,17 @@ body.je-hide-descriptions .je-tab-intro { display: none !important; }
 .je-desc-toggle-off { opacity: 0.85; }
 .je-desc-toggle-off:hover { opacity: 1; }
 
-/* ---------------------------------------------------------------------------
-   Collapsible info banners
-   When "Descriptions" is off, every .je-info-banner-inline(-center) folds
-   into a small clickable (i) next to its anchor (fieldset legend or the
-   checkbox label container). Clicking the icon expands the banner(s) in
-   place; clicking outside closes them. Banners inside a .je-setting-
-   description are re-surfaced via :has() without also revealing the plain
-   fieldDescription text in the same container.
-   --------------------------------------------------------------------------- */
-.je-banner-trigger {
-    display: none;
-    align-items: center;
-    vertical-align: middle;
-    margin-left: 6px;
-    padding: 2px;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--primary-accent-color, #00a4dc);
-    cursor: pointer;
-    opacity: 0.75;
-    transition: opacity 0.15s ease, background 0.15s ease;
-}
-.je-banner-trigger:hover { opacity: 1; }
-.je-banner-trigger[aria-expanded="true"] {
-    background: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 20%, transparent);
-    opacity: 1;
-}
-.je-banner-trigger .material-icons {
-    font-size: 18px !important;
-    line-height: 1;
-    vertical-align: middle;
-}
-
-body.je-hide-descriptions .je-banner-trigger { display: inline-flex; }
-body.je-hide-descriptions .je-banner-managed { display: none; }
-body.je-hide-descriptions .je-banner-managed.je-banner-open { display: block; }
-
-/* Per-banner gating: hide the banner + surface the trigger icon when the
-   gating parent checkbox (.je-setting-description[data-desc-for="X"] where
-   #X is a checkbox) is unchecked. Same UX as descriptions-off, but scoped
-   to a single banner group rather than global. */
-.je-banner-managed.je-banner-parent-off:not(.je-banner-open) { display: none; }
-.je-banner-managed.je-banner-parent-off.je-banner-open { display: block; }
-.je-banner-trigger.je-banner-parent-off { display: inline-flex; }
-
-/* Surface the parent description container only for sections whose banner
-   is explicitly opened, and suppress the plain description text within. */
-body.je-hide-descriptions .je-setting-description:has(.je-banner-managed.je-banner-open) {
-    display: block !important;
-}
-body.je-hide-descriptions .je-setting-description:has(.je-banner-managed.je-banner-open) > .fieldDescription {
-    display: none;
-}
+/* Long descriptions: first sentence, "More" for the rest. Search shows the whole text. */
+.je-more { background: none; border: 0; padding: 0; margin-left: 6px; font: inherit; font-weight: 600; cursor: pointer; color: var(--primary-accent-color, #00a4dc); }
+.je-more-rest { display: none; }
+.je-more-open > .je-more-rest, .je-search-mode .je-more-rest { display: inline; }
+.je-search-mode .je-more { display: none; }
+/* While Descriptions is off, the (i) in a card's title shows that card's text. */
+.je-card-info { display: none; margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; line-height: 1; color: var(--primary-accent-color, #00a4dc); opacity: .75; }
+.je-card-info::before { content: 'info'; font-family: 'Material Icons'; font-size: 18px; font-weight: 400; }
+.je-card-info:hover, .je-card-info[aria-pressed="true"] { opacity: 1; }
+body.je-hide-descriptions .je-card-info { display: inline-flex; }
+body.je-hide-descriptions fieldset.jea-locked .je-card-info { display: none; }
 
 /* ---------------------------------------------------------------------------
    Gated help blocks
@@ -2037,23 +1934,6 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
 
 /* Mobile */
 @media (max-width: 768px) {
-    .je-save-dock {
-        flex-direction: column;
-        bottom: 10px;
-        width: 90%;
-        border-radius: 20px;
-        padding: 12px;
-    }
-    .je-save-dock .je-save-dock-btn { width: 100%; justify-content: center; }
-    /* Mobile stacks the dock vertically, so swap the divider from right to bottom. */
-    .je-unsaved-badge {
-        justify-content: center;
-        width: 100%;
-        padding: 0 0 10px;
-        margin: 0 0 6px;
-        border-right: none;
-        border-bottom: 1px solid var(--je-border);
-    }
     .je-tab-bar { padding: 10px 0; }
     /* Prefix with #JellyfinEnhancedPage to match the base rule's specificity
        (1,1,0). Class-only selectors (0,1,0) here lose the cascade to the
@@ -2271,18 +2151,6 @@ div#bazarrMappingsValidationResult {
     padding: 10px;
 }
 
-/* Media Tags card (Display tab): the settings live on the Media Tags tab;
-   the card summarises them and opens it. */
-.je-media-tags-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 18px; background: var(--je-surface-1); border: 1px solid var(--je-border); border-radius: 8px; }
-.je-media-tags-card-text { flex: 1 1 320px; min-width: 0; }
-.je-media-tags-card-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 10px 0 0; font-size: 0.9em; }
-.je-media-tags-card-facts dt { opacity: 0.7; }
-.je-media-tags-card-facts dd { margin: 0; font-weight: 600; }
-.je-media-tags-open { display: inline-flex !important; align-items: center; gap: 8px; margin: 0 !important; padding: 0.7em 1.4em !important; text-decoration: none; }
-.je-media-tags-card-links { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.9em; }
-.je-media-tags-card-link { color: var(--primary-accent-color, #00a4dc); text-decoration: none; }
-.je-media-tags-card-link:hover { text-decoration: underline; }
-
 /* ===================== Part 2 ===================== */
 
 /* Native controls for schema-rendered sections (jeAdmin.js). No emby-* elements, so no overrides needed. */
@@ -2430,12 +2298,6 @@ div#bazarrMappingsValidationResult {
 #JellyfinEnhancedPage .jea-btn-danger { background: rgba(244, 67, 54, .18); border-color: rgba(244, 67, 54, .55); }
 .jea-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75em; }
 .jea-hint { font-size: .82em; opacity: .75; }
-/* Save dock button: accent pill, no longer relying on Jellyfin's button-submit */
-#JellyfinEnhancedPage .je-save-dock .je-save-dock-btn {
-    display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer; color: var(--jea-on-accent); font: inherit; font-weight: 600;
-    background: var(--primary-accent-color, #00a4dc);
-}
-#JellyfinEnhancedPage .je-save-dock .je-save-dock-btn:hover { filter: brightness(1.1); }
 /* Checkbox rows created by script (library and user pickers): same switch as schema rows */
 #JellyfinEnhancedForm .checkboxContainer > label.jea-toggle { display: flex; align-items: center; gap: .75em; cursor: pointer; }
 
@@ -2741,7 +2603,9 @@ div#bazarrMappingsValidationResult {
 .jea-nav { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 25%, transparent) transparent; }
 
 /* Header: version chip next to the title */
-.jea-ver { margin-left: 10px; padding: 2px 9px; font-size: .62em; font-weight: 600; letter-spacing: .02em; border-radius: 999px; vertical-align: middle; white-space: nowrap;
+/* Some themes zero every span's margin in a section title with !important, which would glue the pill to the name. */
+#JellyfinEnhancedPage .sectionTitleContainer h2 > .jea-ver { margin-left: 10px !important; }
+.jea-ver { padding: 2px 9px; font-size: .62em; font-weight: 600; letter-spacing: .02em; border-radius: 999px; vertical-align: middle; white-space: nowrap;
     background: color-mix(in srgb, var(--jea-accent) 18%, transparent); color: var(--jea-accent); }
 
 /* Switch: springier knob */
@@ -2841,6 +2705,14 @@ div#bazarrMappingsValidationResult {
     background: color-mix(in srgb, currentColor 10%, transparent); opacity: .85;
 }
 #JellyfinEnhancedForm.je-search-mode fieldset.jea-locked > .configSection { display: block; }
+/* Where a tab lists its locked cards by name, the cards show only when searched or picked in the sidebar. */
+#JellyfinEnhancedForm:not(.je-search-mode) fieldset.jea-listed:not(.jea-focus) { display: none !important; }
+.je-locked-list { background: var(--je-surface-2); border: 1px solid var(--je-border); border-radius: 14px; }
+.je-search-mode .je-locked-list { display: none; }
+.je-locked-list-title { display: flex; align-items: center; gap: 10px; padding: 14px 20px; font-weight: 600; border-bottom: 1px solid var(--je-border); }
+.je-locked-list ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 20px; margin: 0; padding: 8px 20px 12px; list-style: none; }
+.je-locked-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; opacity: .8; }
+.je-locked-list li .material-icons { font-size: 19px; color: var(--primary-accent-color, #00a4dc); }
 
 /* Collapsible group headers: some themes give every <summary> a pill radius; keep ours square inside the rounded group */
 #JellyfinEnhancedForm .jea-group > summary, #JellyfinEnhancedForm details.je-details-section > summary { border-radius: 0 !important; }
@@ -2888,10 +2760,7 @@ div#bazarrMappingsValidationResult {
 }
 @keyframes jeMtFade { from { opacity: 0; } to { opacity: 1; } }
 #media-tags > .je-tag-admin > .je-ta-wait { padding: 24px 0; opacity: .75; }
-/* The tab saves as it goes: the Save dock and the refresh hint only show there while another tab has unsaved changes. */
-#JellyfinEnhancedPage.je-mt-active .je-save-dock:not(.je-dirty),
 #JellyfinEnhancedPage.je-mt-active .je-apply-hint { display: none; }
-/* The form's room for the Save dock moves below the Media Tags tab (it shows there while another tab is unsaved). */
 #JellyfinEnhancedPage.je-mt-active #JellyfinEnhancedForm { padding-bottom: 0; }
 #JellyfinEnhancedPage .jellyfin-tab-content.je-mt-tab { padding-bottom: 72px; }
 /* A Media Tags change that is not saved (refused, failed, changed by someone else): a dot on its sidebar entry. */

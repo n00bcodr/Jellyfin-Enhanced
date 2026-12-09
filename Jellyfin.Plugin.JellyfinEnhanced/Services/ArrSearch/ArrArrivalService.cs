@@ -387,11 +387,15 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
         var tracked = ArrManageQueue.Canonical(trackedStatus);
         var importBlocked = raw == "importblocked" || rawStatus == "importblocked"
             || (rawStatus == "completed" && tracked == "warning") || (rawStatus == "warning" && left == 0);
+        bool Says(string value) => rawStatus == value || raw == value;
+        // A warning outranks the transfer's own state; a row that is only waiting says why it waits.
         string? mode = normalized == "failed" ? null
-            : importBlocked || raw is "importpending" or "importing" || rawStatus is "importpending" or "importing" ? "almost"
-            : normalized == "importblocked" ? "busy"
-            : rawStatus is "queued" or "delay" or "paused" or "downloadclientunavailable"
-                || raw is "queued" or "delay" or "paused" or "downloadclientunavailable" ? "busy"
+            : normalized == "importblocked" ? "warning"
+            : Says("importpending") || Says("importing") ? "almost"
+            : Says("downloadclientunavailable") ? "unavailable"
+            : Says("paused") ? "paused"
+            : Says("delay") || Says("fallback") ? "delayed"
+            : Says("queued") ? "busy"
             : normalized is "importpending" or "importing" ? "almost"
             : normalized == "downloading" && pct.HasValue ? "pct" : "busy";
         var blocked = tracked is "warning" or "error" || raw is "importblocked" or "failed" or "failedpending"
@@ -408,6 +412,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             DownloadId = Str(row["downloadId"]),
             ArrEpisodeId = IntN(episode?["id"] ?? row["episodeId"]),
             ImportBlocked = importBlocked,
+            Queued = mode == "busy" && Says("queued"),
             Live = downloading || importing,
             TransferState = (rawStatus, raw, tracked),
         };

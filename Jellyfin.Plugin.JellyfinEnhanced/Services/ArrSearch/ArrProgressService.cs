@@ -356,6 +356,8 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         }
     }
 
+    private static readonly string[] WaitingModes = ["warning", "unavailable", "paused", "delayed"];
+
     private static ArrProgressIndicator? Compose(ItemActivity activity, bool upgrade, bool movie)
     {
         var rows = activity.Rows;
@@ -364,11 +366,14 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var heldItem = activity.Held && !activity.Aggregate;
         if (rows.Count >= 2)
         {
-            if (rows.All(row => row.Mode == "almost")) return new("almost", null, upgrade);
+            var downloading = rows.Any(row => row.Mode == "pct" || (row.Mode == "busy" && !row.Queued));
+            if (rows.All(row => row.Mode == "almost") || (heldItem && !downloading)) return new("almost", null, upgrade);
             if (!movie && !heldItem && rows[0].DownloadId is { Length: > 0 } id &&
                 rows.All(row => row.Mode == "pct" && row.Pct.HasValue && string.Equals(id, row.DownloadId, StringComparison.OrdinalIgnoreCase)))
                 return new("pct", rows.Min(row => row.Pct), upgrade);
-            return new("busy", null, upgrade);
+            // With nothing downloading, the state that most needs attention speaks for the rows.
+            var waiting = downloading ? null : WaitingModes.FirstOrDefault(mode => rows.Any(row => row.Mode == mode));
+            return new(waiting ?? "busy", null, upgrade);
         }
         if (heldItem || (activity.Held && rows.All(row => row.Mode == "almost")))
             return new("almost", null, upgrade);

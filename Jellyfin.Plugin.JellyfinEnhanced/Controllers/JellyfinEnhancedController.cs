@@ -4226,17 +4226,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         [HttpGet("Configuration/jeAdmin.js")]
         public ActionResult GetAdminScript() => ServeConcatenated("jeAdmin.js", ".js", "application/javascript");
 
+        /// <summary>
+        /// The configuration page's own script: every Configuration/page/*.js in name order, inside one function so the
+        /// files share a scope and add nothing to the window.
+        /// </summary>
+        [HttpGet("Configuration/page.js")]
+        public ActionResult GetAdminPageScript() => ServeEmbedded(AdminResources("page.", ".js"), "application/javascript", "(() => {\n", "})();\n");
+
+        private const string AdminResourcePrefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.";
+
+        private static IEnumerable<string> AdminResources(string folder, string ext)
+            => Assembly.GetExecutingAssembly().GetManifestResourceNames()
+                .Where(n => n.StartsWith(AdminResourcePrefix + folder, StringComparison.Ordinal) && n.EndsWith(ext, StringComparison.Ordinal))
+                .OrderBy(n => n, StringComparer.Ordinal);
+
         // Engine file first, then every embedded Configuration/admin/*<ext> file (sorted), so adding a tab's sections or
         // styles never needs a route or csproj change.
         private ActionResult ServeConcatenated(string engineFile, string ext, string contentType)
+            => ServeEmbedded(new[] { AdminResourcePrefix + engineFile }.Concat(AdminResources("admin.", ext)), contentType);
+
+        private ActionResult ServeEmbedded(IEnumerable<string> names, string contentType, string before = "", string after = "")
         {
-            const string prefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.";
             var asm = Assembly.GetExecutingAssembly();
-            var names = new[] { prefix + engineFile }
-                .Concat(asm.GetManifestResourceNames()
-                    .Where(n => n.StartsWith(prefix + "admin.", StringComparison.Ordinal) && n.EndsWith(ext, StringComparison.Ordinal))
-                    .OrderBy(n => n, StringComparer.Ordinal));
-            var sb = new System.Text.StringBuilder();
+            var sb = new System.Text.StringBuilder(before);
             foreach (var name in names)
             {
                 using var stream = asm.GetManifestResourceStream(name);
@@ -4245,6 +4257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 sb.Append(reader.ReadToEnd()).Append('\n');
             }
 
+            sb.Append(after);
             var devMode = JellyfinEnhanced.Instance?.Configuration?.DevMode == true;
             Response.Headers["Cache-Control"] = devMode ? "no-store" : "public, max-age=31536000, immutable";
             return Content(sb.ToString(), contentType);
@@ -10137,6 +10150,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         }
 
         /// <summary>
+        /// Saves a few settings on top of the configuration the server holds now: the configuration page saves each
+        /// change as it is made. Like <c>admin/configuration</c> (same lock, conflict check and side effects), but any
+        /// setting the page owns (<see cref="PluginConfigurationPatch.PageFields"/>) is accepted. Admin only.
+        /// </summary>
+        /// <param name="request">The changed fields and, per field, the value read before the edit.</param>
+        /// <returns>200 with the stored values, 400 for a refused field or value, 409 with the conflicts.</returns>
+        [HttpPost("admin/settings")]
+        [Authorize]
+        [RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)]
+        [Produces("application/json")]
+        public IActionResult PatchSettings([FromBody] ConfigurationPatchRequest? request)
+        {
+            if (!IsAdminUser()) return Forbid();
+            var plugin = JellyfinEnhanced.Instance;
+            if (plugin == null) return StatusCode(503);
+            if (request?.Changes == null || request.Changes.Count == 0) return BadRequest(new { error = "No changes." });
+
+            var result = PluginConfigurationPatch.Apply(plugin, request.Changes, request.Expected, PluginConfigurationPatch.PageFields);
+            if (result.Error != null) return BadRequest(new { error = result.Error });
+            if (result.Conflicts.Count > 0) return Conflict(new { conflicts = result.Conflicts });
+            return Ok(new { values = result.Values });
+        }
+
+        /// <summary>
         /// The server-wide Media Tags settings as a portable document (<see cref="MediaTagsPortable.ExportAdmin"/>):
         /// every field the Media Tags tab writes except signals and secrets (API keys and the custom rule key are
         /// never part of it). Admin only.
@@ -13628,9 +13665,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                         var requestedBy = req["requestedBy"] as JObject;
 
                         int? reqStatus = req["status"]?.Value<int>();
-                        int? mediaStatusVal = media?["status"]?.Value<int>();
-                        bool hasActiveDownload = (media?["downloadStatus"] as JArray)?.Count > 0
-                            || (media?["downloadStatus4k"] as JArray)?.Count > 0;
+                        // Seerr tracks the 4K copy in its own media fields; the plain ones describe the HD copy only,
+                        // so a finished 4K request read from them has no availability and no library item.
+                        var is4k = req["is4k"]?.Value<bool?>() ?? false;
+                        int? mediaStatusVal = media?[is4k ? "status4k" : "status"]?.Value<int>();
+                        string? libraryItemId = media?[is4k ? "jellyfinMediaId4k" : "jellyfinMediaId"]?.Value<string>();
+                        bool hasActiveDownload = (media?[is4k ? "downloadStatus4k" : "downloadStatus"] as JArray)?.Count > 0;
                         string mediaStatus = GetMediaStatus(reqStatus, mediaStatusVal, hasActiveDownload);
 
                         string? type = req["type"]?.Value<string>();
@@ -13785,7 +13825,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             requestedBy = displayName ?? username ?? "Unknown",
                             requestedByAvatar = avatarUrl,
                             createdAt = createdAtStr,
-                            jellyfinMediaId = media?["jellyfinMediaId"]?.Value<string>(),
+                            jellyfinMediaId = libraryItemId,
                             digitalReleaseDate = digitalReleaseDate,
                             theatricalReleaseDate = theatricalReleaseDate,
                             initialAirDate = initialAirDate,

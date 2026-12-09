@@ -434,8 +434,13 @@ test('Bands: a group drawn just after the cards were measured leaves no band off
   await bandsRest(page);
   const whole = await page.evaluate(() => ({ lines: window.lines(), ...window.bands() }));
   // Drawn without the quality group, which comes a tenth of a second after the pass that measured the cards.
-  await page.evaluate(([widths, groups]) => window.cards(widths, groups), [widths, groups.slice(0, 2)]);
-  const before = await page.evaluate(() => JellyfinEnhanced.core.tagLayout.snapStats().passes);
+  // The passes are counted in the same turn that draws the cards: a pass that ran before a later read would
+  // be counted as an old one, and the wait below would be for a pass that never comes.
+  const before = await page.evaluate(([widths, groups]) => {
+    const passes = JellyfinEnhanced.core.tagLayout.snapStats().passes;
+    window.cards(widths, groups);
+    return passes;
+  }, [widths, groups.slice(0, 2)]);
   if (browserName === 'chromium') await page.waitForFunction((before) => JellyfinEnhanced.core.tagLayout.snapStats().passes > before && document.querySelector('.je-tag-host [style*="--je-snap"]'), before, { timeout: 15000 });
   else await bandsRest(page);
   await page.evaluate(() => new Promise(r => setTimeout(r, 100)));

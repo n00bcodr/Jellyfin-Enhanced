@@ -885,6 +885,88 @@ test('all / any chosen before anything is ticked is kept; the keys and a remote 
   assert.equal(body.querySelector('.jellyseerr-menu-match').hidden, true);
 });
 
+test('on a TV a range is one stop: left and right move along it, OK opens a field to type in, and only then the caret has the keys', { skip: !hasMenu && 'the menu module is not there yet' }, t => {
+  for (const tv of [true, false]) {
+    const h = setup(t, { lists: FILTER_LISTS, genres: COMEDY });
+    if (tv) h.document.documentElement.classList.add('layout-tv');
+    const s = section(h, { name: 'network' });
+    s.button.click();
+    const [low, high] = bodyOf(h, 'score').querySelectorAll('.jellyseerr-menu-input');
+    const press = key => h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert.equal(low.readOnly, tv, 'focus alone brings up no keyboard');
+    low.focus();
+    press('ArrowRight');
+    assert.equal(h.document.activeElement, tv ? high : low);
+    if (!tv) {
+      press('ArrowDown');
+      assert.equal(h.document.activeElement, high, 'elsewhere the fields are stops of their own');
+      continue;
+    }
+    press('ArrowLeft');
+    assert.equal(h.document.activeElement, low);
+    press('ArrowDown');
+    assert.ok(!low.parentElement.contains(h.document.activeElement), 'down passes the row');
+    press('ArrowUp');
+    assert.equal(h.document.activeElement, low, 'up enters it at its start');
+    // OK opens the field (and takes nothing); the caret has left and right until it is at the field's edge.
+    low.value = '7';
+    press('Enter');
+    assert.equal(low.readOnly, false);
+    assert.equal(h.document.activeElement, low);
+    assert.equal(plain(h.F.selectionOf('network')).score, undefined);
+    low.setSelectionRange(1, 1);
+    press('ArrowLeft');
+    assert.equal(h.document.activeElement, low, 'the caret moves');
+    low.dispatchEvent(new h.window.FocusEvent('blur'));
+    assert.equal(low.readOnly, false, 'the window losing focus (to the keyboard) keeps the field open');
+    press('ArrowRight');
+    assert.equal(h.document.activeElement, high);
+    assert.equal(low.readOnly, true, 'read-only again once left');
+    // A TV's pointer opens a field as OK does.
+    high.click();
+    assert.equal(high.readOnly, false);
+    // The keyboard closed by its Done or Cancel leaves the field focused; OK opens it again.
+    for (const keyCode of [65376, 65385]) {
+      high.dispatchEvent(new h.window.KeyboardEvent('keydown', { keyCode, bubbles: true, cancelable: true }));
+      assert.equal(high.readOnly, true, `read-only again once the keyboard closes (${keyCode})`);
+      assert.equal(h.document.activeElement, high);
+      press('Enter');
+      assert.equal(high.readOnly, false, 'OK opens it again');
+    }
+  }
+});
+
+test("on a TV a saved filter's name is typed in once OK is pressed on it, as the other fields are, and holding OK saves nothing", { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
+  const h = setup(t, { genres: COMEDY });
+  h.document.documentElement.classList.add('layout-tv');
+  h.load('jellyseerr/discovery/discovery-address.js');
+  let calls = 0;
+  h.window.ApiClient.ajax = async () => { calls++; return { max: 30, profiles: [] }; };
+  const header = h.document.createElement('div');
+  h.document.body.appendChild(header);
+  const button = h.F.createFiltersControl(header, 'network', 'feed', () => {}, undefined, undefined, [], { read: () => 'jeScore=7..', apply() {} });
+  h.document.body.appendChild(button);
+  button.click();
+  const field = bodyOf(h, 'profiles').querySelector('.jellyseerr-menu-profile-form input');
+  assert.equal(field.readOnly, true);
+  field.focus();
+  field.value = 'Mine';
+  const before = calls;
+  const ok = repeat => h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }));
+  ok(false);
+  assert.equal(field.readOnly, false);
+  // Held down, the remote repeats OK into the field it just opened.
+  ok(true);
+  ok(true);
+  assert.equal(h.document.activeElement, field);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(calls, before, 'OK saves nothing, held down included');
+  // A fresh OK in the open field still saves.
+  ok(false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(calls > before, 'OK in the open field saves');
+});
+
 test("a list its page matches by all of them (a tag's keywords) takes no 'any' from a link or a saved set", { skip: !hasMenu && 'the menu module is not there yet' }, t => {
   const h = setup(t, { genres: COMEDY });
   const header = h.document.createElement('div');

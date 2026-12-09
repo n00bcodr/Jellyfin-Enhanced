@@ -448,6 +448,22 @@
             scroller.scrollTo = (...args) => { if (!heldInSight(/** @type {Element} */ (document.activeElement))) scrollTo(...args); };
         }
         /**
+         * On a TV a field is made to type in by OK on it (focus alone would bring up the TV's keyboard on the way past
+         * it): read-only until then, and again once focus leaves it (not when the window loses focus, as it may to the
+         * keyboard). It is focused again once editable, which is what brings up the keyboard.
+         * @param {HTMLInputElement} field
+         */
+        function unlock(field) {
+            field.blur();
+            field.readOnly = false;
+            const lock = () => {
+                if (document.activeElement === field) field.addEventListener('blur', lock, { once: true });
+                else field.readOnly = true;
+            };
+            field.addEventListener('blur', lock, { once: true });
+            focusInPlace(field);
+        }
+        /**
          * The keys (and a remote's) while the menu is open.
          * @param {KeyboardEvent} event
          */
@@ -465,6 +481,19 @@
             // In a field, Home and End are the field's own.
             if (document.activeElement instanceof HTMLInputElement && (event.key === 'Home' || event.key === 'End')) return;
             const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            // (OK only opens the field: it neither applies nor searches nor saves, held down included.)
+            if (event.key === 'Enter' && active instanceof HTMLInputElement && (active.readOnly || event.repeat)
+                && active.classList.contains('jellyseerr-menu-input')) {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (!event.repeat) unlock(active);
+                return;
+            }
+            // The TV's keyboard closed by its Done or Cancel leaves the field focused: read-only again, so OK reopens it.
+            if (tv && (event.keyCode === 65376 || event.keyCode === 65385) && active instanceof HTMLInputElement
+                && active.classList.contains('jellyseerr-menu-input')) {
+                active.readOnly = true;
+                return;
+            }
             const body = active?.closest('.jellyseerr-menu-choices');
             const head = body?.previousElementSibling instanceof HTMLElement ? body.previousElementSibling
                 : active?.classList.contains('jellyseerr-menu-group') && active.getAttribute('aria-expanded') === 'true' ? active : null;
@@ -486,7 +515,34 @@
                 event.preventDefault(); event.stopPropagation(); keyed = true; beside.focus();
                 return;
             }
-            if (event.key === out && body && head && !(active instanceof HTMLInputElement && (active.selectionStart ?? 0) > 0)) {
+            // On a TV a row of controls side by side (From and To, a saved filter's name and Save) is one stop on the way
+            // up or down, entered at its start; left and right move along it (in a field being typed in, from its edge).
+            const rowOf = (/** @type {Element|undefined} */ item) => tv ? item?.closest('.jellyseerr-menu-range') : null;
+            const row = rowOf(active);
+            if (row && active && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+                const forward = event.key === towardsEnd;
+                const typing = active instanceof HTMLInputElement && !active.readOnly;
+                const atEdge = !typing || (forward ? active.selectionEnd === active.value.length : active.selectionStart === 0);
+                const controls = list.filter(item => row.contains(item));
+                const along = atEdge ? controls[controls.indexOf(active) + (forward ? 1 : -1)] : null;
+                if (along) {
+                    event.preventDefault(); event.stopPropagation(); keyed = true; along.focus();
+                    return;
+                }
+            }
+            /**
+             * The stop after `from`, `step` one way.
+             * @param {number} from
+             * @param {number} step
+             * @returns {number}
+             */
+            const stop = (from, step) => {
+                let to = from + step;
+                while (row && rowOf(list[to]) === row) to += step;
+                const there = rowOf(list[(to + list.length) % list.length]);
+                return there ? list.findIndex(item => there.contains(item)) : to;
+            };
+            if (event.key === out && body && head && !(active instanceof HTMLInputElement && !active.readOnly && (active.selectionStart ?? 0) > 0)) {
                 event.preventDefault(); event.stopPropagation(); keyed = true; keyWay = -1; focusInPlace(head); cutAgain();
                 return;
             }
@@ -496,8 +552,8 @@
                 event.preventDefault(); event.stopImmediatePropagation();
                 if (tv && head) { toggle(head, false); place(); head.focus(); } else close();
             }
-            else if (event.key === 'ArrowDown') move(index + 1);
-            else if (event.key === 'ArrowUp') move(index < 0 ? list.length - 1 : index - 1);
+            else if (event.key === 'ArrowDown') move(stop(index, 1));
+            else if (event.key === 'ArrowUp') move(index < 0 ? list.length - 1 : stop(index, -1));
             else if (event.key === 'Home') move(0);
             else if (event.key === 'End') move(list.length - 1);
             else if (event.key === 'Tab') move(index + (event.shiftKey ? -1 : 1));
@@ -524,6 +580,11 @@
             weighClear();
         };
         content.addEventListener('click', event => {
+            // (A TV's pointer, as its OK.)
+            if (event.target instanceof HTMLInputElement && event.target.readOnly && event.target.classList.contains('jellyseerr-menu-input')) {
+                unlock(event.target);
+                return;
+            }
             /** @type {HTMLElement|null} */
             const item = event.target instanceof Element ? event.target.closest('.actionSheetMenuItem') : null;
             if (!item) return;

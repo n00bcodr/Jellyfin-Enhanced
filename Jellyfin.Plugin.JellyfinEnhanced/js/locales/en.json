@@ -1140,6 +1140,7 @@
     "arr_progress_pct": "Downloading {pct}%",
     "arr_progress_busy": "Downloading",
     "arr_progress_almost": "Almost ready",
+    "arr_progress_warning": "Needs attention",
     "arr_search_action_search": "Search in {service}",
     "arr_search_action_interactive": "Interactive Search",
     "arr_search_action_manage": "Manage in {service}",

@@ -21,7 +21,8 @@
 
     const LOG = '🪼 Jellyfin Enhanced [arr progress]:';
     const LIBRARY_ID = /^[0-9a-f]{32}$/;
-    const MODES = new Set(['pct', 'busy', 'almost']);
+    const MODES = new Set(['pct', 'busy', 'almost', 'delayed', 'paused', 'unavailable', 'warning']);
+    const ICONS = { busy: 'download', almost: 'hourglass_bottom', delayed: 'schedule', paused: 'pause', unavailable: 'cloud_off', warning: 'warning' };
     const RING_R = 15.5;
     const CIRCUMFERENCE = 2 * Math.PI * RING_R;
 
@@ -449,7 +450,7 @@
      * What a progress answer draws, without building anything: null when nothing is in flight.
      * A `pct` without a usable percentage draws as `busy`.
      * @param {{mode?: string, pct?: number|null, upgrade?: boolean}|null} progress Progress.
-     * @returns {{mode: 'pct'|'busy'|'almost', pct: number|null, upgrade: boolean}|null} Spec.
+     * @returns {{mode: 'pct'|'busy'|'almost'|'delayed'|'paused'|'unavailable'|'warning', pct: number|null, upgrade: boolean}|null} Spec.
      */
     function artworkSpec(progress) {
         if (!progress || !MODES.has(progress.mode)) return null;
@@ -484,6 +485,10 @@
      */
     function specLabel(spec) {
         if (spec.mode === 'almost') return tr('arr_progress_almost');
+        if (spec.mode === 'delayed') return tr('downloads_status_delayed');
+        if (spec.mode === 'paused') return tr('downloads_status_paused');
+        if (spec.mode === 'unavailable') return tr('downloads_status_client_unavailable');
+        if (spec.mode === 'warning') return tr('arr_progress_warning');
         return spec.mode === 'pct' ? tr('arr_progress_pct', { pct: spec.pct }) : tr('arr_progress_busy');
     }
 
@@ -493,7 +498,7 @@
      * @returns {string} stroke-dasharray.
      */
     function dash(spec) {
-        const value = spec.mode === 'almost' ? 100 : spec.mode === 'busy' ? 25 : spec.pct;
+        const value = spec.mode === 'pct' ? spec.pct : spec.mode === 'busy' ? 25 : 100;
         return `${(CIRCUMFERENCE * value / 100).toFixed(1)} ${CIRCUMFERENCE.toFixed(1)}`;
     }
 
@@ -531,7 +536,7 @@
         const label = el('span', 'je-arr-art-text');
         label.setAttribute('aria-hidden', 'true');
         if (spec.mode === 'pct') label.textContent = `${spec.pct}%`;
-        else label.appendChild(icon(spec.mode === 'almost' ? 'hourglass_bottom' : 'download', 'je-arr-art-icon'));
+        else label.appendChild(icon(ICONS[spec.mode], 'je-arr-art-icon'));
         holder.appendChild(label);
         wrap.appendChild(holder);
         return wrap;
@@ -570,7 +575,7 @@
                 if (priorMode === 'pct' && label.firstChild?.nodeType === 3) label.firstChild.nodeValue = text;
                 else label.textContent = text;
             } else if (priorMode !== spec.mode) {
-                label.replaceChildren(icon(spec.mode === 'almost' ? 'hourglass_bottom' : 'download', 'je-arr-art-icon'));
+                label.replaceChildren(icon(ICONS[spec.mode], 'je-arr-art-icon'));
             }
         }
         return true;

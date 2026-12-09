@@ -46,6 +46,23 @@ test('D95: a card shows the percentage, a spinner when unknown, a full ring whil
   assert.match(css, /\.je-arr-art\[data-je-arr-paused\] svg[^{]*\{ animation-play-state: paused; \}/, 'off-screen rings stand still');
 });
 
+test('a waiting download shows its own still ring, icon and label', async t => {
+  const server = fakeServer();
+  const modes = [['delayed', 'schedule', 'Delayed'], ['paused', 'pause', 'Paused'],
+    ['unavailable', 'cloud_off', 'Download client unavailable'], ['warning', 'warning', 'Needs attention']];
+  modes.forEach(([mode], i) => server.progress.set(hex(i + 1), { mode }));
+  const { h } = await grid(t, 4, { server });
+  assert.ok(await h.until(() => h.cards().every(card => !!h.ring(card))));
+  const css = h.document.getElementById('je-arr-progress-styles').textContent;
+  h.cards().map(h.ring).forEach((ring, i) => {
+    const [mode, icon, label] = modes[i];
+    assert.ok(ring.classList.contains(`je-arr-art-${mode}`));
+    assert.equal(ring.querySelector('.je-arr-art-text').textContent, icon);
+    assert.equal(ring.getAttribute('aria-label'), label);
+    assert.doesNotMatch(css, new RegExp(`\\.je-arr-art-${mode}[^{}]*\\{[^}]*animation`), 'the ring stands still');
+  });
+});
+
 test('regression F3: a percentage change updates the same ring in place and makes no new nodes', async t => {
   const server = fakeServer();
   server.progress.set(hex(1), { mode: 'pct', pct: 10 });

@@ -188,3 +188,104 @@ test('without a cache key from the server the assets still carry a ?v=', (t) => 
     const html = runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '<!DOCTYPE html><title>Sign in</title>' });
     assert.equal(html.window.jeCssVersion, '12.18.0.0-1');
 });
+
+// Runs the loader at the bottom of the page, which fetches and runs the page script.
+function runPageLoader(t, respond) {
+    const parsed = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document;
+    const source = [...parsed.querySelectorAll('#JellyfinEnhancedPage > script')].at(-1).textContent;
+    const dom = new JSDOM('<!doctype html><body><div data-je-config-page><form></form></div></body>', { runScripts: 'dangerously' });
+    t.after(() => dom.window.close());
+    dom.window.console.error = () => {};
+    const urls = [];
+    dom.window.jeCssVersion = '12.19.0.0-2';
+    dom.window.ApiClient = { getUrl: (path, query) => `${path}?v=${query.v}` };
+    dom.window.XMLHttpRequest = class {
+        open(method, url) { urls.push(url); }
+        send() { Object.assign(this, respond()); }
+    };
+    dom.window.eval(source);
+    return { urls, window: dom.window };
+}
+
+test('the page runs the page script served for the running build', (t) => {
+    const { urls, window } = runPageLoader(t, () => ({ status: 200, responseText: 'window.jeRan = true;' }));
+    assert.deepEqual(urls, ['/JellyfinEnhanced/Configuration/page.js?v=12.19.0.0-2']);
+    assert.equal(window.jeRan, true);
+    assert.equal(window.document.querySelector('[role="alert"]'), null);
+});
+
+test('a page script that cannot be loaded is reported and the bare form is not submitted', (t) => {
+    for (const respond of [() => ({ status: 404, responseText: 'no' }), () => { throw new Error('offline'); }]) {
+        const { window } = runPageLoader(t, respond);
+        assert.match(window.document.querySelector('[role="alert"]').textContent, /Reload the page/);
+        const submit = new window.Event('submit', { bubbles: true, cancelable: true });
+        window.document.querySelector('form').dispatchEvent(submit);
+        assert.equal(submit.defaultPrevented, true);
+    }
+});
+
+test('a listener on document acts only while its copy of the page is the live one', (t) => {
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { window } = dom;
+    const { document } = window;
+    window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
+    const heard = [];
+    const add = (name) => {
+        document.querySelectorAll('#JellyfinEnhancedPage').forEach((old) => old.removeAttribute('id'));
+        const copy = document.createElement('div');
+        copy.id = 'JellyfinEnhancedPage';
+        document.body.appendChild(copy);
+        window.JEAdmin.onDocument('click', () => heard.push(name));
+        return copy;
+    };
+    const click = () => { heard.length = 0; document.body.click(); return [...heard]; };
+    const first = add('first');
+    const second = add('second');
+    first.jeParked = true;
+    assert.deepEqual(click(), ['second']);
+    first.jeParked = null;
+    second.jeParked = true;
+    assert.deepEqual(click(), ['first']);
+    first.remove();
+    assert.deepEqual(click(), []);
+});
+
+test('no settings page script adds a lasting document listener of its own', () => {
+    const own = (file) => readFileSync(join(config, file), 'utf8').split('\n').filter((line) => line.includes('document.addEventListener('));
+    // The two left remove themselves again: the dialog's and the panel preview's Escape key.
+    const lines = [...readdirSync(join(config, 'page')).filter((f) => f.endsWith('.js')).map((f) => `page/${f}`), 'admin/sections.js', 'jeAdmin.js'].flatMap(own);
+    assert.deepEqual(lines.map((l) => l.trim()).filter((l) => !l.includes('onKey') && !l.includes('copy.isConnected')), []);
+});
+
+test('only one copy of the page keeps its content when jellyfin-web holds several', (t) => {
+    const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
+        .querySelector('#JellyfinEnhancedPage > script').textContent;
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { document } = dom.window;
+    dom.window.ApiClient = { getUrl: (path) => path };
+    dom.window.XMLHttpRequest = class { open() {} send() { this.status = 404; this.responseText = ''; } };
+    // jellyfin-web appends the page, then runs its head script.
+    const load = (name) => {
+        const page = document.createElement('div');
+        page.id = 'JellyfinEnhancedPage';
+        page.setAttribute('data-je-config-page', '');
+        page.innerHTML = `<input id="showFileSizes" value="${name}">`;
+        document.body.appendChild(page);
+        dom.window.eval(source);
+        return page;
+    };
+    const live = () => [...document.querySelectorAll('#showFileSizes')].map((e) => e.value);
+    const first = load('first');
+    const second = load('second');
+    assert.deepEqual(live(), ['second']);
+    assert.equal(document.querySelectorAll('#JellyfinEnhancedPage').length, 1);
+    assert.equal(first.isConnected, true, 'jellyfin-web removes the element itself later');
+    // Going back: jellyfin-web restores the earlier view.
+    first.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['first']);
+    assert.equal(first.id, 'JellyfinEnhancedPage');
+    second.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['second']);
+});

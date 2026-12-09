@@ -256,7 +256,7 @@ The full list of stock keys, with what each does, is in [Enhanced settings → S
 
     Modifier-only presses are ignored. Conflicts and reserved native player bindings are rejected with a red shake; a dot marks personal overrides. Changes save in your server-side `shortcuts.json`. If your overrides could not be loaded when the page opened, the keys are shown read-only until you reload.
 
-    Administrators can set server bindings in [**Keyboard → Keyboard Shortcuts**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts) using its recorder, then **Save Settings**. While recording there, ++delete++ disables an action and ++backspace++ restores its stock binding. Existing personal overrides still take precedence.
+    Administrators can set server bindings in [**Keyboard → Keyboard Shortcuts**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts) using its recorder. While recording there, ++delete++ disables an action and ++backspace++ restores its stock binding. Existing personal overrides still take precedence.
 
     Held ++c++ or ++v++ does not repeatedly cycle tracks. Frame stepping uses media frame-rate metadata. When it is missing, JE falls back to 24 fps and shows a notice.
 
@@ -497,7 +497,7 @@ See Jellyfin's community/critic scores in the player or briefly show age-rating 
 
 **How to use:** Start playback to see the optional startup badge; reveal the player controls to see score chips beside the time information.
 
-Admin [**Display → Media Tags**](../open-in-jellyfin.md?tab=display&card=media-tags) and [**Playback → Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour), respectively; every option and default is in [Enhanced settings → Playback defaults](enhanced-settings.md#playback-defaults).
+Admin [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) and [**Playback → Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour), respectively; every option and default is in [Enhanced settings → Playback defaults](enhanced-settings.md#playback-defaults).
 
 ??? note "Rating metadata and visibility"
 
@@ -865,9 +865,9 @@ Add Material icons and image logos to supported dashboard plugin links, plus opt
 
 **How to use:**
 
-1. Enable **Custom Plugin Menu Icons** and save/reload.
+1. Enable **Custom Plugin Menu Icons** and reload.
 2. For additional links, fill in **Sidebar Custom Links** using the format below.
-3. Use **Test Links** to preview temporary sidebar entries until refresh. **Save Settings** persists them.
+3. Use **Test Links** to preview temporary sidebar entries until refresh. The links themselves save when you leave the box.
 
 ![Dashboard plugin icons and custom-link configuration](../images/other/plugin-icons.webp)
 

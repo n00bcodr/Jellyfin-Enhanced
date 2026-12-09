@@ -1046,6 +1046,24 @@ public class ApiSeerrTests
         Assert.Equal(others, rows.Single(r => r.GetProperty("id").GetInt32() == 6).GetProperty("canRemove").GetBoolean());
     }
 
+    // Seerr keeps the 4K copy's state and library item apart from the HD copy's.
+    [Theory]
+    [InlineData(true, "\"status\":1,\"status4k\":5,\"jellyfinMediaId4k\":\"uhd\"", "Available", "uhd")]
+    [InlineData(true, "\"status\":5,\"status4k\":1,\"jellyfinMediaId\":\"hd\"", "Completed", null)]
+    [InlineData(false, "\"status\":1,\"status4k\":5,\"jellyfinMediaId4k\":\"uhd\"", "Completed", null)]
+    [InlineData(false, "\"status\":5,\"status4k\":1,\"jellyfinMediaId\":\"hd\"", "Available", "hd")]
+    public async Task RequestRowsReadTheStateOfTheRequestedQuality(bool is4k, string media, string status, string? item)
+    {
+        using var f = GuardedSeerr(out _);
+        var requests = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":5,\"type\":\"movie\",\"status\":5,\"is4k\":"
+            + (is4k ? "true" : "false") + ",\"media\":{\"tmdbId\":603," + media + "},\"requestedBy\":{\"id\":27}}]}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/request" ? requests : TmdbBody);
+        f.SetUser(f.UserId, admin: true);
+        var row = Rows(await f.Controller.GetRequests(), "requests")[0];
+        Assert.Equal(status, row.GetProperty("mediaStatus").GetString());
+        Assert.Equal(item, row.GetProperty("jellyfinMediaId").GetString());
+    }
+
     // The orphan answers are cached process-wide for 5 minutes, so each test asks about its own titles.
     private static int nextTitleId = 930_000;
     private static int NewTitleId() => Interlocked.Add(ref nextTitleId, 10);
