@@ -481,11 +481,17 @@
             // In a field, Home and End are the field's own.
             if (document.activeElement instanceof HTMLInputElement && (event.key === 'Home' || event.key === 'End')) return;
             const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            // (OK only opens the field: it neither applies nor searches nor saves.)
-            if (event.key === 'Enter' && active instanceof HTMLInputElement && active.readOnly
+            // (OK only opens the field: it neither applies nor searches nor saves, held down included.)
+            if (event.key === 'Enter' && active instanceof HTMLInputElement && (active.readOnly || event.repeat)
                 && active.classList.contains('jellyseerr-menu-input')) {
                 event.preventDefault(); event.stopImmediatePropagation();
-                unlock(active);
+                if (!event.repeat) unlock(active);
+                return;
+            }
+            // The TV's keyboard closed by its Done or Cancel leaves the field focused: read-only again, so OK reopens it.
+            if (tv && (event.keyCode === 65376 || event.keyCode === 65385) && active instanceof HTMLInputElement
+                && active.classList.contains('jellyseerr-menu-input')) {
+                active.readOnly = true;
                 return;
             }
             const body = active?.closest('.jellyseerr-menu-choices');
