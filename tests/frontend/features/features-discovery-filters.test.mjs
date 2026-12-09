@@ -925,10 +925,18 @@ test('on a TV a range is one stop: left and right move along it, OK opens a fiel
     // A TV's pointer opens a field as OK does.
     high.click();
     assert.equal(high.readOnly, false);
+    // The keyboard closed by its Done or Cancel leaves the field focused; OK opens it again.
+    for (const keyCode of [65376, 65385]) {
+      high.dispatchEvent(new h.window.KeyboardEvent('keydown', { keyCode, bubbles: true, cancelable: true }));
+      assert.equal(high.readOnly, true, `read-only again once the keyboard closes (${keyCode})`);
+      assert.equal(h.document.activeElement, high);
+      press('Enter');
+      assert.equal(high.readOnly, false, 'OK opens it again');
+    }
   }
 });
 
-test("on a TV a saved filter's name is typed in once OK is pressed on it, as the other fields are", { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
+test("on a TV a saved filter's name is typed in once OK is pressed on it, as the other fields are, and holding OK saves nothing", { skip: !hasMenu && 'the menu module is not there yet' }, async t => {
   const h = setup(t, { genres: COMEDY });
   h.document.documentElement.classList.add('layout-tv');
   h.load('jellyseerr/discovery/discovery-address.js');
@@ -944,10 +952,19 @@ test("on a TV a saved filter's name is typed in once OK is pressed on it, as the
   field.focus();
   field.value = 'Mine';
   const before = calls;
-  h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const ok = repeat => h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }));
+  ok(false);
   assert.equal(field.readOnly, false);
+  // Held down, the remote repeats OK into the field it just opened.
+  ok(true);
+  ok(true);
+  assert.equal(h.document.activeElement, field);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(calls, before, 'OK saves nothing');
+  assert.equal(calls, before, 'OK saves nothing, held down included');
+  // A fresh OK in the open field still saves.
+  ok(false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(calls > before, 'OK in the open field saves');
 });
 
 test("a list its page matches by all of them (a tag's keywords) takes no 'any' from a link or a saved set", { skip: !hasMenu && 'the menu module is not there yet' }, t => {
