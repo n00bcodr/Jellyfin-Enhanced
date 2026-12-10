@@ -285,7 +285,7 @@
     if (state.loadError) {
       const t = window.JellyfinEnhanced.t;
       return `<div class="je-calendar-empty" role="alert"><div>${JE.escapeHtml(t("page_load_failed"))}</div>`
-        + `<button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.escapeHtml(t("discovery_retry"))}</button></div>`;
+        + `<button type="button" class="je-calendar-nav-btn je-calendar-nav-today" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.escapeHtml(t("discovery_retry"))}</button></div>`;
     }
     if (state.viewMode === "week") return renderWeekView();
     if (state.viewMode === "agenda") return renderAgendaView();

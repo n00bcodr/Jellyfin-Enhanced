@@ -31,7 +31,7 @@
     return `
       <div class="je-empty-state je-load-error" role="alert">
         <div>${escapeHtml(JE.t?.("page_load_failed") || "Could not load this. Check the connection and try again.")}</div>
-        <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.refresh()">${escapeHtml(JE.t?.("discovery_retry") || "Try again")}</button>
+        <button is="emby-button" type="button" class="je-requests-tab emby-button" onclick="window.JellyfinEnhanced.downloadsPage.refresh()">${escapeHtml(JE.t?.("discovery_retry") || "Try again")}</button>
       </div>
     `;
   }
