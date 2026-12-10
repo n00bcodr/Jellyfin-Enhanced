@@ -166,6 +166,12 @@
                 if (e.repeat) break;
                 JE.cycleSubtitleTrack();
                 break;
+            case activeShortcuts.TurnSubtitlesOff:
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (!e.repeat) JE.turnSubtitlesOff();
+                break;
+
             case activeShortcuts.CycleAudioTracks:
                 e.preventDefault();
                 e.stopImmediatePropagation();
