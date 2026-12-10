@@ -103,13 +103,15 @@
     // making the request impossible to approve from the UI.
     if (state.canApproveRequests && item.requestStatus === 1 && item.id) {
       const optionsLabel = JE.t?.("requests_approve_with_options") || "Approve with options";
+      const approveLabel = JE.t?.("requests_approve") || "Approve";
+      const declineLabel = JE.t?.("requests_decline") || "Decline";
       const optionsBtn = JE.pluginConfig?.JellyseerrEnabled !== false && item.type !== 'collection'
         ? `<button class="je-request-options-btn" data-request-id="${escapeHtml(String(item.id))}" data-request-title="${escapeHtml(item.title || "")}" title="${escapeHtml(optionsLabel)}" aria-label="${escapeHtml(optionsLabel)}"><span class="material-icons">tune</span></button>`
         : "";
       approvalButtons = `
         ${optionsBtn}
-        <button class="je-request-approve-btn" data-request-id="${escapeHtml(String(item.id))}" title="Approve"><span class="material-icons">check</span></button>
-        <button class="je-request-decline-btn" data-request-id="${escapeHtml(String(item.id))}" title="Decline"><span class="material-icons">close</span></button>
+        <button class="je-request-approve-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(approveLabel)}" aria-label="${escapeHtml(approveLabel)}"><span class="material-icons">check</span></button>
+        <button class="je-request-decline-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(declineLabel)}" aria-label="${escapeHtml(declineLabel)}"><span class="material-icons">close</span></button>
       `;
     }
 
@@ -286,7 +288,7 @@
             ${avatarHtml}
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="View issue" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
               <span class="material-icons">visibility</span>
             </button>
           </div>
@@ -461,10 +463,10 @@
     const url = match ? getMappedUrl(parseUrlMappings(match.urlMappings || ''), match.instanceUrl) : null;
     if (mediaType === 'movie') {
       if (!url) return null;
-      return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(`${url}/movie/${tmdbId}`)}" target="_blank" rel="noopener noreferrer" title="Open in Radarr" aria-label="Open in Radarr"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
+      return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(`${url}/movie/${tmdbId}`)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
     }
     if (!url || !match.titleSlug) return null;
-    return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(`${url}/series/${match.titleSlug}`)}" target="_blank" rel="noopener noreferrer" title="Open in Sonarr" aria-label="Open in Sonarr"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
+    return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(`${url}/series/${match.titleSlug}`)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
   }
 
   /**

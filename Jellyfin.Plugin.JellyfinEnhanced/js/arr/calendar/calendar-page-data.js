@@ -130,6 +130,7 @@
   const state = {
     events: [],
     isLoading: false,
+    loadError: false, // the last events fetch failed: show an error with Try again, not "no releases"
     pageVisible: false,
     previousPage: null,
     currentDate: new Date(),
@@ -164,6 +165,7 @@
   // so the calendar re-derives everything for the new user on its next render.
   JE.session?.onUserChange('calendar-page', () => {
     state.events = [];
+    state.loadError = false;
     state.userDataMap.clear();
     state.requestedItems.clear();
     state.requestedLoaded = false;
@@ -248,13 +250,14 @@
       const data = await JE.core.api.plugin(`/arr/calendar?${query.toString()}`);
       if (JE.session && !JE.session.isCurrent(epoch)) return null;
       state.events = onOwnDays((data.events || []).filter((evt) => evt && evt.releaseDate), startDate, endDate);
+      state.loadError = false;
       // Surface per-instance errors from the backend envelope so a misconfigured or
       // unreachable arr instance doesn't silently leave the calendar looking fine.
       surfaceCalendarErrors(data.errors);
       return data;
     } catch (error) {
       console.error(`${logPrefix} Failed to fetch calendar events:`, error);
-      if (!JE.session || JE.session.isCurrent(epoch)) state.events = [];
+      if (!JE.session || JE.session.isCurrent(epoch)) { state.events = []; state.loadError = true; }
       return null;
     }
   }

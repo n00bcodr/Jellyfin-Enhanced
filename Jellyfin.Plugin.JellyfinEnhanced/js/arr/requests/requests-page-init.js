@@ -153,9 +153,9 @@
       return;
     }
 
-    const intervalSeconds = config.DownloadsPollIntervalSeconds !== undefined
-      ? config.DownloadsPollIntervalSeconds
-      : 30;
+    // Same 5..300 s range the server applies (ArrProgressConfiguration.PollSeconds).
+    const configured = config.DownloadsPollIntervalSeconds == null ? NaN : Number(config.DownloadsPollIntervalSeconds);
+    const intervalSeconds = Number.isFinite(configured) ? Math.min(300, Math.max(5, configured)) : 30;
 
 
     // Check visibility across all view modes: normal page, plugin pages, or custom tabs

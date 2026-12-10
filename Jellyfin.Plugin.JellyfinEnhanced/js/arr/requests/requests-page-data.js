@@ -28,6 +28,10 @@
     issuesPage: 1,
     issuesTotalPages: 1,
     issuesError: false,
+    // Set when a list failed to load, so the page shows an error with Try again instead of an empty list.
+    downloadsError: false,
+    requestsError: false,
+    historyError: false,
     issuesFilter: "open",
     history: [],
     historyVisible: true,
@@ -60,6 +64,9 @@
     state.issuesTotalPages = 1;
     state.issuesError = false;
     state.issuesPermissionDenied = false; // sticky 403 gate belongs to the previous user
+    state.downloadsError = false;
+    state.requestsError = false;
+    state.historyError = false;
     state.history = [];
     state.historyPage = 1;
     state.historyTotalPages = 1;
@@ -81,13 +88,14 @@
       const data = await JE.core.api.plugin("/arr/queue");
       if (JE.session && !JE.session.isCurrent(epoch)) return null;
       state.downloads = data.items || [];
+      state.downloadsError = false;
       // Surface per-instance queue errors so a 401 / timeout / SSRF-reject on one
       // instance doesn't silently produce a "looks empty" downloads page.
       surfaceDownloadsErrors(data.errors);
       return data;
     } catch (error) {
       console.error(`${logPrefix} Failed to fetch downloads:`, error);
-      if (!JE.session || JE.session.isCurrent(epoch)) state.downloads = [];
+      if (!JE.session || JE.session.isCurrent(epoch)) { state.downloads = []; state.downloadsError = true; }
       return null;
     }
   }
@@ -203,11 +211,12 @@
       state.requests = data.requests || [];
       state.requestsTotalPages = data.totalPages || 1;
       state.canApproveRequests = data.canApproveRequests === true;
+      state.requestsError = false;
 
       return data;
     } catch (error) {
       console.error(`${logPrefix} Failed to fetch requests:`, error);
-      if (epochCurrent(epoch)) state.requests = [];
+      if (epochCurrent(epoch)) { state.requests = []; state.requestsError = true; }
       return null;
     }
   }
@@ -375,10 +384,11 @@
       state.history = data.items || [];
       state.historyVisible = data.visible !== false;
       state.historyTotalPages = data.totalPages || 1;
+      state.historyError = false;
       return data;
     } catch (error) {
       console.error(`${logPrefix} Failed to fetch history:`, error);
-      if (epochCurrent(epoch)) state.history = [];
+      if (epochCurrent(epoch)) { state.history = []; state.historyError = true; }
       return null;
     }
   }
@@ -414,6 +424,7 @@
       renderPage();
     } catch (err) {
       console.error(`${logPrefix} Failed to ${action} request ${requestId}:`, err);
+      JE.toast?.(JE.escapeHtml((action === 'approve' ? JE.t?.('requests_approve_failed') : JE.t?.('requests_decline_failed')) || 'Could not update the request'), 4000);
       btn.disabled = false;
       if (icon) icon.textContent = action === 'approve' ? 'check' : 'close';
     }

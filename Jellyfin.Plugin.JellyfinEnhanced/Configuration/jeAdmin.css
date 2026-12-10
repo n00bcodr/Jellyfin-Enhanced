@@ -2782,3 +2782,8 @@ div#bazarrMappingsValidationResult {
 .je-mt-search-hit span { opacity: 0.7; font-size: 0.85em; }
 
 #JellyfinEnhancedForm .jea-section a.jea-analytics { color: inherit; text-decoration: none; cursor: pointer; }
+
+/* Number outside its min/max (set by checkNumber in jeAdmin.js) */
+#JellyfinEnhancedPage input[type="number"].jea-invalid,
+#JellyfinEnhancedPage .jea-section input[type="number"].jea-invalid:is(:hover, :focus) { border-color: #f44336; box-shadow: 0 0 0 3px rgba(244, 67, 54, .25); }
+#JellyfinEnhancedPage .jea-num-hint { color: #f44336; font-size: .82em; margin: 4px 0 6px; text-align: right; }

@@ -26,6 +26,16 @@
   const handleRequestAction = P.handleRequestAction;
   const handleRemoveRequest = P.handleRemoveRequest;
 
+  // Shown in place of a list's empty state when that list failed to load.
+  function loadErrorHtml() {
+    return `
+      <div class="je-empty-state je-load-error" role="alert">
+        <div>${escapeHtml(JE.t?.("page_load_failed") || "Could not load this. Check the connection and try again.")}</div>
+        <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.refresh()">${escapeHtml(JE.t?.("discovery_retry") || "Try again")}</button>
+      </div>
+    `;
+  }
+
   function buildRequestsSection() {
     let html = "";
     // Requests Section
@@ -53,6 +63,8 @@
 
       if (state.isLoading && state.requests.length === 0) {
         html += JE.core.ui.skeletonGridHtml(6);
+      } else if (state.requestsError) {
+        html += loadErrorHtml();
       } else if (state.requests.length === 0) {
         html += `
                     <div class="je-empty-state">
@@ -165,6 +177,8 @@
 
       if (state.isLoading && state.history.length === 0) {
         html += JE.core.ui.skeletonGridHtml(6);
+      } else if (state.historyError) {
+        html += loadErrorHtml();
       } else if (state.history.length === 0) {
         const labelNoHistory = (JE.t && JE.t('requests_no_history_found')) || 'No history found';
         html += `
@@ -310,6 +324,8 @@
 
     if (state.isLoading && state.downloads.length === 0) {
       html += JE.core.ui.skeletonGridHtml(6);
+    } else if (state.downloadsError) {
+      html += loadErrorHtml();
     } else if (state.downloads.length === 0) {
       const labelNoActiveDownloads = (JE.t && JE.t('requests_no_active_downloads')) || 'No active downloads';
       html += `

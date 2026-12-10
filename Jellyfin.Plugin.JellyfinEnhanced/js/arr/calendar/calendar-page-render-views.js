@@ -282,6 +282,11 @@
 
   // Render calendar based on current view mode
   function renderCalendar() {
+    if (state.loadError) {
+      const t = window.JellyfinEnhanced.t;
+      return `<div class="je-calendar-empty" role="alert"><div>${JE.escapeHtml(t("page_load_failed"))}</div>`
+        + `<button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.escapeHtml(t("discovery_retry"))}</button></div>`;
+    }
     if (state.viewMode === "week") return renderWeekView();
     if (state.viewMode === "agenda") return renderAgendaView();
     if (state.viewMode === "day") return renderDayView();
@@ -331,7 +336,7 @@
       </div>`;
     const filterControls = `
       <div class="je-calendar-filter-controls">
-        <div class="je-calendar-filter-toggle ${hasTwoFilters ? '' : 'is-disabled'}" role="group" aria-label="Filter mode">
+        <div class="je-calendar-filter-toggle ${hasTwoFilters ? '' : 'is-disabled'}" role="group" aria-label="${JE.escapeHtml(JE.t("calendar_filter_mode"))}">
           <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === 'any' ? 'active' : ''}" data-filter-mode="any" ${hasTwoFilters ? '' : 'disabled aria-disabled="true"'}>OR</button>
           <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === 'all' ? 'active' : ''}" data-filter-mode="all" ${hasTwoFilters ? '' : 'disabled aria-disabled="true"'}>AND</button>
         </div>
@@ -452,14 +457,14 @@
             <button class="je-calendar-view-btn ${state.viewMode === 'week' ? 'active' : ''}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('week'); event.stopPropagation();">${window.JellyfinEnhanced.t("calendar_week")}</button>
             <button class="je-calendar-view-btn ${state.viewMode === 'month' ? 'active' : ''}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('month'); event.stopPropagation();">${window.JellyfinEnhanced.t("calendar_month")}</button>
             <button class="je-calendar-view-btn ${state.viewMode === 'agenda' ? 'active' : ''}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('agenda'); event.stopPropagation();">${window.JellyfinEnhanced.t("calendar_agenda")}</button>
-            <div class="je-calendar-mode-toggle ${state.viewMode === 'agenda' ? 'is-disabled' : ''}" role="group" aria-label="Display mode">
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'list' ? 'active' : ''}" title="List" aria-label="List" data-mode="list" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
+            <div class="je-calendar-mode-toggle ${state.viewMode === 'agenda' ? 'is-disabled' : ''}" role="group" aria-label="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_mode"))}">
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'list' ? 'active' : ''}" title="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_list"))}" aria-label="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_list"))}" data-mode="list" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
                 <span class="material-icons">view_list</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'backdrop' ? 'active' : ''}" title="Backdrop" aria-label="Backdrop" data-mode="backdrop" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'backdrop' ? 'active' : ''}" title="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_backdrop"))}" aria-label="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_backdrop"))}" data-mode="backdrop" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
                 <span class="material-icons">image</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'cards' ? 'active' : ''}" title="Cards" aria-label="Cards" data-mode="cards" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === 'cards' ? 'active' : ''}" title="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_cards"))}" aria-label="${JE.escapeHtml(window.JellyfinEnhanced.t("calendar_display_cards"))}" data-mode="cards" ${state.viewMode === 'agenda' ? 'disabled aria-disabled="true"' : ''}>
                 <span class="material-icons">view_module</span>
               </button>
             </div>

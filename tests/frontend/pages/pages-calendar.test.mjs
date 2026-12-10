@@ -95,6 +95,17 @@ test('calendar events, instance errors and failures from before an account switc
   await h.P.fetchCalendarEvents(start,end);
   late[1].reject(new Error('offline')); assert.equal(await lateFailure,null);
   assert.deepEqual(plain(h.P.state.events).map(x=>x.id),['b-event']);
+  assert.equal(h.P.state.loadError,false);
+});
+
+test('a failed calendar load is flagged for the page and cleared by the next good load', async t => {
+  let fail=true;
+  const h=setup(t,{core:{api:{plugin:async()=>{if(fail)throw new Error('offline');return {events:[]};}}}});
+  h.expectConsoleError('Calendar Page: Failed to fetch calendar events: Error: offline');
+  await h.P.fetchCalendarEvents(new Date('2026-02-01'),new Date('2026-02-28'));
+  assert.equal(h.P.state.loadError,true);
+  fail=false; await h.P.fetchCalendarEvents(new Date('2026-02-01'),new Date('2026-02-28'));
+  assert.equal(h.P.state.loadError,false);
 });
 
 for (const outcome of ['resolve','reject']) {

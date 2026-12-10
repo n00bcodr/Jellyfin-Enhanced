@@ -241,10 +241,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 availableEpisodesInJellyfin = allEpisodes.Count;
             }
 
-            _logger.Info($"[Auto-Season-Request] Season {currentSeasonNumber}: E{currentEpisodeNumber}/{totalEpisodesInSeason} (TMDB total), {availableEpisodesInJellyfin} available in Jellyfin, {remainingAfterCurrent} episodes remaining after current (threshold: {config.AutoSeasonRequestThresholdValue})");
+            // Held to the 1..20 range the config page offers, so a hand-edited or API-set value cannot request too early or never.
+            int threshold = Math.Clamp(config.AutoSeasonRequestThresholdValue, 1, 20);
+            _logger.Info($"[Auto-Season-Request] Season {currentSeasonNumber}: E{currentEpisodeNumber}/{totalEpisodesInSeason} (TMDB total), {availableEpisodesInJellyfin} available in Jellyfin, {remainingAfterCurrent} episodes remaining after current (threshold: {threshold})");
 
             // Check if threshold is met
-            bool thresholdMet = remainingAfterCurrent <= config.AutoSeasonRequestThresholdValue;
+            bool thresholdMet = remainingAfterCurrent <= threshold;
 
             if (!thresholdMet)
             {
