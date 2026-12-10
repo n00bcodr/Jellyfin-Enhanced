@@ -720,7 +720,7 @@ test('a monitor write that settles after the view was rebuilt is reconciled with
   let monitor = null;
   const arr = { movies: true };
   const context = () => ({ ...MOVIE_CTX, targets: [{ ...MOVIE_CTX.targets[0], monitored: arr.movies }] });
-  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/monitor': req => monitor(req) } });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/monitor': () => monitor() } });
   await s.open();
   const sw = () => s.body().querySelector('input[role="switch"]');
   const addButton = () => s.body().querySelector('.je-as-section:last-child .je-as-btn');
@@ -913,7 +913,7 @@ test('View in Downloads shows only with the Downloads page and rows; it closes t
 
 test('Add (Radarr): footer cleared while options load, defaults and associated labels, Cancel reloads, success reports and reloads (U9)', async t => {
   let options = () => RADARR_OPTIONS;
-  const s = setup(t, { routes: { '/arr/search/context': MOVIE_CTX, '/arr/search/status': EMPTY, '/arr/search/add-options': req => options(req), '/arr/search/add': ({ body }) => ({ ok: true, arrId: 9, echo: body }) } });
+  const s = setup(t, { routes: { '/arr/search/context': MOVIE_CTX, '/arr/search/status': EMPTY, '/arr/search/add-options': () => options(), '/arr/search/add': ({ body }) => ({ ok: true, arrId: 9, echo: body }) } });
   await s.open();
   const addButton = () => s.body().querySelector('.je-as-section:last-child .je-as-btn');
   assert.equal(addButton().getAttribute('aria-label'), 'arr_search_add_to_named:4k');
@@ -1043,7 +1043,7 @@ test('Add with an unknown outcome warns and reloads the context, also when the f
   const context = () => (tracked
     ? { ...MOVIE_CTX, addableInstances: [], targets: [...MOVIE_CTX.targets, { instanceName: '4k', service: 'radarr', monitored: true, hasFile: false }] }
     : MOVIE_CTX);
-  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': req => add(req) } });
+  const s = setup(t, { routes: { '/arr/search/context': context, '/arr/search/status': EMPTY, '/arr/search/add-options': RADARR_OPTIONS, '/arr/search/add': () => add() } });
   await s.open();
   const addButton = () => s.body().querySelector('.je-as-section:last-child .je-as-btn');
   const targets = () => Array.from(s.body().querySelectorAll('.je-as-target-name > span:first-child')).map(e => e.textContent);

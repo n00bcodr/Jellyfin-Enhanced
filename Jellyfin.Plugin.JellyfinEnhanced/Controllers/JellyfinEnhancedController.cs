@@ -13916,7 +13916,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     error = true,
                     code = "requests_fetch_failed",
-                    message = $"Failed to fetch requests from Jellyseerr: {ex.Message}",
+                    // The exception text can name the internal Seerr address, so only
+                    // administrators see it; everyone else gets the generic sentence.
+                    message = IsAdminUser()
+                        ? $"Failed to fetch requests from Jellyseerr: {ex.Message}"
+                        : "Failed to fetch requests from Jellyseerr.",
                     requests = new List<object>(),
                     totalPages = 0,
                     totalResults = 0,
