@@ -6024,8 +6024,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             }
 
-            if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch)
-                && ifNoneMatch.ToString().Contains(asset.ETag, StringComparison.Ordinal))
+            if (Services.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], asset.ETag))
             {
                 return StatusCode(304);
             }
@@ -10520,8 +10519,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 Response.Headers["Cache-Control"] = "private, no-cache";
                 Response.Headers["ETag"] = body.ETag;
 
-                if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch)
-                    && ifNoneMatch.ToString().Contains(body.ETag, StringComparison.Ordinal))
+                if (Services.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], body.ETag))
                 {
                     return StatusCode(304);
                 }
@@ -15417,8 +15415,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     && DateTime.UtcNow - cached.CachedAt < _avatarCacheDuration)
                 {
                     // Serve 304 if client already has this version
-                    if (Request.Headers.TryGetValue("If-None-Match", out var cachedIfNoneMatch)
-                        && cachedIfNoneMatch.ToString().Contains(cached.ETag))
+                    if (Services.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], cached.ETag))
                     {
                         Response.Headers["Cache-Control"] = "public, max-age=3600";
                         Response.Headers["ETag"] = cached.ETag;
@@ -15482,8 +15479,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
 
                 // Serve 304 if client already has this version
-                if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch)
-                    && ifNoneMatch.ToString().Contains(etag))
+                if (Services.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], etag))
                 {
                     Response.Headers["Cache-Control"] = "public, max-age=3600";
                     Response.Headers["ETag"] = etag;

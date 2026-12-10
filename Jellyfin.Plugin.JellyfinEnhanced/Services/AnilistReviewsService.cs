@@ -23,15 +23,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private static readonly TimeSpan MissTtl = TimeSpan.FromHours(2);
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
+        // Any signed-in user can ask for any id, so the cache is capped and one
+        // AniList request is shared by everyone asking for the same id at once.
+        internal const int MaxCacheEntries = 500;
+
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly ConcurrentDictionary<int, (DateTime ExpiresUtc, AnilistReviewsResult Result)> _cache = new();
+        private readonly ConcurrentDictionary<int, Lazy<Task<AnilistReviewsResult>>> _inFlight = new();
 
         public AnilistReviewsService(IHttpClientFactory httpClientFactory, Logger logger)
         {
             _httpClientFactory = httpClientFactory;
             _logger = logger;
         }
+
+        internal int CachedCount => _cache.Count;
 
         public async Task<AnilistReviewsResult> GetReviewsAsync(int anilistId, CancellationToken cancellationToken)
         {
@@ -40,12 +47,63 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return cached.Result;
             }
 
+            // The shared fetch runs on its own timeout, not the first caller's token,
+            // so one caller leaving does not fail the others; each caller still stops
+            // waiting when its own request is cancelled.
+            Lazy<Task<AnilistReviewsResult>>? lazy = null;
+            lazy = new Lazy<Task<AnilistReviewsResult>>(() => FetchAndCacheAsync(anilistId, lazy!));
+            var shared = _inFlight.GetOrAdd(anilistId, lazy);
+            return await shared.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private Task<AnilistReviewsResult> FetchAndCacheAsync(int anilistId, Lazy<Task<AnilistReviewsResult>> self)
+        {
+            var task = FetchAndCacheCoreAsync(anilistId, self);
+            // If every caller stopped waiting, nobody observes a failure; mark it seen
+            // so it does not surface as an UnobservedTaskException.
+            _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            return task;
+        }
+
+        private async Task<AnilistReviewsResult> FetchAndCacheCoreAsync(int anilistId, Lazy<Task<AnilistReviewsResult>> self)
+        {
+            try
+            {
+                var result = await FetchAsync(anilistId).ConfigureAwait(false);
+                Store(anilistId, result);
+                return result;
+            }
+            finally
+            {
+                // Removes only this lookup's own entry, even if every caller stopped waiting first.
+                _inFlight.TryRemove(new KeyValuePair<int, Lazy<Task<AnilistReviewsResult>>>(anilistId, self));
+            }
+        }
+
+        private void Store(int anilistId, AnilistReviewsResult result)
+        {
+            if (_cache.Count >= MaxCacheEntries && !_cache.ContainsKey(anilistId))
+            {
+                var now = DateTime.UtcNow;
+                foreach (var entry in _cache)
+                {
+                    if (entry.Value.ExpiresUtc <= now) _cache.TryRemove(entry.Key, out _);
+                }
+
+                // Still full of live entries: start over, like ReviewTranslationService.
+                if (_cache.Count >= MaxCacheEntries) _cache.Clear();
+            }
+
+            _cache[anilistId] = (DateTime.UtcNow + (result.Reviews.Count > 0 ? FoundTtl : MissTtl), result);
+        }
+
+        private async Task<AnilistReviewsResult> FetchAsync(int anilistId)
+        {
             var query = "query($v:Int){Media(id:$v,type:ANIME){siteUrl " +
                 $"reviews(sort:RATING_DESC,perPage:{MaxReviews}){{nodes{{id summary score rating ratingAmount createdAt siteUrl user{{name siteUrl}} body(asHtml:false)}}}}}}}}";
             var payload = JsonSerializer.Serialize(new { query, variables = new { v = anilistId } });
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
+            using var timeout = new CancellationTokenSource(RequestTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json"),
@@ -68,7 +126,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 result = Parse(doc.RootElement);
             }
 
-            _cache[anilistId] = (DateTime.UtcNow + (result.Reviews.Count > 0 ? FoundTtl : MissTtl), result);
             return result;
         }
 

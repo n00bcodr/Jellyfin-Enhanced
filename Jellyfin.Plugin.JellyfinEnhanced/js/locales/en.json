@@ -921,6 +921,7 @@
     "bookmark_adjust_offset": "Adjust Offset",
     "bookmark_merge_primary": "Merge to Primary",
     "bookmark_split_versions": "{count} total bookmark(s) split across {versions} version(s)",
+    "bookmarks_library_title": "Bookmarks",
     "bookmarks_library_tab_movies": "Movies",
     "bookmarks_library_tab_series": "Series",
     "bookmarks_library_tab_others": "Others",

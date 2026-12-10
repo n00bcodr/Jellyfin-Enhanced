@@ -1347,7 +1347,7 @@
         { group: 'activity-page', flag: 'ActivityFeedEnabled', delivery: 'ActivityFeed', tab: ['activity', 'activity_title', 'Activity', 'history'], marker: 'jellyfinenhanced activity', pluginPage: 'activitypage' },
         { group: 'leavingsoon-page', flag: 'LeavingSoonPageEnabled', delivery: 'LeavingSoonPage', tab: ['leavingsoon', 'leavingsoon_title', 'Leaving Soon', 'auto_delete'], marker: 'jellyfinenhanced leavingsoon', pluginPage: 'leavingsoonpage' },
         // Last: the Bookmarks library registers its tab from a timer once its data is ready, after the others.
-        { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', null, 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage', entry: 'bookmarks-library-entry', anyPlaceholder: true }
+        { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', 'bookmarks_library_title', 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage', entry: 'bookmarks-library-entry', anyPlaceholder: true }
     ];
     const markerSelector = (page) => '.' + page.marker.split(' ').join('.');
     /** Whether a page is delivered as a Home tab (JE's own or the Custom Tabs plugin's). */

@@ -48,7 +48,7 @@
       page = document.createElement('div');
       page.id = 'je-bookmarks-standalone-page';
       page.className = 'page type-interior mainAnimatedPage hide';
-      page.setAttribute('data-title', 'Bookmarks');
+      page.setAttribute('data-title', JE.t('bookmarks_library_title'));
       page.setAttribute('data-backbutton', 'true');
       page.setAttribute('data-url', '#/bookmarks');
       page.setAttribute('data-type', 'custom');
@@ -275,8 +275,7 @@
 
       const textSpan = document.createElement('span');
       textSpan.className = 'sectionName navMenuOptionText';
-      textSpan.textContent = JE.t('bookmarks_library_title') !== 'bookmarks_library_title'
-        ? JE.t('bookmarks_library_title') : 'Bookmarks';
+      textSpan.textContent = JE.t('bookmarks_library_title');
       navItem.appendChild(textSpan);
 
       navItem.addEventListener('click', (e) => {

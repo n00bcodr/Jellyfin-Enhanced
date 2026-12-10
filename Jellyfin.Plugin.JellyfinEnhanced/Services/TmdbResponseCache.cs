@@ -693,7 +693,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return false;
             }
 
-            var current = new EntityTagHeaderValue(etag);
+            // TryParse, not the constructor: an unquoted etag from a future caller
+            // would otherwise throw FormatException mid-request.
+            if (string.IsNullOrEmpty(etag) || !EntityTagHeaderValue.TryParse(etag, out var current))
+            {
+                return false;
+            }
+
             return tags.Any(t => t.Equals(EntityTagHeaderValue.Any) || t.Compare(current, useStrongComparison: false));
         }
 

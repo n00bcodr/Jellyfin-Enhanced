@@ -691,14 +691,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// </summary>
         private void WriteStoreUnlocked(AllReviewsStore store)
         {
+            // Temp file + move, like activity.json: an interrupted write leaves the
+            // previous complete file in place instead of a truncated one, which the
+            // read path would treat as corrupt (every review gone, writes refused).
+            var temporaryPath = ReviewsFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 var json = JsonConvert.SerializeObject(store, Formatting.Indented);
-                File.WriteAllText(ReviewsFilePath, json);
+                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true))
+                    {
+                        writer.Write(json);
+                    }
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporaryPath, ReviewsFilePath, overwrite: true);
             }
             catch (Exception ex)
             {
                 _logger.Error($"Failed to save shared reviews.json: {ex.Message}");
+                try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                catch (Exception cleanupEx) { _logger.Warning($"Failed to clean up reviews.json temp file: {cleanupEx.Message}"); }
                 throw;
             }
         }

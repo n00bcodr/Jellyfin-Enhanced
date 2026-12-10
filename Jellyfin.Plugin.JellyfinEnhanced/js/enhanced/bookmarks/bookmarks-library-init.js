@@ -96,7 +96,7 @@
         // any ".sections.bookmarks" wrapped in an ".is-active" tabContent as
         // valid, so it picks up our own panel unmodified.
         if (JE.pluginConfig?.BookmarksUseNativeTab) {
-          JE.nativeTabs.register('bookmarks', 'Bookmarks', (panel) => {
+          JE.nativeTabs.register('bookmarks', JE.t('bookmarks_library_title'), (panel) => {
             const marker = document.createElement('div');
             marker.className = 'sections bookmarks';
             panel.appendChild(marker);
