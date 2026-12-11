@@ -148,6 +148,12 @@
       "Category": "Player"
     },
     {
+      "Name": "TurnSubtitlesOff",
+      "Key": "",
+      "Label": "Turn Subtitles Off",
+      "Category": "Player"
+    },
+    {
       "Name": "CycleAudioTracks",
       "Key": "V",
       "Label": "Cycle Audio Tracks",
