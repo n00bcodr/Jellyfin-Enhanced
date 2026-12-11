@@ -34,5 +34,12 @@ public class FeatureTaskTriggersTests
         f.Plugin.UpdateConfiguration(new PluginConfiguration { AwardsTagsEnabled = false });
         f.Plugin.UpdateConfiguration(new PluginConfiguration { AwardsTagsEnabled = true });
         worker.Verify(w => w.ReloadTriggerEvents(), Times.Exactly(2));
+
+        // A failing reload must not fail the config save.
+        worker.Setup(w => w.ReloadTriggerEvents()).Throws(new InvalidOperationException("boom"));
+        f.Plugin.UpdateConfiguration(new PluginConfiguration { AwardsTagsEnabled = false });
+        f.Plugin.UpdateConfiguration(new PluginConfiguration { AwardsTagsEnabled = true });
+        Assert.True(f.Plugin.Configuration.AwardsTagsEnabled);
+        worker.Verify(w => w.ReloadTriggerEvents(), Times.Exactly(3));
     }
 }

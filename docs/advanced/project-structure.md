@@ -717,10 +717,11 @@ Missing or wrong-length keys are recreated; old URLs can serve original artwork 
 
 The table lists task names as shown by Jellyfin and their default triggers. Files are under `ScheduledTasks/` unless stated otherwise.
 
-Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off and appears again once the feature is on, with no restart. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.
+Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off, and its triggers are skipped, so it does not run or write a log line. Once the feature is on it appears again and its schedule restarts, with no server restart. Refresh Leaving Soon Tags follows whether a Leaving soon source is set. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.
 
 | File | Task name | Default triggers |
 |---|---|---|
+| `AutoRequestRemovalTask.cs` | **Remove watched requests from Seerr** | Daily at 04:30 |
 | `AnalyticsReportTask.cs` | **Send Anonymous Usage Report** | Every 24 hours; execution also checks the configured reporting interval. |
 | `ArrTagsSyncTask.cs` | **Sync Tags from \*arr to Jellyfin** | None |
 | `AudioLanguageTagsSyncTask.cs` | **Sync Audio Language Tags to Jellyfin** | None |
@@ -732,11 +733,13 @@ Feature gates still apply when a task runs. A task is hidden from the dashboard 
 | `MdblistRatingsFetchTask.cs` | **Fetch Ratings from MDBList** | None |
 | `MdblistRatingsSyncTask.cs` | **Sync Ratings from MDBList to Jellyfin** | None |
 | `WatchlistRemovalSyncTask.cs` | **Sync Watchlist Removals between Jellyfin and Seerr** | Daily at 04:00 |
+| `RefreshAwardTagsTask.cs` | **Refresh Awards Tags** | Daily at 04:00 |
+| `RefreshLeavingSoonTagsTask.cs` | **Refresh Leaving Soon Tags** | Every hour |
 | `RefreshCdnAssetsTask.cs` | **Refresh CDN Assets** | Application startup and every 24 hours |
 | `SpoilerApplyExistingTitlesTask.cs` | **Spoiler Guard: apply to existing titles** | None |
 | `Services/StartupService.cs` | **Jellyfin Enhanced Startup** | Application startup |
 
-`MdblistRatingsFetchRunner.cs` is shared fetching logic, not another task. Hosted timers/monitors listed above are separate from this dashboard task system.
+`MdblistRatingsFetchRunner.cs` is shared fetching logic, not another task. `FeatureTaskTriggers.cs` is not a task either: it restarts a task's schedule when its feature is switched on. Hosted timers/monitors listed above are separate from this dashboard task system.
 
 Administrator setting under **Display**:
 

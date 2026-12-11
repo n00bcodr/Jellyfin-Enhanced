@@ -18,31 +18,50 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private const string Category = "Jellyfin Enhanced";
         private static readonly object Gate = new();
         private static ITaskManager? _taskManager;
+        private static Logger? _logger;
         private static Dictionary<string, bool> _enabled = new(StringComparer.Ordinal);
 
-        public static void Attach(ITaskManager taskManager, JellyfinEnhanced plugin)
+        public static void Attach(ITaskManager taskManager, JellyfinEnhanced plugin, Logger? logger = null)
         {
             lock (Gate)
             {
                 if (ReferenceEquals(_taskManager, taskManager)) return;
                 _taskManager = taskManager;
+                _logger = logger;
                 _enabled = Snapshot(taskManager).ToDictionary(t => t.Key, t => t.Enabled, StringComparer.Ordinal);
             }
 
             plugin.ConfigurationChanged += (_, _) => Rearm();
         }
 
+        // Runs inside the config save, after the new settings are stored. It must not
+        // throw: that would fail the save request and skip the rest of the save's side effects.
         private static void Rearm()
         {
-            lock (Gate)
+            try
             {
-                if (_taskManager == null) return;
-                foreach (var (key, enabled, worker) in Snapshot(_taskManager))
+                lock (Gate)
                 {
-                    var wasEnabled = _enabled.TryGetValue(key, out var previous) && previous;
-                    _enabled[key] = enabled;
-                    if (enabled && !wasEnabled) worker.ReloadTriggerEvents();
+                    if (_taskManager == null) return;
+                    foreach (var (key, enabled, worker) in Snapshot(_taskManager))
+                    {
+                        var wasEnabled = _enabled.TryGetValue(key, out var previous) && previous;
+                        _enabled[key] = enabled;
+                        if (!enabled || wasEnabled) continue;
+                        try
+                        {
+                            worker.ReloadTriggerEvents();
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Warning($"[Tasks] Could not restart the schedule of '{worker.Name}': {ex.Message}");
+                        }
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warning($"[Tasks] Could not check which task schedules to restart: {ex.Message}");
             }
         }
 

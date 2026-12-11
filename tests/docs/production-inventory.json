@@ -543,6 +543,10 @@
       "category": "ScheduledTasks"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/FeatureTaskTriggers.cs",
+      "category": "ScheduledTasks"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/JellyfinToSeerrWatchlistSyncTask.cs",
       "category": "ScheduledTasks"
     },
@@ -11605,7 +11609,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 567,
+    "files": 568,
     "routes": 243,
     "configuration_properties": 814,
     "storage_references": 93,

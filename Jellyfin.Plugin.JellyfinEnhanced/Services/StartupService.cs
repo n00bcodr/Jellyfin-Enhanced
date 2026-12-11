@@ -71,7 +71,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     _logger.Warning($"STALE PLUGIN BUILD: {_hostCompatibility.GetCompatibilityMessage(isStale)}");
                 }
                 EnsureScriptInjected();
-                if (JellyfinEnhanced.Instance is { } plugin) FeatureTaskTriggers.Attach(_taskManager, plugin);
+                // Restarts a feature task's schedule when its feature is switched on (only
+                // attached here, so it needs this task's startup trigger).
+                try
+                {
+                    if (JellyfinEnhanced.Instance is { } plugin) FeatureTaskTriggers.Attach(_taskManager, plugin, _logger);
+                }
+                catch (System.Exception ex)
+                {
+                    _logger.Warning($"[Tasks] Could not watch for features being switched on: {ex.Message}");
+                }
 
                 // Diffs the config page's settings against the previous startup's
                 // snapshot to auto-detect new ones for the What's New banner.
