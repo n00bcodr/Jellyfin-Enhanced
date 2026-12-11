@@ -71,6 +71,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     _logger.Warning($"STALE PLUGIN BUILD: {_hostCompatibility.GetCompatibilityMessage(isStale)}");
                 }
                 EnsureScriptInjected();
+                if (JellyfinEnhanced.Instance is { } plugin) FeatureTaskTriggers.Attach(_taskManager, plugin);
 
                 // Diffs the config page's settings against the previous startup's
                 // snapshot to auto-detect new ones for the What's New banner.

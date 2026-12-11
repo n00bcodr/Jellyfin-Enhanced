@@ -33,7 +33,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         public string Description => "Reads which items Maintainerr (or the configured leaving collections) will remove, for the Leaving soon status badge. Runs when the configured refresh interval has passed, and only while something uses the Leaving soon data.";
         public string Category => "Jellyfin Enhanced";
         public bool IsHidden => !LeavingSoonService.Configured(JellyfinEnhanced.Instance?.Configuration);
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
         public bool IsLogged => true;
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[] { new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(1).Ticks } };
 
