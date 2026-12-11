@@ -1331,7 +1331,7 @@
      * @param {string} emptyToastKey
      * @param {string} toastVar - 'subtitle' | 'audio'
      */
-    function cycleWithinSheet(container, emptyToastKey, toastVar) {
+    function cycleWithinSheet(container, emptyToastKey, toastVar, targetIndex = null) {
         // Real track rows carry a numeric data-id (the stream index; -1 is "Off").
         // Non-track rows such as "Secondary Subtitles" do not, so this needs no text match.
         const options = Array.from(container.querySelectorAll('.actionSheetMenuItem'))
@@ -1360,8 +1360,13 @@
             });
         }
 
-        const next = options[(currentIndex + 1) % options.length];
-        if (!next) return;
+        const next = targetIndex === null
+            ? options[(currentIndex + 1) % options.length]
+            : options.find(item => item.getAttribute('data-id') === String(targetIndex));
+        if (!next) {
+            if (targetIndex !== null) closeActionSheet(container);
+            return;
+        }
         activate(/** @type {HTMLElement} */ (next));
         // Recorded after activate(): if the click throws or is swallowed, an unset record
         // (falling back to the check mark) is the safe direction, not a poisoned one.
@@ -1380,11 +1385,11 @@
      * @param {string} emptyToastKey - Toast key for "this menu has no tracks".
      * @param {string} toastVar - 'subtitle' | 'audio'
      */
-    function cycleTrackMenu(buttonSelector, emptyToastKey, toastVar) {
+    function cycleTrackMenu(buttonSelector, emptyToastKey, toastVar, targetIndex = null) {
         const title = osdButtonTitle(buttonSelector);
         const alreadyOpen = findOpenSheetByTitle(title);
         if (alreadyOpen) {
-            cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar);
+            cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar, targetIndex);
             return;
         }
         // One open at a time. Without this, a second press before the sheet exists snapshots a
@@ -1408,7 +1413,7 @@
                     }
                     return;
                 }
-                cycleWithinSheet(container, emptyToastKey, toastVar);
+                cycleWithinSheet(container, emptyToastKey, toastVar, targetIndex);
             })
             .catch(err => {
                 console.warn('🪼 Jellyfin Enhanced: track cycling failed:', err);
@@ -1598,7 +1603,7 @@
      * @param {{item: Promise<?string>, idless: boolean, video: ?HTMLVideoElement, src: string}} press
      * @returns {Promise<boolean>}
      */
-    async function cycleTrackViaApi(kind, press) {
+    async function cycleTrackViaApi(kind, press, targetIndex) {
         const ac = window.ApiClient;
         if (!ac) return false;
         const onVideoPage = () => (typeof JE.isVideoPage !== 'function' || JE.isVideoPage());
@@ -1647,7 +1652,7 @@
         const current = rememberedIndex(kind, sessionId, itemId, mediaSourceId, reported);
         const effective = current !== null ? current : (typeof reported === 'number' ? reported : -1);
         const position = candidates.indexOf(effective);
-        const next = candidates[(position + 1) % candidates.length];
+        const next = targetIndex ?? candidates[(position + 1) % candidates.length];
         const commandName = kind === 'subtitle' ? 'SetSubtitleStreamIndex' : 'SetAudioStreamIndex';
 
         // Pre-POST recheck: the probe response itself can be stale (produced for
@@ -1702,11 +1707,11 @@
      * Queues one track-cycle press: API first, hardened OSD menu as fallback.
      * @param {'subtitle'|'audio'} kind
      */
-    function cycleTrack(kind) {
+    function cycleTrack(kind, targetIndex = null) {
         if (!window.ApiClient) {
             // No API client — menu path directly; the memory never outlives a fallback.
             forgetCommanded(kind);
-            runMenuFallback(kind);
+            runMenuFallback(kind, targetIndex);
             return;
         }
         // Press-time ownership, captured BEFORE queueing. Id-bearing sources
@@ -1733,7 +1738,7 @@
         trackCycleChains[kind] = trackCycleChains[kind].then(async () => {
             let handled = false;
             try {
-                handled = await cycleTrackViaApi(kind, press);
+                handled = await cycleTrackViaApi(kind, press, targetIndex);
             } catch (err) {
                 console.warn('🪼 Jellyfin Enhanced: API track cycle failed', err);
             }
@@ -1742,14 +1747,14 @@
             // Every menu fallback invalidates the optimistic memory: the menu is
             // authoritative and its selection is not observed here.
             forgetCommanded(kind);
-            runMenuFallback(kind);
+            runMenuFallback(kind, targetIndex);
         });
     }
 
     /** @param {'subtitle'|'audio'} kind */
-    function runMenuFallback(kind) {
+    function runMenuFallback(kind, targetIndex) {
         if (kind === 'subtitle') {
-            cycleTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found', 'subtitle');
+            cycleTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found', 'subtitle', targetIndex);
         } else {
             cycleTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found', 'audio');
         }
@@ -1812,6 +1817,8 @@
      * Cycles through available subtitle tracks (server command; OSD menu fallback).
      */
     JE.cycleSubtitleTrack = () => cycleTrack('subtitle');
+
+    JE.turnSubtitlesOff = () => cycleTrack('subtitle', -1);
 
     /**
      * Cycles through available audio tracks (server command; OSD menu fallback).
