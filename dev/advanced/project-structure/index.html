@@ -4260,7 +4260,11 @@
 </tr>
 <tr>
 <td><code>SpoilerFieldStripFilter.cs</code></td>
-<td>Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides.</td>
+<td>Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides. On a metadata save (<code>POST /Items/{itemId}</code>) it rebuilds the item as the poster saw it and hands it to <code>SpoilerItemUpdateMerge.cs</code>.</td>
+</tr>
+<tr>
+<td><code>SpoilerItemUpdateMerge.cs</code></td>
+<td>Keeps a metadata save from writing stripped values over stored ones (#1156): restores every field left as shown, merges hidden list entries and cast roles back.</td>
 </tr>
 <tr>
 <td><code>SpoilerIdentityService.cs</code>, <code>SpoilerIdentityTagFilter.cs</code></td>
@@ -4506,7 +4510,7 @@
 </table>
 <h3 id="scheduled-tasks">Scheduled tasks<a class="headerlink" href="#scheduled-tasks" title="Permanent link">&para;</a></h3>
 <p>The table lists task names as shown by Jellyfin and their default triggers. Files are under <code>ScheduledTasks/</code> unless stated otherwise.</p>
-<p>Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off and appears again once the feature is on, with no restart. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.</p>
+<p>Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off, and its triggers are skipped, so it does not run or write a log line. Once the feature is on it appears again and its schedule restarts, with no server restart. Refresh Leaving Soon Tags follows whether a Leaving soon source is set. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.</p>
 <table>
 <thead>
 <tr>
@@ -4516,6 +4520,11 @@
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>AutoRequestRemovalTask.cs</code></td>
+<td><strong>Remove watched requests from Seerr</strong></td>
+<td>Daily at 04:30</td>
+</tr>
 <tr>
 <td><code>AnalyticsReportTask.cs</code></td>
 <td><strong>Send Anonymous Usage Report</strong></td>
@@ -4572,6 +4581,16 @@
 <td>Daily at 04:00</td>
 </tr>
 <tr>
+<td><code>RefreshAwardTagsTask.cs</code></td>
+<td><strong>Refresh Awards Tags</strong></td>
+<td>Daily at 04:00</td>
+</tr>
+<tr>
+<td><code>RefreshLeavingSoonTagsTask.cs</code></td>
+<td><strong>Refresh Leaving Soon Tags</strong></td>
+<td>Every hour</td>
+</tr>
+<tr>
 <td><code>RefreshCdnAssetsTask.cs</code></td>
 <td><strong>Refresh CDN Assets</strong></td>
 <td>Application startup and every 24 hours</td>
@@ -4588,7 +4607,7 @@
 </tr>
 </tbody>
 </table>
-<p><code>MdblistRatingsFetchRunner.cs</code> is shared fetching logic, not another task. Hosted timers/monitors listed above are separate from this dashboard task system.</p>
+<p><code>MdblistRatingsFetchRunner.cs</code> is shared fetching logic, not another task. <code>FeatureTaskTriggers.cs</code> is not a task either: it restarts a task's schedule when its feature is switched on. Hosted timers/monitors listed above are separate from this dashboard task system.</p>
 <p>Administrator setting under <strong>Display</strong>:</p>
 <table>
 <thead>
