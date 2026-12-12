@@ -1023,6 +1023,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerItemUpdateMerge.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerLibraryAddAutoEnabler.cs",
       "category": "Services"
     },
@@ -11609,7 +11613,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 568,
+    "files": 569,
     "routes": 243,
     "configuration_properties": 814,
     "storage_references": 93,

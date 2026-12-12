@@ -632,7 +632,8 @@ All files in this table are under `Services/SpoilerGuard/`:
 |---|---|
 | `ImageBlurService.cs` | SkiaSharp Gaussian blur, stock cards and pre-encoded fail-closed JPEG fallback, with result caching. |
 | `SpoilerBlurImageFilter.cs` | Replaces protected image/trickplay responses with parent art, blur or fallback according to mode and availability. |
-| `SpoilerFieldStripFilter.cs` | Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides. |
+| `SpoilerFieldStripFilter.cs` | Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides. On a metadata save (`POST /Items/{itemId}`) it rebuilds the item as the poster saw it and hands it to `SpoilerItemUpdateMerge.cs`. |
+| `SpoilerItemUpdateMerge.cs` | Keeps a metadata save from writing stripped values over stored ones (#1156): restores every field left as shown, merges hidden list entries and cast roles back. |
 | `SpoilerIdentityService.cs`, `SpoilerIdentityTagFilter.cs` | Stable per-user markers and item DTO image-tag stamping for anonymous image requests. The tag filter also calls native poster stamping. |
 | `ImageTagDecoration.cs` | Shared parsing/composition of `[sb-{8hex}-]{jellyfinTag}[-jet{23hex}][-jeu{12hex}]`. |
 | `SpoilerUserResolver.cs` | Loads Spoiler Guard state for the resolved requester. |
