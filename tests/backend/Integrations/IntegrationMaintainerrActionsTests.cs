@@ -117,6 +117,17 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         => MaintainerrActions.MatchAsync(item, library, collections.ToList(), _ => Task.FromResult<IReadOnlyList<MaintainerrArrServer>>(servers), (s, _) => Task.FromResult(holds?.Invoke(s)));
 
     [Fact]
+    public void A_rule_group_with_use_rules_off_makes_its_collection_manual()
+    {
+        var all = new[] { C(1, "Manual shows", LibShows, "show", manual: false), C(2, "Rules shows", LibShows, "show", manual: false), C(3, "Custom", LibShows, "show", manual: true) };
+        var rules = JsonDocument.Parse("[{\"id\":1,\"collectionId\":1,\"useRules\":false},{\"id\":2,\"collectionId\":2,\"useRules\":true},{\"id\":3,\"collectionId\":99,\"useRules\":false},{\"nonsense\":1}]").RootElement;
+        var marked = MaintainerrActions.MarkRulelessAsManual(all, rules);
+        Assert.Equal(new[] { true, false, true }, marked.Select(c => c.Manual));
+        Assert.Same(all, MaintainerrActions.MarkRulelessAsManual(all, JsonDocument.Parse("{\"error\":1}").RootElement));
+        Assert.Equal(new[] { true, false, true }, MaintainerrActions.MarkRulelessAsManual(all, JsonDocument.Parse("{\"data\":[{\"collection\":{\"id\":1},\"useRules\":false}]}").RootElement).Select(c => c.Manual));
+    }
+
+    [Fact]
     public async Task A_season_goes_to_the_season_collection_on_its_library()
     {
         var season = new Season { Id = Guid.NewGuid(), Name = "S1", SeriesId = Guid.NewGuid() };
@@ -215,6 +226,84 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         var movie = new Movie { Id = Guid.NewGuid(), Name = "Film" };
         Assert.Equal(2, (await Match(movie, LibMovies, collections)).Collection!.Id);
         Assert.Contains("C1 (manual, active, does not delete)", (await Match(movie, LibMovies, collections.Where(c => c.Id == 1))).Error);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Mark_finds_a_use_rules_off_collection_in_Maintainerr_3_and_fails_as_before_when_rules_cannot_be_read(bool rulesReadable)
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        _items.Add(show);
+        // Maintainerr 3.34 as reported: no collection has manualCollection set; the "Manual Removal Shows" rule has Use rules off.
+        string Coll(int id, string title, string type, int action) => "{\"id\":" + id + ",\"title\":\"" + title + "\",\"libraryId\":\"" + LibShows + "\",\"type\":\"" + type + "\",\"isActive\":true,\"manualCollection\":false,\"deleteAfterDays\":15,\"arrAction\":" + action + ",\"sonarrSettingsId\":1,\"media\":[]}";
+        using var server = new Server();
+        server.Answer = (method, path, body) =>
+        {
+            if (path == "/api/collections") return (200, "[" + Coll(1, "Hard drive almost full - shows", "show", 0) + "," + Coll(2, "Manual Removal Shows", "show", 1) + "]");
+            if (path == "/api/rules") return rulesReadable ? (200, "[{\"id\":1,\"collectionId\":1,\"useRules\":true,\"isActive\":true},{\"id\":2,\"collectionId\":2,\"useRules\":false,\"isActive\":true}]") : (500, "{}");
+            if (path.Contains("/content/")) return (200, "{\"items\":[],\"totalSize\":0}");
+            if (method == "POST" && path == "/api/collections/media/add") return (201, "{\"id\":2}");
+            return (404, "{}");
+        };
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        {
+            if (rulesReadable)
+            {
+                await actions.MarkAsync(show, _f.Plugin.Configuration, CancellationToken.None);
+                using var sent = JsonDocument.Parse(Assert.Single(server.Posts).Body);
+                Assert.Equal(2, sent.RootElement.GetProperty("collectionId").GetInt32());
+                Assert.Equal("show", sent.RootElement.GetProperty("context").GetProperty("type").GetString());
+            }
+            else
+            {
+                var failure = await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.MarkAsync(show, _f.Plugin.Configuration, CancellationToken.None));
+                Assert.Contains("no active manual collection", failure.Message);
+                Assert.Contains("rule groups could not be read", failure.Message);
+                Assert.Empty(server.Posts);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_hanging_rules_read_falls_back_and_Keep_never_asks_for_the_rules()
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        _items.Add(show);
+        using var server = new Server();
+        server.Answer = (_, path, _) =>
+        {
+            if (path == "/api/collections") return (200, "[{\"id\":2,\"title\":\"Manual\",\"libraryId\":\"" + LibShows + "\",\"type\":\"show\",\"isActive\":true,\"manualCollection\":false,\"arrAction\":1,\"media\":[]}]");
+            if (path == "/api/rules") { Thread.Sleep(3000); return (200, "[]"); }
+            if (path.Contains("/content/")) return (200, "{\"items\":[],\"totalSize\":0}");
+            return (404, "{}");
+        };
+        var (actions, _, cache) = Services(server);
+        actions.Timeout = TimeSpan.FromMilliseconds(800);
+        using (cache)
+        {
+            // Slow rules read: the action still ends with the listed collections and the reason, not a bare timeout.
+            var failure = await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.MarkAsync(show, _f.Plugin.Configuration, CancellationToken.None));
+            Assert.Contains("rule groups could not be read", failure.Message);
+            Assert.Empty(server.Posts);
+
+            // Keep and Postpone never read the rules.
+            lock (server.Seen) server.Seen.Clear();
+            await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.UnmarkAsync(show, _f.Plugin.Configuration, CancellationToken.None));
+            Assert.DoesNotContain(server.Seen, s => s.Path == "/api/rules");
+        }
+    }
+
+    [Fact]
+    public async Task A_use_rules_off_collection_wins_over_a_custom_collection_on_one_library()
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        var custom = new MaintainerrCollection(1, "Custom", LibShows, "show", true, true, 30, null, 1);
+        var off = new MaintainerrCollection(2, "Rules off", LibShows, "show", true, true, 30, null, 1, true, true);
+        var servers = new[] { new MaintainerrArrServer(1, "Sonarr", "http://127.0.0.1:1", "k") };
+        Assert.Equal(2, (await Match(show, LibShows, new[] { custom, off }, _ => true, servers)).Collection!.Id);
+        Assert.Equal(1, (await Match(show, LibShows, new[] { custom }, _ => true, servers)).Collection!.Id);
     }
 
     [Fact]
