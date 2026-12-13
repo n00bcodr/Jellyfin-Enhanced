@@ -125,6 +125,24 @@ public class ApiMediaTagsPageTests
     };
 
     [Fact]
+    public void InvalidSeerrPatternsRejectTheWholeSettingsChange()
+    {
+        using var f = new ApiPluginFixture();
+        var (controller, _) = PatchController(f);
+        const string patterns = "^JE Arr Tag: \\d+-.+$\n^library:(movies|series)-\\d+$";
+        Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { JellyseerrAllowedTagExclusionPatterns = patterns })));
+        var original = f.Plugin.Configuration.ShowFileSizes;
+        var refused = Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new
+        {
+            ShowFileSizes = !original,
+            JellyseerrAllowedTagExclusionPatterns = "^other$\r\n\r\n["
+        })));
+        Assert.Contains("line 3", StjSerializer.Serialize(refused.Value));
+        Assert.Equal(patterns, f.Plugin.Configuration.JellyseerrAllowedTagExclusionPatterns);
+        Assert.Equal(original, f.Plugin.Configuration.ShowFileSizes);
+    }
+
+    [Fact]
     public void TheSettingsPatchSavesAnyPageSettingForAnAdministratorAndNothingTheServerOwns()
     {
         using var f = new ApiPluginFixture();

@@ -390,6 +390,7 @@
   "DefaultLanguage": "",
   "JellyseerrEnabled": false,
   "JellyseerrShowSearchResults": true,
+  "JellyseerrAllowedTagExclusionPatterns": "",
   "JellyseerrSearchExcludeLibraryItems": false,
   "JellyseerrShowReportButton": false,
   "JellyseerrShowIssueIndicator": false,

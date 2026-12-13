@@ -67,6 +67,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly ILocalizationManager _localization;
         private readonly IServerConfigurationManager _serverConfig;
         private readonly Logger _logger;
+        private volatile SeerrAllowedTagExclusions _tagExclusions = new(null);
+        private long _nextExclusionWarning;
 
         // One outbound fan-out limit for list responses across the whole server,
         // not per response: a handful of restricted users opening big lists must
@@ -174,9 +176,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // compares tags (raw values, case-insensitive ordinal).
             var blockedTags = ParentalTagDecision.ToTagSet(user.GetPreference(PreferenceKind.BlockedTags));
             var allowedTags = ParentalTagDecision.ToTagSet(user.GetPreference(PreferenceKind.AllowedTags));
+            if (allowedTags.Count > 0)
+            {
+                allowedTags = FilterAllowedTags(allowedTags);
+            }
 
             policy = new Policy(user.MaxParentalRatingScore, user.MaxParentalRatingSubScore, blockMovies, blockSeries, blockedTags, allowedTags);
             return policy.IsRestricted;
+        }
+
+        private HashSet<string> FilterAllowedTags(HashSet<string> allowedTags)
+        {
+            // Cache only the parsed patterns. Each caller uses its own snapshot and tag set.
+            var source = JellyfinEnhanced.Instance?.Configuration.JellyseerrAllowedTagExclusionPatterns;
+            var exclusions = _tagExclusions;
+            if (exclusions.Source != source)
+            {
+                exclusions = new SeerrAllowedTagExclusions(source);
+                _tagExclusions = exclusions;
+            }
+
+            var remaining = exclusions.Filter(allowedTags, out var error);
+            if (error != null)
+            {
+                var now = Environment.TickCount64;
+                var next = Interlocked.Read(ref _nextExclusionWarning);
+                if (now >= next && Interlocked.CompareExchange(ref _nextExclusionWarning, now + 60000, next) == next)
+                {
+                    _logger.Warning($"{error} Using all Jellyfin allowed tags for Seerr.");
+                }
+            }
+
+            return remaining;
         }
 
         private string Region()

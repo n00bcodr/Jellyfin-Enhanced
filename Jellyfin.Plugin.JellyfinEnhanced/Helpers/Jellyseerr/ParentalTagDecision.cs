@@ -1,9 +1,66 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
 {
+    /// <summary>Server-wide exceptions to the allowed tags used for Seerr titles.</summary>
+    internal sealed class SeerrAllowedTagExclusions
+    {
+        private readonly List<Regex> _patterns = new();
+
+        public string? Source { get; }
+        public string? Error { get; }
+
+        public SeerrAllowedTagExclusions(string? source)
+        {
+            Source = source;
+            if (string.IsNullOrWhiteSpace(source)) return;
+
+            var lines = source.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var pattern = lines[i].TrimEnd('\r');
+                if (string.IsNullOrWhiteSpace(pattern)) continue;
+
+                try
+                {
+                    _patterns.Add(new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)));
+                }
+                catch (ArgumentException ex)
+                {
+                    var reason = ex is RegexParseException parse ? parse.Error.ToString() : "Invalid pattern";
+                    Error = $"Invalid Seerr allowed tag regex on line {i + 1} ({reason}).";
+                    return;
+                }
+            }
+        }
+
+        // On failure keep every rule, even if an earlier pattern matched.
+        public HashSet<string> Filter(HashSet<string> allowedTags, out string? error)
+        {
+            error = Error;
+            if (error != null || _patterns.Count == 0) return allowedTags;
+
+            var remaining = new HashSet<string>(allowedTags, allowedTags.Comparer);
+            try
+            {
+                foreach (var pattern in _patterns)
+                {
+                    remaining.RemoveWhere(pattern.IsMatch);
+                }
+
+                return remaining;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                error = "Seerr allowed tag regex timed out.";
+                return allowedTags;
+            }
+        }
+    }
+
     /// <summary>
     /// Port of the TAG branch of Jellyfin's <c>BaseItem.IsParentalAllowed</c>
     /// (<c>IsVisibleViaTags</c>), adapted for external TMDB titles. Companion to

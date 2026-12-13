@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Controllers;
 using Jellyfin.Plugin.JellyfinEnhanced.Model.Jellyseerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Services;
@@ -53,7 +55,8 @@ public class ApiSeerrTests
                 return ReplyAsync != null ? await ReplyAsync(request, ct) : Reply(request);
             });
             var users = Mock.Of<IUserManager>();
-            var filter = new SeerrParentalFilter(Transport, users, Mock.Of<ILocalizationManager>(), Mock.Of<IServerConfigurationManager>(), Plugin.Core.Logger);
+            var server = Mock.Of<IServerConfigurationManager>(s => s.Configuration == new MediaBrowser.Model.Configuration.ServerConfiguration());
+            var filter = new SeerrParentalFilter(Transport, users, Mock.Of<ILocalizationManager>(), server, Plugin.Core.Logger);
             var list = new List<object> { Transport, users, filter, Plugin.Core.Manager };
             if (extraServices != null) list.AddRange(extraServices(this, users));
             services = list.ToArray();
@@ -626,6 +629,49 @@ public class ApiSeerrTests
     }
 
     // The response cache is keyed on the Seerr path and shared, so redaction has to run on the way out of it.
+    [Fact]
+    public async Task SeerrSearchDetailsAndRequestsRespectEachViewersCurrentAllowedTags()
+    {
+        using var f = new SeerrFixture((fixture, users) =>
+        {
+            var alice = new User("alice", "default", "default") { Id = fixture.UserId };
+            var bob = new User("bob", "default", "default") { Id = fixture.OtherUserId };
+            alice.Preferences.Add(new Preference(PreferenceKind.AllowedTags, "JE Arr Tag: 42-alice"));
+            bob.Preferences.Add(new Preference(PreferenceKind.AllowedTags, "family"));
+            Mock.Get(users).Setup(u => u.GetUserById(alice.Id)).Returns(alice);
+            Mock.Get(users).Setup(u => u.GetUserById(bob.Id)).Returns(bob);
+            return [];
+        });
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/search" => """{"results":[{"mediaType":"movie","id":603}]}""",
+            "/api/v1/movie/603" => """{"id":603,"keywords":[],"genres":[{"name":"Family"}]}""",
+            _ => """{"id":99}"""
+        });
+
+        async Task<int> CountResults(Guid viewer)
+        {
+            var result = await f.NewController(viewer).JellyseerrSearch("film");
+            return Body(Assert.IsType<ContentResult>(result).Content!).GetProperty("results").GetArrayLength();
+        }
+
+        var config = f.Plugin.Plugin.Configuration;
+        Assert.Equal(0, await CountResults(f.UserId));
+        config.JellyseerrAllowedTagExclusionPatterns = @"^JE Arr Tag: \d+-.+$";
+        Assert.Equal(1, await CountResults(f.UserId));
+        Assert.Equal(0, await CountResults(f.OtherUserId));
+        Assert.Equal(1, await CountResults(f.UserId));
+        Assert.IsType<ContentResult>(await f.Controller.GetMovie(603));
+        var bob = f.NewController(f.OtherUserId);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await bob.GetMovie(603)).StatusCode);
+        var request = Body("""{"mediaType":"movie","mediaId":603}""");
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await bob.JellyseerrRequest(request)).StatusCode);
+        Assert.IsType<ContentResult>(await f.Controller.JellyseerrRequest(request));
+        Assert.Equal("27", Assert.Single(f.Calls, c => c.Method == "POST").User);
+        config.JellyseerrAllowedTagExclusionPatterns = "";
+        Assert.Equal(0, await CountResults(f.UserId));
+    }
+
     [Fact]
     public async Task SpoilerGuardRedactsPerUserOnTopOfTheSharedResponseCache()
     {

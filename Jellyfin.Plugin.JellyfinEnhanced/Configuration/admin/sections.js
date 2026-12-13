@@ -801,6 +801,9 @@ JEAdmin.define({
         items: [
             { id: 'jellyseerrShowSearchResults', prop: 'JellyseerrShowSearchResults', type: 'toggle', default: true, label: 'Show Seerr Results in Search',
               desc: 'Enhance Jellyfin search by showing results from Seerr.<br/>This allows users to discover and request missing movies and shows directly from Jellyfin.' },
+            { id: 'jellyseerrAllowedTagExclusionPatterns', prop: 'JellyseerrAllowedTagExclusionPatterns', type: 'textarea', rows: 3,
+              label: 'Ignore matching allowed tags for Seerr', placeholder: '^JE Arr Tag: \\d+-.+$',
+              desc: 'Enter one .NET regular expression per line. Seerr searches, details and requests ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags.<br/>Jellyfin library rules, blocked tags and rating limits still apply.' },
             { id: 'jellyseerrSearchExcludeLibraryItems', prop: 'JellyseerrSearchExcludeLibraryItems', type: 'toggle', label: 'Exclude search items already in library',
               desc: 'Hide Seerr search results that already exist in your Jellyfin library (the ones marked as available), including shows where only some seasons are in the library.<br/>If disabled, available items are shown and link to the media item in the library.' },
             { type: 'custom', html: '<div class="jea-note jea-note-warn" id="je-search-exclude-library-warning" style="display:none;"><strong>Warning:</strong> A movie in the library in a lower quality won\'t appear to request in higher quality like 4K, and a show with only some seasons won\'t appear to request the rest. Missing seasons can still be requested with the <strong>Request More</strong> button on the show\'s page, and anything can still be requested directly in Seerr.</div>' },

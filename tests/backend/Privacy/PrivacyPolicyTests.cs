@@ -36,6 +36,36 @@ public class PrivacyPolicyTests
             ParentalTagDecision.ToTagSet([keyword]), ParentalTagDecision.ToTagSet([genre]),
             ParentalTagDecision.ToTagSet([blocked]), ParentalTagDecision.ToTagSet([allowed])));
 
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData(" \r\n  ", true, true)]
+    [InlineData("^unrelated$", true, true)]
+    [InlineData(@"^JE Arr Tag: \d+-.+$", false, true)]
+    [InlineData(@"^library:(movies|series)-\d{1,3}$", true, false)]
+    [InlineData("^JE Arr Tag: \\d+-.+$\r\n\n^library:(movies|series)-\\d{1,3}$", false, false)]
+    public void SeerrExcludesOnlyMatchingAllowedTags(string? patterns, bool requester, bool library)
+    {
+        var tags = ParentalTagDecision.ToTagSet(["je arr tag: 42-alice", "library:movies-7", "JE Arr Tag: family"]);
+        var remaining = new SeerrAllowedTagExclusions(patterns).Filter(tags, out var error);
+        Assert.Null(error);
+        Assert.Equal(requester, remaining.Contains("JE Arr Tag: 42-alice"));
+        Assert.Equal(library, remaining.Contains("library:movies-7"));
+        Assert.True(remaining.Contains("JE ARR TAG: FAMILY"));
+        Assert.Equal(3, tags.Count);
+    }
+
+    [Theory]
+    [InlineData("[", "line 2")]
+    [InlineData("^(a+)+$", "timed out")]
+    public void AFailedSeerrExclusionRetainsEveryOriginalTag(string pattern, string reason)
+    {
+        var tags = ParentalTagDecision.ToTagSet(["requester", new string('a', 1000) + "!"]);
+        var remaining = new SeerrAllowedTagExclusions("^requester$\n" + pattern).Filter(tags, out var error);
+        Assert.Contains(reason, error);
+        Assert.Equal(2, remaining.Count);
+        Assert.Contains("requester", remaining);
+    }
+
     [Fact]
     public void TagSetsDropBlanksAndDeduplicateWithoutRemovingPunctuation()
     {

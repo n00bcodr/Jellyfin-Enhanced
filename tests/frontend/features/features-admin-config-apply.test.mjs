@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootConfigPage } from '../helpers/config-page.mjs';
 import { filled } from '../helpers/config-page-filled.mjs';
-import { flip, saved, click } from '../helpers/config-page-autosave.mjs';
+import { flip, saved, click, typeInto } from '../helpers/config-page-autosave.mjs';
 
 test('server addresses, keys, maintenance mode and usage statistics wait for Apply', async (t) => {
     const page = await bootConfigPage(t, filled);
@@ -18,6 +18,35 @@ test('server addresses, keys, maintenance mode and usage statistics wait for App
     assert.equal(page.server.config.JellyseerrApiKey, 'new-key');
     assert.equal(document.getElementById('jeHeld').hidden, true);
     assert.equal(document.getElementById('jeChangesBar').hidden, true, 'an applied change is not offered for undo');
+});
+
+test('Seerr tag patterns wait for Apply, survive reload and report the rejected line', async (t) => {
+    const page = await bootConfigPage(t, filled);
+    const id = 'jellyseerrAllowedTagExclusionPatterns';
+    const patterns = '^JE Arr Tag: \\d+-.+$\n^library:(movies|series)-\\d+$';
+    typeInto(page, id, patterns);
+    await saved(page);
+    assert.deepEqual(page.patches, []);
+    await click(page, page.document.getElementById('jeApplyBtn'));
+    const reloaded = await bootConfigPage(t, page.server.config);
+    assert.equal(reloaded.document.getElementById(id).value, patterns);
+
+    const send = reloaded.window.ApiClient.ajax;
+    reloaded.window.ApiClient.ajax = async (options) => {
+        if (options.type === 'POST' && JSON.parse(options.data).Changes.JellyseerrAllowedTagExclusionPatterns === 'first\n[') {
+            throw { status: 400, json: async () => ({ error: 'Invalid Seerr allowed tag regex on line 2.' }) };
+        }
+        return send(options);
+    };
+    typeInto(reloaded, id, 'first\n[');
+    await saved(reloaded);
+    await click(reloaded, reloaded.document.getElementById('jeApplyBtn'));
+    assert.match(reloaded.document.getElementById('jeChangesText').textContent, /line 2/);
+    assert.equal(reloaded.server.config.JellyseerrAllowedTagExclusionPatterns, patterns);
+    typeInto(reloaded, id, '');
+    await saved(reloaded);
+    await click(reloaded, reloaded.document.getElementById('jeApplyBtn'));
+    assert.equal(reloaded.server.config.JellyseerrAllowedTagExclusionPatterns, '');
 });
 
 test('Discard puts back what is stored', async (t) => {

@@ -437,6 +437,28 @@ JE applies your Jellyfin parental policy to protected Seerr browsing and request
 
 **How to use:** Configure the user's parental policy in Jellyfin.
 
+**Ignore library tags when browsing Seerr**
+
+A requester tag such as `JE Arr Tag: 42-alice` can restrict Alice's library to her approved movies.
+TMDB keywords do not identify requesters. If this is Alice's only allowed tag, JE can hide every Seerr result.
+
+In **Seerr → Search & Requests → Ignore matching allowed tags for Seerr**, enter one .NET regular expression per line.
+For example, these patterns match numeric requester tags and internal library tags.
+
+```regex
+^JE Arr Tag: \d+-.+$
+^library:(movies|series)-\d+$
+```
+
+Choose **Apply**. JE ignores case and skips blank lines. Use `^` and `$` to match the entire tag.
+If any line is invalid, JE identifies the line and keeps the previous configuration.
+Clear the field and choose **Apply** to use every allowed tag again.
+
+The patterns apply to every viewer across JE's Seerr searches, discovery, title details, and manual requests.
+If Alice also has the allowed tag `family`, JE still requires that keyword.
+If all her allowed tags match a pattern, JE requires no keyword. A broad pattern such as `.*` removes that requirement for everyone.
+Blocked tags, rating limits, unrated rules, and Jellyfin library access still apply.
+
 ??? info "How it works"
 
     These rules apply the current user's parental rating, movie/series unrated policy, and blocked/allowed tags. They filter search, discovery, recommendations, person credits/known-for entries, collection parts, request lists, watchlist responses, and issues. They also gate protected title details, seasons, requests, and TMDB helper access.
