@@ -1818,6 +1818,9 @@
      */
     JE.cycleSubtitleTrack = () => cycleTrack('subtitle');
 
+    /**
+     * Selects the subtitle "Off" row directly (server command; OSD menu fallback), instead of cycling.
+     */
     JE.turnSubtitlesOff = () => cycleTrack('subtitle', -1);
 
     /**
