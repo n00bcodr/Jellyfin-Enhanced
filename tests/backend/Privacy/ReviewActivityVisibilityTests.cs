@@ -100,7 +100,8 @@ public class ReviewActivityVisibilityTests
         allowedIds = [allowed];
         var hiddenAuthor = User(author.Id); hiddenAuthor.SetPermission(PermissionKind.IsHidden,true);
         users.Setup(x => x.GetUserById(author.Id)).Returns(hiddenAuthor);
-        Assert.Empty(builder.Build(entries, [], viewer, false, config, 1));
+        // The hidden-user setting is a review setting: the author's watched entries stay visible (#1160).
+        Assert.Single(builder.Build(entries, [], viewer, false, config, 1));
         Assert.Single(builder.Build(entries, [], hiddenAuthor, false, config, 1));
         Assert.Single(builder.Build(entries, [], viewer, true, config, 1));
     }
@@ -142,6 +143,31 @@ public class ReviewActivityVisibilityTests
         }
         Assert.Equal(category, Assert.Single(rows).ActivityType);
         library.Verify(x => x.GetItemIds(It.IsAny<InternalItemsQuery>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("Watched", false)] [InlineData("Favorited", false)] [InlineData("Reviewed", true)]
+    public void HiddenAndDisabledAuthorSettingsOnlyFilterReviews(string category, bool hidden)
+    {
+        using var env = new CoreFixture();
+        var viewer = User(); var author = User(); var itemId = Guid.NewGuid();
+        author.SetPermission(PermissionKind.IsHidden, true); author.SetPermission(PermissionKind.IsDisabled, true);
+        var library = new Mock<ILibraryManager>(); var repository = new Mock<IItemRepository>(); var users = new Mock<IUserManager>();
+        library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
+        library.Setup(x => x.GetItemById(itemId)).Returns(new Movie { Id = itemId, Name = "Visible movie" });
+        repository.Setup(x => x.GetItemIdsList(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
+        users.Setup(x => x.GetUserById(author.Id)).Returns(author);
+        var builder = new ActivityFeedBuilder(library.Object, users.Object, repository.Object, env.Logger);
+        var config = new PluginConfiguration
+        {
+            ActivityFeedShowWatched = category == "Watched", ActivityFeedShowFavorited = category == "Favorited",
+            ActivityFeedShowReviewed = category == "Reviewed", HideReviewsFromHiddenUsers = true, HideReviewsFromDisabledUsers = true
+        };
+        var activity = category == "Reviewed" ? [] : new[] { new ActivityEntry { UserId = author.Id.ToString("N"), ItemId = itemId.ToString("N"), ActivityType = category, OccurredAt = "2025-01-01T00:00:00Z" } };
+        var reviews = category == "Reviewed" ? new[] { new UserReview { UserId = author.Id.ToString("N"), TmdbId = "42", CreatedAt = "2025-01-01T00:00:00Z", Rating = 4 } } : [];
+        var rows = builder.Build(activity, reviews, viewer, false, config, 5);
+        Assert.Equal(hidden ? 0 : 1, rows.Count());
+        Assert.Single(builder.Build(activity, reviews, viewer, true, config, 5));
     }
 
     [Fact]
