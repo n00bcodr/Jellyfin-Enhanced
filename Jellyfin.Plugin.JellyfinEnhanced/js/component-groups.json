@@ -18,6 +18,13 @@
             ]
         },
         {
+            "id": "themer-themes",
+            "note": "The extra community themes JE.themer recognises (Catppuccin and Evergreen, Scyfin and Flow, Finity, Jamfin, Abyss, Finimalism, infinitv, JellySkin, Ultrachromic, Glassmorphism). Never in a page's list: enhanced/themer.js loads it by itself once one of their marker variables is on the page.",
+            "modules": [
+                "enhanced/themer-themes.js"
+            ]
+        },
+        {
             "id": "tags",
             "note": "Poster tags on cards: the shared renderer, layout, look rules, cache store, pipeline, the nine poster renderers, web tag styles, the review-rating add-on and the item menu's Media Tags row with its editor. Loaded at boot when any poster tag type is on for the user.",
             "modules": [

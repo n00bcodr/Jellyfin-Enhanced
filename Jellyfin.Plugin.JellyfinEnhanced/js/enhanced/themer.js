@@ -25,10 +25,10 @@
                 }
             },
 
-            // ElegantFin Theme
+            // ElegantFin Theme (GlassFin, NeutralFin and NetFin keep its variable names, so they land here too)
             elegantfin: {
                 name: 'ElegantFin',
-                uniqueIdentifier: '--elegantFinFooterText',
+                uniqueIdentifier: ['--elegantFinFooterText', '--FooterTextGlassFin'],
                 variables: {
                     panelBg: '--headerColor',
                     panelBgFallback: 'rgba(30, 40, 54, 0.9)',
@@ -41,7 +41,7 @@
                     altAccent: '--selectorBackgroundColor',
                     altAccentFallback: 'rgb(55, 65, 81)',
                     blur: '--blurDefault',
-                    blurFallback: 'blur(5px)',
+                    blurFallback: '5px',
                     logo: null, // ElegantFin doesn't use a separate CSS variable for logo
                     logoFallback: ''
                 }
@@ -78,9 +78,9 @@
                     panelBgFallback: 'linear-gradient(135deg, rgba(0,0,0,0.95), rgba(20,20,20,0.95))',
                     secondaryBg: null,
                     secondaryBgFallback: 'rgba(0,0,0,0.2)',
-                    primaryAccent: null,
+                    primaryAccent: '--jf-palette-primary-main', // Jellyfin 12's own palette; absent on 10.11
                     primaryAccentFallback: '#00A4DC',
-                    textColor: null,
+                    textColor: null, // not the palette's: Jellyfin 12's light schemes make it dark, on JE's dark panels
                     textColorFallback: '#FFFFFF',
                     altAccent: null,
                     altAccentFallback: 'rgba(255,255,255,0.1)',
@@ -93,6 +93,18 @@
         },
 
         activeTheme: null,
+        lastDetectedAt: 0,
+
+        // Marker variables of the themes in enhanced/themer-themes.js (loaded on demand)
+        extraIdentifiers: ['--main-background-transparent', '--primary-accent-color', '--theme-accent-color', '--theme-sidebar-background-colour', '--abyss-accent', '--tint', '--bgdarkness', '--accent1-light', '--indicator', '--jf-prim-primary-main'],
+        extraRequested: false,
+        extraFailedAt: 0,
+
+        /** Whether a computed style has a usable value for this custom property. */
+        hasValue(rootStyle, name) {
+            const v = rootStyle.getPropertyValue(name).trim();
+            return v !== '' && v !== 'none';
+        },
 
         /**
          * Detect the currently active theme
@@ -100,25 +112,44 @@
          */
         detectActiveTheme() {
             const rootStyle = getComputedStyle(document.documentElement);
+            let found = null;
 
-            // Check each theme by its unique identifier
+            // Check each theme by its unique identifier (one name or a list of names)
             for (const [themeKey, theme] of Object.entries(this.supportedThemes)) {
-                // Skip if no identifier is found and fallback to default theme
-                if (!theme.uniqueIdentifier) continue;
-
-                const identifierValue = rootStyle.getPropertyValue(theme.uniqueIdentifier).trim();
-
-                // If the unique identifier exists and is not empty use the variables from the theme
-                if (identifierValue && identifierValue !== '' && identifierValue !== 'none') {
-                    console.log(`🪼 Jellyfin Enhanced: Detected ${theme.name} theme`);
-                    this.activeTheme = { key: themeKey, ...theme };
-                    return this.activeTheme;
+                const ids = [].concat(theme.uniqueIdentifier || []);
+                if (ids.some((id) => this.hasValue(rootStyle, id))) {
+                    found = { key: themeKey, ...theme };
+                    break;
                 }
             }
-
+            // One of the themes that lives in the on-demand file: load it, then look again
+            if (!found && !this.extraRequested && Date.now() - this.extraFailedAt > 30000 && this.extraIdentifiers.some((id) => this.hasValue(rootStyle, id))) {
+                this.extraRequested = true;
+                const loaded = JE.loader?.ensure?.('themer-themes', { pace: 'boot' });
+                // The loader never rejects: a failed load shows as the table still missing. Ask again after a pause.
+                const done = () => {
+                    this.lastDetectedAt = 0;
+                    if (!this.supportedThemes.catppuccin) { this.extraRequested = false; this.extraFailedAt = Date.now(); }
+                };
+                if (loaded && loaded.then) loaded.then(done, done); else done();
+            }
             // Default fallback
-            console.log('🪼 Jellyfin Enhanced: Using default theme (no specific theme detected)');
-            this.activeTheme = { key: 'default', ...this.supportedThemes.default };
+            if (!found) found = { key: 'default', ...this.supportedThemes.default };
+
+            if (!this.activeTheme || this.activeTheme.key !== found.key) {
+                console.log(`🪼 Jellyfin Enhanced: Detected ${found.name} theme`);
+            }
+            this.activeTheme = found;
+            this.lastDetectedAt = Date.now();
+            return found;
+        },
+
+        /**
+         * Skins can be switched at runtime (a theme picker, a CSS injector loading late),
+         * so the answer is looked up again when the last one is more than a second old.
+         */
+        ensureTheme() {
+            if (!this.activeTheme || Date.now() - this.lastDetectedAt > 1000) this.detectActiveTheme();
             return this.activeTheme;
         },
 
@@ -128,24 +159,31 @@
          * @returns {string} The CSS value or fallback value
          */
         getThemeVariable(variableKey) {
-            if (!this.activeTheme) {
-                this.detectActiveTheme();
-            }
-
-            const theme = this.activeTheme;
-            const cssVariable = theme.variables[variableKey];
+            const theme = this.ensureTheme();
+            const cssVariables = [].concat(theme.variables[variableKey] || []);
             const fallbackValue = theme.variables[variableKey + 'Fallback'];
 
-            if (!cssVariable) {
+            if (!cssVariables.length) {
                 return fallbackValue || '';
             }
 
             const rootStyle = getComputedStyle(document.documentElement);
-            const value = rootStyle.getPropertyValue(cssVariable).trim();
+            let value = '';
+            for (const name of cssVariables) {
+                value = rootStyle.getPropertyValue(name).trim();
+                if (value) break;
+            }
 
             // Special handling for logo variable (URL extraction)
             if (variableKey === 'logo' && value) {
                 return value.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
+            }
+
+            // Consumers write blur(<value>) themselves, so hand them the length only
+            if (variableKey === 'blur' && value) {
+                const m = /blur\(\s*([^)]+?)\s*\)/i.exec(value);
+                if (m) value = m[1];
+                if (!/^(-?[\d.]+(px|em|rem|vw|vh)|0)$/i.test(value)) value = '';
             }
 
             // Special handling for RGB values that need wrapping
@@ -161,12 +199,10 @@
          * @returns {Object} Object with all theme variable values
          */
         getThemeVariables() {
-            if (!this.activeTheme) {
-                this.detectActiveTheme();
-            }
+            const theme = this.ensureTheme();
 
             const variables = {};
-            const variableKeys = Object.keys(this.activeTheme.variables).filter(key => !key.endsWith('Fallback'));
+            const variableKeys = Object.keys(theme.variables).filter(key => !key.endsWith('Fallback'));
 
             for (const key of variableKeys) {
                 variables[key] = this.getThemeVariable(key);
@@ -175,14 +211,21 @@
             return variables;
         },
 
+        /** Register several themes at once (the on-demand file), ahead of the default one. */
+        registerThemes(map) {
+            const { default: fallback, ...rest } = this.supportedThemes;
+            this.supportedThemes = { ...rest, ...map, default: fallback };
+            this.lastDetectedAt = 0;
+        },
+
         /**
          * Register a new theme (useful for adding themes dynamically)
          * @param {string} themeKey - Unique identifier for the theme
          * @param {Object} themeConfig - Theme configuration object with uniqueIdentifier and variables
          */
         registerTheme(themeKey, themeConfig) {
-            this.supportedThemes[themeKey] = themeConfig;
-            console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${themeConfig.uniqueIdentifier})`);
+            this.registerThemes({ [themeKey]: themeConfig });
+            console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${[].concat(themeConfig.uniqueIdentifier || []).join(', ')})`);
         },
 
         /**

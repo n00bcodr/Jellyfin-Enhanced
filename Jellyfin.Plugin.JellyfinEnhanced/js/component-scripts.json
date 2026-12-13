@@ -111,6 +111,7 @@
     "enhanced/catchup/catchup-custom-tab.js",
     "enhanced/player/subtitles.js",
     "enhanced/themer.js",
+    "enhanced/themer-themes.js",
     "// ui modules — order matters: -release-notes.js publishes",
     "// GITHUB_REPO + the release-notes panel that the template and",
     "// settings wiring consume via JE.internals.enhancedUi;",

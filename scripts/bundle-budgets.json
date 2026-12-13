@@ -23,15 +23,15 @@
         "maxGzipBytes": 218000
       }
     },
-    "coreMaxRawBytes": 488000,
+    "coreMaxRawBytes": 491000,
     "allFeaturesOnMaxShareOfManifestRaw": 0.45,
     "groupMaxRawBytes": 279000
   },
   "measured": {
     "manifest": {
-      "modules": 212,
-      "rawBytes": 5820529,
-      "gzipBytes": 1396838
+      "modules": 214,
+      "rawBytes": 5891472,
+      "gzipBytes": 1417438
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -47,8 +47,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 2060200,
-        "gzipBytes": 519066
+        "rawBytes": 2063324,
+        "gzipBytes": 520489
       },
       "defaults": {
         "groups": [
@@ -56,8 +56,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 26,
-        "rawBytes": 514712,
-        "gzipBytes": 138464
+        "rawBytes": 517254,
+        "gzipBytes": 139380
       },
       "tagsOnly": {
         "groups": [
@@ -66,8 +66,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 46,
-        "rawBytes": 1630634,
-        "gzipBytes": 420036
+        "rawBytes": 1633664,
+        "gzipBytes": 421091
       },
       "standalonePages": {
         "groups": [
@@ -82,16 +82,16 @@
           "calendar-page-entry"
         ],
         "modules": 47,
-        "rawBytes": 915663,
-        "gzipBytes": 215414
+        "rawBytes": 918277,
+        "gzipBytes": 216710
       }
     },
-    "coreRawBytes": 487404,
+    "coreRawBytes": 490032,
     "largestOtherGroup": {
       "id": "player",
       "rawBytes": 270878
     },
-    "allFeaturesOnShareOfManifestRaw": 0.354
+    "allFeaturesOnShareOfManifestRaw": 0.3502
   },
   "history": [
     {
@@ -832,6 +832,104 @@
         "groupMaxRawBytes": 279000
       },
       "reason": "No limit changes. No scenario turns Search & Manage on, so the new group loads in none of them; core grows 502 bytes (486,902 -> 487,404 against its 488,000 ceiling) and the new group is far under the 279,000 per-group ceiling."
+    },
+    {
+      "date": "2026-12-13",
+      "change": "themer-themes group: JE.themer recognises ten more community theme families (Catppuccin and Evergreen, Scyfin and Flow, Finity, Jamfin, Abyss, Finimalism, infinitv, JellySkin, Ultrachromic, Glassmorphism); their table (9,022 raw bytes) loads only when the page carries one of their marker variables",
+      "measured": {
+        "manifest": {
+          "modules": 214,
+          "rawBytes": 5891472,
+          "gzipBytes": 1417438
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2063324,
+            "gzipBytes": 520489
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 517254,
+            "gzipBytes": 139380
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1633664,
+            "gzipBytes": 421091
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 918277,
+            "gzipBytes": 216710
+          }
+        },
+        "coreRawBytes": 490032,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 270878
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3502
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 491000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 279000
+      },
+      "reason": "Core grows 2,628 bytes (487,404 -> 490,032) because the themer now looks themes up again when the skin changes at runtime, takes lists of candidate variables and loads the extra table on demand; the ceiling goes from 488,000 to 491,000 (about 0.2% headroom). The theme table itself is a group that no scenario loads, so no scenario limit changes."
     }
   ]
 }
