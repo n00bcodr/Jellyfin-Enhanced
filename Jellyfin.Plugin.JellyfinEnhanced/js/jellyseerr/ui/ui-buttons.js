@@ -144,7 +144,7 @@
 
             arrowButton.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (state.active4KPopup && state.active4KPopup.parentElement === buttonGroup) {
+                if (state.active4KPopup && state.active4KPopup.jeSourceGroup === buttonGroup) {
                     internal.hide4KPopup();
                 } else {
                     internal.show4KPopup(buttonGroup, item);
@@ -269,7 +269,7 @@
 
             arrowButton.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (state.active4KPopup && state.active4KPopup.parentElement === buttonGroup) {
+                if (state.active4KPopup && state.active4KPopup.jeSourceGroup === buttonGroup) {
                     internal.hide4KPopup();
                 } else {
                     internal.show4KPopup(buttonGroup, item);

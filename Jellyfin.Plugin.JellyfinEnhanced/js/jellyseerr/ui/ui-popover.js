@@ -207,6 +207,8 @@
 
         const popup = document.createElement('div');
         popup.className = 'jellyseerr-4k-popup';
+        // The popup lives on document.body, so remember which button group opened it (toggle on re-click).
+        popup.jeSourceGroup = buttonGroup;
 
         // Create 4K button
         const request4KBtn = document.createElement('button');
@@ -230,6 +232,9 @@
             request4KBtn.dataset.tmdbId = item.id;
             request4KBtn.dataset.mediaType = item.mediaType || 'movie';
             request4KBtn.dataset.action = 'request4k';
+            // The popup lives on document.body, so keep the card it was opened from.
+            request4KBtn.jeSourceCard = buttonGroup.closest('.jellyseerr-card');
+            request4KBtn.jeSourceItem = item;
             request4KBtn.classList.add('chip-requested');
         }
 

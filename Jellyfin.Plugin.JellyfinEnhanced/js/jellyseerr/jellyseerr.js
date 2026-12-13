@@ -1053,11 +1053,22 @@
             }
         }, { passive: true });
 
+        /**
+         * Closes the 4K popup and clears the shared reference so the arrow's toggle stays accurate.
+         * @param {HTMLElement|null} [popup] - Popup to remove when the shared helper is unavailable.
+         */
+        function closeFourKPopup(popup) {
+            if (JE.internals.jellyseerrUi?.hide4KPopup) {
+                JE.internals.jellyseerrUi.hide4KPopup();
+            } else {
+                (popup || document.querySelector('.jellyseerr-4k-popup'))?.remove();
+            }
+        }
+
         // Close 4K popup when clicking outside
         document.body.addEventListener('click', (e) => {
             if (!e.target.closest('.jellyseerr-button-group') && !e.target.closest('.jellyseerr-4k-popup')) {
-                const popup = document.querySelector('.jellyseerr-4k-popup');
-                if (popup) popup.remove();
+                closeFourKPopup();
             }
         });
 
@@ -1076,9 +1087,13 @@
                     item.innerHTML = `<span>Requesting...</span><span class="jellyseerr-button-spinner"></span>`;
 
                     // Find the original item data from the card
-                    const card = event.target.closest('.jellyseerr-card');
+                    // The popup is attached to document.body and the card's overview (with its
+                    // request button) is gone once the pointer leaves it, so use the item the
+                    // popup was opened for and keep the button's JSON only as a fallback.
+                    const card = item.jeSourceCard || event.target.closest('.jellyseerr-card');
                     const button = card?.querySelector('.jellyseerr-request-button');
-                    const searchResultItem = button?.dataset.searchResultItem ? JSON.parse(button.dataset.searchResultItem) : null;
+                    const searchResultItem = item.jeSourceItem
+                        || (button?.dataset.searchResultItem ? JSON.parse(button.dataset.searchResultItem) : null);
                     const titleText = card?.querySelector('.cardText-first bdi')?.textContent
                         || searchResultItem?.name
                         || searchResultItem?.title
@@ -1088,14 +1103,14 @@
 
                     try {
                         if (mediaType === 'tv') {
-                            if (popup) popup.remove();
+                            closeFourKPopup(popup);
                             showSeasonSelectionModal(tmdbId, 'tv', titleText, searchResultItem, true);
                             return;
                         }
 
                         if (JE.jellyseerrAPI.shouldShowAdvanced()) {
                             // Close popup and show advanced modal
-                            if (popup) popup.remove();
+                            closeFourKPopup(popup);
                             showMovieRequestModal(tmdbId, titleText, searchResultItem, true);
                         } else {
                             const response = await requestMedia(tmdbId, 'movie', {}, true, searchResultItem); // true for 4K, pass searchResultItem for override rules
@@ -1105,7 +1120,7 @@
                                 searchResultItem.mediaInfo.status4k = 3;
                             }
                             JE.toast('4K request submitted successfully!', 3000);
-                            if (popup) popup.remove();
+                            closeFourKPopup(popup);
 
                             // Refresh the results to update the UI
                             const query = new URLSearchParams(window.location.hash.split('?')[1])?.get('query');

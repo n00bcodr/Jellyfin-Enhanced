@@ -157,15 +157,20 @@
                 }
                 break;
             case activeShortcuts.CycleSubtitleTracks:
-            case activeShortcuts.TurnSubtitlesOff:
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                // Not on key auto-repeat: each cycle is now a real track switch (a stale
+                // check mark no longer collapses repeats onto the same track), and a held
+                // key would fire a ~30ms burst of stream changes — for burned-in subtitles
+                // or audio that means transcode restarts.
+                if (e.repeat) break;
+                JE.cycleSubtitleTrack();
+                break;
             case activeShortcuts.CycleAudioTracks:
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                // Held keys can restart playback repeatedly when a track change needs transcoding.
                 if (e.repeat) break;
-                if (combo === activeShortcuts.CycleSubtitleTracks) JE.cycleSubtitleTrack();
-                else if (combo === activeShortcuts.TurnSubtitlesOff) JE.turnSubtitlesOff();
-                else JE.cycleAudioTrack();
+                JE.cycleAudioTrack();
                 break;
             case activeShortcuts.ResetPlaybackSpeed:
                 e.preventDefault();
