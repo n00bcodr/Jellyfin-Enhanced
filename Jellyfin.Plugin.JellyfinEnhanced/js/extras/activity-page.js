@@ -54,19 +54,6 @@
         style.id = 'je-activity-feed-styles';
         style.textContent = `
 .je-activity-feed { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
-.je-activity-topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 20px;
-}
-.je-activity-title { font-size: 24px; font-weight: 700; color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn {
-  background: none; border: none; cursor: pointer;
-  color: rgba(255,255,255,0.75); padding: 8px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-}
-.je-activity-refresh-btn:hover { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn .material-icons { font-size: 22px; transition: transform 0.5s ease; }
-.je-activity-refresh-btn.je-activity-refresh-spin .material-icons { transform: rotate(360deg); }
 .je-activity-section { margin-bottom: 32px; }
 .je-activity-section-header {
   display: flex; align-items: center; gap: 10px;
@@ -122,14 +109,37 @@
 }
 .je-activity-thumb.je-thumb-landscape { width: 120px; height: 68px; }
 .je-activity-thumb.je-thumb-portrait { width: 56px; height: 84px; }
-.je-activity-empty, .je-activity-error { opacity: 0.7; text-align: center; padding: 32px 16px; font-size: 15px; }
+.je-activity-content.je-expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.je-activity-toggle {
+  background: none; border: 0; padding: 2px 0; margin-top: 2px; cursor: pointer;
+  color: var(--je-activity-accent, #00a4dc); font: inherit; font-size: 13px;
+}
+.je-activity-toggle:hover, .je-activity-toggle:focus-visible { text-decoration: underline; }
+.je-activity-meta { font-size: 13px; opacity: 0.65; margin-top: 4px; }
+.je-activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.je-activity-filter {
+  background: color-mix(in srgb, currentColor 8%, transparent); color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
+  padding: 6px 10px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
+}
+.je-activity-filter[hidden] { display: none; }
+.je-activity-filter option { color: #000; }
+.je-activity-day {
+  font-size: 13px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.65;
+  padding: 14px 6px 4px;
+}
+.je-activity-more { display: flex; justify-content: center; padding: 14px 0 0; }
+.je-activity-more button {
+  background: none; color: inherit; font: inherit; cursor: pointer; padding: 6px 18px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.je-activity-more button:hover, .je-activity-more button:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 @media (min-width: 900px) {
   .je-activity-row { padding: 16px 10px; }
 }
 @media (max-width: 600px) {
   .je-activity-feed { padding: 14px 0px 32px; }
-  .je-activity-topbar { margin-bottom: 14px; }
-  .je-activity-title { font-size: 20px; }
+  .je-activity-feed .je-page-topbar { padding: 0 8px; }
   .je-activity-section { margin-bottom: 22px; }
   .je-activity-section-header { font-size: 17px; padding: 0 2px 8px; }
   .je-activity-row { padding: 10px 2px; gap: 10px; }
@@ -202,6 +212,29 @@
         return avatar;
     }
 
+    /**
+     * Adds a Show more / Show less toggle under a clamped review, but only when the
+     * text really is cut off (measured once the row is on screen).
+     * @param {HTMLElement} content The clamped text element.
+     * @param {HTMLElement} body Where the toggle goes.
+     */
+    function addExpander(content, body) {
+        requestAnimationFrame(() => {
+            if (!content.isConnected || content.scrollHeight <= content.clientHeight + 1) return;
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'je-activity-toggle';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = JE.t('common_show_more') || 'Show more';
+            toggle.addEventListener('click', () => {
+                const open = content.classList.toggle('je-expanded');
+                toggle.setAttribute('aria-expanded', String(open));
+                toggle.textContent = open ? (JE.t('common_show_less') || 'Show less') : (JE.t('common_show_more') || 'Show more');
+            });
+            body.appendChild(toggle);
+        });
+    }
+
     /** Reviews section row: Reviewed (rating + snippet) or Favorited. */
     function renderRow(entry) {
         const row = document.createElement('div');
@@ -241,6 +274,7 @@
                 content.className = 'je-activity-content';
                 content.textContent = entry.Content;
                 body.appendChild(content);
+                addExpander(content, body);
             }
         }
 
@@ -357,6 +391,25 @@
 
         const dur = item.RunTimeTicks || 0;
         const pos = ps.PositionTicks || 0;
+
+        // How it is playing, on what, and how long is left.
+        const transcoding = session.TranscodingInfo?.IsVideoDirect === false || ps.PlayMethod === 'Transcode';
+        const metaParts = [
+            transcoding ? (JE.t('pi_transcoding') || 'Transcoding')
+                : ps.PlayMethod === 'DirectStream' ? (JE.t('activity_direct_stream') || 'Direct Stream')
+                : (JE.t('activity_direct_play') || 'Direct Play'),
+            [session.Client, session.DeviceName].filter(Boolean).join(' \u00b7 ')
+        ];
+        if (dur > pos) {
+            const minutes = Math.max(1, Math.round((dur - pos) / 6e8));
+            const left = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m` : `${minutes}m`;
+            metaParts.push((JE.t('arr_search_time_remaining') || '{time} left').replace('{time}', left));
+        }
+        const meta = document.createElement('div');
+        meta.className = 'je-activity-meta';
+        meta.textContent = metaParts.filter(Boolean).join(' \u00b7 ');
+        body.appendChild(meta);
+
         if (dur > 0) {
             const bar = document.createElement('div');
             bar.className = 'je-activity-progress';
@@ -422,13 +475,93 @@
         return { section, body };
     }
 
-    function fillSection(body, items, rowFn, emptyText) {
+    /** Replaces a section body with one row per item, or the empty message. */
+    function fillRows(body, items, rowFn, emptyText) {
         body.textContent = '';
         if (!items || items.length === 0) {
-            body.innerHTML = `<div class="je-activity-empty">${emptyText}</div>`;
+            body.innerHTML = JE.core.ui.emptyStateHtml(emptyText);
             return;
         }
         for (const item of items) body.appendChild(rowFn(item));
+    }
+
+    const PAGE_SIZE = 20;
+    // The server caps a feed at 200 rows; ask for all of them once and page through them here.
+    const FEED_LIMIT = 200;
+
+    /** "13-Dec-2026" in every browser locale, with a localised month name. */
+    function formatDay(date) {
+        const month = new Intl.DateTimeFormat(undefined, { month: 'short' }).format(date).replace(/\.$/, '');
+        return `${String(date.getDate()).padStart(2, '0')}-${month}-${date.getFullYear()}`;
+    }
+
+    /** Day heading text: Today, Yesterday, else dd-mmm-yyyy. */
+    function dayLabel(timestamp) {
+        const date = new Date(timestamp);
+        const startOf = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const days = Math.round((startOf(new Date()) - startOf(date)) / 86400000);
+        if (days === 0) return JE.t('calendar_today') || 'Today';
+        if (days === 1) return JE.t('calendar_yesterday') || 'Yesterday';
+        return formatDay(date);
+    }
+
+    /**
+     * Paints a section: rows under day headings, 20 at a time with a Show more button.
+     * `section.shown` survives repaints (refresh, user filter) so the list does not collapse.
+     * @param {{body: HTMLElement, items: object[], rowFn: function(object): HTMLElement, shown: number}} section
+     * @param {string} emptyText
+     */
+    function paintSection(section, emptyText) {
+        const { body, items } = section;
+        body.textContent = '';
+        if (!items.length) {
+            body.innerHTML = JE.core.ui.emptyStateHtml(emptyText);
+            return;
+        }
+        section.lastDay = '';
+        appendRows(section, 0, emptyText);
+    }
+
+    /**
+     * Appends rows `from` up to `section.shown` and the Show more button. Show more only appends,
+     * so the rows already there keep their expanded reviews. Returns the first new element, which
+     * the Show more click focuses.
+     */
+    function appendRows(section, from, emptyText) {
+        const { body, items, rowFn } = section;
+        let firstNew = null;
+        for (const item of items.slice(from, section.shown)) {
+            const day = dayLabel(item.Timestamp);
+            if (day !== section.lastDay) {
+                section.lastDay = day;
+                const heading = document.createElement('div');
+                heading.className = 'je-activity-day';
+                heading.textContent = day;
+                body.appendChild(heading);
+                firstNew = firstNew || heading;
+            }
+            const row = rowFn(item);
+            body.appendChild(row);
+            firstNew = firstNew || row;
+        }
+        if (items.length > section.shown) {
+            const more = document.createElement('div');
+            more.className = 'je-activity-more';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = JE.t('common_show_more') || 'Show more';
+            button.addEventListener('click', () => {
+                const had = section.shown;
+                more.remove();
+                section.shown += PAGE_SIZE;
+                // Focus the first new row (a screen reader reads on from there); the button it replaced is gone
+                const firstNew = appendRows(section, had, emptyText);
+                if (firstNew) { firstNew.tabIndex = -1; firstNew.focus({ preventScroll: true }); }
+            });
+            more.appendChild(button);
+            body.appendChild(more);
+        }
+        return firstNew;
     }
 
     let activeStreamsPollTimer = null;
@@ -448,7 +581,7 @@
             const sessions = await JE.core.api.plugin('/active-streams/sessions');
             if (generation !== pollGeneration || !section.isConnected) return;
             const active = (sessions || []).filter(s => s.NowPlayingItem);
-            fillSection(body, active, renderSessionRow, JE.t('active_streams_none') || 'No Active Streams');
+            fillRows(body, active, renderSessionRow, JE.t('active_streams_none') || 'No Active Streams');
         } catch (e) {
             if (generation !== pollGeneration) return;
             // Feature disabled or this viewer isn't allowed to see it -- drop
@@ -477,20 +610,24 @@
         const config = JE.pluginConfig || {};
 
         // Top bar: title + manual refresh (re-fetches every section in place,
-        // no full page reload).
-        const topBar = document.createElement('div');
-        topBar.className = 'je-activity-topbar';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'je-activity-title';
-        titleEl.textContent = JE.t('activity_title') || 'Activity';
-        const refreshBtn = document.createElement('button');
-        refreshBtn.type = 'button';
-        refreshBtn.className = 'je-activity-refresh-btn';
-        refreshBtn.title = 'Refresh';
-        refreshBtn.innerHTML = '<i class="material-icons">refresh</i>';
-        topBar.appendChild(titleEl);
-        topBar.appendChild(refreshBtn);
-        container.appendChild(topBar);
+        // no full page reload). The refresh button's busy state is the shared header's.
+        const header = JE.core.ui.pageHeader({
+            title: JE.t('activity_title') || 'Activity',
+            refreshLabel: JE.t('common_refresh') || 'Refresh',
+            onRefresh: () => loadAll()
+        });
+        container.appendChild(header.el);
+
+        // Beside the refresh button; shown only when more than one person appears in the feed.
+        const userSelect = document.createElement('select');
+        userSelect.className = 'je-activity-filter';
+        userSelect.hidden = true;
+        userSelect.setAttribute('aria-label', JE.t('activity_all_users') || 'All users');
+        const actions = document.createElement('div');
+        actions.className = 'je-activity-actions';
+        actions.append(userSelect, header.refreshBtn);
+        header.el.appendChild(actions);
+        let userFilter = '';
 
         // Each section is only created (header included) when its admin
         // toggle is on -- an empty section with a heading and nothing under
@@ -512,6 +649,46 @@
                 container, JE.t('panel_settings_spoiler_guard_override_reviews') || 'Reviews', 'rate_review');
         }
 
+        const emptyText = JE.t('activity_empty') || 'No recent activity yet.';
+        let feed = [];
+
+        /** Fills the user filter from the feed; hides it when there is nobody to choose between. */
+        function syncUserFilter() {
+            const users = new Map();
+            for (const entry of feed) if (!users.has(entry.UserId)) users.set(entry.UserId, entry.UserName);
+            if (userFilter && !users.has(userFilter)) userFilter = '';
+            userSelect.textContent = '';
+            const all = new Option(JE.t('activity_all_users') || 'All users', '');
+            userSelect.appendChild(all);
+            [...users].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+                .forEach(([id, name]) => userSelect.appendChild(new Option(name, id)));
+            userSelect.value = userFilter;
+            userSelect.hidden = users.size < 2;
+        }
+
+        /** Repaints the history and review sections from the loaded feed for the chosen user. */
+        function paintFeed() {
+            const mine = feed.filter(i => !userFilter || i.UserId === userFilter);
+            if (watch) {
+                watch.items = mine.filter(i => i.ActivityType === 'Watched');
+                paintSection(watch, emptyText);
+            }
+            if (reviews) {
+                reviews.items = mine
+                    .filter(i => i.ActivityType === 'Reviewed' || i.ActivityType === 'Favorited')
+                    .sort((a, b) => b.Timestamp - a.Timestamp);
+                paintSection(reviews, emptyText);
+            }
+        }
+        userSelect.addEventListener('change', () => {
+            userFilter = userSelect.value;
+            if (watch) watch.shown = PAGE_SIZE;
+            if (reviews) reviews.shown = PAGE_SIZE;
+            paintFeed();
+        });
+        if (watch) Object.assign(watch, { items: [], rowFn: renderWatchRow, shown: PAGE_SIZE });
+        if (reviews) Object.assign(reviews, { items: [], rowFn: renderRow, shown: PAGE_SIZE });
+
         async function loadAll() {
             const tasks = [];
             if (activeSection) {
@@ -519,42 +696,24 @@
             }
 
             if (watch || reviews) {
-                const emptyText = JE.t('activity_empty') || 'No recent activity yet.';
                 tasks.push((async () => {
                     try {
-                        const data = await JE.core.api.plugin('/activity');
-                        const items = data?.items || [];
-
-                        if (watch) {
-                            fillSection(watch.body, items.filter(i => i.ActivityType === 'Watched'), renderWatchRow, emptyText);
-                        }
-                        if (reviews) {
-                            const merged = items
-                                .filter(i => i.ActivityType === 'Reviewed' || i.ActivityType === 'Favorited')
-                                .sort((a, b) => b.Timestamp - a.Timestamp);
-                            fillSection(reviews.body, merged, renderRow, emptyText);
-                        }
+                        const data = await JE.core.api.plugin(`/activity?limit=${FEED_LIMIT}`);
+                        if (generation !== pollGeneration || !container.isConnected) return;
+                        feed = data?.items || [];
+                        syncUserFilter();
+                        paintFeed();
                     } catch (e) {
                         console.warn(`${LOG} Failed to load activity feed`, e);
-                        const errorText = JE.t('activity_error') || 'Failed to load recent activity.';
-                        if (watch) watch.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
-                        if (reviews) reviews.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
+                        const errorHtml = JE.core.ui.errorStateHtml(JE.t('activity_error') || 'Failed to load recent activity.');
+                        if (watch) watch.body.innerHTML = errorHtml;
+                        if (reviews) reviews.body.innerHTML = errorHtml;
                     }
                 })());
             }
 
             await Promise.all(tasks);
         }
-
-        refreshBtn.addEventListener('click', () => {
-            if (refreshBtn.disabled) return;
-            refreshBtn.disabled = true;
-            refreshBtn.classList.add('je-activity-refresh-spin');
-            loadAll().finally(() => {
-                refreshBtn.disabled = false;
-                refreshBtn.classList.remove('je-activity-refresh-spin');
-            });
-        });
 
         await loadAll();
 

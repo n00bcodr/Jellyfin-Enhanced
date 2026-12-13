@@ -184,7 +184,8 @@ for (const [name, config, bootGroups] of [
   boot.window.location.hash = page.address;
   await until(() => shows(boot).length === 1, 'the page did not show');
   assert.deepEqual(router, [], 'the change never reached a listener added after the stand-in');
-  assert.equal(boot.asked.at(-1), page.group);
+  // The shared page chrome rides along with the pages that use it.
+  assert.equal(boot.asked.at(-1).split(',').at(-1), page.group);
   assert.deepEqual(shows(boot), [`show:${page.group.replace('-page', '')}`]);
   // An address that is not the page's goes on to the router as before.
   boot.window.location.hash = '#/details?id=1';
@@ -197,7 +198,7 @@ test('the pointer reaching a link starts loading its page without showing it; th
   await until(() => boot.document.querySelector('.je-nav-downloads-item'));
   click(boot, '.je-nav-downloads-item', 'pointerenter');
   await boot.plugin.loader.settled();
-  assert.deepEqual(boot.asked, ['core,requests-page-entry', 'requests-page']);
+  assert.deepEqual(boot.asked, ['core,requests-page-entry', 'page-chrome,requests-page']);
   assert.deepEqual(shows(boot), []);
   click(boot, '.je-nav-downloads-item');
   assert.deepEqual(shows(boot), ['show:requests']);

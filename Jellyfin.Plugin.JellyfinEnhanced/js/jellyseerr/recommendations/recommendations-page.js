@@ -37,7 +37,7 @@
       page.innerHTML = `
         <div data-role="content">
           <div class="content-primary je-recommendations-page">
-            <div id="je-recommendations-container" style="padding-top: 5em; padding-left: 0.5em; padding-right: 0.5em;"></div>
+            <div id="je-recommendations-container"></div>
           </div>
         </div>
       `;

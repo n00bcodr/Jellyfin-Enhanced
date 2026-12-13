@@ -37,6 +37,7 @@
    */
   function filterRequests(filter) {
     state.requestsFilter = filter;
+    P.saveView();
     state.requestsPage = 1;
     fetchRequests().then(() => renderSection("requests"));
   }
@@ -45,6 +46,7 @@
     if (!filter || (filter !== "open" && filter !== "resolved")) return;
     if (state.issuesFilter === filter) return;
     state.issuesFilter = filter;
+    P.saveView();
     state.issuesPage = 1;
     fetchIssues().then(() => renderSection("issues"));
   }

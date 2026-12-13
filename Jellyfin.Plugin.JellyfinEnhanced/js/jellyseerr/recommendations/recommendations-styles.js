@@ -52,6 +52,7 @@
     const style = document.createElement('style');
     style.id = 'je-recommendations-tile-styles';
     style.textContent = `
+      #je-recommendations-container { padding: 5em 0.5em 0; }
       [dir="ltr"] .je-pad-left {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }

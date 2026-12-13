@@ -1319,6 +1319,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/core/page-chrome.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/core/session.js",
       "category": "js"
     },
@@ -11613,7 +11617,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 569,
+    "files": 570,
     "routes": 243,
     "configuration_properties": 814,
     "storage_references": 93,

@@ -13,6 +13,8 @@
   const { state, tt, h, icon, ACTIONS, ACT_NAME } = S;
 
   const THRESHOLD = 110;   // drag distance in px that counts as a swipe
+  const TAP_SLOP = 8;      // px of movement still counted as a tap
+  const TAP_MS = 400;      // longest press that counts as a tap
   const REFILL_AT = 6;     // refill when this few cards are left
   const FLY = { right: [1, 0], left: [-1, 0], up: [0, -1] };
   const store = {
@@ -54,6 +56,17 @@
     return el;
   }
 
+  const preloaded = new Set();
+  /** Starts fetching the posters of the next few queued cards so they are cached when the card shows. */
+  function preloadQueue() {
+    state.queue.slice(0, 3).forEach((item) => {
+      const url = S.imageUrl(S.imageOf(item), 700);
+      if (!url || preloaded.has(url)) return;
+      preloaded.add(url);
+      new Image().src = url;
+    });
+  }
+
   function render() {
     if (!ui) return;
     liveCards().forEach((c) => { if (S.isHidden(c.item)) c.remove(); });
@@ -62,6 +75,7 @@
     while (have.length < 2 && state.queue.length) { const c = cardEl(state.queue.shift()); ui.stage.prepend(c); have.unshift(c); }
     liveCards().forEach((c, i, all) => c.classList.toggle('back', i < all.length - 1));
     ui.empty.style.display = liveCards().length ? 'none' : 'flex';
+    preloadQueue();
 
 
     if (state.queue.length < REFILL_AT) S.refill().then((n) => { if (n && liveCards().length < 2) render(); }).catch(() => {});
@@ -102,10 +116,17 @@
   async function undo() {
     const last = state.undoStack.pop();
     if (!last) return;
+    const modeAtStart = state.mode;
     let ok = true;
     try { await ACTIONS[last.dir].undo(last.item, last.opts); } catch (e) { ok = false; toast(tt('catchup_failed', 'Failed: {error}', { error: e.message })); }
     S.logEvent({ type: 'swipe', action: 'undo', undoOf: ACT_NAME[last.dir], itemId: last.item.Id, ok });
-    const live = liveCards();
+    // The tab was switched while the server call ran: the title is undone, but it belongs to the other deck
+    if (state.mode !== modeAtStart) return;
+    // A refill after a tab switch may have fetched this title again: keep one copy, first in line
+    state.queue = state.queue.filter((q) => q.Id !== last.item.Id);
+    const live = liveCards().filter((c) => c.item.Id !== last.item.Id);
+    liveCards().filter((c) => c.item.Id === last.item.Id).forEach((c) => c.remove());
+    state.seen.add(last.item.Id);
     state.queue.unshift(last.item, ...live.map((c) => c.item));
     live.forEach((c) => c.remove());
     render();
@@ -154,11 +175,11 @@
 
   // Drag gestures
   function attachDrag(el) {
-    let sx = 0, sy = 0, dragging = false;
+    let sx = 0, sy = 0, downAt = 0, dragging = false;
     const stamp = (k) => el.querySelector('.je-catchup-stamp.' + k);
     el.addEventListener('pointerdown', (e) => {
-      if (el.classList.contains('back')) return;
-      dragging = true; sx = e.clientX; sy = e.clientY; el.setPointerCapture(e.pointerId); el.style.transition = 'none';
+      if (el.classList.contains('back') || e.button > 0) return;
+      dragging = true; sx = e.clientX; sy = e.clientY; downAt = performance.now(); el.setPointerCapture(e.pointerId); el.style.transition = 'none';
     });
     el.addEventListener('pointermove', (e) => {
       if (!dragging) return;
@@ -176,6 +197,12 @@
       const dx = e.clientX - sx, dy = e.clientY - sy, horiz = Math.abs(dx) > Math.abs(dy);
       const committed = Math.max(Math.abs(dx), Math.abs(dy)) > THRESHOLD;
       el.style.transition = 'transform .25s';
+      // A short press with no real movement is a tap: open the title, like the down swipe.
+      if (e.type === 'pointerup' && Math.max(Math.abs(dx), Math.abs(dy)) < TAP_SLOP && performance.now() - downAt < TAP_MS && !state.pickerOpen) {
+        resetCard(el);
+        fire('down');
+        return;
+      }
       if (committed) fire(horiz ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
       // Down opens the title and right on a show opens the picker. The card stays in both cases, so snap it back.
       if (!committed || (!horiz && dy > 0) || (horiz && dx > 0 && state.mode === 'Series')) resetCard(el);
@@ -223,7 +250,11 @@
       ['r', 'check', `${cap('catchup_stamp_watched', 'WATCHED')} (→)`, () => fire('right')]].forEach(([cls, ic, title, fn]) => {
       const b = h('button', cls); b.title = title; b.setAttribute('aria-label', title); b.append(icon(ic)); b.onclick = fn; buttons.append(b);
     });
-    const hint = h('div', 'je-catchup-hint', tt('catchup_hint', '→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind'));
+    // Phones and tablets have no arrow keys or Backspace: describe the gestures instead.
+    const touchOnly = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
+    const hint = h('div', 'je-catchup-hint', touchOnly
+      ? tt('catchup_hint_touch', 'Swipe right = watched · left = dismiss · up = watchlist · down or tap = open')
+      : tt('catchup_hint', '→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind'));
 
     const picker = buildPicker();
     main.append(head, tabs, stage, buttons, hint);
@@ -251,7 +282,12 @@
     if (!ui) return;
     ui.tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
     S.loadDismissed();
-    state.queue = []; state.seen = new Set(); state.undoStack = [];
+    state.queue = []; state.seen = new Set();
+    // Rewind history is kept per tab, so switching Movies/Shows and back does not lose it.
+    // ...but never across users: a rewind would undo the previous user's swipe on this account.
+    const uid = (window.ApiClient && ApiClient.getCurrentUserId && ApiClient.getCurrentUserId()) || '';
+    if (!state.undoStacks || state.undoUser !== uid) { state.undoStacks = {}; state.undoUser = uid; }
+    state.undoStack = state.undoStacks[state.mode] = state.undoStacks[state.mode] || [];
     ui.stage.querySelectorAll('.je-catchup-card').forEach((c) => c.remove());
     try { await S.refill(); } catch (e) { toast(tt('catchup_failed', 'Failed: {error}', { error: e.message })); }
     render();

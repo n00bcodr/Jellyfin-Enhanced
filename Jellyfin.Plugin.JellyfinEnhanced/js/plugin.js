@@ -1579,6 +1579,8 @@
         'requests-page': { needed: pageRule('requests-page') },
         'calendar-page-entry': { needed: entryRule('calendar-page') },
         'calendar-page': { needed: pageRule('calendar-page') },
+        // Only ever pulled in by the pages that name it in "after" (js/component-groups.json).
+        'page-chrome': { needed: () => false },
         'activity-page': { needed: pageRule('activity-page') },
         'leavingsoon-page': { needed: pageRule('leavingsoon-page') },
         // No flag: plugin revision lists always start, and the configuration

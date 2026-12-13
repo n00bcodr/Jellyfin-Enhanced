@@ -465,19 +465,28 @@
 
     let loadTicket = 0;
 
-    async function refresh() {
+    /** `polled`: a timer-driven refresh, which must not redraw over an Approve form someone opened meanwhile. */
+    async function refresh(polled) {
         if (!mounted) return;
         const ticket = ++loadTicket;
-        try { const data = await load(); if (ticket === loadTicket && mounted) draw(mounted, data); }
+        try {
+            const data = await load();
+            if (ticket !== loadTicket || !mounted) return;
+            // A poll that finished while an Approve form is open leaves the list for the next one
+            if (polled === true && mounted.querySelector('.je-ls-confirm')) return;
+            draw(mounted, data);
+        }
         catch (err) {
             console.warn(LOG, 'could not load the list:', err);
             if (mounted && !mounted.querySelector('.je-ls')) mounted.textContent = t('leavingsoon_unavailable');
         }
     }
 
+    const onChanged = () => refresh();
+
     function stopPolling() {
         if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
-        window.removeEventListener('je-leaving-soon-changed', refresh);
+        window.removeEventListener('je-leaving-soon-changed', onChanged);
     }
 
     /** Mount into any host element (a Custom Tabs panel, the native Home tab, the Plugin Pages page). */
@@ -487,9 +496,14 @@
         injectStyles();
         host.textContent = t('leavingsoon_loading');
         refresh();
-        pollTimer = setInterval(() => { if (mounted && document.contains(mounted)) refresh(); else stopPolling(); }, POLL_MS);
+        pollTimer = setInterval(() => {
+            if (!mounted || !document.contains(mounted)) { stopPolling(); return; }
+            // Redrawing wipes a half-filled Approve form (note, date), and nobody is looking at a hidden tab.
+            if (document.visibilityState === 'hidden' || mounted.querySelector('.je-ls-confirm')) return;
+            refresh(true);
+        }, POLL_MS);
         // An action taken here or from the item menu (keep, change date) changes the list.
-        window.addEventListener('je-leaving-soon-changed', refresh);
+        window.addEventListener('je-leaving-soon-changed', onChanged);
     }
 
     JE.leavingSoonPage = { injectStyles, renderForCustomTab, stopPolling, chip, daysLeft };

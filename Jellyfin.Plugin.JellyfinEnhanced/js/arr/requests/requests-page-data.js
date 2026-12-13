@@ -74,8 +74,37 @@
     state.downloadsActiveTab = "all";
     state.downloadsSearchQuery = "";
     state.downloadsSearchVisible = false;
+    // The request and issue filters are per user too: read the new user's on the next load.
+    state.requestsFilter = "all";
+    state.issuesFilter = "open";
+    state.viewRestored = false;
     issueMediaCache.clear();
   });
+
+  const REQUEST_FILTERS = ["all", "pending", "processing", "comingsoon", "available"];
+  const ISSUE_FILTERS = ["open", "resolved"];
+  const viewKey = () => `je-requests-view:${window.ApiClient?.getCurrentUserId?.() || ""}`;
+
+  /**
+   * Restores the signed-in user's last Requests and Issues filter once per session.
+   * The Downloads tab is not kept: the queue changes too fast for last visit's status to still exist.
+   */
+  function restoreView() {
+    if (state.viewRestored) return;
+    state.viewRestored = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem(viewKey()) || "{}");
+      if (REQUEST_FILTERS.includes(saved.requestsFilter)) state.requestsFilter = saved.requestsFilter;
+      if (ISSUE_FILTERS.includes(saved.issuesFilter)) state.issuesFilter = saved.issuesFilter;
+    } catch (_) { /* storage blocked or unreadable: keep the defaults */ }
+  }
+
+  /** Remembers the current Requests and Issues filter for the signed-in user. */
+  function saveView() {
+    try {
+      localStorage.setItem(viewKey(), JSON.stringify({ requestsFilter: state.requestsFilter, issuesFilter: state.issuesFilter }));
+    } catch (_) { /* storage blocked: the filter just resets next visit */ }
+  }
 
   const issueMediaCache = new Map();
 
@@ -397,6 +426,7 @@
    * Load all data
    */
   async function loadAllData() {
+    restoreView();
     state.isLoading = true;
     renderPage();
 
@@ -576,6 +606,7 @@
   P.getIssueMediaType = getIssueMediaType;
   P.getIssueTmdbId = getIssueTmdbId;
   P.loadAllData = loadAllData;
+  P.saveView = saveView;
   P.handleRequestAction = handleRequestAction;
   P.handleApproveWithOptions = handleApproveWithOptions;
   P.handleRemoveRequest = handleRemoveRequest;

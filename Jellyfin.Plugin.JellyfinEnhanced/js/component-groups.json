@@ -11,6 +11,13 @@
     ],
     "groups": [
         {
+            "id": "page-chrome",
+            "note": "The title row, refresh button and empty and error states the list pages share. Never loaded on its own: the pages that use it name it in \"after\".",
+            "modules": [
+                "core/page-chrome.js"
+            ]
+        },
+        {
             "id": "tags",
             "note": "Poster tags on cards: the shared renderer, layout, look rules, cache store, pipeline, the nine poster renderers, web tag styles, the review-rating add-on and the item menu's Media Tags row with its editor. Loaded at boot when any poster tag type is on for the user.",
             "modules": [
@@ -440,6 +447,7 @@
         {
             "id": "requests-page",
             "after": [
+                "page-chrome",
                 "requests-page-entry"
             ],
             "note": "The Requests / Downloads page.",
@@ -501,6 +509,9 @@
         },
         {
             "id": "activity-page",
+            "after": [
+                "page-chrome"
+            ],
             "note": "The Activity page.",
             "modules": [
                 "extras/activity-page.js",

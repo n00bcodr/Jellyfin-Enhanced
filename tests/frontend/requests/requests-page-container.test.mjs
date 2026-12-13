@@ -20,6 +20,7 @@ function page(t) {
   });
   t.after(() => h.close());
   h.load('core/ui-kit.js');
+  h.load('core/page-chrome.js');
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.load('arr/requests/requests-page-render-helpers.js');
   h.load('arr/requests/requests-page-render-cards.js');
@@ -89,4 +90,34 @@ test('with the standalone page hidden again, renders without a target go back to
   h.P.renderPage(next);
   assert.equal(h.state._customTabContainer, next);
   assert.ok(next.querySelector('.je-requests-section'));
+});
+
+test('a poll that builds the same markup keeps the DOM, its focus and hydrated state (#15)', t => {
+  const h = page(t);
+  h.state.requests = [request(1, 'One')];
+  h.P.renderPage(h.tab);
+  const tabButton = h.tab.querySelectorAll('.je-requests-tab')[2];
+  tabButton.focus();
+  const grid = h.tab.querySelector('.je-requests-grid');
+  h.P.renderPage(h.tab);
+  assert.equal(h.tab.querySelector('.je-requests-grid'), grid, 'unchanged markup is not rebuilt');
+  h.state.requests = [request(1, 'One'), request(2, 'Two')];
+  h.P.renderPage(h.tab);
+  assert.notEqual(h.tab.querySelector('.je-requests-grid'), grid);
+  assert.equal(h.document.activeElement.getAttribute('data-value'), tabButton.getAttribute('data-value'), 'focus returns to the same (third) filter tab after a real change');
+  assert.ok(h.document.activeElement.getAttribute('data-value'));
+});
+
+test('filter tabs and pagination run from data-action, not inline handlers (#17)', t => {
+  const h = page(t);
+  const calls = [];
+  h.P.filterRequests = f => calls.push(['filter', f]);
+  h.P.nextPage = () => calls.push(['next']);
+  h.state.requests = [request(1, 'One')];
+  h.state.requestsTotalPages = 3;
+  h.P.renderPage(h.tab);
+  assert.equal(h.tab.querySelector('[onclick]'), null);
+  h.tab.querySelector('[data-action="requests-filter"][data-value="pending"]').click();
+  h.tab.querySelector('[data-action="requests-next"]').click();
+  assert.deepEqual(calls, [['filter', 'pending'], ['next']]);
 });

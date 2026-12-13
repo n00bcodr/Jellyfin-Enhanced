@@ -6,7 +6,7 @@ function setup(t,{config={},api=async()=>({items:[]})}={}){
   const calls=[];const timers=new Map();let timerId=0;
   const h=createHarness({html:'<main></main>',JE:{pluginConfig:{ActivityFeedEnabled:true,ActivityFeedShowWatched:true,ActivityFeedShowReviewed:true,...config},t:()=>'',core:{api:{plugin:async path=>{calls.push(path);return api(path);}},ui:{skeletonGridHtml:()=>''}}},apiClient:{getImageUrl:(id,options)=>`http://jellyfin.test/Images/${id}/${options.type}`}});
   h.window.setInterval=fn=>{timers.set(++timerId,fn);return timerId;};h.window.clearInterval=id=>timers.delete(id);
-  t.after(()=>h.close());h.load('extras/activity-page.js');
+  t.after(()=>h.close());h.load('core/ui-kit.js');h.load('core/page-chrome.js');h.load('extras/activity-page.js');
   return {...h,calls,timers,host:h.document.querySelector('main'),P:h.JE.activityPage};
 }
 const entry=(type,name,timestamp=0)=>({ActivityType:type,UserId:'u',UserName:'<img src=x>',Timestamp:timestamp,Item:{Id:name,Name:name},Content:'<script>unsafe</script>',Rating:3.5});
@@ -39,14 +39,14 @@ test('activity escapes user and item names in every section, active streams incl
 });
 test('activity empty and failed responses show explicit state and refresh recovers',async t=>{
   let failing=true;const h=setup(t,{api:async()=>{if(failing)throw Error('offline');return {items:[]};}});
-  await h.P.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-activity-error').length,2);
-  failing=false;h.document.querySelector('.je-activity-refresh-btn').click();await nextTurn();
-  assert.equal(h.document.querySelectorAll('.je-activity-error').length,0);assert.equal(h.document.querySelectorAll('.je-activity-empty').length,2);
-  assert.equal(h.document.querySelector('.je-activity-refresh-btn').disabled,false);
+  await h.P.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-page-state[role="alert"]').length,2);
+  failing=false;h.document.querySelector('.je-page-refresh').click();await nextTurn();
+  assert.equal(h.document.querySelectorAll('.je-page-state[role="alert"]').length,0);assert.equal(h.document.querySelectorAll('.je-page-state').length,2);
+  assert.equal(h.document.querySelector('.je-page-refresh').disabled,false);
 });
 test('activity refresh coalesces repeated clicks while response is pending',async t=>{
   const pending=deferred();let loads=0;const h=setup(t,{api:async()=>{loads++;return loads===1?{items:[]}:pending.promise;}});
-  await h.P.renderForCustomTab(h.host);const button=h.document.querySelector('.je-activity-refresh-btn');button.click();button.click();
+  await h.P.renderForCustomTab(h.host);const button=h.document.querySelector('.je-page-refresh');button.click();button.click();
   assert.equal(loads,2);assert.equal(button.disabled,true);pending.resolve({items:[]});await nextTurn();assert.equal(button.disabled,false);
 });
 test('activity active stream polling ignores idle sessions and cleans up when remounted or detached',async t=>{
@@ -62,4 +62,45 @@ test('activity stopped pending initial load cannot restart its poller',async t=>
 test('activity unauthorized active streams removes section and never polls',async t=>{
   const h=setup(t,{config:{ActiveStreamsEnabled:true,ActivityFeedShowActiveStreams:true,ActivityFeedShowWatched:false,ActivityFeedShowReviewed:false},api:async()=>{throw {status:403};}});
   await h.P.renderForCustomTab(h.host);assert.equal(h.document.querySelector('.je-activity-section'),null);assert.equal(h.timers.size,0);
+});
+test('activity asks for the whole feed, groups rows by day and pages them with Show more',async t=>{
+  const now=Date.now();const items=Array.from({length:25},(_,i)=>({ActivityType:'Watched',UserId:'u',UserName:'Pat',Timestamp:now-i*60000,Item:{Id:'i'+i,Name:'Item '+i},Completed:true}));
+  const h=setup(t,{api:async()=>({items})});
+  await h.P.renderForCustomTab(h.host);
+  assert.ok(h.calls.includes('/activity?limit=200'));
+  assert.equal(h.document.querySelectorAll('.je-activity-row').length,20);
+  assert.ok(h.document.querySelector('.je-activity-day'));
+  h.document.querySelector('.je-activity-more button').click();
+  assert.equal(h.document.querySelectorAll('.je-activity-row').length,25);
+  assert.equal(h.document.querySelector('.je-activity-more'),null);
+  assert.equal(h.document.activeElement,h.document.querySelectorAll('.je-activity-row')[20],'on the last page focus lands on the first new row');
+});
+test('Show more only appends: earlier rows stay, and focus lands on the next button instead of the page top',async t=>{
+  const now=Date.now();const items=Array.from({length:45},(_,i)=>({ActivityType:'Watched',UserId:'u',UserName:'Pat',Timestamp:now-i*60000,Item:{Id:'i'+i,Name:'Item '+i},Completed:true}));
+  const h=setup(t,{api:async()=>({items})});
+  await h.P.renderForCustomTab(h.host);
+  const first=h.document.querySelector('.je-activity-row');
+  h.document.querySelector('.je-activity-more button').click();
+  assert.equal(h.document.querySelector('.je-activity-row'),first,'the first row is the same node');
+  assert.equal(h.document.querySelectorAll('.je-activity-row').length,40);
+  assert.ok(h.document.activeElement.classList.contains('je-activity-row'),'focus lands on the first new row, not the page top');
+  assert.equal(h.document.querySelectorAll('.je-activity-more').length,1);
+});
+test('activity user filter appears for two or more people and narrows both sections',async t=>{
+  const row=(u,n,type='Watched')=>({ActivityType:type,UserId:u,UserName:n,Timestamp:1,Item:{Id:n,Name:'T-'+n},Completed:true});
+  const h=setup(t,{api:async()=>({items:[row('a','Ann'),row('b','Bob'),row('b','Bob','Favorited')]})});
+  await h.P.renderForCustomTab(h.host);
+  const select=h.document.querySelector('.je-activity-filter');assert.equal(select.hidden,false);
+  assert.equal(select.parentElement,h.document.querySelector('.je-page-refresh').parentElement,'beside the refresh button');
+ select.value='b';select.dispatchEvent(new h.window.Event('change'));
+  assert.deepEqual([...h.document.querySelectorAll('.je-activity-user')].map(n=>n.textContent),['Bob','Bob']);
+  const one=setup(t,{api:async()=>({items:[row('a','Ann')]})});await one.P.renderForCustomTab(one.host);
+  assert.equal(one.document.querySelector('.je-activity-filter').hidden,true);
+});
+test('activity stream row says how it plays, where, and how long is left',async t=>{
+  const session={UserId:'u',UserName:'Pat',Client:'Web',DeviceName:'Chrome',PlayState:{PositionTicks:0,PlayMethod:'Transcode'},TranscodingInfo:{IsVideoDirect:false},NowPlayingItem:{Id:'m',Name:'Movie',RunTimeTicks:36000000000}};
+  const h=setup(t,{config:{ActiveStreamsEnabled:true,ActivityFeedShowActiveStreams:true,ActivityFeedShowWatched:false,ActivityFeedShowReviewed:false},api:async()=>[session]});
+  await h.P.renderForCustomTab(h.host);
+  assert.equal(h.document.querySelector('.je-activity-meta').textContent,'Transcoding · Web · Chrome · 1h 00m left');
+  h.P.stopPolling();
 });
