@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "顯示模式",
     "calendar_display_list": "清單",
     "calendar_display_backdrop": "背景圖",
-    "calendar_display_cards": "卡片"
+    "calendar_display_cards": "卡片",
+    "jellyseerr_toast_4k_requested": "4K 請求已成功提交!",
+    "jellyseerr_err_4k_failed": "請求 4K 版本失敗"
 }

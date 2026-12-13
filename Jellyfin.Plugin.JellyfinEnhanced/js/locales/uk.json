@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Режим відображення",
     "calendar_display_list": "Список",
     "calendar_display_backdrop": "Фони",
-    "calendar_display_cards": "Картки"
+    "calendar_display_cards": "Картки",
+    "jellyseerr_toast_4k_requested": "Запит на 4K успішно надіслано!",
+    "jellyseerr_err_4k_failed": "Не вдалося запросити версію 4K"
 }

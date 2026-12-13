@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Showin' mode",
     "calendar_display_list": "Log",
     "calendar_display_backdrop": "Painted Sail",
-    "calendar_display_cards": "Playin' Cards"
+    "calendar_display_cards": "Playin' Cards",
+    "jellyseerr_toast_4k_requested": "4K request sent off, arr!",
+    "jellyseerr_err_4k_failed": "Couldn't fetch th' 4K version, arr!"
 }

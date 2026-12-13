@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Kuvarežiim",
     "calendar_display_list": "Loend",
     "calendar_display_backdrop": "Taustapildid",
-    "calendar_display_cards": "Kaardid"
+    "calendar_display_cards": "Kaardid",
+    "jellyseerr_toast_4k_requested": "4K taotlus esitati edukalt!",
+    "jellyseerr_err_4k_failed": "4K versiooni taotlemine ebaõnnestus"
 }

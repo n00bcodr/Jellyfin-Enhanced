@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "പ്രദർശന മോഡ്",
     "calendar_display_list": "പട്ടിക",
     "calendar_display_backdrop": "പശ്ചാത്തലം",
-    "calendar_display_cards": "കാർഡുകൾ"
+    "calendar_display_cards": "കാർഡുകൾ",
+    "jellyseerr_toast_4k_requested": "4K അഭ്യർത്ഥന വിജയകരമായി സമർപ്പിച്ചു!",
+    "jellyseerr_err_4k_failed": "4K പതിപ്പ് അഭ്യർത്ഥിക്കുന്നതിൽ പരാജയപ്പെട്ടു"
 }

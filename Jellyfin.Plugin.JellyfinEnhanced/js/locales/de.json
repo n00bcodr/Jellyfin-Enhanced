@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Anzeigemodus",
     "calendar_display_list": "Liste",
     "calendar_display_backdrop": "Hintergrund",
-    "calendar_display_cards": "Karten"
+    "calendar_display_cards": "Karten",
+    "jellyseerr_toast_4k_requested": "4K-Anfrage erfolgreich gesendet!",
+    "jellyseerr_err_4k_failed": "4K-Version konnte nicht angefordert werden"
 }

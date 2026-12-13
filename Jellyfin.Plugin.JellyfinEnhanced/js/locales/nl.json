@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Weergavemodus",
     "calendar_display_list": "Lijst",
     "calendar_display_backdrop": "Achtergrond",
-    "calendar_display_cards": "Kaarten"
+    "calendar_display_cards": "Kaarten",
+    "jellyseerr_toast_4k_requested": "4K-verzoek succesvol ingediend!",
+    "jellyseerr_err_4k_failed": "Het aanvragen van de 4K-versie is mislukt"
 }

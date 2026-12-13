@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Visningsläge",
     "calendar_display_list": "Lista",
     "calendar_display_backdrop": "Bakgrund",
-    "calendar_display_cards": "Kort"
+    "calendar_display_cards": "Kort",
+    "jellyseerr_toast_4k_requested": "4K-begäran skickades!",
+    "jellyseerr_err_4k_failed": "Det gick inte att begära 4K-versionen"
 }
