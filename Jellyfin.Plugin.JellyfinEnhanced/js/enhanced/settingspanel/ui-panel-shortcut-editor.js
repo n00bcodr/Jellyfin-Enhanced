@@ -16,7 +16,7 @@
     // Actions that only fire on the video player page (see JE.keyListener).
     const PLAYER_ACTIONS = new Set([
         'BookmarkCurrentTime', 'CycleAspectRatio', 'ShowPlaybackInfo', 'SubtitleMenu', 'AudioMenu',
-        'CycleSubtitleTracks', 'CycleAudioTracks', 'ResetPlaybackSpeed', 'IncreasePlaybackSpeed',
+        'CycleSubtitleTracks', 'TurnSubtitlesOff', 'CycleAudioTracks', 'ResetPlaybackSpeed', 'IncreasePlaybackSpeed',
         'DecreasePlaybackSpeed', 'OpenEpisodePreview', 'SkipIntroOutro', 'FrameStepBack',
         'FrameStepForward', 'DecreaseSubtitleOffset', 'IncreaseSubtitleOffset', 'JumpToLastPosition',
         'SubtitleSync'
