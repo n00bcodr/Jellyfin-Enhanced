@@ -247,16 +247,7 @@
                                 mainButton.innerHTML = `${icons.request}<span>${JE.t('jellyseerr_btn_request')}</span>`;
                                 return;
                             }
-                            let errorMessage = JE.t('jellyseerr_btn_error');
-                            if (error.status === 404) {
-                                errorMessage = JE.t('jellyseerr_btn_user_not_found');
-                            } else if (error.status === 403) {
-                                const code = error.responseJSON?.code;
-                                errorMessage = JE.t(code ? `jellyseerr_err_${code}` : 'jellyseerr_err_no_request_permission')
-                                    || JE.t('jellyseerr_err_no_request_permission');
-                            } else if (error.responseJSON?.message) {
-                                errorMessage = error.responseJSON.message;
-                            }
+                            const errorMessage = ui.requestErrorText(error);
                             // Escape API-sourced error message before inserting into HTML
                             mainButton.innerHTML = `<span>${escapeHtml(errorMessage)}</span>${icons.error}`;
                             mainButton.classList.add('jellyseerr-button-error');
@@ -319,16 +310,7 @@
                             button.innerHTML = `${icons.request}<span>${JE.t('jellyseerr_btn_request')}</span>`;
                             return;
                         }
-                        let errorMessage = JE.t('jellyseerr_btn_error');
-                        if (error.status === 404) {
-                            errorMessage = JE.t('jellyseerr_btn_user_not_found');
-                        } else if (error.status === 403) {
-                            const code = error.responseJSON?.code;
-                            errorMessage = JE.t(code ? `jellyseerr_err_${code}` : 'jellyseerr_err_no_request_permission')
-                                || JE.t('jellyseerr_err_no_request_permission');
-                        } else if (error.responseJSON?.message) {
-                            errorMessage = error.responseJSON.message;
-                        }
+                        const errorMessage = ui.requestErrorText(error);
                         button.innerHTML = `<span>${escapeHtml(errorMessage)}</span>${icons.error}`;
                         button.classList.add('jellyseerr-button-error');
                     }

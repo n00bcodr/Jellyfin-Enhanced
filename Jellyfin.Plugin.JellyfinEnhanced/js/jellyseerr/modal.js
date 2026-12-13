@@ -555,7 +555,11 @@
                 // Seerr returns instances in its own internal order (e.g. 4K
                 // instance first) -- sort alphabetically by name so the list is
                 // predictable regardless of how Seerr ordered them.
-                const sortedServers = [...data.servers].sort((a, b) =>
+                // Seerr only honours a server whose 4K mode matches the request (any other one falls back
+                // to the default and drops the profile, folder and tags picked here), so list only those.
+                // With none for this mode, keep the whole list as before.
+                const modeServers = is4k === undefined ? data.servers : data.servers.filter(server => !!server.is4k === !!is4k);
+                const sortedServers = [...(modeServers.length ? modeServers : data.servers)].sort((a, b) =>
                     (a.name || '').localeCompare(b.name || ''));
 
                 sortedServers.forEach(server => {
@@ -568,6 +572,10 @@
                     serverSelect.appendChild(option);
                 });
 
+                // The account a pick is compared with: the request's current owner when an existing request is
+                // being edited (so handing it to yourself still counts as a change), else the caller.
+                const ownerId = preset?.userId != null ? preset.userId : data.currentUserId;
+                modalElement.dataset.jeCurrentSeerrUser = ownerId != null ? String(ownerId) : '';
                 const userSelect = modalElement.querySelector(`#${idPrefix}-user`);
                 if (userSelect) {
                     userSelect.innerHTML = '';
@@ -673,8 +681,10 @@
             rootFolder: folder,
             tags: Array.from(modalElement.querySelectorAll(`#${idPrefix}-tags .jellyseerr-tag-chip.selected`)).map(c => parseInt(c.dataset.tagId))
         };
+        // Naming a user at all needs the manage-users permission in Seerr, even when it is the caller,
+        // so only send it when the pick differs from the account the form started on.
         const user = modalElement.querySelector(`#${idPrefix}-user`)?.value;
-        if (user) settings.userId = parseInt(user);
+        if (user && String(user) !== String(modalElement.dataset.jeCurrentSeerrUser || '')) settings.userId = parseInt(user);
         return settings;
     };
 

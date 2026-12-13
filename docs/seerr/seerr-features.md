@@ -134,7 +134,9 @@ Admin settings under [**Seerr** → **Search & Requests**](../open-in-jellyfin.m
 
     Linked Jellyfin/Seerr administrators and users with `REQUEST_ADVANCED` or `MANAGE_REQUESTS` can use advanced options. Other users' advanced fields are hidden and stripped if sent.
 
-    Servers are sorted alphabetically. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Explicit selections bypass JE's client-side override-rule evaluation.
+    Servers are sorted alphabetically, and a 4K request lists only 4K servers (a normal request only normal ones), because Seerr ignores a server of the other kind and falls back to its default. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Override rules follow Seerr's own formats (comma-separated genre, keyword and tag ids, pipe-separated languages) and the most specific matching rule wins; only rules of the default normal server count, and when JE cannot judge a title (for example a series whose keywords are unknown) it sends nothing and Seerr decides, as it does for 4K requests. Values you pick in the dialog win.
+
+    **Request as** is offered only to Jellyfin administrators whose linked Seerr account may request on behalf of others (`MANAGE_USERS` and `MANAGE_REQUESTS`, or Seerr admin). Choosing the account the request already belongs to (yourself in the request dialogs) sends no user at all.
 
 #### Request quotas
 

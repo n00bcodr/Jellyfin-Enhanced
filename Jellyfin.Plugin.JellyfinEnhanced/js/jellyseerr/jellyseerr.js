@@ -1044,6 +1044,12 @@
         document.addEventListener('scroll', () => {
             toggleHoverPopoverLock(false);
             hideHoverPopover();
+            // The 4K popup is fixed-position under its button too, so it would float at stale coordinates.
+            // A scroll in the instant after it opened is the browser bringing the tapped control into view:
+            // keep the popup open and move it under the button again.
+            const openPopup = JE.internals.jellyseerrUi?.state?.active4KPopup;
+            if (openPopup && Date.now() - (openPopup.jeOpenedAt || 0) <= 300) JE.internals.jellyseerrUi?.position4KPopup?.(openPopup);
+            else closeFourKPopup();
         }, true);
 
         // Remove touch overlay when touching outside cards
@@ -1055,11 +1061,12 @@
 
         /**
          * Closes the 4K popup and clears the shared reference so the arrow's toggle stays accurate.
-         * @param {HTMLElement|null} [popup] - Popup to remove when the shared helper is unavailable.
+         * @param {HTMLElement|null} [popup] - The popup to close; another card's open popup is left alone.
          */
         function closeFourKPopup(popup) {
-            if (JE.internals.jellyseerrUi?.hide4KPopup) {
-                JE.internals.jellyseerrUi.hide4KPopup();
+            const ui = JE.internals.jellyseerrUi;
+            if (ui?.hide4KPopup && (!popup || ui.state.active4KPopup === popup)) {
+                ui.hide4KPopup();
             } else {
                 (popup || document.querySelector('.jellyseerr-4k-popup'))?.remove();
             }
@@ -1084,7 +1091,7 @@
                 if (action === 'request4k' && tmdbId) {
                     const popup = item.closest('.jellyseerr-4k-popup');
                     item.disabled = true;
-                    item.innerHTML = `<span>Requesting...</span><span class="jellyseerr-button-spinner"></span>`;
+                    item.innerHTML = `<span>${JE.t('jellyseerr_btn_requesting')}</span><span class="jellyseerr-button-spinner"></span>`;
 
                     // Find the original item data from the card
                     // The popup is attached to document.body and the card's overview (with its
@@ -1113,13 +1120,13 @@
                             closeFourKPopup(popup);
                             showMovieRequestModal(tmdbId, titleText, searchResultItem, true);
                         } else {
-                            const response = await requestMedia(tmdbId, 'movie', {}, true, searchResultItem); // true for 4K, pass searchResultItem for override rules
+                            const response = await requestMedia(tmdbId, 'movie', {}, true, searchResultItem); // true for 4K; Seerr applies its own rules to 4K requests
                             console.debug(`${logPrefix} Seerr 4K request response:`, response);
                             if (searchResultItem) {
                                 if (!searchResultItem.mediaInfo) searchResultItem.mediaInfo = {};
                                 searchResultItem.mediaInfo.status4k = 3;
                             }
-                            JE.toast('4K request submitted successfully!', 3000);
+                            JE.toast(JE.t('jellyseerr_toast_4k_requested'), 3000);
                             closeFourKPopup(popup);
 
                             // Refresh the results to update the UI
@@ -1133,17 +1140,13 @@
                         if (JE.jellyseerrUI?.isQuotaError?.(error)) {
                             await JE.jellyseerrUI.showQuotaErrorDialog(error, 'movie');
                         } else {
-                            let errorMessage = 'Failed to request 4K version';
-                            if (error.status === 404) {
-                                errorMessage = 'User not found';
-                            } else if (error.responseJSON?.message) {
-                                errorMessage = error.responseJSON.message;
-                            }
+                            const hasReason = JE.jellyseerrUI.hasRequestReason?.(error);
+                            const errorMessage = (hasReason && JE.jellyseerrUI.requestErrorText?.(error)) || JE.t('jellyseerr_err_4k_failed');
                             // Escape API error before display to prevent reflected XSS
                             JE.toast(escapeHtml(errorMessage), 4000);
                         }
                         item.disabled = false;
-                        item.innerHTML = `<span>Request in 4K</span>`;
+                        item.innerHTML = `<span>${JE.t('jellyseerr_btn_request_4k')}</span>`;
                     }
                 }
                 return;
@@ -1193,14 +1196,7 @@
                             button.innerHTML = `${JE.jellyseerrUI.icons.request}<span>${JE.t('jellyseerr_btn_request')}</span>`;
                             return;
                         }
-                        let errorMessage;
-                        if (error.status === 404) {
-                            errorMessage = JE.t('jellyseerr_btn_user_not_found');
-                        } else if (error.responseJSON?.message) {
-                            errorMessage = error.responseJSON.message;
-                        } else {
-                            errorMessage = JE.t('jellyseerr_btn_error');
-                        }
+                        const errorMessage = JE.jellyseerrUI.requestErrorText?.(error) || JE.t('jellyseerr_btn_error');
                         // Escape API error before innerHTML to prevent reflected XSS
                         button.innerHTML = `<span>${escapeHtml(errorMessage)}</span>${JE.jellyseerrUI.icons.error}`;
                         button.classList.add('jellyseerr-button-error');

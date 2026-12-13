@@ -42,10 +42,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // SeerrHttpHelper.UseClientName(name) selects this for outbound
             // Seerr/TMDB calls.
             serviceCollection.AddHttpClient(Helpers.Jellyseerr.SeerrHttpHelper.NamedClient)
-                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
                 {
                     AllowAutoRedirect = false,
-                    UseCookies = false
+                    UseCookies = false,
+                    // A host that drops packets must fail as a connection error (so the next configured
+                    // Seerr URL can be tried) instead of using up the whole request timeout. The built-in
+                    // ConnectTimeout throws a TaskCanceledException, which the proxy cannot tell from a slow answer.
+                    // Backstop for what the callback does not cover (TLS handshake, proxy tunnel).
+                    ConnectTimeout = TimeSpan.FromSeconds(10),
+                    ConnectCallback = (context, ct) => Helpers.Jellyseerr.SeerrHttpHelper.ConnectAsync(context.DnsEndPoint, TimeSpan.FromSeconds(5), ct)
                 })
                 .AddHttpMessageHandler(() => new Helpers.Jellyseerr.SeerrCsrfHandler());
             serviceCollection.AddSingleton<Logger>();

@@ -457,7 +457,8 @@
       ]);
       const mediaType = current.type === 'tv' ? 'tv' : 'movie';
       const isAnime = mediaType === 'tv' && JE.jellyseerrModal.isAnimeMedia?.(tvDetails) === true;
-      const showUser = JE.helpers.isAdmin();
+      await JE.jellyseerrAPI?.checkUserStatus?.().catch(() => null);
+      const showUser = JE.jellyseerrAPI?.canSetRequestUser?.() ?? JE.helpers.isAdmin();
       const modalInstance = create({
         title: JE.t?.('requests_approve_with_options') || 'Approve with options',
         subtitle: btn.getAttribute('data-request-title') || '',

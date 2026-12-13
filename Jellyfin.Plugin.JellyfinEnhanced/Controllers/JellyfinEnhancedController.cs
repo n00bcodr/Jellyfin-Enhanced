@@ -1100,9 +1100,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 // for `/similar`, `/recommendations`, `/season/1`, etc).
                 var bareSuffix = $":/api/v1/{mediaType}/{mediaId}";
                 var subPathInfix = $":/api/v1/{mediaType}/{mediaId}/";
+                // Search, discover and collection answers carry the same mediaInfo for the title, so a
+                // cached copy would redraw the card as not requested right after the request.
                 SeerrResponses.RemoveWhere(k =>
                     k.EndsWith(bareSuffix, StringComparison.Ordinal)
-                    || k.Contains(subPathInfix, StringComparison.Ordinal));
+                    || k.Contains(subPathInfix, StringComparison.Ordinal)
+                    || k.Contains(":/api/v1/search", StringComparison.Ordinal)
+                    || (k.Contains(":/api/v1/discover/", StringComparison.Ordinal) && !k.Contains("/genreslider", StringComparison.Ordinal))
+                    || k.Contains(":/api/v1/collection/", StringComparison.Ordinal)
+                    || k.Contains(":/api/v1/person/", StringComparison.Ordinal)
+                    || k.Contains("/similar", StringComparison.Ordinal)
+                    || k.Contains("/recommendations", StringComparison.Ordinal));
             }
             catch { /* best-effort eviction */ }
         }
@@ -1422,6 +1430,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 {
                     string? json = null;
                     Helpers.Jellyseerr.SeerrError? error = null;
+                    var upstreamStatus = 0;
                     // Seerr answers 5xx when its own TMDB call fails, which happens in
                     // bursts (a cold page fires several TMDB calls at once) and clears
                     // within a second. Retry idempotent GETs a couple of times before
@@ -1435,6 +1444,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                         using var response = await httpClient.SendAsync(request, ct);
                         (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri, ct);
+                        upstreamStatus = (int)response.StatusCode;
                         var transient = error != null && error.HttpStatus >= 500 && error.HttpStatus <= 599
                             && error.Code != Helpers.Jellyseerr.SeerrErrorCode.HtmlResponse
                             && error.Code != Helpers.Jellyseerr.SeerrErrorCode.Cloudflare5xx;
@@ -1445,6 +1455,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                     if (error == null && json != null)
                     {
+                        // Seerr answers 202 when a request had nothing left to create (every season
+                        // already requested). That is not a success: no request exists afterwards.
+                        if (method == HttpMethod.Post
+                            && upstreamStatus == 202
+                            && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return StatusCode(409, new
+                            {
+                                error = true,
+                                code = "nothing_to_request",
+                                message = Helpers.Jellyseerr.SeerrHttpHelper.ExtractSeerrMessage(json)
+                                    ?? "Everything you selected has already been requested."
+                            });
+                        }
+
                         // Cache only verified-JSON 2xx responses. The Content-Type
                         // guard inside ReadResponseAsync prevents HTML challenge
                         // pages from being cached as JSON for 10 min.
@@ -1485,6 +1510,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     // admins keep the upstream URL in the response;
                     // non-admins get a sanitised version that strips it.
                     lastErrorBody = IsAdminUser() ? error.ToAdminResponseShape() : error.ToResponseShape();
+
+                    // A write that Seerr answered was seen by Seerr: trying another Seerr URL could
+                    // only repeat it (and fail as a duplicate), so report this answer.
+                    // Only Seerr's own JSON answers count: an HTML or redirect answer is a proxy in front of Seerr.
+                    if (method != HttpMethod.Get
+                        && error.Code is Helpers.Jellyseerr.SeerrErrorCode.Forbidden
+                            or Helpers.Jellyseerr.SeerrErrorCode.Unauthorized
+                            or Helpers.Jellyseerr.SeerrErrorCode.UpstreamError) break;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -1499,6 +1532,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 catch (Exception ex)
                 {
                     _logger.Error($"Failed to connect to Seerr URL for user {ResolveUserDisplay(jellyfinUserId)}: {trimmedUrl}. Error: {ex.Message}");
+                    // A write that timed out may still have reached Seerr; only a failure to connect is safe to retry elsewhere.
+                    var stopFailover = method != HttpMethod.Get
+                        && !(ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError });
                     if (IsAdminUser())
                     {
                         lastErrorBody = new { error = true, code = "unreachable", message = $"Failed to reach {trimmedUrl}: {ex.Message}" };
@@ -1507,6 +1543,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     {
                         lastErrorBody = new { error = true, code = "unreachable", message = "Can't reach Seerr right now. Please try again in a moment." };
                     }
+                    if (stopFailover) break;
                 }
             }
 
@@ -1838,7 +1875,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         /// <summary>The <c>jellyseerr/user-status</c> answer for a linked user.</summary>
         private static object LinkedSeerrUserStatus(string jellyseerrUserId, bool canRequestAdvanced, JellyseerrUser? seerrUser)
-            => new { active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked", canRequestAdvanced, autoApprove = AutoApproveFor(seerrUser) };
+            => new { active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked", canRequestAdvanced, canSetRequestUser = CanSetRequestUser(seerrUser), autoApprove = AutoApproveFor(seerrUser) };
+
+        /// <summary>
+        /// Whether Seerr lets this user request on behalf of another one: it refuses any request that names a
+        /// user unless the caller has both MANAGE_USERS and MANAGE_REQUESTS (administrators have everything).
+        /// Null when the Seerr user is not known, so nothing is claimed.
+        /// </summary>
+        private static bool? CanSetRequestUser(JellyseerrUser? user)
+        {
+            if (user == null) return null;
+            bool Has(JellyseerrPermission p) => JellyseerrPermissionHelper.HasPermission(user.Permissions, p);
+            return Has(JellyseerrPermission.ADMIN) || (Has(JellyseerrPermission.MANAGE_USERS) && Has(JellyseerrPermission.MANAGE_REQUESTS));
+        }
 
         /// <summary>
         /// Which of the user's requests Seerr approves without a manager, by the same permissions its request dialog reads
@@ -2213,8 +2262,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // Auto-on-request Spoiler Guard pending — best-effort, never blocks
             // the request. Gated by SpoilerBlurEnabled + SpoilerAutoEnableOnSeerrRequest.
             // Only a 2xx counts as user intent; 409 fails closed — its body is
-            // ambiguous (MEDIA_EXISTS vs quota/permission denial) and SeerrHttpHelper
-            // replaces it with a synthesized envelope anyway.
+            // ambiguous (MEDIA_EXISTS vs quota/permission denial), and a 409 can also be
+            // the proxy's own "nothing_to_request" answer.
             try
             {
                 var cfg = JellyfinEnhanced.Instance?.Configuration;
@@ -2250,7 +2299,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         // True only for a 2xx proxy result. 409 fails closed: it's an ambiguous
         // Seerr conflict (MEDIA_EXISTS vs quota/permission denial) whose body
-        // SeerrHttpHelper has already replaced, so we can't distinguish — the
+        // does not tell the two apart (or is the proxy's nothing_to_request), so we can't distinguish — the
         // user can still toggle the modal manually. Null StatusCode counts as OK
         // only for ContentResult (the success path, defaults to 200); a null on
         // ObjectResult/StatusCodeResult is failure, guarding a future
@@ -3749,7 +3798,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
                 if (requestBody.TryGetProperty("mediaId", out var midEl) && midEl.ValueKind == JsonValueKind.Number)
                 {
-                    if (midEl.GetInt32() != tmdbId)
+                    if (!midEl.TryGetInt32(out var bodyMediaId) || bodyMediaId != tmdbId)
                     {
                         return BadRequest(new { error = true, code = "media_id_mismatch", message = "Body mediaId must match the {tmdbId} in the URL." });
                     }

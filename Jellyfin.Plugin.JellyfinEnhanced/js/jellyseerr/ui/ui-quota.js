@@ -151,6 +151,24 @@
         JE.toast(escapeHtml(`${title}: ${lines.join(' — ')}`), 8000);
     }
 
+    // The plugin's own permission codes that have a locale string (jellyseerr_err_<code>).
+    const REQUEST_ERROR_CODES = ['no_request_permission', 'no_issue_permission', 'no_issue_view_permission'];
+
+    /**
+     * Text for a failed request button: a known plugin code first, then Seerr's own explanation, then a
+     * generic line. Any other code is skipped so a missing locale key never reaches the screen.
+     * @param {object} error - The rejected request.
+     * @returns {string} Plain text; escape it before putting it in HTML.
+     */
+    function requestErrorText(error) {
+        if (error?.status === 404) return JE.t('jellyseerr_btn_user_not_found');
+        const code = error?.responseJSON?.code;
+        if (REQUEST_ERROR_CODES.includes(code)) return JE.t(`jellyseerr_err_${code}`);
+        const upstream = error?.responseJSON?.message;
+        if (upstream) return upstream;
+        return error?.status === 403 ? JE.t('jellyseerr_err_no_request_permission') : JE.t('jellyseerr_btn_error');
+    }
+
     async function handleRequestError(error, mediaType, requestBtn, resetLabel) {
         if (isQuotaError(error)) {
             await showQuotaErrorDialog(error, mediaType);
@@ -166,6 +184,10 @@
 
     // Exposed so jellyseerr.js / more-info/ can use the same dialog + chip.
     ui.isQuotaError = isQuotaError;
+    ui.requestErrorText = requestErrorText;
+    // True when a failed request has a reason worth showing instead of the caller's own generic line.
+    ui.hasRequestReason = error => !!(error?.status === 404 || error?.status === 403 || error?.responseJSON?.message
+        || REQUEST_ERROR_CODES.includes(error?.responseJSON?.code));
     ui.showQuotaErrorDialog = showQuotaErrorDialog;
     ui.buildQuotaChip = buildQuotaChip;
     internal.isQuotaError = isQuotaError;

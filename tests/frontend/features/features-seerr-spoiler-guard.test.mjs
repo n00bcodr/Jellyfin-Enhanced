@@ -406,7 +406,7 @@ test('a failed guard change keeps the open modal', async t => {
 function requestRules(t, rules) {
   const h = createHarness({ JE: {
     pluginConfig: { JellyseerrEnabled: true }, t: key => key, session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: () => {} },
-    core: { api: { fetch: async () => rules } },
+    core: { api: { fetch: async url => (/radarr|sonarr/.test(String(url)) ? [{ id: 0, isDefault: true, is4k: false }] : rules) } },
   } });
   t.after(() => h.close());
   h.load('jellyseerr/api.js');
@@ -414,11 +414,11 @@ function requestRules(t, rules) {
 }
 
 test('request override rules see a protected title\'s keywords under their new name', async t => {
-  const rule = { id: 1, sonarrServiceId: 0, keywords: 'anime', profileId: 7, rootFolder: '/anime' };
+  const rule = { id: 1, sonarrServiceId: 0, keywords: '210024', profileId: 7, rootFolder: '/anime' };
   const api = requestRules(t, [rule]);
-  const matched = await api.evaluateOverrideRules({ jeRuleKeywords: [{ name: 'Anime' }] }, 'tv');
-  const other = await api.evaluateOverrideRules({ jeRuleKeywords: [{ name: 'Western' }] }, 'tv');
-  const plain = await api.evaluateOverrideRules({ keywords: [{ name: 'Anime' }] }, 'tv');
+  const matched = await api.evaluateOverrideRules({ jeRuleKeywords: [{ id: 210024, name: 'anime' }] }, 'tv');
+  const other = await api.evaluateOverrideRules({ jeRuleKeywords: [{ id: 5, name: 'Western' }] }, 'tv');
+  const plain = await api.evaluateOverrideRules({ keywords: [{ id: 210024, name: 'anime' }] }, 'tv');
   assert.equal(plain?.profileId, 7);
   assert.equal(matched?.profileId, 7);
   assert.equal(other, null);

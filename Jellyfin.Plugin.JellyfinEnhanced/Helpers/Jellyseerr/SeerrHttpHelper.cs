@@ -38,6 +38,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
         public string? CfRay { get; set; }
         public string? Url { get; set; }
 
+        /// <summary>Seerr's own explanation from a 4xx JSON body, when it gave one.</summary>
+        public string? SeerrMessage { get; set; }
+
         public object ToResponseShape() => new
         {
             error = true,
@@ -51,7 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
             error = true,
             code = Code.ToString(),
             httpStatus = HttpStatus,
-            message = Message,
+            message = SeerrMessage ?? Message,
             cfRay = CfRay,
             url = Url,
         };
@@ -94,6 +97,46 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
         // login URL is detected (UpstreamRedirect) instead of being followed
         // and producing a 200 + login-page HTML body.
         public const string NamedClient = "JellyfinEnhancedSeerr";
+
+        /// <summary>
+        /// Opens the TCP connection for the named client. Running out of time (or any socket failure) is
+        /// reported as a connection error, so a write can safely move on to the next Seerr URL: nothing was sent.
+        /// A cancelled <paramref name="cancellationToken"/> stays a cancellation.
+        /// </summary>
+        public static async ValueTask<System.IO.Stream> ConnectAsync(System.Net.EndPoint endPoint, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linked.CancelAfter(timeout);
+            var socket = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(endPoint, linked.Token).ConfigureAwait(false);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                socket.Dispose();
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "The connection could not be established in time.", ex);
+            }
+            catch (OperationCanceledException ex)
+            {
+                socket.Dispose();
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            }
+            catch (System.Net.Sockets.SocketException ex)
+            {
+                socket.Dispose();
+                var error = ex.SocketErrorCode is System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.TryAgain or System.Net.Sockets.SocketError.NoData
+                    ? HttpRequestError.NameResolutionError
+                    : HttpRequestError.ConnectionError;
+                throw new HttpRequestException(error, ex.Message, ex);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
 
         public static HttpClient CreateClient(IHttpClientFactory factory)
         {
@@ -215,6 +258,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
                     UserMessage = "Seerr couldn't sign in. Ask your administrator to check the Seerr settings."
                 });
             }
+            // Seerr's own {"message"} on a 4xx says why (quota used up, missing 4K permission,
+            // already requested, blocklisted), so keep it for the person who made the request.
+            var seerrMessage = status >= 400 && status < 500 && status != 401 ? ExtractSeerrMessage(body) : null;
+
             if (status == 403)
             {
                 return (null, new SeerrError
@@ -223,8 +270,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
                     HttpStatus = 403,
                     CfRay = cfRay,
                     Url = url,
-                    Message = "Seerr returned 403. Common causes: API key rotated, user lacks permission, or CSRF protection enabled in Seerr.",
-                    UserMessage = "Seerr declined the request. Ask your administrator to check your account permissions."
+                    Message = "Seerr returned 403. Common causes: API key rotated, user lacks permission, or CSRF protection enabled in Seerr."
+                        + (seerrMessage != null ? $" Seerr said: {seerrMessage}" : string.Empty),
+                    SeerrMessage = seerrMessage,
+                    UserMessage = seerrMessage ?? "Seerr declined the request. Ask your administrator to check your account permissions."
                 });
             }
 
@@ -234,9 +283,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
                 HttpStatus = status,
                 CfRay = cfRay,
                 Url = url,
-                Message = $"Seerr returned {status} from {url}.",
-                UserMessage = "Seerr returned an error. Please try again in a moment."
+                Message = $"Seerr returned {status} from {url}." + (seerrMessage != null ? $" Seerr said: {seerrMessage}" : string.Empty),
+                SeerrMessage = seerrMessage,
+                UserMessage = seerrMessage ?? "Seerr returned an error. Please try again in a moment."
             });
+        }
+
+        /// <summary>
+        /// Reads the <c>message</c> string Seerr puts in its JSON error bodies.
+        /// Returns null when the body has none, and caps the length so a long page cannot reach the browser.
+        /// </summary>
+        /// <param name="body">Raw response body.</param>
+        /// <returns>The trimmed message, or null.</returns>
+        public static string? ExtractSeerrMessage(string? body)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return null;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object
+                    || !doc.RootElement.TryGetProperty("message", out var el)
+                    || el.ValueKind != JsonValueKind.String) return null;
+                var text = el.GetString()?.Trim();
+                if (string.IsNullOrEmpty(text)) return null;
+                return text.Length > 200 ? text[..200] : text;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         public static (T? Result, SeerrError? Error) TryDeserialize<T>(string json, string url)

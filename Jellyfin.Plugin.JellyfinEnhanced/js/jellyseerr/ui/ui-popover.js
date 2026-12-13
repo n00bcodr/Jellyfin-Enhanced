@@ -202,6 +202,16 @@
      * @param {HTMLElement} buttonGroup - The split button container.
      * @param {Object} item - Media item data.
      */
+    // Puts the fixed-position popup under its button group; also used when the page scrolls just after opening.
+    function positionFourKPopup(popup) {
+        const group = popup.jeSourceGroup;
+        if (!group?.isConnected) return;
+        const rect = group.getBoundingClientRect();
+        popup.style.left = `${rect.left}px`;
+        popup.style.top = `${rect.bottom + 4}px`;
+        popup.style.width = `${rect.width}px`;
+    }
+
     function show4KPopup(buttonGroup, item) {
         hide4KPopup();
 
@@ -209,6 +219,7 @@
         popup.className = 'jellyseerr-4k-popup';
         // The popup lives on document.body, so remember which button group opened it (toggle on re-click).
         popup.jeSourceGroup = buttonGroup;
+        popup.jeOpenedAt = Date.now();
 
         // Create 4K button
         const request4KBtn = document.createElement('button');
@@ -216,11 +227,11 @@
 
         const popupDs4k = JE.seerrStatus.resolve4kDisplayStatus(item.mediaInfo);
         if (popupDs4k === DisplayStatus.AVAILABLE) {
-            request4KBtn.innerHTML = `<span>4K Available</span>${icons.available}`;
+            request4KBtn.innerHTML = `<span>4K ${JE.t('jellyseerr_btn_available')}</span>${icons.available}`;
             request4KBtn.disabled = true;
             request4KBtn.classList.add('jellyseerr-4k-available', 'chip-available');
         } else if (popupDs4k === DisplayStatus.PENDING || popupDs4k === DisplayStatus.REQUESTED || popupDs4k === DisplayStatus.PROCESSING) {
-            request4KBtn.innerHTML = `<span>4K Requested</span>${icons.pending}`;
+            request4KBtn.innerHTML = `<span>4K ${JE.t('jellyseerr_btn_requested')}</span>${icons.pending}`;
             request4KBtn.disabled = true;
             request4KBtn.classList.add(popupDs4k === DisplayStatus.PROCESSING ? 'chip-processing' : 'chip-pending');
         } else if (popupDs4k === DisplayStatus.BLOCKED) {
@@ -243,11 +254,8 @@
         state.active4KPopup = popup;
 
         // Position the popup relative to the button group
-        const rect = buttonGroup.getBoundingClientRect();
         popup.style.position = 'fixed';
-        popup.style.left = `${rect.left}px`;
-        popup.style.top = `${rect.bottom + 4}px`;
-        popup.style.width = `${rect.width}px`;
+        positionFourKPopup(popup);
 
         setTimeout(() => {
             popup.classList.add('show');
@@ -318,6 +326,7 @@
     internal.createInlineProgress = createInlineProgress;
     internal.hide4KPopup = hide4KPopup;
     internal.show4KPopup = show4KPopup;
+    internal.position4KPopup = positionFourKPopup;
     internal.addDownloadProgressHover = addDownloadProgressHover;
 
 })(window.JellyfinEnhanced);

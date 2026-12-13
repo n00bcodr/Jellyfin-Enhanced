@@ -22,8 +22,19 @@
 
     // Keep card buttons in sync when a request is made from other surfaces (e.g., more info modal)
     function markCardRequested(tmdbId, mediaType, is4k = false) {
-        const button = document.querySelector(`.jellyseerr-request-button[data-tmdb-id="${tmdbId}"]`);
+        // Movie and show ids overlap on TMDB, so the media type has to match too.
+        const button = document.querySelector(`.jellyseerr-request-button[data-tmdb-id="${tmdbId}"][data-media-type="${mediaType}"]`);
         if (!button) return;
+
+        // A 4K request leaves the regular copy of the title requestable: only the 4K arrow changes.
+        if (is4k) {
+            const arrow = button.parentElement?.querySelector('.jellyseerr-split-arrow');
+            if (arrow) {
+                arrow.classList.add('jellyseerr-4k-pending');
+                arrow.disabled = true;
+            }
+            return;
+        }
 
         const requestedLabel = JE?.t ? JE.t('jellyseerr_btn_requested') : 'Requested';
         const setPending = (target) => {
@@ -37,11 +48,6 @@
 
         if (button.classList.contains('jellyseerr-split-main')) {
             setPending(button);
-            const arrow = button.parentElement?.querySelector('.jellyseerr-split-arrow');
-            if (arrow && is4k) {
-                arrow.classList.add('jellyseerr-4k-pending');
-                arrow.disabled = true;
-            }
         } else {
             setPending(button);
         }

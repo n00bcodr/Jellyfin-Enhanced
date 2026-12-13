@@ -216,8 +216,14 @@ function buildTvRequestMoreButton(data, show4kOption = false, canRequest4k = fal
 
             if (!canRequest4k) {
                 option.disabled = true;
-                option.textContent = `4K ${JE.t('jellyseerr_btn_requested') || 'Requested'}`;
-                option.classList.add('je-4k-pending');
+                // Say what the 4K copy actually is, not "requested" for every state that can't be requested.
+                const ds4k = JE.seerrStatus.resolve4kDisplayStatus(data.mediaInfo);
+                const Display = JE.seerrStatus.DISPLAY;
+                option.textContent = ds4k === Display.BLOCKED ? JE.t('jellyseerr_btn_blocklisted')
+                    : ds4k === Display.AVAILABLE ? `4K ${JE.t('jellyseerr_btn_available')}`
+                    : ds4k === Display.PROCESSING ? `4K ${JE.t('jellyseerr_btn_processing')}`
+                    : `4K ${JE.t('jellyseerr_btn_requested') || 'Requested'}`;
+                option.classList.add(ds4k === Display.AVAILABLE ? 'je-4k-available' : ds4k === Display.BLOCKED ? 'je-4k-blocklisted' : 'je-4k-pending');
             } else {
                 option.classList.add('je-4k-request');
                 option.addEventListener('click', async (ev) => {

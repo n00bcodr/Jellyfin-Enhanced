@@ -145,6 +145,10 @@
             // Generic result surfaces that may include this media item.
             'jellyseerr:/search?',
             'jellyseerr:/discover/',
+            'jellyseerr:/collection/',
+            'jellyseerr:/person/',
+            '/similar',
+            '/recommendations',
             // Request lists and watchlist views can reflect new state.
             'jellyseerr:/request?',
             'jellyseerr:/watchlist?',
@@ -264,6 +268,15 @@
             // Banner is best-effort; never break callers.
             console.debug(`${logPrefix} surfaceUserStatusBanner threw:`, e);
         }
+    };
+
+    /**
+     * Whether the "Request as" picker may be offered. Seerr refuses a request that names a user unless the
+     * caller manages users and requests; an unknown answer (null) keeps the picker for Jellyfin admins.
+     * @returns {boolean}
+     */
+    api.canSetRequestUser = function() {
+        return !!JE.helpers?.isAdmin?.() && cachedUserStatus?.canSetRequestUser !== false;
     };
 
     /**
@@ -517,125 +530,75 @@
     };
 
     /**
-     * Evaluates override rules against media metadata and returns matching rule settings.
-     * @param {object} mediaData - Media object with originalLanguage, genres, etc.
+     * Picks the override rule Seerr would apply to a request, for Seerr versions that only apply rules
+     * to users without manage-requests permission (before 3.5) and for the admins who can read the rules.
+     * Rule fields follow Seerr's own formats: genre, keywords and tags are comma-separated ids, language is
+     * pipe-separated codes. A rule that needs data this title does not carry is skipped, never assumed to match.
+     * Only rules of the default non-4K server count, and 4K requests are left to Seerr.
+     * @param {object} mediaData - Media object with originalLanguage, genreIds or genres, and keywords.
      * @param {string} mediaType - 'movie' or 'tv'.
-     * @param {boolean} is4k - Whether this is a 4K request.
-     * @returns {Promise<object|null>} - Rule settings to apply or null if no match.
+     * @param {boolean} [is4k=false] - Whether this is a 4K request.
+     * @returns {Promise<{serverId?: number, profileId?: number, rootFolder?: string, tags?: number[]}|null>}
      */
     api.evaluateOverrideRules = async function(mediaData, mediaType, is4k = false) {
+        if (is4k || !mediaData) return null;
         try {
             const rules = await api.fetchOverrideRules();
-            if (!rules || rules.length === 0) {
-                console.debug(`${logPrefix} No override rules configured`);
-                return null;
-            }
-
+            if (!rules || rules.length === 0) return null;
             const serviceIdKey = mediaType === 'movie' ? 'radarrServiceId' : 'sonarrServiceId';
-            const applicableRules = rules.filter(rule => {
-                // Filter by service type (movie uses radarr, tv uses sonarr)
-                if (rule[serviceIdKey] === null || rule[serviceIdKey] === undefined) {
-                    return false;
+            const ids = text => String(text).split(',').map(v => Number(v.trim())).filter(Number.isFinite);
+            // Seerr only looks at the rules of the default server of the request's kind.
+            const servers = await get(mediaType === 'movie' ? '/radarr' : '/sonarr').catch(() => null);
+            const defaultServer = (Array.isArray(servers) ? servers : []).find(server => server?.isDefault && !server.is4k);
+            if (!defaultServer) return null;
+            const candidates = rules.filter(rule => rule[serviceIdKey] === defaultServer.id);
+            if (candidates.length === 0) return null;
+
+            const genreIds = Array.isArray(mediaData.genreIds) ? mediaData.genreIds.map(Number)
+                : Array.isArray(mediaData.genres) ? mediaData.genres.map(g => Number(g.id)) : null;
+            // Spoiler Guard moves a protected title's keywords out of `keywords`, the
+            // list that gets rendered, so a rule still sees the same ones.
+            const keywordsOf = data => {
+                const list = data?.jeRuleKeywords || data?.keywords;
+                return Array.isArray(list) ? list.map(k => Number(k.id)) : null;
+            };
+            let keywordIds = keywordsOf(mediaData);
+            // Search and discover results carry no keywords. A series needs them to tell anime (which Seerr keeps
+            // out of most rules) from other shows, so look them up; without them no rule can be judged.
+            if (mediaType === 'tv' && keywordIds === null && mediaData.id) {
+                keywordIds = keywordsOf(await api.fetchTvShowDetails(mediaData.id).catch(() => null));
+            }
+            if (keywordIds === null && (mediaType === 'tv' || candidates.some(rule => rule.keywords))) return null;
+            const ANIME_KEYWORD_ID = 210024;
+            const userId = candidates.some(rule => rule.users) ? await api.getCurrentJellyseerrUserId() : null;
+
+            const matching = candidates.filter(rule => {
+                // Seerr keeps anime out of rules that do not name the anime keyword.
+                if (mediaType === 'tv' && keywordIds?.includes(ANIME_KEYWORD_ID)
+                    && !(rule.keywords && ids(rule.keywords).includes(ANIME_KEYWORD_ID))) return false;
+                if (rule.users && !(userId && ids(rule.users).includes(Number(userId)))) return false;
+                if (rule.genre && !(genreIds && ids(rule.genre).some(id => genreIds.includes(id)))) return false;
+                if (rule.language) {
+                    const language = String(mediaData.originalLanguage || '').toLowerCase();
+                    if (!language || !rule.language.split('|').some(code => code.trim().toLowerCase() === language)) return false;
                 }
+                if (rule.keywords && !(keywordIds && ids(rule.keywords).some(id => keywordIds.includes(id)))) return false;
                 return true;
             });
+            if (matching.length === 0) return null;
 
-            if (applicableRules.length === 0) {
-                console.debug(`${logPrefix} No applicable rules for ${mediaType}`);
-                return null;
+            // The rule with the most conditions wins, as in Seerr.
+            const specificity = rule => ['genre', 'language', 'keywords'].filter(key => String(rule[key] ?? '').trim() !== '').length;
+            const rule = matching.reduce((best, next) => (specificity(next) > specificity(best) ? next : best));
+
+            const settings = {};
+            if (rule.profileId !== null && rule.profileId !== undefined) settings.profileId = rule.profileId;
+            if (rule.rootFolder) settings.rootFolder = rule.rootFolder;
+            if (rule.tags) {
+                settings.tags = Array.isArray(rule.tags) ? rule.tags : ids(rule.tags);
             }
-
-            // Find the first matching rule
-            for (const rule of applicableRules) {
-                // Check language condition (pipe-separated ISO codes)
-                if (rule.language && mediaData.originalLanguage) {
-                    const allowedLanguages = rule.language.split('|').map(l => l.trim().toLowerCase());
-                    if (!allowedLanguages.includes(mediaData.originalLanguage.toLowerCase())) {
-                        continue;
-                    }
-                }
-
-                // Check genre condition (pipe-separated genre IDs or names)
-                if (rule.genre && mediaData.genreIds) {
-                    const ruleGenres = rule.genre.split('|').map(g => g.trim().toLowerCase());
-                    const mediaGenreNames = (mediaData.genres || []).map(g => g.name.toLowerCase());
-                    const mediaGenreIds = (mediaData.genreIds || []).map(id => id.toString());
-
-                    const hasMatchingGenre = ruleGenres.some(ruleGenre =>
-                        mediaGenreNames.includes(ruleGenre) || mediaGenreIds.includes(ruleGenre)
-                    );
-
-                    if (!hasMatchingGenre) {
-                        continue;
-                    }
-                }
-
-                // Check keywords condition
-                // Spoiler Guard moves a protected title's keywords out of `keywords`, the
-                // list that gets rendered, so a rule still sees the same ones.
-                const mediaKeywords = mediaData.jeRuleKeywords || mediaData.keywords;
-                if (rule.keywords && mediaKeywords) {
-                    const ruleKeywords = rule.keywords.split('|').map(k => k.trim().toLowerCase());
-                    const mediaKeywordNames = mediaKeywords.map(k => k.name?.toLowerCase() || '');
-
-                    const hasMatchingKeyword = ruleKeywords.some(ruleKeyword =>
-                        mediaKeywordNames.includes(ruleKeyword)
-                    );
-
-                    if (!hasMatchingKeyword) {
-                        continue;
-                    }
-                }
-
-                // Check user condition
-                if (rule.users) {
-                    const currentUserId = await api.getCurrentJellyseerrUserId();
-                    if (currentUserId) {
-                        const allowedUsers = rule.users.split(',').map(u => u.trim());
-                        if (!allowedUsers.includes(currentUserId)) {
-                            continue;
-                        }
-                    } else {
-                        // If we can't determine the user ID, skip this rule
-                        continue;
-                    }
-                }
-
-                console.debug(`${logPrefix} Matched override rule ${rule.id}:`, {
-                    language: rule.language,
-                    genre: rule.genre,
-                    profileId: rule.profileId,
-                    rootFolder: rule.rootFolder
-                });
-
-                // Return the settings to apply
-                const settings = {};
-                if (rule.profileId !== null && rule.profileId !== undefined) {
-                    settings.profileId = rule.profileId;
-                }
-                if (rule.rootFolder) {
-                    settings.rootFolder = rule.rootFolder;
-                }
-                if (rule.tags) {
-                    // Convert tags to array format that Seerr expects
-                    if (Array.isArray(rule.tags)) {
-                        settings.tags = rule.tags;
-                    } else if (typeof rule.tags === 'string') {
-                        // Handle pipe-separated string or single value
-                        settings.tags = rule.tags.split('|').map(t => parseInt(t.trim())).filter(t => !isNaN(t));
-                    } else if (typeof rule.tags === 'number') {
-                        settings.tags = [rule.tags];
-                    }
-                }
-                if (rule[serviceIdKey] !== null && rule[serviceIdKey] !== undefined) {
-                    settings.serverId = rule[serviceIdKey];
-                }
-
-                return settings;
-            }
-
-            console.debug(`${logPrefix} No matching override rules found`);
-            return null;
+            settings.serverId = rule[serviceIdKey];
+            return settings;
         } catch (error) {
             console.error(`${logPrefix} Error evaluating override rules:`, error);
             return null;

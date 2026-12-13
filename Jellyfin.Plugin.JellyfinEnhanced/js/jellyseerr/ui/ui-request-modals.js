@@ -23,7 +23,7 @@
         const { create, createAdvancedOptionsHTML, populateAdvancedOptions } = JE.jellyseerrModal;
         const { requestMedia, fetchAdvancedRequestData, fetchUserQuota } = JE.jellyseerrAPI;
 
-        const bodyHtml = JE.jellyseerrModal.autoApproveNoticeHTML('movie', is4k) + createAdvancedOptionsHTML('movie', { showUser: JE.helpers?.isAdmin?.() });
+        const bodyHtml = JE.jellyseerrModal.autoApproveNoticeHTML('movie', is4k) + createAdvancedOptionsHTML('movie', { showUser: JE.jellyseerrAPI.canSetRequestUser?.() });
         const { modalElement, show } = create({
             title: JE.t('jellyseerr_modal_title_movie'),
             subtitle: title,
@@ -41,13 +41,8 @@
 
                 try {
                     await requestMedia(tmdbId, 'movie', settings, is4k, searchResultItem);
-                    // Manually update the original button on the card
-                    const originalButton = document.querySelector(`.jellyseerr-request-button[data-tmdb-id="${tmdbId}"]`);
-                    if (originalButton) {
-                        originalButton.innerHTML = `<span>${JE.t('jellyseerr_btn_requested')}</span>${icons.requested}`;
-                        originalButton.classList.remove('jellyseerr-button-request');
-                        originalButton.classList.add('jellyseerr-button-pending');
-                    }
+                    // requestMedia announced the request, and the results page marks the matching card
+                    // (4K or not, movie or show) from that, so nothing is updated by hand here.
                     closeFn();
                 } catch (error) {
                     await internal.handleRequestError(error, 'movie', requestBtn, JE.t('jellyseerr_modal_request'));
@@ -169,7 +164,7 @@
                 </div>
                 ${movieListHtml}
             </div>
-            ${showAdvanced ? createAdvancedOptionsHTML('movie', { showUser: JE.helpers?.isAdmin?.() }) : ''}
+            ${showAdvanced ? createAdvancedOptionsHTML('movie', { showUser: JE.jellyseerrAPI.canSetRequestUser?.() }) : ''}
         `;
 
         const modalInstance = create({

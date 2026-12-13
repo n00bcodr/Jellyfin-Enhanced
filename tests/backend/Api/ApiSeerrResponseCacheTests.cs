@@ -217,6 +217,88 @@ public class ApiSeerrResponseCacheTests
     }
 
     [Fact]
+    public async Task ARequestAlsoDropsCachedSearchAndCollectionAnswersSoACardIsNotRedrawnAsNotRequested()
+    {
+        var cache = new SeerrResponseCache();
+        using var swap = new SwappedCache(cache);
+        using var f = new ApiSeerrTests.SeerrFixture();
+        await f.Controller.JellyseerrSearch("heat");
+        f.SetUser(f.OtherUserId);
+        await f.Controller.JellyseerrSearch("heat");
+        await f.Controller.GetTvShow(55);
+        Assert.Equal(3, cache.Count);
+
+        await f.Controller.JellyseerrRequest(JsonSerializer.Deserialize<JsonElement>("{\"mediaType\":\"movie\",\"mediaId\":7,\"is4k\":true}"));
+        // Both users' search answers are gone; an unrelated title stays.
+        Assert.Equal(1, cache.Count);
+    }
+
+    [Fact]
+    public async Task SeerrsOwnReasonForARefusedRequestIsPassedOnAndTheWriteIsNotRetriedElsewhere()
+    {
+        using var f = new ApiSeerrTests.SeerrFixture();
+        f.Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid\nhttp://second-seerr.invalid";
+        f.Reply = _ => IntegrationTransport.Response("{\"message\":\"Movie Quota exceeded.\"}", 403);
+
+        var result = await f.Controller.JellyseerrRequest(JsonSerializer.Deserialize<JsonElement>("{\"mediaType\":\"movie\",\"mediaId\":7}"));
+
+        var status = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(403, status.StatusCode);
+        Assert.Contains("Movie Quota exceeded.", JsonSerializer.Serialize(status.Value));
+        Assert.Single(f.Calls, c => c.Method == "POST");
+    }
+
+    [Fact]
+    public async Task AWriteStillReachesTheNextSeerrUrlWhenTheFirstIsAProxyChallengeOrCannotBeConnectedTo()
+    {
+        const string Body = "{\"mediaType\":\"movie\",\"mediaId\":7}";
+        foreach (var firstUrlFails in new Func<HttpRequestMessage, HttpResponseMessage>[]
+        {
+            _ => IntegrationTransport.Response("<html>login</html>", 200, "text/html"),
+            _ => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused"),
+        })
+        {
+            using var f = new ApiSeerrTests.SeerrFixture();
+            f.Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid\nhttp://second-seerr.invalid";
+            f.Reply = request => request.RequestUri!.Host == "private-seerr.invalid" ? firstUrlFails(request) : IntegrationTransport.Response("{\"id\":99}");
+
+            var result = await f.Controller.JellyseerrRequest(JsonSerializer.Deserialize<JsonElement>(Body));
+
+            Assert.Equal("{\"id\":99}", Content(result));
+            Assert.Equal(2, f.Calls.Count(c => c.Method == "POST"));
+        }
+    }
+
+    [Fact]
+    public async Task AWriteThatTimedOutOrWasAnsweredByAProxyErrorIsNotRepeatedOnAnotherUrlOnceSeerrMayHaveSeenIt()
+    {
+        using var f = new ApiSeerrTests.SeerrFixture();
+        f.Plugin.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid\nhttp://second-seerr.invalid";
+        f.Reply = request => request.RequestUri!.Host == "private-seerr.invalid"
+            ? throw new HttpRequestException(HttpRequestError.ResponseEnded, "reset")
+            : IntegrationTransport.Response("{\"id\":99}");
+
+        await f.Controller.JellyseerrRequest(JsonSerializer.Deserialize<JsonElement>("{\"mediaType\":\"movie\",\"mediaId\":7}"));
+
+        Assert.Single(f.Calls, c => c.Method == "POST");
+    }
+
+    [Fact]
+    public async Task ASeerrAnswerOf202MeansNothingWasRequestedAndIsNotReportedAsSuccess()
+    {
+        using var f = new ApiSeerrTests.SeerrFixture();
+        f.Reply = _ => IntegrationTransport.Response("{\"message\":\"No seasons available to request\"}", 202);
+
+        var result = await f.Controller.JellyseerrRequest(JsonSerializer.Deserialize<JsonElement>("{\"mediaType\":\"tv\",\"mediaId\":7,\"seasons\":[1]}"));
+
+        var status = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(409, status.StatusCode);
+        var body = JsonSerializer.Serialize(status.Value);
+        Assert.Contains("nothing_to_request", body);
+        Assert.Contains("No seasons available to request", body);
+    }
+
+    [Fact]
     public void ByteCountFollowsRewritesRemovalsAndClearsAndAnOversizedBodyIsNotKept()
     {
         var clock = new Clock();

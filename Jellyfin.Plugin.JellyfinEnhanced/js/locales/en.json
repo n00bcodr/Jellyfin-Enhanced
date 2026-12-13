@@ -620,6 +620,8 @@
     "jellyseerr_btn_deleted": "Deleted",
     "jellyseerr_btn_request": "Request",
     "jellyseerr_btn_request_4k": "Request in 4K",
+    "jellyseerr_toast_4k_requested": "4K request submitted successfully!",
+    "jellyseerr_err_4k_failed": "Failed to request 4K version",
     "jellyseerr_btn_processing": "Processing",
     "jellyseerr_btn_partially_available": "Partially Available",
     "jellyseerr_btn_view_collection": "View",

@@ -776,7 +776,7 @@ Use these routes to check connectivity and user linkage, test connection setting
 | Method | Path | Access | Inputs → response |
 |---|---|---|---|
 | GET | `jellyseerr/status` | Authenticated | `{"active":true}`; reachability only, cached 30 seconds, including negative results. |
-| GET | `jellyseerr/user-status` | Authenticated/caller | `active`, `userFound`, `reason`; linked results also contain string `jellyseerrUserId` and boolean `canRequestAdvanced`; `no-store`. |
+| GET | `jellyseerr/user-status` | Authenticated/caller | `active`, `userFound`, `reason`; linked results also contain string `jellyseerrUserId`, boolean `canRequestAdvanced`, and `canSetRequestUser` (true when Seerr lets the account request on behalf of another user, false when it does not, null while the Seerr account is not yet known); `no-store`. |
 | GET | `jellyseerr/validate` | Administrator | Query `url`, header `X-Arr-ApiKey` → `{"ok":true}`. |
 | POST | `jellyseerr/trigger-recently-added-scan` | Administrator | Query `url`, header `X-Arr-ApiKey`, no body needed → `{"ok":true}`. |
 | GET | `jellyseerr/permission-audit` | Administrator | Array of `{jellyfinUsername,jellyfinUserId,linked,permissions,issues}`. |
@@ -832,7 +832,7 @@ All routes in this table require **Seerr-linked** access, except TV-by-studio's 
 | GET | `jellyseerr/radarr` | Request/discovery permission → upstream service list. |
 | GET | `jellyseerr/sonarr/lookup/{tmdbId}` | Request/discovery permission → upstream Sonarr match candidates. |
 | GET | `jellyseerr/{type}/{serverId}` | Exact `type=sonarr` or `radarr` (`400` otherwise) → service profiles/folders/details. |
-| POST | `jellyseerr/request` | JSON request object → upstream request record. |
+| POST | `jellyseerr/request` | JSON request object → upstream request record. A Seerr 4xx comes back with Seerr's own `message` (for example the quota or a missing 4K permission) instead of a generic one. A 202 from Seerr, meaning nothing was left to request, is answered `409` with `code: nothing_to_request`. A write Seerr answered, or that timed out, is not tried on another configured Seerr URL. A successful request also drops the cached search, discover and collection answers for every user, not only that title's details. |
 | GET | `jellyseerr/request` | `take=500`, `skip=0`, `filter=all`, forwarded without JE clamping (`filter` escaped as one value) → upstream request page. |
 | GET | `jellyseerr/quota` | Caller's quota; movie/TV sides can gain ISO `nextResetAt`. |
 | GET | `jellyseerr/movie/{tmdbId}` | Movie detail. Spoiler Guard shapes this and the other title responses for the caller; see [below](#spoiler-guard-on-title-responses). |
