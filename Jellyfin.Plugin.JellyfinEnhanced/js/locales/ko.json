@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "표시 모드",
     "calendar_display_list": "목록",
     "calendar_display_backdrop": "배경",
-    "calendar_display_cards": "카드"
+    "calendar_display_cards": "카드",
+    "jellyseerr_toast_4k_requested": "4K 요청이 성공적으로 제출되었습니다!",
+    "jellyseerr_err_4k_failed": "4K 버전 요청에 실패했습니다"
 }

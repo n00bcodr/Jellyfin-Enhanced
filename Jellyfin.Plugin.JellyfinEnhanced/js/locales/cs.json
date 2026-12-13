@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Režim zobrazení",
     "calendar_display_list": "Seznam",
     "calendar_display_backdrop": "Pozadí",
-    "calendar_display_cards": "Karty"
+    "calendar_display_cards": "Karty",
+    "jellyseerr_toast_4k_requested": "Požadavek na 4K byl úspěšně odeslán!",
+    "jellyseerr_err_4k_failed": "Nepodařilo se požádat o verzi 4K"
 }

@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "מצב תצוגה",
     "calendar_display_list": "רשימה",
     "calendar_display_backdrop": "רקע",
-    "calendar_display_cards": "כרטיסים"
+    "calendar_display_cards": "כרטיסים",
+    "jellyseerr_toast_4k_requested": "בקשת 4K נשלחה בהצלחה!",
+    "jellyseerr_err_4k_failed": "הבקשה לגרסת 4K נכשלה"
 }

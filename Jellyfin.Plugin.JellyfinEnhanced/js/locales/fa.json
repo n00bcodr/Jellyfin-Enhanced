@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "حالت نمایش",
     "calendar_display_list": "فهرست",
     "calendar_display_backdrop": "پس‌زمینه",
-    "calendar_display_cards": "کارت‌ها"
+    "calendar_display_cards": "کارت‌ها",
+    "jellyseerr_toast_4k_requested": "درخواست 4K با موفقیت ارسال شد!",
+    "jellyseerr_err_4k_failed": "درخواست نسخه 4K ناموفق بود"
 }

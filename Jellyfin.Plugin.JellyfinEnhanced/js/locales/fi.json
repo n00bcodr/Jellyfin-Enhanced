@@ -1773,5 +1773,7 @@
     "calendar_display_mode": "Näyttötila",
     "calendar_display_list": "Luettelo",
     "calendar_display_backdrop": "Taustakuvat",
-    "calendar_display_cards": "Kortit"
+    "calendar_display_cards": "Kortit",
+    "jellyseerr_toast_4k_requested": "4K-pyyntö lähetetty onnistuneesti!",
+    "jellyseerr_err_4k_failed": "4K-version pyytäminen epäonnistui"
 }
