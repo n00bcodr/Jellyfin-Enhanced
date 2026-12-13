@@ -3049,7 +3049,8 @@
 <details class="info">
 <summary>How it works</summary>
 <p>Linked Jellyfin/Seerr administrators and users with <code>REQUEST_ADVANCED</code> or <code>MANAGE_REQUESTS</code> can use advanced options. Other users' advanced fields are hidden and stripped if sent.</p>
-<p>Servers are sorted alphabetically. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Explicit selections bypass JE's client-side override-rule evaluation.</p>
+<p>Servers are sorted alphabetically, and a 4K request lists only 4K servers (a normal request only normal ones), because Seerr ignores a server of the other kind and falls back to its default. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Override rules follow Seerr's own formats (comma-separated genre, keyword and tag ids, pipe-separated languages) and the most specific matching rule wins; only rules of the default normal server count, and when JE cannot judge a title (for example a series whose keywords are unknown) it sends nothing and Seerr decides, as it does for 4K requests. Values you pick in the dialog win.</p>
+<p><strong>Request as</strong> is offered only to Jellyfin administrators whose linked Seerr account may request on behalf of others (<code>MANAGE_USERS</code> and <code>MANAGE_REQUESTS</code>, or Seerr admin). Choosing the account the request already belongs to (yourself in the request dialogs) sends no user at all.</p>
 </details>
 <h4 id="request-quotas">Request quotas<a class="headerlink" href="#request-quotas" title="Permanent link">&para;</a></h4>
 <p>Quota information helps you see how many requests you have left and when another slot may become available.</p>

@@ -4668,7 +4668,7 @@ filter's shape, or not offered on that page.</p>
 <td>GET</td>
 <td><code>jellyseerr/user-status</code></td>
 <td>Authenticated/caller</td>
-<td><code>active</code>, <code>userFound</code>, <code>reason</code>; linked results also contain string <code>jellyseerrUserId</code> and boolean <code>canRequestAdvanced</code>; <code>no-store</code>.</td>
+<td><code>active</code>, <code>userFound</code>, <code>reason</code>; linked results also contain string <code>jellyseerrUserId</code>, boolean <code>canRequestAdvanced</code>, and <code>canSetRequestUser</code> (true when Seerr lets the account request on behalf of another user, false when it does not, null while the Seerr account is not yet known); <code>no-store</code>.</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -4785,7 +4785,7 @@ filter's shape, or not offered on that page.</p>
 <tr>
 <td>POST</td>
 <td><code>jellyseerr/request</code></td>
-<td>JSON request object → upstream request record.</td>
+<td>JSON request object → upstream request record. A Seerr 4xx comes back with Seerr's own <code>message</code> (for example the quota or a missing 4K permission) instead of a generic one. A 202 from Seerr, meaning nothing was left to request, is answered <code>409</code> with <code>code: nothing_to_request</code>. A write Seerr answered, or that timed out, is not tried on another configured Seerr URL. A successful request also drops the cached search, discover and collection answers for every user, not only that title's details.</td>
 </tr>
 <tr>
 <td>GET</td>
