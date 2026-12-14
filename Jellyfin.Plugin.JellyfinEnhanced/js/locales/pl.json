@@ -1775,5 +1775,12 @@
     "calendar_display_backdrop": "Tła",
     "calendar_display_cards": "Karty",
     "jellyseerr_toast_4k_requested": "Żądanie 4K zostało wysłane!",
-    "jellyseerr_err_4k_failed": "Nie udało się zamówić wersji 4K"
+    "jellyseerr_err_4k_failed": "Nie udało się zamówić wersji 4K",
+    "catchup_hint_touch": "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open",
+    "common_refresh": "Refresh",
+    "common_show_more": "Show more",
+    "common_show_less": "Show less",
+    "activity_all_users": "All users",
+    "activity_direct_stream": "Bezpośrednie przesyłanie",
+    "activity_direct_play": "Direct Play"
 }

@@ -1775,5 +1775,12 @@
     "calendar_display_backdrop": "Image de fond",
     "calendar_display_cards": "Cartes",
     "jellyseerr_toast_4k_requested": "Demande 4K envoyée avec succès !",
-    "jellyseerr_err_4k_failed": "Échec de la demande de version 4K"
+    "jellyseerr_err_4k_failed": "Échec de la demande de version 4K",
+    "catchup_hint_touch": "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open",
+    "common_refresh": "Refresh",
+    "common_show_more": "Show more",
+    "common_show_less": "Show less",
+    "activity_all_users": "All users",
+    "activity_direct_stream": "Diffusion directe",
+    "activity_direct_play": "Direct Play"
 }
