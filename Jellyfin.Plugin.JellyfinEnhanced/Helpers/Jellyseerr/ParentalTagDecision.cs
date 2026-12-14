@@ -21,7 +21,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
             var lines = source.Split('\n');
             for (var i = 0; i < lines.Length; i++)
             {
-                var pattern = lines[i].TrimEnd('\r');
+                var pattern = lines[i].Trim();
                 if (string.IsNullOrWhiteSpace(pattern)) continue;
 
                 try

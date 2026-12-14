@@ -450,11 +450,11 @@ For example, these patterns match numeric requester tags and internal library ta
 ^library:(movies|series)-\d+$
 ```
 
-Choose **Apply**. JE ignores case and skips blank lines. Use `^` and `$` to match the entire tag.
+Choose **Apply**. JE ignores case, trims spaces around each line, and skips blank lines. Use `^` and `$` to match the entire tag.
 If any line is invalid, JE identifies the line and keeps the previous configuration.
 Clear the field and choose **Apply** to use every allowed tag again.
 
-The patterns apply to every viewer across JE's Seerr searches, discovery, title details, and manual requests.
+The patterns apply to every viewer across all of JE's Seerr and TMDB parental checks: searches, discovery, title details, manual requests, and the TMDB lookups behind them.
 If Alice also has the allowed tag `family`, JE still requires that keyword.
 If all her allowed tags match a pattern, JE requires no keyword. A broad pattern such as `.*` removes that requirement for everyone.
 Blocked tags, rating limits, unrated rules, and Jellyfin library access still apply.

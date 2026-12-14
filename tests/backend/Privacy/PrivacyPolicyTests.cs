@@ -54,6 +54,16 @@ public class PrivacyPolicyTests
         Assert.Equal(3, tags.Count);
     }
 
+    [Fact]
+    public void SeerrExclusionPatternsIgnoreSurroundingSpaces()
+    {
+        var tags = ParentalTagDecision.ToTagSet(["requester", "family"]);
+        var remaining = new SeerrAllowedTagExclusions("  ^requester$ \r\n").Filter(tags, out var error);
+        Assert.Null(error);
+        Assert.DoesNotContain("requester", remaining);
+        Assert.Contains("family", remaining);
+    }
+
     [Theory]
     [InlineData("[", "line 2")]
     [InlineData("^(a+)+$", "timed out")]
