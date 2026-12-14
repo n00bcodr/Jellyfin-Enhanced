@@ -3422,6 +3422,21 @@
 <h3 id="parental-ratings">Parental Ratings<a class="headerlink" href="#parental-ratings" title="Permanent link">&para;</a></h3>
 <p>JE applies your Jellyfin parental policy to protected Seerr browsing and request paths. You do not need a separate JE switch.</p>
 <p><strong>How to use:</strong> Configure the user's parental policy in Jellyfin.</p>
+<p><strong>Ignore library tags when browsing Seerr</strong></p>
+<p>A requester tag such as <code>JE Arr Tag: 42-alice</code> can restrict Alice's library to her approved movies.
+TMDB keywords do not identify requesters. If this is Alice's only allowed tag, JE can hide every Seerr result.</p>
+<p>In <strong>Seerr → Search &amp; Requests → Ignore matching allowed tags for Seerr</strong>, enter one .NET regular expression per line.
+For example, these patterns match numeric requester tags and internal library tags.</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>^JE Arr Tag: \d+-.+$
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>^library:(movies|series)-\d+$
+</span></code></pre></div>
+<p>Choose <strong>Apply</strong>. JE ignores case, trims spaces around each line, and skips blank lines. Use <code>^</code> and <code>$</code> to match the entire tag.
+If any line is invalid, JE identifies the line and keeps the previous configuration.
+Clear the field and choose <strong>Apply</strong> to use every allowed tag again.</p>
+<p>The patterns apply to every viewer across all of JE's Seerr and TMDB parental checks: searches, discovery, title details, manual requests, and the TMDB lookups behind them.
+If Alice also has the allowed tag <code>family</code>, JE still requires that keyword.
+If all her allowed tags match a pattern, JE requires no keyword. A broad pattern such as <code>.*</code> removes that requirement for everyone.
+Blocked tags, rating limits, unrated rules, and Jellyfin library access still apply.</p>
 <details class="info">
 <summary>How it works</summary>
 <p>These rules apply the current user's parental rating, movie/series unrated policy, and blocked/allowed tags. They filter search, discovery, recommendations, person credits/known-for entries, collection parts, request lists, watchlist responses, and issues. They also gate protected title details, seasons, requests, and TMDB helper access.</p>
@@ -3689,9 +3704,9 @@
 </table>
 <details class="note">
 <summary>Details</summary>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>https://jellyfin.example.com|https://seerr.example.com
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>http://192.168.1.10:8096|http://192.168.1.10:5055
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>https://example.com/jellyfin|https://example.com/seerr
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>https://jellyfin.example.com|https://seerr.example.com
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>http://192.168.1.10:8096|http://192.168.1.10:5055
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>https://example.com/jellyfin|https://example.com/seerr
 </span></code></pre></div>
 <p>Matching uses <code>ApiClient.serverAddress()</code> or the browser origin, ignores case and trailing slashes, requires equality rather than a prefix, and takes the first matching line. Without a match, external links use the first configured Seerr URL, which may differ from the URL that successfully answered a proxy request. See <a href="../seerr-settings/#step-3-configure-plugin">connection settings</a>.</p>
 </details>
