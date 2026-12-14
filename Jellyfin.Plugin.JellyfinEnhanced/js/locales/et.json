@@ -1775,5 +1775,12 @@
     "calendar_display_backdrop": "Taustapildid",
     "calendar_display_cards": "Kaardid",
     "jellyseerr_toast_4k_requested": "4K taotlus esitati edukalt!",
-    "jellyseerr_err_4k_failed": "4K versiooni taotlemine ebaõnnestus"
+    "jellyseerr_err_4k_failed": "4K versiooni taotlemine ebaõnnestus",
+    "catchup_hint_touch": "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open",
+    "common_refresh": "Refresh",
+    "common_show_more": "Show more",
+    "common_show_less": "Show less",
+    "activity_all_users": "All users",
+    "activity_direct_stream": "Otsevoog",
+    "activity_direct_play": "Direct Play"
 }

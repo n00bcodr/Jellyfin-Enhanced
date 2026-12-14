@@ -1775,5 +1775,12 @@
     "calendar_display_backdrop": "Fons",
     "calendar_display_cards": "Targetes",
     "jellyseerr_toast_4k_requested": "Sol·licitud 4K enviada correctament!",
-    "jellyseerr_err_4k_failed": "No s'ha pogut sol·licitar la versió 4K"
+    "jellyseerr_err_4k_failed": "No s'ha pogut sol·licitar la versió 4K",
+    "catchup_hint_touch": "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open",
+    "common_refresh": "Refresh",
+    "common_show_more": "Show more",
+    "common_show_less": "Show less",
+    "activity_all_users": "All users",
+    "activity_direct_stream": "Flux directe",
+    "activity_direct_play": "Direct Play"
 }
