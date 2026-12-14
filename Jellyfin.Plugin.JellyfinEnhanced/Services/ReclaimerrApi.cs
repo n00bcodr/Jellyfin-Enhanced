@@ -12,8 +12,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
     /// <summary>
     /// The plugin's way into Reclaimerr (<see cref="MinimumVersionText"/> or newer). Everything goes through its token API
-    /// (<c>/api/v1</c>, the bearer token), except filing a deletion request for a user: Reclaimerr only takes that from the
-    /// user themself, so <see cref="SendAsUserAsync"/> signs in as them through Reclaimerr's trusted-proxy sign-in. Every call
+    /// (<c>/api/v1</c>, the bearer token), except filing a deletion request for a user on a Reclaimerr older than
+    /// <see cref="TokenRequestsVersionText"/> (or a token without <see cref="CreateRequestsScope"/>), and a season's id: Reclaimerr
+    /// only takes those from the user themself, so <see cref="SendAsUserAsync"/> signs in as them through Reclaimerr's
+    /// trusted-proxy sign-in. Every call
     /// first checks the version (<see cref="EnsureSupportedAsync"/>), because an older Reclaimerr lacks these endpoints. Each
     /// request goes through <see cref="MaintainerrHttp"/> (address guard, no redirects, timeout, size cap).
     /// </summary>
@@ -26,6 +28,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary><see cref="MinimumVersion"/> as people read it.</summary>
         internal const string MinimumVersionText = "0.6.15";
 
+        /// <summary>The first Reclaimerr that files a deletion request for a linked media server user through its token API
+        /// (<c>POST /api/v1/delete-requests</c>, scope <see cref="CreateRequestsScope"/>), so no trusted-proxy sign-in is needed.</summary>
+        internal static readonly Version TokenRequestsVersion = new(0, 6, 25);
+
+        /// <summary><see cref="TokenRequestsVersion"/> as people read it.</summary>
+        internal const string TokenRequestsVersionText = "0.6.25";
+
+        /// <summary>The token scope that lets an integration file a deletion request for a linked user.</summary>
+        internal const string CreateRequestsScope = "delete_requests:create";
+
         /// <summary>Largest page Reclaimerr's lists give.</summary>
         internal const int PageSize = 200;
 
@@ -36,6 +48,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <c>dev1</c>, <c>.dev1</c>, <c>-rc.2</c>) and build tag (<c>+abc</c>), or major.minor with an optional <c>-</c> tag. Nothing may follow.
         /// </summary>
         private static readonly System.Text.RegularExpressions.Regex VersionPattern = new(@"^\s*[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9})(?:-[0-9A-Za-z][0-9A-Za-z.-]*|\.?[A-Za-z][0-9A-Za-z.-]*)?|(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)(?:\+[0-9A-Za-z.-]+)?\s*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        private static readonly ConcurrentDictionary<string, (DateTimeOffset At, HashSet<string> Scopes)> Scopes = new(StringComparer.Ordinal);
+        private static readonly TimeSpan ScopesTtl = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan SupportedTtl = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan UnsupportedTtl = TimeSpan.FromMinutes(1);
 
@@ -64,7 +78,58 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         /// <summary>Forget what is known about a Reclaimerr's version (tests, or after a changed address).</summary>
-        internal static void ForgetVersions() => Versions.Clear();
+        internal static void ForgetVersions()
+        {
+            Versions.Clear();
+            Scopes.Clear();
+        }
+
+        /// <summary>
+        /// Whether the Reclaimerr at the configured address is known (from the last version check) to be <paramref name="version"/> or newer.
+        /// False before any check, and for a version it did not report: callers that need the answer run <see cref="EnsureSupportedAsync"/> first.
+        /// </summary>
+        internal static bool AtLeast(PluginConfiguration config, Version version)
+            => Versions.TryGetValue(BaseUrl(config), out var known) && known.Found != null && known.Found >= version;
+
+        /// <summary>
+        /// The scopes the API token has (<c>granted_scopes</c> of <c>GET /api/v1</c>), kept five minutes per address and token. An answer
+        /// that lists none is returned empty and not kept, and a failed read throws, so a missing answer is never taken for "no scope".
+        /// </summary>
+        internal static async Task<IReadOnlySet<string>> GrantedScopesAsync(IHttpClientFactory http, PluginConfiguration config, TimeSpan timeout, Action<Uri, Uri?>? onRedirect, CancellationToken token)
+        {
+            var key = BaseUrl(config) + "|" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(config.ReclaimerrToken ?? string.Empty)))[..16];
+            if (Scopes.TryGetValue(key, out var known) && Now() - known.At < ScopesTtl) return known.Scopes;
+            var granted = new HashSet<string>(StringComparer.Ordinal);
+            using (var doc = await TokenAsync(http, config, HttpMethod.Get, "/api/v1", null, timeout, onRedirect, token).ConfigureAwait(false))
+            {
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("granted_scopes", out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var scope in list.EnumerateArray())
+                    {
+                        if (scope.ValueKind == JsonValueKind.String && scope.GetString() is { } name) granted.Add(name);
+                    }
+                }
+            }
+
+            if (granted.Count > 0) Scopes[key] = (Now(), granted);
+            return granted;
+        }
+
+        /// <summary>Forget the scopes read for the token (a refusal said the cached answer is stale).</summary>
+        internal static void ForgetScopes() => Scopes.Clear();
+
+        /// <summary>
+        /// Whether a deletion request can be filed through the token API for a linked user: this Reclaimerr is
+        /// <see cref="TokenRequestsVersionText"/> or newer and the token has <see cref="CreateRequestsScope"/>. False only when that is
+        /// <b>known</b>: a version or scope read that fails throws its own error, because falling back to the trusted-proxy sign-in on
+        /// a passing fault would tell a user who needs no sign-in that it is set up wrong.
+        /// </summary>
+        internal static async Task<bool> CanFileWithTokenAsync(IHttpClientFactory http, PluginConfiguration config, TimeSpan timeout, Action<Uri, Uri?>? onRedirect, CancellationToken token)
+        {
+            await EnsureSupportedAsync(http, config, timeout, onRedirect, token).ConfigureAwait(false);
+            if (!AtLeast(config, TokenRequestsVersion)) return false;
+            return (await GrantedScopesAsync(http, config, timeout, onRedirect, token).ConfigureAwait(false)).Contains(CreateRequestsScope);
+        }
 
         /// <summary>
         /// Throw <see cref="VersionException"/> unless the Reclaimerr at the configured address is <see cref="MinimumVersionText"/>

@@ -21,6 +21,8 @@
     let filter = 'all';
     /** Which Reclaimerr the drawn requests came from (the list's `source`); every review sends it back. */
     let requestSource = null;
+    /** Reclaimerr's holds and recent removals for administrators (the last answer), drawn under the lists; null for everyone else. */
+    let overview = null;
     /** Until when the refresh icon spins (the list is redrawn, so the new button carries the animation). */
     let spinUntil = 0;
 
@@ -138,6 +140,10 @@
 .je-ls-avatar { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--je-ls-accent, #00a4dc); color: #fff; font-size: .75em; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
 .je-ls-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .je-ls-err { font-size: .82em; color: #ef7a6c; overflow-wrap: anywhere; }
+.je-ls-rows { display: flex; flex-direction: column; gap: .5em; }
+.je-ls-row { display: flex; align-items: center; gap: .4em .8em; flex-wrap: wrap; padding: .6em .8em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }
+.je-ls-row .je-ls-name { flex: 1 1 14em; }
+.je-ls-row .je-ls-sub { flex: 1 1 100%; }
 .je-ls-section { margin-top: 34px; }
 .je-ls-section h3 { margin: 0 0 12px; font-size: 1.15em; font-weight: 500; display: flex; align-items: center; gap: 8px; }
 .je-ls-notice { padding: 10px 12px; border-radius: 8px; background: rgba(199,124,10,.18); font-size: .9em; margin-top: 24px; }
@@ -160,6 +166,75 @@
     /** @returns {Promise<any>} The server's list for the signed-in user. */
     function load() {
         return ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('JellyfinEnhanced/leaving-soon/list'), dataType: 'json' });
+    }
+
+    /** @returns {Promise<any|null>} Reclaimerr's holds and recent removals (administrators); null when they cannot be read, which clears the On hold and Recently removed sections. */
+    async function loadOverview(fresh) {
+        try {
+            return await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('JellyfinEnhanced/reclaimerr/overview') + (fresh ? '?fresh=true' : ''), dataType: 'json' });
+        } catch (err) {
+            console.debug(LOG, 'could not load the holds and removals:', err);
+            return null;
+        }
+    }
+
+    /** @returns {string} Why a deletion is held, in words: Reclaimerr's reason code (an unknown one is said generically), with the season or episode it names. */
+    function holdText(reason) {
+        const key = `leavingsoon_hold_${reason.code}`;
+        const text = t(key);
+        const base = text && text !== key ? text : t('leavingsoon_hold_unknown');
+        const where = reason.episodeNumber != null && reason.seasonNumber != null ? t('leavingsoon_scope_episode', { season: reason.seasonNumber, episode: reason.episodeNumber })
+            : reason.seasonNumber != null ? t('leavingsoon_scope_season', { season: reason.seasonNumber }) : '';
+        return where ? `${base} (${where})` : base;
+    }
+
+    /** A row of the holds or removals lists: the title (opens the item when this server has it), a state chip and the details under it. */
+    function overviewRow(title, itemId, year, chipText, chipLevel, details) {
+        const el = document.createElement('div');
+        el.className = 'je-ls-row';
+        el.innerHTML = `<div class="je-ls-name${itemId ? '' : ' plain'}"${itemId ? ' role="link" tabindex="0"' : ''} title="${esc(title)}">${esc(title)}</div>`
+            + (year ? `<span class="je-ls-year">(${esc(year)})</span>` : '')
+            + `<span class="je-ls-chip ${chipLevel}">${esc(chipText)}</span>`
+            + (details.length ? `<div class="je-ls-sub">${esc(details.join(' · '))}</div>` : '');
+        linkToItem(el, itemId);
+        return el;
+    }
+
+    /** Draw the holds and recent removals (the last answer) into `host`. */
+    function paintOverview(host) {
+        host.textContent = '';
+        if (!overview) return;
+        for (const problem of overview.problems || []) {
+            const note = document.createElement('div'); note.className = 'je-ls-notice';
+            note.textContent = t('leavingsoon_overview_problem', { reason: problem });
+            host.appendChild(note);
+        }
+        const held = overview.held || [];
+        if (held.length) {
+            const sec = document.createElement('div'); sec.className = 'je-ls-section';
+            sec.innerHTML = `<h3><span class="material-icons" aria-hidden="true">pause_circle</span>${esc(t('leavingsoon_held_title', { count: held.length }))}</h3>`;
+            const rows = document.createElement('div'); rows.className = 'je-ls-rows';
+            for (const h of held) {
+                // A candidate's title already ends in its season or episode ("S01E02"), a scheduled deletion's does not; one movie version is named either way.
+                const scope = h.scope === 'version' ? t('leavingsoon_scope_version') : h.kind === 'schedule' ? scopeLabel(h) : '';
+                const details = [scope, ...(h.reasons || []).map(holdText), h.error || '', formatSize(h.size)].filter(Boolean);
+                rows.appendChild(overviewRow(h.title, h.itemId, h.year, t(h.state === 'failed' ? 'leavingsoon_held_failed' : 'leavingsoon_held_blocked'), h.state === 'failed' ? 'urgent' : 'warn', details));
+            }
+            sec.appendChild(rows);
+            host.appendChild(sec);
+        }
+        const removed = overview.removed || [];
+        if (removed.length) {
+            const sec = document.createElement('div'); sec.className = 'je-ls-section';
+            sec.innerHTML = `<h3><span class="material-icons" aria-hidden="true">history</span>${esc(t('leavingsoon_removed_title', { count: removed.length }))}</h3>`;
+            const rows = document.createElement('div'); rows.className = 'je-ls-rows';
+            for (const r of removed) {
+                const details = [r.version ? t('leavingsoon_scope_version') : scopeLabel({ ...r, scope: r.episodeNumber != null ? 'episode' : r.seasonNumber != null ? 'season' : '' }), r.at ? relativeDate(r.at) : ''].filter(Boolean);
+                rows.appendChild(overviewRow(r.title, null, null, t(r.action === 'moved' ? 'leavingsoon_removed_moved' : 'leavingsoon_removed_deleted'), r.action === 'moved' ? 'soon' : 'ok', details));
+            }
+            sec.appendChild(rows);
+            host.appendChild(sec);
+        }
     }
 
     /** Approve or deny a request; the optional note goes to Reclaimerr (and the requester), and `timing` ({when, date}) says when an approval is deleted. */
@@ -460,6 +535,12 @@
             sec.appendChild(grid);
             root.appendChild(sec);
         }
+        // Reclaimerr's holds and recent removals (administrators): filled in after the list, so a slow answer never delays it.
+        if (!(data.admin && data.provider === 'reclaimerr')) overview = null;
+        const overviewHost = document.createElement('div');
+        overviewHost.className = 'je-ls-overview';
+        paintOverview(overviewHost);
+        root.appendChild(overviewHost);
         host.appendChild(root);
     }
 
@@ -475,6 +556,15 @@
             // A poll that finished while an Approve form is open leaves the list for the next one
             if (polled === true && mounted.querySelector('.je-ls-confirm')) return;
             draw(mounted, data);
+            if (data?.admin && data.provider === 'reclaimerr') {
+                // A manual refresh or an action taken here asks Reclaimerr afresh; the timer-driven one may reuse a few seconds' answer.
+                const answer = await loadOverview(polled !== true);
+                if (ticket !== loadTicket || !mounted) return;
+                // A failed answer clears the sections instead of leaving an old one that looks current.
+                overview = answer || null;
+                const slot = mounted.querySelector('.je-ls-overview');
+                if (slot) paintOverview(slot);
+            }
         }
         catch (err) {
             console.warn(LOG, 'could not load the list:', err);

@@ -64,11 +64,56 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
     public class ReclaimerrController : RemovalControllerBase
     {
         private readonly ReclaimerrActions _reclaimerr;
+        private readonly ReclaimerrOverview _overview;
 
-        public ReclaimerrController(ReclaimerrActions reclaimerr, IUserManager userManager, ILibraryManager libraryManager)
+        public ReclaimerrController(ReclaimerrActions reclaimerr, ReclaimerrOverview overview, IUserManager userManager, ILibraryManager libraryManager)
             : base(userManager, libraryManager)
         {
             _reclaimerr = reclaimerr;
+            _overview = overview;
+        }
+
+        /// <summary>
+        /// What Reclaimerr holds back and what it removed lately, for the Leaving soon page: deletions on hold (with why) and the last
+        /// removals. Administrators only; each half is skipped with a reason in <c>problems</c> when the token may not read it.
+        /// </summary>
+        [HttpGet("overview")]
+        [Authorize]
+        [Produces("application/json")]
+        public async Task<IActionResult> Overview([FromQuery] bool fresh, CancellationToken token)
+        {
+            if (!IsAdmin()) return Forbid();
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null || !config.LeavingSoonPageEnabled || !ReclaimerrActions.Enabled(config)) return NotFound();
+            // A manual refresh or a change made here asks for the lists as Reclaimerr has them now, not as read a few seconds ago.
+            if (fresh) _overview.Forget();
+            var problems = new System.Collections.Generic.List<string>();
+            try
+            {
+                var held = (await _overview.HeldAsync(config, problems, token).ConfigureAwait(false))
+                    // Only an item this server has can be opened: the first of Reclaimerr's Jellyfin ids that exists here.
+                    .Select(h => h.ItemIds.FirstOrDefault(id => Find(id) != null) is var found && found != Guid.Empty ? h with { ItemId = found.ToString("N") } : h)
+                    .ToList();
+                System.Collections.Generic.IReadOnlyList<ReclaimerrOverview.RemovedEntry> removed = Array.Empty<ReclaimerrOverview.RemovedEntry>();
+                try
+                {
+                    removed = await _overview.RemovedAsync(config, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    problems.Add("Recent removals could not be read: " + MaintainerrHttp.Describe(ex));
+                }
+
+                return Ok(new { held, removed, problems });
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(502, new { error = "Reclaimerr: " + MaintainerrHttp.Describe(ex) });
+            }
         }
 
         /// <summary>The item's state as of the last read. Administrators; anyone else who can see the item only learns whether they may request.</summary>

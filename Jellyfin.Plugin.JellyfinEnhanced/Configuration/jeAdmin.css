@@ -2787,3 +2787,11 @@ div#bazarrMappingsValidationResult {
 #JellyfinEnhancedPage input[type="number"].jea-invalid,
 #JellyfinEnhancedPage .jea-section input[type="number"].jea-invalid:is(:hover, :focus) { border-color: #f44336; box-shadow: 0 0 0 3px rgba(244, 67, 54, .25); }
 #JellyfinEnhancedPage .jea-num-hint { color: #f44336; font-size: .82em; margin: 4px 0 6px; text-align: right; }
+
+.je-audit-note {
+    margin: 8px 0 12px;
+    padding: 8px 12px;
+    border-left: 3px solid var(--je-border-focus);
+    opacity: 0.85;
+    font-size: 0.9em;
+}

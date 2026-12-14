@@ -194,7 +194,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// File a Reclaimerr deletion request for an administrator to approve, as the Reclaimerr account linked to the Jellyfin user
-        /// <paramref name="userId"/> (Reclaimerr's token API cannot file one for someone else). Answers <c>mine</c> or <c>other</c>
+        /// <paramref name="userId"/>: through the token API on Reclaimerr 0.6.25 or newer with the <c>delete_requests:create</c> scope (a whole movie or
+        /// series), otherwise by signing in as that account through Reclaimerr's trusted-proxy sign-in. Answers <c>mine</c> or <c>other</c>
         /// instead when a request for the title is already waiting.
         /// </summary>
         public async Task<(MaintainerrItemState State, string? Existing)> RequestRemovalAsync(BaseItem item, Guid userId, string userName, string? reason, PluginConfiguration config, CancellationToken token)
@@ -206,28 +207,80 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // A removal request cannot name one copy, so asking for a series kept twice would be about both: an administrator picks the copy.
             if (type == "series" && ReadCopies(requested) is { Count: > 1 } kept)
                 throw new MaintainerrActions.ActionException($"This is kept in {string.Join(" and ", kept.Select(c => c.Name))}. A request cannot name one copy, so ask an administrator to remove the copy you mean.");
-            var who = await ReclaimerrUserAsync(config, userId, token).ConfigureAwait(false)
-                ?? throw new MaintainerrActions.ActionException("Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
             var season = item as Season;
+            // Reclaimerr 0.6.25 and newer file it through the token API for the linked Jellyfin user (no trusted-proxy sign-in), for a whole
+            // movie or series. A season still needs the sign-in, because only Reclaimerr's web API lists a series' seasons, and so does a
+            // Reclaimerr or token known to lack the create scope. A version or scope that cannot be read is an error, not a "no".
+            var viaToken = season == null && await ReclaimerrApi.CanFileWithTokenAsync(_http, config, Timeout, null, token).ConfigureAwait(false);
+            string? who = null;
+            if (!viaToken) who = await LinkedAccountAsync(config, userId, token).ConfigureAwait(false);
             var seasonId = season != null ? await ResolveSeasonIdAsync(season, mediaId, config, userId, token).ConfigureAwait(false) : (int?)null;
             // Already asked for (by this user or another) and still waiting: say so instead of failing on a duplicate.
             var waiting = await PendingRequestAsync(mediaId, type, userId, season?.IndexNumber, config, token).ConfigureAwait(false);
             if (waiting != null) return (State(item, config), waiting);
             var text = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+            var clipped = text == null || text.Length <= 500 ? text : text[..500];
             try
             {
-                using (await ReclaimerrApi.SendAsUserAsync(_http, config, who, HttpMethod.Post, "/api/delete-requests", new { media_type = type, media_id = mediaId, season_id = seasonId, reason = text == null || text.Length <= 500 ? text : text[..500] }, Timeout, token).ConfigureAwait(false)) { }
+                if (viaToken)
+                {
+                    // The requester is named by the Jellyfin id Reclaimerr stored when it linked the account (Jellyfin's own 32-digit form).
+                    var body = new { media_type = type, media_id = mediaId, reason = clipped, requester = new { source_service = "jellyfin", source_user_id = userId.ToString("N", CultureInfo.InvariantCulture) } };
+                    try
+                    {
+                        using (await TokenAsync(config, HttpMethod.Post, "/api/v1/delete-requests", body, token).ConfigureAwait(false)) { }
+                    }
+                    catch (MaintainerrHttp.MaintainerrException e) when (e.Status == 409 && e.Reason?.Contains("several users", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        // The user is linked to a disabled account as well as an active one: Reclaimerr's token route cannot tell which is meant
+                        // (it counts every linked account), but the sign-in below is as the one active account.
+                        viaToken = false;
+                        who = await LinkedAccountAsync(config, userId, token).ConfigureAwait(false);
+                    }
+                }
+
+                if (!viaToken)
+                {
+                    using (await ReclaimerrApi.SendAsUserAsync(_http, config, who!, HttpMethod.Post, "/api/delete-requests", new { media_type = type, media_id = mediaId, season_id = seasonId, reason = clipped }, Timeout, token).ConfigureAwait(false)) { }
+                }
             }
-            catch (MaintainerrHttp.MaintainerrException e) when (e.Status == 401 && RefusedForAccountOnly(e.Reason))
+            catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 404 && e.Reason?.Contains("linked", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                throw new MaintainerrActions.ActionException(e.Reason?.Contains("several", StringComparison.OrdinalIgnoreCase) == true
+                    ? "Your Jellyfin account is linked to several Reclaimerr accounts. Ask an administrator to unlink the extra ones."
+                    : "Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 409)
+            {
+                // The several-accounts case was filed through the sign-in above; any other conflict is Reclaimerr's own to explain.
+                throw new MaintainerrActions.ActionException(string.IsNullOrWhiteSpace(e.Reason) ? "Reclaimerr could not tell which title or account this is, so nothing was requested." : $"Reclaimerr refused the request: {e.Reason}");
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 403 && e.Reason?.Contains("scope", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                // The token lost the create scope after it was read: forget the answer so the next request reads it again.
+                ReclaimerrApi.ForgetScopes();
+                throw new MaintainerrActions.ActionException($"Reclaimerr refused the request: {e.Reason}. Ask an administrator to check the API token's scopes in the plugin's Reclaimerr card.");
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 403)
+            {
+                throw new MaintainerrActions.ActionException(string.IsNullOrWhiteSpace(e.Reason) ? "The Reclaimerr account linked to you is disabled or may not request removals (it needs the Request permission)." : $"Reclaimerr refused the request: {e.Reason}.");
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 400)
+            {
+                // A protected title or one already requested: Reclaimerr changed or may have, so the lists are read again.
+                ForgetLists();
+                throw new MaintainerrActions.ActionException(string.IsNullOrWhiteSpace(e.Reason) ? "Reclaimerr refused the request (the title is protected or already requested)." : $"Reclaimerr refused the request: {e.Reason}");
+            }
+            catch (MaintainerrHttp.MaintainerrException e) when (!viaToken && e.Status == 401 && RefusedForAccountOnly(e.Reason))
             {
                 // Reclaimerr trusted this server and turned down the account: the sign-in's setup is not what is wrong.
                 throw new MaintainerrActions.ActionException($"Reclaimerr does not accept the Reclaimerr account {who} linked to you ({e.Reason}). Ask an administrator to check that account in Reclaimerr.");
             }
-            catch (MaintainerrHttp.MaintainerrException e) when (e.Status == 401)
+            catch (MaintainerrHttp.MaintainerrException e) when (!viaToken && e.Status == 401)
             {
                 throw new MaintainerrActions.ActionException($"Reclaimerr did not let this server sign in as {who} ({Said(e.Reason)}). An administrator can run the User audit in the plugin's Reclaimerr card to look into it: usually Reclaimerr's trusted-proxy sign-in (FORWARD_AUTH_ENABLED) is off, or this server's address is not in FORWARD_AUTH_TRUSTED_PROXIES.");
             }
-            catch (MaintainerrHttp.MaintainerrException e) when (e.Status == 403)
+            catch (MaintainerrHttp.MaintainerrException e) when (!viaToken && e.Status == 403)
             {
                 throw new MaintainerrActions.ActionException($"The Reclaimerr account {who} may not request removals (it needs the Request permission).");
             }
@@ -240,9 +293,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             ForgetLists();
-            _logger.Info($"[Reclaimerr] {userName} ({who}) requested the removal of '{item.Name}'.");
+            _logger.Info($"[Reclaimerr] {userName} ({who ?? userId.ToString("N", CultureInfo.InvariantCulture)}) requested the removal of '{item.Name}'.");
             return (State(item, config), null);
         }
+
+        /// <summary>The active Reclaimerr account linked to the Jellyfin user, or an error that says to have one imported.</summary>
+        private async Task<string> LinkedAccountAsync(PluginConfiguration config, Guid userId, CancellationToken token)
+            => await ReclaimerrUserAsync(config, userId, token).ConfigureAwait(false)
+                ?? throw new MaintainerrActions.ActionException("Your Jellyfin account has no Reclaimerr account yet. Ask an administrator to import Jellyfin users into Reclaimerr.");
 
         /// <summary>
         /// "mine" when this user already has a pending deletion request for the whole title, "other" when someone else does,
@@ -665,7 +723,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             [property: JsonPropertyName("version")] string? Version,
             [property: JsonPropertyName("requestsEnabled")] bool RequestsEnabled,
             [property: JsonPropertyName("issues")] List<string> Issues,
-            [property: JsonPropertyName("users")] List<AuditUser> Users);
+            [property: JsonPropertyName("users")] List<AuditUser> Users,
+            [property: JsonPropertyName("notes")] List<string> Notes);
 
         /// <summary>
         /// Check every Jellyfin user against Reclaimerr, read-only: whether a Reclaimerr account is linked to them (and only one, and active),
@@ -680,13 +739,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         public async Task<AuditResult> AuditUsersAsync(PluginConfiguration config, IReadOnlyList<(Guid Id, string Name, bool Admin)> jellyfinUsers, CancellationToken token)
         {
             var requests = RequestsEnabled(config);
-            var result = new AuditResult(null, requests, new List<string>(), new List<AuditUser>());
+            var result = new AuditResult(null, requests, new List<string>(), new List<AuditUser>(), new List<string>());
             // Request removal lives in the item menu, so it is off while the item-menu actions are, whatever its own switch says.
             if (!requests && config.ReclaimerrUserRequests && !Enabled(config))
             {
                 result.Issues.Add("Let users request removals is on, but Mark, keep and postpone from the item menu is off, and Request removal is in that menu: turn it on (Leaving soon card).");
             }
 
+            // True when Request removal goes through the token (Reclaimerr 0.6.25 and newer, with the create scope): the sign-in checks below are then skipped.
+            var viaToken = false;
             // The scopes the token has (GET /api/v1 lists them); a manage scope grants its read scope.
             using (var discovery = await TokenAsync(config, HttpMethod.Get, "/api/v1", null, token).ConfigureAwait(false))
             {
@@ -703,6 +764,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     if (granted.Contains(scope)) continue;
                     result.Issues.Add($"The API token lacks {scope}: {(read != null && granted.Contains(read) ? readOnly : without)}.");
+                }
+
+                // Reclaimerr 0.6.25 files a request for a linked user through the token, so the trusted-proxy sign-in is not needed for a
+                // whole movie or series. Without the scope the sign-in stays the way, and the audit keeps checking it.
+                if (ReclaimerrApi.AtLeast(config, ReclaimerrApi.TokenRequestsVersion))
+                {
+                    if (granted.Contains(ReclaimerrApi.CreateRequestsScope))
+                    {
+                        viaToken = true;
+                        if (requests) result.Notes.Add("Request removal goes through the API token for a whole movie or series, so Reclaimerr's trusted-proxy sign-in is not checked and users' Request permission is not read (Reclaimerr's token API does not list it): a user without it is refused when they ask. A request for a single season still needs the trusted-proxy sign-in.");
+                    }
+                    else if (requests) result.Issues.Add($"The API token lacks {ReclaimerrApi.CreateRequestsScope}: add it and Request removal no longer needs Reclaimerr's trusted-proxy sign-in (except for a season).");
                 }
             }
 
@@ -756,11 +829,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 {
                     issues.Add($"The linked Reclaimerr account {string.Join(", ", linked)} is disabled.");
                 }
-                else if (requests && (trusted == false || silent != null))
+                else if (requests && viaToken)
+                {
+                    // Reclaimerr's token route counts every linked account, a disabled one too, and refuses a user who has more than one:
+                    // the request then falls back to the sign-in as the one active account, which this audit does not check on this path.
+                    if (linked.Count > 1) issues.Add($"Also linked to a disabled Reclaimerr account ({string.Join(", ", linked.Where(l => !active.Contains(l)))}): Reclaimerr's token route cannot tell which account is meant, so this user's request is sent through the trusted-proxy sign-in as {account}, which was not checked.");
+                }
+                else if (requests && !viaToken && (trusted == false || silent != null))
                 {
                     done = false;
                 }
-                else if (requests)
+                else if (requests && !viaToken)
                 {
                     // A refusal that does not say whether it is about this account or about this server (Reclaimerr's reason, or none).
                     var unclear = false;

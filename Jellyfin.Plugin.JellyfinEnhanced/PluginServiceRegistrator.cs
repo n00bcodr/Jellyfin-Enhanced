@@ -90,6 +90,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // "Leaving soon" Home Screen Sections row (registered by reflection once HSS has loaded).
             serviceCollection.AddSingleton<MaintainerrActions>();
             serviceCollection.AddSingleton<ReclaimerrActions>();
+            serviceCollection.AddSingleton<ReclaimerrOverview>();
             Services.ArrSearch.ArrHttp.AddHttpClient(serviceCollection);
             serviceCollection.AddSingleton<Services.ArrSearch.ArrActionService>();
             serviceCollection.AddSingleton<Services.ArrSearch.ArrHttp>();

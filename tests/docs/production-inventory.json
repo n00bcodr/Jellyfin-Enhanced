@@ -955,6 +955,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrOverview.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/RequestRemovalPlanner.cs",
       "category": "Services"
     },
@@ -4437,6 +4441,16 @@
       "path": "/JellyfinEnhanced/maintainerr/postpone",
       "method": "Postpone",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/MaintainerrController.cs",
+      "following_attributes": [
+        "Authorize",
+        "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/reclaimerr/overview",
+      "method": "Overview",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
       "following_attributes": [
         "Authorize",
         "Produces(\"application/json\")"
@@ -11621,8 +11635,8 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 571,
-    "routes": 243,
+    "files": 572,
+    "routes": 244,
     "configuration_properties": 814,
     "storage_references": 93,
     "scheduled_tasks": 17,

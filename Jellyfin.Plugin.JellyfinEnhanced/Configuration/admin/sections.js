@@ -1288,9 +1288,9 @@ JEAdmin.define({
               desc: 'Where this server reaches Reclaimerr: <code>http://</code> or <code>https://</code>, with no credentials, query or redirect.' },
             { id: 'ReclaimerrApiKey', prop: 'ReclaimerrToken', type: 'text', label: 'Reclaimerr API token', showIf: 'ReclaimerrEnabled',
               toConfig: (v) => String(v || '').trim(), fromConfig: (v) => v || '',
-              desc: 'Create it in Reclaimerr under <em>Settings &gt; Integrations</em> with manage access to <strong>candidates</strong>, <strong>scheduled deletions</strong>, <strong>delete requests</strong> and <strong>users</strong>, and read access to <strong>media</strong>.' },
+              desc: 'Create it in Reclaimerr under <em>Settings &gt; Integrations</em> with manage access to <strong>candidates</strong>, <strong>scheduled deletions</strong>, <strong>delete requests</strong> and <strong>users</strong>, and read access to <strong>media</strong>. Also add read access to <strong>events</strong> (the Leaving soon page\'s Recently removed list). On Reclaimerr 0.6.25 or newer add <strong>delete requests: create</strong> too (users\' requests then need no sign-in below).' },
             { id: 'ReclaimerrUserRequests', prop: 'ReclaimerrUserRequests', type: 'toggle', default: false, label: 'Let users request removals', showIf: 'ReclaimerrEnabled',
-              desc: 'Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user\'s linked Reclaimerr account. In Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server\'s IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses.' },
+              desc: 'Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user\'s linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token\'s <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server\'s IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses.' },
             { id: 'ReclaimerrUserHeader', prop: 'ReclaimerrUserHeader', type: 'text', default: 'Remote-User', label: 'User header', showIf: 'ReclaimerrUserRequests',
               toConfig: (v) => String(v || '').trim() || 'Remote-User',
               desc: 'The header Reclaimerr reads the user from: its <code>FORWARD_AUTH_USER_HEADER</code> (default <code>Remote-User</code>).' },
@@ -1502,6 +1502,7 @@ JEAdmin.maintainerr = (function () {
         function paint(out, data) {
             const users = data.users || [];
             const setup = data.issues || [];
+            const notes = data.notes || [];
             const flagged = users.filter((u) => (u.issues || []).length > 0);
             const unchecked = users.filter((u) => !(u.issues || []).length && u.checked === false);
             const fine = users.filter((u) => !(u.issues || []).length && u.checked !== false);
@@ -1525,6 +1526,7 @@ JEAdmin.maintainerr = (function () {
                 summary.append(chips);
             }
             out.append(summary);
+            if (notes.length) { const n = node('div', 'je-audit-note'); for (const x of notes) n.append(node('div', null, x)); out.append(n); }
             const cards = node('div', 'je-audit-cards');
             if (setup.length) {
                 const card = node('div', 'je-audit-card je-audit-card-warn');

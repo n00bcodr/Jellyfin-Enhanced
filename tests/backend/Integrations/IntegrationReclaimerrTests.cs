@@ -1171,4 +1171,282 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         Assert.DoesNotContain(server.Seen, s => s.Path.EndsWith("preview=false"));
         await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.ImportUsersAsync(Config, new Dictionary<Guid, string>(), new[] { "request" }, Array.Empty<string>(), CancellationToken.None));
     }
+
+    // ----- Reclaimerr 0.6.25: a request filed through the token, holds and recent removals -----
+
+    private static string Scopes(params string[] granted) => "{\"api_version\":\"v1\",\"resources\":{},\"granted_scopes\":[" + string.Join(",", granted.Select(g => "\"" + g + "\"")) + "]}";
+
+    [Fact]
+    public async Task On_0_6_25_with_the_create_scope_a_request_is_filed_through_the_token_for_the_linked_Jellyfin_user_with_no_sign_in()
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1", Scopes("media:read", "delete_requests:read", "delete_requests:create"));
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/v1/delete-requests", "{\"id\":9,\"status\":\"pending\"}", 201);
+        var (actions, _) = Setup(server);
+
+        var (_, existing) = await actions.RequestRemovalAsync(movie, sam, "Sam", "  not my taste ", Config, CancellationToken.None);
+        Assert.Null(existing);
+        var post = Assert.Single(server.Calls("POST"));
+        Assert.Equal(("/api/v1/delete-requests", "Bearer rcl_token", (string?)null), (post.Path, post.Bearer, post.User));
+        var body = JsonDocument.Parse(post.Body).RootElement;
+        Assert.Equal(("movie", 42, "not my taste"), (body.GetProperty("media_type").GetString(), body.GetProperty("media_id").GetInt32(), body.GetProperty("reason").GetString()));
+        var requester = body.GetProperty("requester");
+        Assert.Equal(("jellyfin", sam.ToString("N")), (requester.GetProperty("source_service").GetString(), requester.GetProperty("source_user_id").GetString()));
+        // No account lookup and no trusted-proxy sign-in: the link is Reclaimerr's to resolve.
+        Assert.DoesNotContain(server.Seen, s => s.Path.StartsWith("/api/v1/users", StringComparison.Ordinal) || s.Path.StartsWith("/api/account", StringComparison.Ordinal) || s.User != null);
+    }
+
+    [Theory]
+    [InlineData("0.6.25", "delete_requests:read")]
+    [InlineData("0.6.24", "delete_requests:create")]
+    public async Task Without_the_create_scope_or_on_an_older_Reclaimerr_a_request_still_signs_in_as_the_linked_account(string version, string scope)
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = version };
+        server.Answer("GET /api/v1", Scopes("media:read", scope));
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/users?limit=1000&offset=0", Users(("sam_user", sam, true)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/delete-requests", "{\"id\":9}", 201);
+        var (actions, _) = Setup(server);
+
+        await actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None);
+        var post = Assert.Single(server.Calls("POST"));
+        Assert.Equal(("/api/delete-requests", "sam_user", (string?)null), (post.Path, post.User, post.Bearer));
+    }
+
+    [Fact]
+    public async Task When_the_scopes_cannot_be_read_the_request_fails_with_that_error_instead_of_signing_in_as_if_the_scope_were_missing()
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1", "{\"detail\":\"nope\"}", 500);
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/users?limit=1000&offset=0", Users(("sam_user", sam, true)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        var (actions, _) = Setup(server);
+
+        await Assert.ThrowsAsync<MaintainerrHttp.MaintainerrException>(() => actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None));
+        Assert.Empty(server.Calls("POST"));
+    }
+
+    [Fact]
+    public async Task A_user_linked_to_an_active_and_a_disabled_account_is_filed_through_the_sign_in_as_the_active_one_when_the_token_route_cannot_tell()
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1", Scopes("media:read", "delete_requests:read", "delete_requests:create"));
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/users?limit=1000&offset=0", Users(("sam_user", sam, true), ("sam_old", sam, false)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/v1/delete-requests", "{\"detail\":\"This media identity matches several users\"}", 409);
+        server.Answer("POST /api/delete-requests", "{\"id\":9}", 201);
+        var (actions, _) = Setup(server);
+
+        await actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None);
+        var posts = server.Calls("POST");
+        Assert.Equal(new[] { "/api/v1/delete-requests", "/api/delete-requests" }, posts.Select(p => p.Path));
+        Assert.Equal("sam_user", posts[1].User);
+    }
+
+    [Fact]
+    public async Task A_token_that_lost_the_create_scope_is_told_so_and_reads_its_scopes_again_next_time()
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        var scopes = Scopes("media:read", "delete_requests:read", "delete_requests:create");
+        server.Routes["GET /api/v1"] = _ => (200, scopes);
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/users?limit=1000&offset=0", Users(("sam_user", sam, true)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/v1/delete-requests", "{\"detail\":\"API token requires the delete_requests:create scope\"}", 403);
+        server.Answer("POST /api/delete-requests", "{\"id\":9}", 201);
+        var (actions, _) = Setup(server);
+
+        var ex = await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None));
+        Assert.Contains("delete_requests:create scope", ex.Message);
+        // The administrator took the scope away: the next request reads the scopes again and signs in instead.
+        scopes = Scopes("media:read", "delete_requests:read");
+        await actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None);
+        Assert.Equal("/api/delete-requests", server.Calls("POST").Last().Path);
+    }
+
+    [Theory]
+    [InlineData(404, "No user is linked to this media identity", "no Reclaimerr account")]
+    [InlineData(409, "This item has several versions; choose one", "several versions")]
+    [InlineData(403, "User account is disabled", "User account is disabled")]
+    [InlineData(400, "Media is protected", "Media is protected")]
+    public async Task A_refused_token_request_says_why_in_the_users_terms(int status, string reason, string expected)
+    {
+        var movie = Add(new Movie { Name = "Film" }, tmdb: "550");
+        var sam = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1", Scopes("media:read", "delete_requests:read", "delete_requests:create"));
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, movie.Id)));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/v1/delete-requests", "{\"detail\":\"" + reason + "\"}", status);
+        var (actions, _) = Setup(server);
+
+        var ex = await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.RequestRemovalAsync(movie, sam, "Sam", null, Config, CancellationToken.None));
+        Assert.Contains(expected, ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task The_audit_skips_the_sign_in_checks_when_requests_go_through_the_token_and_asks_for_the_scope_when_they_could()
+    {
+        var ok = Guid.NewGuid(); var unlinked = Guid.NewGuid();
+        var users = new List<(Guid, string, bool)> { (ok, "Ok", false), (unlinked, "Nobody", false) };
+        using (var server = new Reclaimerr { Version = "0.6.25" })
+        {
+            server.Answer("GET /api/v1", Scopes("candidates:manage", "scheduled_deletions:manage", "delete_requests:manage", "media:read", "users:manage", "delete_requests:create"));
+            server.Answer("GET /api/v1/users?limit=1000&offset=0", AuditUsers(("ok_user", ok, true)));
+            var (actions, _) = Setup(server);
+            var result = await actions.AuditUsersAsync(Config, users, CancellationToken.None);
+            // One note (not a setup warning) says what is not checked on this path.
+            Assert.Empty(result.Issues);
+            Assert.Contains("goes through the API token", Assert.Single(result.Notes!));
+            Assert.Empty(result.Users.Single(u => u.JellyfinUsername == "Ok").Issues);
+            Assert.Contains("No Reclaimerr account", Assert.Single(result.Users.Single(u => u.JellyfinUsername == "Nobody").Issues));
+            Assert.DoesNotContain(server.Seen, s => s.Path.StartsWith("/api/account", StringComparison.Ordinal));
+        }
+
+        using (var server = new Reclaimerr { Version = "0.6.25" })
+        {
+            server.Answer("GET /api/v1", Scopes("candidates:manage", "scheduled_deletions:manage", "delete_requests:manage", "media:read", "users:manage"));
+            server.Answer("GET /api/v1/users?limit=1000&offset=0", AuditUsers(("ok_user", ok, true)));
+            server.Answer("GET /api/account/me", "{\"username\":\"ok_user\",\"role\":\"user\",\"permissions\":[\"request\"]}");
+            var (actions, _) = Setup(server);
+            var result = await actions.AuditUsersAsync(Config, users, CancellationToken.None);
+            Assert.Contains("lacks delete_requests:create", Assert.Single(result.Issues));
+            Assert.Contains(server.Seen, s => s.Path == "/api/account/me");
+        }
+    }
+
+    private ReclaimerrOverview Overview(Reclaimerr server)
+    {
+        Setup(server);
+        var services = new ServiceCollection();
+        LeavingSoonService.AddHttpClient(services);
+        var clients = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        return new ReclaimerrOverview(clients, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5), Now = () => Fixed };
+    }
+
+    private const string Held = "{\"id\":7,\"media_type\":\"series\",\"scope\":\"season\",\"season_number\":2,\"title\":\"Show\",\"year\":2020,\"size_bytes\":5,\"auto_delete_state\":\"blocked\",\"auto_delete_eligible_at\":\"2026-11-01T00:00:00Z\","
+        + "\"auto_delete_blockers\":[{\"code\":\"active_protection\",\"scope\":\"season\",\"season_number\":2},{\"code\":\"something_new\"}]}";
+
+    [Fact]
+    public async Task Holds_list_blocked_candidates_with_their_reasons_and_blocked_or_failed_schedules_with_the_Jellyfin_item()
+    {
+        var item = Guid.NewGuid();
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1/candidates?auto_delete_state=blocked&per_page=200&page=1", Page(Held, Held.Replace("\"blocked\"", "\"scheduled\"")));
+        var schedule = (string state, int id) => "{\"id\":" + id + ",\"scheduled_at\":\"2026-11-02T00:00:00Z\",\"state\":\"" + state + "\",\"last_error\":\"The user who scheduled this deletion no longer exists\","
+            + "\"target\":{\"media_type\":\"movie\",\"media_id\":3,\"media_server_items\":[" + Jf(item) + "],\"scope\":\"movie\",\"title\":\"Film\",\"year\":2026,\"estimated_space_bytes\":99}}";
+        server.Answer("GET /api/v1/scheduled-deletions?per_page=200&page=1", Page(schedule("blocked", 11), schedule("failed", 12), schedule("scheduled", 13), schedule("completed", 14)));
+        var overview = Overview(server);
+        var problems = new List<string>();
+
+        var held = await overview.HeldAsync(Config, problems, CancellationToken.None);
+
+        Assert.Empty(problems);
+        Assert.Equal(new[] { "candidate", "schedule", "schedule" }, held.Select(h => h.Kind));
+        var candidate = held[0];
+        Assert.Equal((7, "Show", "season", 2, "blocked"), (candidate.Id, candidate.Title, candidate.Scope, candidate.SeasonNumber, candidate.State));
+        Assert.Equal(new[] { "active_protection", "something_new" }, candidate.Reasons.Select(r => r.Code));
+        Assert.Equal(2, candidate.Reasons[0].SeasonNumber);
+        Assert.Equal(new[] { "blocked", "failed" }, held.Skip(1).Select(h => h.State));
+        Assert.Equal("The user who scheduled this deletion no longer exists", held[1].Error);
+        Assert.Equal(99L, held[1].Size);
+        Assert.Equal(new[] { item }, held[1].ItemIds.ToArray());
+    }
+
+    [Fact]
+    public async Task A_list_the_token_may_not_read_is_reported_and_does_not_hide_the_other()
+    {
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1/candidates?auto_delete_state=blocked&per_page=200&page=1", "{\"detail\":\"API token requires the candidates:read scope\"}", 403);
+        server.Answer("GET /api/v1/scheduled-deletions?per_page=200&page=1", Page());
+        var overview = Overview(server);
+        var problems = new List<string>();
+        var held = await overview.HeldAsync(Config, problems, CancellationToken.None);
+        Assert.Empty(held);
+        Assert.Contains("candidates:read", Assert.Single(problems));
+        // A partial answer is not kept: the next look asks again.
+        await overview.HeldAsync(Config, new List<string>(), CancellationToken.None);
+        Assert.Equal(2, server.Calls("GET").Count(c => c.Path.StartsWith("/api/v1/candidates", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Recent_removals_are_read_to_the_end_of_the_event_feed_listed_newest_first_and_a_title_removed_per_file_is_listed_once()
+    {
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        // Reclaimerr's file events: actor "system" whoever started the removal, no size, the title and numbers in the payload and its candidate block.
+        string Event(string id, string type, string at, string title, int? season = null)
+            => "{\"id\":\"" + id + "\",\"type\":\"" + type + "\",\"occurred_at\":\"" + at + "\",\"actor\":{\"type\":\"system\",\"id\":null},\"payload\":{\"action\":\"deleted\",\"media_type\":\"movie\",\"title\":\"" + title + "\",\"season_number\":" + (season?.ToString() ?? "null")
+                + ",\"candidate\":{\"media_type\":\"movie\",\"title\":\"" + title + "\",\"season_number\":" + (season?.ToString() ?? "null") + "},\"path\":\"/m/x.mkv\"}}";
+        const string since = "occurred_after=2026-10-21T12%3A00%3A00Z";
+        server.Answer("GET /api/v1/events?limit=200&event_type=candidate.deleted&" + since,
+            "{\"items\":[" + Event("a", "candidate.deleted", "2026-11-01T00:00:00+00:00", "Old") + "],\"next_cursor\":\"a\",\"has_more\":true}");
+        server.Answer("GET /api/v1/events?limit=200&event_type=candidate.deleted&" + since + "&cursor=a",
+            "{\"items\":[" + Event("b", "candidate.deleted", "2026-11-15T00:00:00+00:00", "Newer") + "," + Event("b2", "candidate.deleted", "2026-11-15T00:00:02+00:00", "Newer") + "],\"next_cursor\":\"b\",\"has_more\":false}");
+        server.Answer("GET /api/v1/events?limit=200&event_type=candidate.moved&" + since,
+            "{\"items\":[" + Event("c", "candidate.moved", "2026-11-10T00:00:00+00:00", "Moved one", 2) + "],\"next_cursor\":null,\"has_more\":false}");
+        var overview = Overview(server);
+
+        var removed = await overview.RemovedAsync(Config, CancellationToken.None);
+
+        Assert.Equal(new[] { "Newer", "Moved one", "Old" }, removed.Select(r => r.Title));
+        Assert.Equal(new[] { "deleted", "moved", "deleted" }, removed.Select(r => r.Action));
+        Assert.Equal(2, removed[1].SeasonNumber);
+    }
+
+    [Fact]
+    public async Task A_read_that_started_before_a_fresh_one_is_asked_for_is_not_kept()
+    {
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        var release = new TaskCompletionSource();
+        var entered = new TaskCompletionSource();
+        server.Routes["GET /api/v1/candidates?auto_delete_state=blocked&per_page=200&page=1"] = _ => { entered.TrySetResult(); release.Task.Wait(); return (200, Page(Held)); };
+        server.Answer("GET /api/v1/scheduled-deletions?per_page=200&page=1", Page());
+        var overview = Overview(server);
+
+        var slow = overview.HeldAsync(Config, new List<string>(), CancellationToken.None);
+        await entered.Task;
+        overview.Forget();
+        release.SetResult();
+        await slow;
+        // The answer that was in flight when Forget ran is not served as current: the next look reads again.
+        server.Routes["GET /api/v1/candidates?auto_delete_state=blocked&per_page=200&page=1"] = _ => (200, Page());
+        Assert.Empty((await overview.HeldAsync(Config, new List<string>(), CancellationToken.None)));
+    }
+
+    [Fact]
+    public void Event_rows_without_a_title_or_of_another_kind_are_skipped_and_the_candidate_block_is_read_too()
+    {
+        var rows = JsonDocument.Parse("[{\"id\":\"x\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:00:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"candidate\":{\"title\":\"Nested\",\"media_type\":\"series\",\"season_number\":3}}},"
+            + "{\"id\":\"y\",\"type\":\"candidate.unmonitored\",\"occurred_at\":\"2026-11-01T00:00:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Other\"}},"
+            + "{\"id\":\"z\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:00:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{}}]").RootElement.EnumerateArray();
+        var parsed = ReclaimerrOverview.ParseRemoved(rows);
+        var one = Assert.Single(parsed);
+        Assert.Equal(("Nested", "series", 3), (one.Title, one.MediaType, one.SeasonNumber));
+    }
+
+    [Fact]
+    public void Two_titles_with_one_name_are_kept_apart_and_a_version_only_removal_says_so()
+    {
+        var rows = JsonDocument.Parse("[{\"id\":\"a\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:00:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":841}},"
+            + "{\"id\":\"b\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:01:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":438631,\"movie_version_id\":7}},"
+            + "{\"id\":\"c\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:02:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":438631,\"movie_version_id\":8}}]").RootElement.EnumerateArray();
+        var kept = ReclaimerrOverview.Distinct(ReclaimerrOverview.ParseRemoved(rows)).ToList();
+        Assert.Equal(2, kept.Count);
+        Assert.Contains(kept, k => k.VersionOnly);
+    }
 }
