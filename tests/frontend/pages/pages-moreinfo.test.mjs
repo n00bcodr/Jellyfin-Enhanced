@@ -95,3 +95,13 @@ test('more-info closed by navigation does not pull focus back to its opener',asy
   await h.P.open(1,'movie');const inside=h.state.currentModal.querySelector('.modal-close');inside.focus();
   h.document.dispatchEvent(new h.window.Event('viewshow'));assert.equal(h.document.activeElement,inside);
 });
+test('more-info TV layout stacks stat rows and avoids mid-word breaks',t=>{
+  const injected={};
+  const h=createHarness({JE:{core:{ui:{injectCss:(id,css)=>{injected[id]=css;}}}}});t.after(()=>h.close());
+  h.load('jellyseerr/moreinfo/more-info-modal-styles.js');
+  const css=injected['je-more-info-modal-styles']||'';
+  assert.match(css,/\.je-more-info-stat-value\s*\{[^}]*word-break:\s*normal;\s*overflow-wrap:\s*break-word;/);
+  assert.match(css,/\.layout-tv\s+\.je-more-info-stat-row\s*\{[^}]*grid-template-columns:\s*1fr;/);
+  assert.match(css,/\.layout-tv\s+\.je-more-info-stat-value\s*\{[^}]*text-align:\s*start;/);
+  assert.match(css,/\.layout-tv\s+\.je-more-info-providers-list\s*\{[^}]*justify-content:\s*flex-start;/);
+});

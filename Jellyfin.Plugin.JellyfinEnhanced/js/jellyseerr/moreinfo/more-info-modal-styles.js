@@ -1030,7 +1030,8 @@ const css = `
             font-size: 1rem;
             line-height: 1.4;
             text-align: end;
-            word-break: break-word;
+            word-break: normal;
+            overflow-wrap: break-word;
         }
 
         .je-more-info-providers-list {
@@ -1038,6 +1039,21 @@ const css = `
             gap: 0.5rem;
             flex-wrap: wrap;
             justify-content: flex-end;
+        }
+
+        /* Stack stat label above value in TV layout so long translated labels
+           (e.g. French) do not squeeze values into a narrow column. */
+        .layout-tv .je-more-info-stat-row {
+            grid-template-columns: 1fr;
+            gap: 0.25rem;
+        }
+
+        .layout-tv .je-more-info-stat-value {
+            text-align: start;
+        }
+
+        .layout-tv .je-more-info-providers-list {
+            justify-content: flex-start;
         }
 
         .je-more-info-providers-list img {
