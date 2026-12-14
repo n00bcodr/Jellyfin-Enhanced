@@ -3506,6 +3506,10 @@
 <td><code>ui-kit.js</code></td>
 <td>HTML escaping, toasts, deduplicated CSS injection and scroll-friendly direct/delegated tap listeners.</td>
 </tr>
+<tr>
+<td><code>page-chrome.js</code></td>
+<td>The title row with a refresh button and the empty and error states the list pages share (Activity, Requests). Its own <code>page-chrome</code> group, loaded only along with a page that uses it.</td>
+</tr>
 </tbody>
 </table>
 <h3 id="enhanced-ui-jsenhanced">Enhanced UI: <code>js/enhanced/</code><a class="headerlink" href="#enhanced-ui-jsenhanced" title="Permanent link">&para;</a></h3>
@@ -3542,8 +3546,8 @@
 <td>Registry for JE Home tabs. Reconciles positions against live tabs and other plugins' claimed indexes, and handles stable <code>jeTab=&lt;id&gt;</code> deep links.</td>
 </tr>
 <tr>
-<td><code>themer.js</code>, <code>ui-styles.js</code></td>
-<td>Theme detection, panel styling and responsive injected UI.</td>
+<td><code>themer.js</code>, <code>themer-themes.js</code>, <code>ui-styles.js</code></td>
+<td>Theme detection (Jellyfish, ElegantFin and its descendants, Zesty and Zombie built in; Catppuccin, Evergreen, Scyfin, Flow, Finity, Jamfin, Abyss, Finimalism, infinitv, JellySkin, Ultrachromic and Glassmorphism in <code>themer-themes.js</code>, which loads only when the page carries one of their variables), panel styling and responsive injected UI.</td>
 </tr>
 <tr>
 <td><code>translations.js</code></td>
