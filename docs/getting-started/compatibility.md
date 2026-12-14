@@ -47,6 +47,10 @@ For the panel, tags, and browser playback tools, open the web interface served b
 | Android TV, Roku, Swiftfin, and other native clients | JE's injected panel, pages, buttons, and shortcuts aren't added to their native interface. Enabled server features can still affect their Jellyfin requests, images, and saved user data. |
 | Independently hosted web clients | Connecting to a JE server alone doesn't add JE's web enhancements to a separately hosted client. |
 
+!!! note "Minimum browser and TV WebView engine"
+
+    JE's injected client scripts use ES2020+ syntax (such as optional chaining `?.` and nullish coalescing `??`) and require **Chromium 80+** (or an equivalent modern browser/WebView engine). Older smart TV WebViews such as **LG webOS 6 and older** (Chromium ≤ 79) cannot parse the injected scripts and will not show JE's web interface features, though [server features](#what-works-for-native-clients) still apply.
+
 Browser playback tools include the pause screen, subtitle styling, long-press speed changes, automatic skipping, and picture-in-picture. What you can use also depends on your browser's playback capabilities.
 
 ![Enhanced movie details in a phone browser: the top of the page and further down](../images/enhanced/phone-detail.webp)
