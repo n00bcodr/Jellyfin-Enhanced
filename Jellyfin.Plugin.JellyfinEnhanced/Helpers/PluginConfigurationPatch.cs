@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
 {
@@ -108,6 +109,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers
                 if (!read)
                 {
                     return new Result { Error = problem == null ? $"Invalid value for '{key}'." : $"Invalid value for '{key}': {problem}." };
+                }
+
+                if (key == nameof(PluginConfiguration.JellyseerrAllowedTagExclusionPatterns)
+                    && new SeerrAllowedTagExclusions(normalized as string).Error is string error)
+                {
+                    return new Result { Error = error };
                 }
 
                 values[key] = normalized;

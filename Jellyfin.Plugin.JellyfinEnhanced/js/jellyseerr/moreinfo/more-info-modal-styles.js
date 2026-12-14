@@ -1007,7 +1007,7 @@ const css = `
         .je-more-info-stat-row {
             display: grid;
             align-items: center;
-            grid-template-columns: auto 1fr;
+            grid-template-columns: fit-content(50%) minmax(0, 1fr);
             gap: 1rem;
             padding-bottom: .5rem;
             padding-top: .5rem;
@@ -1030,7 +1030,21 @@ const css = `
             font-size: 1rem;
             line-height: 1.4;
             text-align: end;
-            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+
+        /* TV layout is scaled up and long labels (French, German) leave no room for the value, so stack them. */
+        html.layout-tv .je-more-info-stat-row {
+            grid-template-columns: minmax(0, 1fr);
+            gap: .25rem;
+        }
+
+        html.layout-tv .je-more-info-stat-value {
+            text-align: start;
+        }
+
+        html.layout-tv .je-more-info-providers-list {
+            justify-content: flex-start;
         }
 
         .je-more-info-providers-list {

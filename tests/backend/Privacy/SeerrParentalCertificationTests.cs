@@ -118,6 +118,33 @@ public class SeerrParentalCertificationTests
     private static bool Refused(IActionResult result) => result is ObjectResult { StatusCode: 403 } or StatusCodeResult { StatusCode: 403 };
 
     [Fact]
+    public async Task ExcludingAllowedTagsKeepsBlockedTagsRatingsAndUnratedRules()
+    {
+        using var lab = new Lab(blockUnrated: true, country: "US");
+        lab.Plugin.Plugin.Configuration.JellyseerrAllowedTagExclusionPatterns = "^requester$\n^horror$";
+        lab.Kid.Preferences.Add(new Preference(PreferenceKind.AllowedTags, "requester"));
+        lab.Kid.Preferences.Add(new Preference(PreferenceKind.BlockedTags, "horror"));
+        string Detail(int id, string rating, string genre) => JsonSerializer.Serialize(new
+        {
+            id, keywords = Array.Empty<object>(), genres = new[] { new { name = genre } },
+            releases = new { results = new[] { new { iso_3166_1 = "US", release_dates = new[] { new { certification = rating, type = 3 } } } } }
+        });
+        lab.Details["/api/v1/movie/501"] = Detail(501, "PG", "Comedy");
+        lab.Details["/api/v1/movie/502"] = Detail(502, "PG", "Horror");
+        lab.Details["/api/v1/movie/503"] = Detail(503, "R", "Comedy");
+        lab.Details["/api/v1/movie/504"] = Detail(504, "", "Comedy");
+
+        Assert.IsType<ContentResult>(await lab.Controller.GetMovie(501));
+        foreach (var id in new[] { 502, 503, 504 })
+        {
+            Assert.True(Refused(await lab.Controller.GetMovie(id)));
+            var request = JsonSerializer.SerializeToElement(new { mediaType = "movie", mediaId = id });
+            Assert.True(Refused(await lab.Controller.JellyseerrRequest(request)));
+        }
+        Assert.DoesNotContain(HttpMethod.Post, lab.Methods);
+    }
+
+    [Fact]
     public async Task ATitleRatedOnlyInTheUsIsScoredByItsUsRatingLikeJellyfin()
     {
         using var lab = new Lab(blockUnrated: false);

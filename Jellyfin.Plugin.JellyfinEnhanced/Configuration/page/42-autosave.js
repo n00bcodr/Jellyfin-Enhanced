@@ -2,7 +2,7 @@
 // Part of the configuration page script: see Configuration/page/README.md.
 
         // Settings that wait for Apply: a half-finished or accidental change to one of these does harm the moment it is saved.
-        var JE_HELD = /^(Maintenance|Analytics|JellyseerrAutoImportUsers$|JellyseerrImportBlockedUsers$)|(ApiKey|API_KEY|Token|UrlMappings|PathMappings|Instances)$|(?<!Image)Urls?$/;
+        var JE_HELD = /^(Maintenance|Analytics|JellyseerrAllowedTagExclusionPatterns$|JellyseerrAutoImportUsers$|JellyseerrImportBlockedUsers$)|(ApiKey|API_KEY|Token|UrlMappings|PathMappings|Instances)$|^(?!.*ImageUrls?$).*Urls?$/;
         var JE_SECRET = /(ApiKey|API_KEY|Token|Password|Secret|Instances)$/;
 
         var _jeStored = {};       // the configuration as this page last read or wrote it
