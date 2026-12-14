@@ -6592,6 +6592,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "JellyseerrAllowedTagExclusionPatterns",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "JellyseerrSearchExcludeLibraryItems",
       "type": "bool",
       "initializer": "false",
@@ -11637,7 +11645,7 @@
     "build_targets": 2,
     "files": 572,
     "routes": 244,
-    "configuration_properties": 814,
+    "configuration_properties": 815,
     "storage_references": 93,
     "scheduled_tasks": 17,
     "locales": 33

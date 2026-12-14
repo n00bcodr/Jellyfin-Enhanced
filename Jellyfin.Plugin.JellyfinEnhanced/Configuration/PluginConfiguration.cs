@@ -1121,6 +1121,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // Seerr Search Settings
         public bool JellyseerrEnabled { get; set; }
         public bool JellyseerrShowSearchResults { get; set; }
+
+        /// <summary>One regex per line for allowed tags that apply only to the Jellyfin library.</summary>
+        public string JellyseerrAllowedTagExclusionPatterns { get; set; } = string.Empty;
         public bool JellyseerrSearchExcludeLibraryItems { get; set; } = false;
         public bool JellyseerrShowReportButton { get; set; }
         public bool JellyseerrShowIssueIndicator { get; set; }
