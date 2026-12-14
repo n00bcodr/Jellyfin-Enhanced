@@ -155,16 +155,19 @@ for (const is4k of [false, true]) {
       request.show();
       api.populateAdvancedOptions(request.modalElement, {servers:[
         {id:2,name:'Zulu 4K',isDefault:true,is4k:true,activeProfileId:20,activeDirectory:'/4k',qualityProfiles:[{id:20,name:'Ultra HD'}],rootFolders:[{path:'/4k',freeSpace:1073741824}]},
-        {id:1,name:'Alpha regular',isDefault:true,is4k:false,activeProfileId:10,activeDirectory:'/movies',qualityProfiles:[{id:10,name:'HD'}],rootFolders:[{path:'/movies',freeSpace:0}]}
+        {id:3,name:'Yankee 4K',isDefault:false,is4k:true,activeProfileId:30,activeDirectory:'/4k-b',qualityProfiles:[{id:30,name:'Remux'}],rootFolders:[{path:'/4k-b',freeSpace:0}]},
+        {id:1,name:'Alpha regular',isDefault:true,is4k:false,activeProfileId:10,activeDirectory:'/movies',qualityProfiles:[{id:10,name:'HD'}],rootFolders:[{path:'/movies',freeSpace:0}]},
+        {id:4,name:'Bravo regular',isDefault:false,is4k:false,activeProfileId:40,activeDirectory:'/movies-b',qualityProfiles:[{id:40,name:'SD'}],rootFolders:[{path:'/movies-b',freeSpace:1073741824}]}
       ]}, 'movie', is4k);
     }, is4k);
     await expect(page.locator('#movie-server')).toHaveValue(is4k ? '2' : '1');
     await expect(page.locator('#movie-quality')).toHaveValue(is4k ? '20' : '10');
     await expect(page.locator('#movie-folder')).toHaveValue(is4k ? '/4k' : '/movies');
-    await expect(page.locator('#movie-server option')).toHaveText(['Select Server...', 'Alpha regular', 'Zulu 4K']);
-    await page.locator('#movie-server').selectOption(is4k ? '1' : '2');
-    await expect(page.locator('#movie-quality option')).toHaveText(['Select Quality...', is4k ? 'HD' : 'Ultra HD']);
-    await expect(page.locator('#movie-folder option')).toHaveText(['Select Folder...', is4k ? '/movies (0 Bytes)' : '/4k (1 GB)']);
+    // Only servers whose 4K mode matches the request are listed (Seerr ignores any other one), alphabetically.
+    await expect(page.locator('#movie-server option')).toHaveText(is4k ? ['Select Server...', 'Yankee 4K', 'Zulu 4K'] : ['Select Server...', 'Alpha regular', 'Bravo regular']);
+    await page.locator('#movie-server').selectOption(is4k ? '3' : '4');
+    await expect(page.locator('#movie-quality option')).toHaveText(['Select Quality...', is4k ? 'Remux' : 'SD']);
+    await expect(page.locator('#movie-folder option')).toHaveText(['Select Folder...', is4k ? '/4k-b (0 Bytes)' : '/movies-b (1 GB)']);
     await page.locator('#movie-server').selectOption('');
     await expect(page.locator('#movie-quality option')).toHaveCount(1);
     await expect(page.locator('#movie-folder option')).toHaveCount(1);

@@ -40,7 +40,8 @@ test('history PR 658 pending season remains approvable on an available series', 
 
 test('history PR 658 rerendering requests dispatches one approval or navigation per click', t => {
   const h = requests(t); h.state.requests = [pending];
-  for (let i = 0; i < 5; i++) h.P.renderPage();
+  // A render that builds the same markup is skipped, so each pass changes the title: every poll that finds something new rebuilds the page.
+  for (let i = 0; i < 5; i++) { h.state.requests = [{ ...pending, title: `${pending.title} ${i}` }]; h.P.renderPage(); }
   h.document.querySelector('.je-request-approve-btn .material-icons').click();
   assert.deepEqual(h.actions, [['42', 'approve']]);
   h.document.querySelector('.je-request-decline-btn').click();
@@ -48,7 +49,7 @@ test('history PR 658 rerendering requests dispatches one approval or navigation 
   h.document.querySelector('.je-request-watch-btn').click();
   assert.deepEqual(h.navigations, ['series-a']);
   const custom = h.document.createElement('section'); h.document.body.append(custom);
-  for (let i = 0; i < 3; i++) h.P.renderPage(custom);
+  for (let i = 0; i < 3; i++) { h.state.requests = [{ ...pending, title: `${pending.title} custom ${i}` }]; h.P.renderPage(custom); }
   custom.querySelector('.je-request-approve-btn').click();
   assert.deepEqual(h.actions, [['42', 'approve'], ['42', 'decline'], ['42', 'approve']]);
 });
