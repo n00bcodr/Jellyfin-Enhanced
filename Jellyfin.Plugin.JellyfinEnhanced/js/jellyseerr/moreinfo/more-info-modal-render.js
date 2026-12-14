@@ -117,6 +117,21 @@ function buildModalContent(data, mediaType) {
 }
 
 /**
+ * Format a TMDB date for the facts panel in the user's UI language (UTC, so the day never shifts).
+ * @param {string} value ISO date string
+ * @returns {string}
+ */
+function formatFactDate(value) {
+    const date = new Date(value);
+    const options = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' };
+    try {
+        return date.toLocaleDateString(JE.core?.mediaLanguage?.uiLocale?.() || undefined, options);
+    } catch {
+        return date.toLocaleDateString('en-US', options);
+    }
+}
+
+/**
  * Build right panel with ratings and stats
  */
 function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId }) {
@@ -141,20 +156,20 @@ function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId
                     ${data.firstAirDate ? `
                         <div class="je-more-info-stat-row">
                             <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_first_air_date')}</div>
-                            <div class="je-more-info-stat-value">${new Date(data.firstAirDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}</div>
+                            <div class="je-more-info-stat-value">${formatFactDate(data.firstAirDate)}</div>
                         </div>
                     ` : ''}
                     ${data.lastAirDate ? `
                         <div class="je-more-info-stat-row">
                             <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_last_air_date')}</div>
-                            <div class="je-more-info-stat-value">${new Date(data.lastAirDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}</div>
+                            <div class="je-more-info-stat-value">${formatFactDate(data.lastAirDate)}</div>
                         </div>
                     ` : ''}
                 ` : `
                     ${releaseDate ? `
                         <div class="je-more-info-stat-row">
                             <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_release_date')}</div>
-                            <div class="je-more-info-stat-value">${new Date(releaseDate).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}</div>
+                            <div class="je-more-info-stat-value">${formatFactDate(releaseDate)}</div>
                         </div>
                     ` : ''}
                 `}
