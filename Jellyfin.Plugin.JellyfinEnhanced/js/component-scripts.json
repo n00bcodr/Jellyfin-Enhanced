@@ -191,6 +191,7 @@
     "jellyseerr/moreinfo/more-info-modal-render.js",
     "jellyseerr/moreinfo/more-info-modal-actions-tv.js",
     "jellyseerr/moreinfo/more-info-modal-actions.js",
+    "jellyseerr/moreinfo/more-info-qr.js",
     "jellyseerr/moreinfo/more-info-modal-init.js",
     "jellyseerr/seerr-detail-link.js",
     "jellyseerr/hss-discovery-handler.js",

@@ -64,6 +64,21 @@ moreInfoModal.open = async function(tmdbId, mediaType) {
                 if (mount) {
                     const logos = internal.buildRatingLogos(ratings, data, mediaType, tmdbId);
                     mount.innerHTML = logos || '';
+                    // RT's URL often arrives after the facts row was rendered.
+                    if (JE.core?.ui?.isTvLayout?.()) {
+                        const pending = state.currentModal.querySelector('span.je-more-info-fact.rt');
+                        const rt = mediaType === 'tv' ? ratings?.url : ratings?.rt?.url;
+                        if (pending && internal.phoneProvider(rt) === 'Rotten Tomatoes') {
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.dataset.qr = rt;
+                            button.className = pending.className;
+                            button.title = pending.title;
+                            button.setAttribute('aria-label', internal.phoneLabel('Rotten Tomatoes'));
+                            button.append(...pending.childNodes);
+                            pending.replaceWith(button);
+                        }
+                    }
                 }
             })
             .catch((error) => {
@@ -115,6 +130,84 @@ async function refreshModalData(data, mediaType, modal, refreshBtn) {
         refreshBtn.classList.remove('loading');
         refreshBtn.disabled = false;
     }
+}
+
+/** Show a local code using the same single child dismissal slot as trailers. */
+function showPhone(modal, tile) {
+    if (activeClip || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()
+        || document.body.classList.contains('jellyseerr-modal-is-open')) return;
+    const url = tile.dataset.qr;
+    const provider = internal.phoneProvider(url);
+    if (!provider || tile.getAttribute('aria-label') !== internal.phoneLabel(provider)) return;
+    const overlay = modal.querySelector('.modal-overlay');
+    const panel = document.createElement('section');
+    panel.className = 'je-phone';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', provider);
+    function add(tag, text) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        panel.appendChild(node);
+        return node;
+    }
+    add('strong', provider);
+    const hint = add('div', JE.t('tv_phone_scan'));
+    try {
+        const code = internal.qrcode(0, 'M');
+        code.addData(url, 'Byte');
+        code.make();
+        const n = code.getModuleCount();
+        const limit = Math.min(446, innerWidth - 64, innerHeight * 0.62);
+        const step = Math.max(1, Math.floor(limit / (n + 8)));
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = (n + 8) * step;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#000';
+        for (let y = 0; y < n; y++) {
+            for (let x = 0; x < n; x++) {
+                if (code.isDark(y, x)) ctx.fillRect((x + 4) * step, (y + 4) * step, step, step);
+            }
+        }
+        canvas.setAttribute('aria-label', JE.t('tv_phone_code').replace('{provider}', provider));
+        panel.appendChild(canvas);
+    } catch (_) {
+        hint.textContent = JE.t('tv_phone_unavailable');
+    }
+    add('small', new URL(url).hostname);
+    const close = add('button', JE.t('awards_close') || 'Close');
+    close.type = 'button';
+    const owner = activeClip = {dismiss};
+    const display = overlay.style.display;
+    function dismiss(focus = tile) {
+        if (activeClip !== owner) return;
+        activeClip = null;
+        window.removeEventListener('keydown', key, true);
+        window.removeEventListener('pagehide', leave);
+        window.removeEventListener('hashchange', leave);
+        panel.remove();
+        overlay.style.display = display;
+        if (focus?.isConnected) focus.focus({preventScroll:true});
+        else if (focus) focusFirstAction(modal);
+    }
+    function leave() { dismiss(null); }
+    function key(e) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (JE.core.ui.isTvBackKey(e)) {
+            JE.core.ui.swallowTvBack();
+            dismiss();
+        } else if (!e.repeat && (e.key === 'Enter' || e.key === ' ' || e.keyCode === 13)) dismiss();
+    }
+    close.onclick = () => dismiss();
+    overlay.style.display = 'none';
+    modal.appendChild(panel);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('hashchange', leave);
+    close.focus();
 }
 
 // je-tv-trailer-v1. One owner per More Info modal, independent of Web's queue.
@@ -322,6 +415,13 @@ function showModal(data, mediaType) {
     modal.dataset.mediaType = mediaType;
 
     modal.addEventListener('click', e => {
+        const phone = e.target.closest?.('button[data-qr]');
+        if (phone) {
+            e.preventDefault();
+            e.stopPropagation();
+            showPhone(modal, phone);
+            return;
+        }
         const tile = e.target.closest?.('button.trailer-item[data-video]');
         if (tile) {
             e.preventDefault();

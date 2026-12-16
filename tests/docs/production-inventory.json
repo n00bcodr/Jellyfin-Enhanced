@@ -1939,6 +1939,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-qr.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-catalog.js",
       "category": "js"
     },
@@ -11643,7 +11647,7 @@
   ],
   "counts": {
     "build_targets": 2,
-    "files": 572,
+    "files": 573,
     "routes": 244,
     "configuration_properties": 815,
     "storage_references": 93,

@@ -652,7 +652,7 @@ test('Top Rated keeps a protected title where its hidden score puts it', async t
   controller.cleanup();
 });
 
-test('TV More Info keeps external links inert but offers eligible trailers locally', t => {
+test('TV More Info offers validated phone links and plays eligible trailers locally', t => {
   const { load, document, render } = moreInfo(t);
   load('core/ui-kit.js');
   const movie = () => ({ ...fullMovie(), relatedVideos:[{site:'YouTube',type:'Trailer',key:'ABCDEFGHIJK',url:'https://www.youtube.com/watch?v=ABCDEFGHIJK'}], ratings: { imdb: { criticsScore: 8.7, url: 'https://imdb.test' } }, mediaInfo: { status: 5, jellyfinMediaId: 'jf1' } });
@@ -664,8 +664,8 @@ test('TV More Info keeps external links inert but offers eligible trailers local
   assert.ok(modal.querySelector('button.trailer-item'));
   assert.equal(modal.querySelector('[title="IMDb Rating"]').tagName, 'SPAN');
   const external = [...modal.querySelectorAll('a.je-more-info-rating-badge-item, a.je-more-info-fact:not(.jellyfin)')];
-  assert.equal(external.length, 4);
-  assert.ok(external.every(a => a.getAttribute('href') === '#'));
+  assert.equal(external.length, 0);
+  assert.ok(modal.querySelector('button.tmdb[data-qr]'));
   assert.equal(modal.querySelector('.je-more-info-fact.jellyfin').getAttribute('href'), '#!/details?id=jf1');
 });
 
@@ -677,7 +677,7 @@ test('TV candidates are ordered, canonical, limited to six and need no library I
   const clip={type:'Trailer',site:'YouTube',name:'<b>unsafe</b>',key,url};
   const draw=entries=>render({...fullMovie(),mediaInfo:{},externalIds:{imdbId:'tt1234567'},relatedVideos:entries});
   const movie=draw([null,{...clip,type:'Clip'},clip,{...clip,key:'12345678901',url:undefined,type:'Teaser'},...Array(6).fill(clip)]);
-  assert.equal(movie.querySelector('span.imdb').textContent.trim(),'IMDb tt1234567');
+  assert.equal(movie.querySelector('button.imdb').dataset.qr,'https://www.imdb.com/title/tt1234567');
   assert.deepEqual([...movie.querySelectorAll('button.trailer-item')].map(b=>b.dataset.video),[key,'12345678901',key,key,key,key]);
   assert.equal(movie.querySelector('.trailer-item b'),null);
   for(const bad of [{site:'Vimeo'},{key:'too-short'},{key:'abcdefghij☃'},...[url+'&v='+key,url+'x',url+'#',url.replace('https','http'),url.replace('www.','user@www.'),url.replace('.com','.com:444'),url.replace('watch','embed'),'javascript:alert(1)','',null].map(url=>({url}))]){

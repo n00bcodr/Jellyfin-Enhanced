@@ -347,6 +347,7 @@
                 "jellyseerr/moreinfo/more-info-modal-render.js",
                 "jellyseerr/moreinfo/more-info-modal-actions-tv.js",
                 "jellyseerr/moreinfo/more-info-modal-actions.js",
+                "jellyseerr/moreinfo/more-info-qr.js",
                 "jellyseerr/moreinfo/more-info-modal-init.js"
             ]
         },

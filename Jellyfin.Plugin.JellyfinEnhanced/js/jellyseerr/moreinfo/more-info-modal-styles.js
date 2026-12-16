@@ -630,6 +630,22 @@ const css = `
             text-overflow: ellipsis;
         }
 
+        .je-more-info-modal .je-phone {
+            box-sizing: border-box; padding: 2vh 2vw; max-width: 98vw; max-height: 98vh;
+            display: flex; flex-direction: column; align-items: center; overflow: auto;
+            border: 1px solid #42556a; border-radius: 1em; background: #101b26; color: white;
+            text-align: center; font-size: clamp(14px, 2.8vh, 30px); line-height: 1.3;
+        }
+        .je-phone strong { font-size: 1.28em; }
+        .je-phone small { color: #c4deef; font-size: .95em; }
+        .je-phone canvas { flex: none; margin: 1.5vh 0; image-rendering: pixelated; }
+        .je-phone button { margin-top: 1.4vh; padding: .38em 2em; background: #075685;
+            border: none; border-radius: .4em; color: white; font: inherit; cursor: pointer; }
+        .je-more-info-modal button[data-qr] { border: none; color: inherit; font: inherit; cursor: pointer; }
+        .je-more-info-modal button.je-more-info-fact { padding: 0; background: transparent; }
+        .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
+            outline: 3px solid white; outline-offset: 2px; opacity: 1;
+        }
         .je-more-info-modal .je-tv-clip {
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
@@ -996,7 +1012,7 @@ const css = `
             flex-wrap: wrap;
         }
 
-        .je-more-info-media-facts-row a {
+        .je-more-info-media-facts-row a, .je-more-info-media-facts-row .je-more-info-fact {
             display: flex;
             align-items: center;
             justify-content: center;
