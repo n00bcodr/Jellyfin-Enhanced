@@ -351,6 +351,23 @@ function buildCrewSection(data, mediaType) {
     return '';
 }
 
+/** Validate external navigation without rewriting signed paths, queries or fragments. */
+function isExternalTrailerUrl(value) {
+    if (typeof value !== 'string' || !/^https?:\/\/[^/?#]+/i.test(value)
+        || /[\s\x00-\x1f\x7f\\<>"`]|%(?![\da-f]{2})/i.test(value)) return false;
+    const authority = value.split(/[/?#]/)[2];
+    if (/[@%]|:$/.test(authority)) return false;
+    try {
+        const {hostname} = new URL(value);
+        // External provider DNS names only, not literal addresses or local aliases.
+        return hostname.length <= 253 && !/\.(?:localhost|local|internal|lan|\d+)$/.test(hostname)
+            && hostname.includes('.') && hostname.split('.').every(label =>
+                /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+    } catch (_) {
+        return false;
+    }
+}
+
 /**
  * Build trailers section
  */
@@ -368,17 +385,19 @@ function buildTrailersSection(data) {
             <h3>${JE.t('jellyseerr_modal_trailers')}</h3>
             <div class="trailers-grid">
                 ${trailers.map(trailer => {
-                    // Seerr emits exactly this URL. A missing URL is OK, a conflicting one is not.
                     const tv = JE.core?.ui?.isTvLayout?.();
                     const validKey = trailer.site === 'YouTube' && typeof trailer.key === 'string'
                         && /^[A-Za-z0-9_-]{11}$/.test(trailer.key);
-                    const canonical = `https://www.youtube.com/watch?v=${trailer.key}`;
-                    if (!validKey || (trailer.url !== undefined && trailer.url !== canonical)) {
+                    // Only the TV player needs a key. Reject any conflicting URL on TV.
+                    const supported = tv
+                        ? validKey && (trailer.url === undefined || trailer.url === `https://www.youtube.com/watch?v=${trailer.key}`)
+                        : isExternalTrailerUrl(trailer.url);
+                    if (!supported) {
                         return `<span class="je-clip-unavailable">${escapeHtml(trailer.name)} — ${escapeHtml(JE.t('tv_clip_unavailable'))}</span>`;
                     }
                     const tag = tv ? 'button' : 'a';
                     const attrs = tv ? `type="button" data-video="${trailer.key}"`
-                        : `is="emby-linkbutton" ${internal.externalLinkAttrs(canonical)}`;
+                        : `is="emby-linkbutton" ${internal.externalLinkAttrs(trailer.url)}`;
                     const thumbnailUrl = validKey
                         ? `https://img.youtube.com/vi/${trailer.key}/mqdefault.jpg`
                         : '';

@@ -25,7 +25,7 @@
  * @param {string} mediaType - 'movie' or 'tv'
  */
 moreInfoModal.open = async function(tmdbId, mediaType) {
-    activeClip?.dismiss(null);
+    activeChildDialog?.dismiss(null);
     const generation = ++openGeneration;
     // Opening another title while the modal is open keeps the original opener.
     if (!state.currentModal || state.currentModal._isClosing) restoreFocus = JE.core?.ui?.rememberFocus?.();
@@ -134,7 +134,7 @@ async function refreshModalData(data, mediaType, modal, refreshBtn) {
 
 /** Show a local code using the same single child dismissal slot as trailers. */
 function showPhone(modal, tile) {
-    if (activeClip || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()
+    if (activeChildDialog || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()
         || document.body.classList.contains('jellyseerr-modal-is-open')) return;
     const url = tile.dataset.qr;
     const provider = internal.phoneProvider(url);
@@ -179,11 +179,11 @@ function showPhone(modal, tile) {
     add('small', new URL(url).hostname);
     const close = add('button', JE.t('awards_close') || 'Close');
     close.type = 'button';
-    const owner = activeClip = {dismiss};
+    const owner = activeChildDialog = {dismiss};
     const display = overlay.style.display;
     function dismiss(focus = tile) {
-        if (activeClip !== owner) return;
-        activeClip = null;
+        if (activeChildDialog !== owner) return;
+        activeChildDialog = null;
         window.removeEventListener('keydown', key, true);
         window.removeEventListener('pagehide', leave);
         window.removeEventListener('hashchange', leave);
@@ -210,11 +210,11 @@ function showPhone(modal, tile) {
     close.focus();
 }
 
-// je-tv-trailer-v1. One owner per More Info modal, independent of Web's queue.
-let activeClip = null;
+// One child (trailer or QR) owns dismissal and focus per More Info modal.
+let activeChildDialog = null;
 
 function openClip(modal, tile) {
-    if (activeClip || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()) return;
+    if (activeChildDialog || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()) return;
     const videoId = tile.dataset.video;
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId || '')) return;
     const overlay = modal.querySelector('.modal-overlay');
@@ -238,8 +238,8 @@ function openClip(modal, tile) {
     modal.appendChild(panel);
     let player, poll, deadline, script, blurTimer;
     let finished = false;
-    const owner = activeClip = { dismiss };
-    const current = () => activeClip === owner && !finished;
+    const owner = activeChildDialog = { dismiss };
+    const current = () => activeChildDialog === owner && !finished;
     const busy = () => document.querySelector('.youtubePlayerContainer') ||
         Array.from(document.querySelectorAll('video,audio')).some(el => !el.paused && !el.ended);
 
@@ -255,8 +255,8 @@ function openClip(modal, tile) {
         screen.hidden = true;
     }
     function dismiss(focus = tile) {
-        if (activeClip !== owner) return;
-        activeClip = null;
+        if (activeChildDialog !== owner) return;
+        activeChildDialog = null;
         release();
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('blur', reclaim);
@@ -544,7 +544,7 @@ function showModal(data, mediaType) {
 
 /** Focuses the modal's first enabled action, else Close. */
 function focusFirstAction(modal) {
-    if (activeClip) return;
+    if (activeChildDialog) return;
     (modal.querySelector('.je-more-info-actions button:not([disabled])') || modal.querySelector('.modal-close'))?.focus();
 }
 
@@ -606,7 +606,7 @@ function trapDirectionalFocus(e, modal) {
  * Close the modal
  */
 function closeCurrentModal() {
-    activeClip?.dismiss(null);
+    activeChildDialog?.dismiss(null);
     if (state.currentModal) {
         if (state.currentModal._isClosing) return;
         state.currentModal._isClosing = true;
@@ -650,8 +650,8 @@ function closeCurrentModal() {
     moreInfoModal.close = () => closeModal(true);
 
     window.addEventListener('popstate', function() {
-    if (activeClip) {
-        activeClip.dismiss();
+    if (activeChildDialog) {
+        activeChildDialog.dismiss();
         history.pushState(null, '', location.href);
         return;
     }

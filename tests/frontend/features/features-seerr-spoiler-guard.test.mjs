@@ -685,6 +685,31 @@ test('TV candidates are ordered, canonical, limited to six and need no library I
   }
   assert.equal(draw([]).querySelector('.trailers-section'),null);
 });
+test('desktop trailers keep supplied safe URLs, order and six-slot limit without a player key', t => {
+  const {render} = moreInfo(t);
+  const urls = ['https://vimeo.com/123?x=1&y=2', 'https://youtu.be/ABCDEFGHIJK?t=10',
+    'https://www.youtube.com/watch?v=ABCDEFGHIJK&list=example', 'https://www.youtube.com/embed/ABCDEFGHIJK',
+    'http://media.example.org/preview#start', 'https://www.youtube.com/shorts/ABCDEFGHIJK'];
+  const entries = [...urls, 'https://media.example.org/seventh'].map((url, i) => ({
+    url, site: i === 0 ? 'Vimeo' : 'YouTube', type: i % 2 ? 'Teaser' : 'Trailer', name: String(i)
+  }));
+  const modal = render({...fullMovie(), relatedVideos: [{type: 'Clip'}, ...entries]});
+  const links = [...modal.querySelectorAll('a.trailer-item')];
+  assert.deepEqual(links.map(a => a.getAttribute('href')), urls);
+  assert.ok(links.every(a => a.target === '_blank' && a.rel === 'noopener noreferrer'));
+  assert.equal(modal.querySelector('button.trailer-item'), null);
+});
+
+test('desktop trailers reject unsafe or malformed destinations even with a valid key', t => {
+  const {render} = moreInfo(t);
+  for (const url of [null, '', 'javascript:alert(1)', 'data:text/html,test', 'file:///video', '//example.org/x',
+    'https:///example.org', 'https://name@example.org/x', 'https://@example.org/x', 'https://example.org/%zz',
+    'https://example.org/\nvideo', 'https://example.org\\evil', 'https://localhost/x', 'https://example..org/x']) {
+    const video = {site: 'YouTube', key: 'ABCDEFGHIJK', name: 'test', type: 'Trailer', url};
+    assert.equal(render({...fullMovie(), relatedVideos: [video]}).querySelector('a.trailer-item'), null);
+  }
+});
+
 test('desktop rejects untrusted trailer and IMDb destinations', t=>{
   const {render}=moreInfo(t);
   const film=fullMovie();
