@@ -641,7 +641,7 @@ const css = `
         .je-phone canvas { flex: none; margin: 1.5vh 0; image-rendering: pixelated; }
         .je-phone button { margin-top: 1.4vh; padding: .38em 2em; background: #075685;
             border: none; border-radius: .4em; color: white; font: inherit; cursor: pointer; }
-        .je-more-info-modal button[data-qr] { border: none; color: inherit; font: inherit; cursor: pointer; }
+        .je-more-info-modal button[data-qr] { border: none; color: inherit; font: inherit; cursor: pointer; background: transparent; }
         .je-more-info-modal button.je-more-info-fact { padding: 0; background: transparent; }
         .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
             outline: 3px solid white; outline-offset: 2px; opacity: 1;
