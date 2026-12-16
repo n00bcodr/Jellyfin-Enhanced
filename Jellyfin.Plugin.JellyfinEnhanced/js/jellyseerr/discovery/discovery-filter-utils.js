@@ -845,10 +845,8 @@
 
             const checkContainer = (allowStale = false) => {
                 if (type === 'detail') {
-                    // Jellyfin 12 dropped the .detailPageContent wrapper; fall back to
-                    // .detailPageSecondaryContainer, then the page itself.
-                    const contentOf = pageEl => pageEl.querySelector('.detailPageContent') ||
-                                                pageEl.querySelector('.detailPageSecondaryContainer') || pageEl;
+                    // The sections go in .detailPageSecondaryContainer, else the page itself.
+                    const contentOf = pageEl => pageEl.querySelector('.detailPageSecondaryContainer') || pageEl;
                     // The page the router just showed is this navigation's. Otherwise the visible
                     // one, but not the page that was showing when the navigation started: while the
                     // router builds a new page (Back to an address its cache doesn't hold), that one

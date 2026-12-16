@@ -16,14 +16,13 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', choices=['fast', 'all'], default='all')
-    parser.add_argument('--target', choices=['jf10', 'jf12', 'all'], default='all')
     parser.add_argument('--artifacts', type=Path, default=ROOT / 'artifacts' / 'clean')
     args = parser.parse_args()
     output = args.artifacts.resolve()
     output.mkdir(parents=True, exist_ok=True)
     files = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=ROOT).decode().split('\0')
     manifest = {}
-    result = {'status': 'failed', 'suite': args.suite, 'target': args.target}
+    result = {'status': 'failed', 'suite': args.suite}
     with tempfile.TemporaryDirectory(prefix='je-clean-') as temp:
         work = Path(temp) / 'source'
         work.mkdir()
@@ -43,7 +42,7 @@ def main():
             with (output / 'install.log').open('w') as log:
                 subprocess.run(['npm', 'ci'], cwd=work, check=True, stdout=log, stderr=subprocess.STDOUT)
             with (output / 'run.log').open('w') as log:
-                completed = subprocess.run([sys.executable, 'tests/run.py', args.suite, '--target', args.target,
+                completed = subprocess.run([sys.executable, 'tests/run.py', args.suite,
                     '--artifacts', str(output / 'regression')], cwd=work, stdout=log, stderr=subprocess.STDOUT)
             result.update(status='passed' if completed.returncode == 0 else 'failed', exit_code=completed.returncode)
         except (OSError, subprocess.CalledProcessError) as error:

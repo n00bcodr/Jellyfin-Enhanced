@@ -178,8 +178,7 @@ Use the tree below to find the directory responsible for a feature. Detailed fil
 Jellyfin.Plugin.JellyfinEnhanced/
 ├── JellyfinEnhanced.cs               # Plugin entry point; GetPages() and GetViews()
 ├── JellyfinEnhanced.csproj           # Targets, dependencies and embedded resources
-├── packages.jf12.lock.json
-├── packages.jf10.lock.json
+├── packages.lock.json
 ├── PluginServiceRegistrator.cs       # Dependency injection, hosted services, filters
 ├── Logger.cs
 ├── Configuration/
@@ -207,7 +206,7 @@ Jellyfin.Plugin.JellyfinEnhanced/
 ├── PluginPages/                      # Seven embedded page wrappers
 ├── Helpers/
 │   └── Jellyseerr/                   # Seerr HTTP, permissions, imports, parental rules
-├── Extensions/                       # Repository, database and user API adapters
+├── Extensions/                       # Repository and database adapters
 ├── EventHandlers/                    # Playback and user topology consumers/hooks
 ├── Model/
 │   ├── Arr/
@@ -259,14 +258,9 @@ Jellyfin.Plugin.JellyfinEnhanced/
 
 `JellyfinEnhanced.csproj` uses the root namespace and assembly name `Jellyfin.Plugin.JellyfinEnhanced`. Directory organization does not always match C# namespaces: for example, services in `Services/SpoilerGuard/` and `Services/Identity/` use `Jellyfin.Plugin.JellyfinEnhanced.Services`. Check declarations rather than deriving namespaces from folders.
 
-| `JellyfinTarget` | Jellyfin references | Framework | Compilation symbol |
-|---|---|---|---|
-| `jf12` (default) | 12.0.0 | `net10.0` | `JF12` |
-| `jf10` | 10.11.0 | `net9.0` | `JF10` |
+The plugin builds one artifact: `net10.0` against the Jellyfin 12.0.0 packages. Package-reference changes require refreshing `packages.lock.json` beside the plugin and beside `tests/backend/JE.Tests.csproj`. See [CONTRIBUTING.md](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/CONTRIBUTING.md) for build and locked-restore instructions.
 
-Build separate artifacts for the two targets. Package-reference changes require refreshing both plugin lock files and both locks beside `tests/backend/JE.Tests.csproj`. See [CONTRIBUTING.md](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/CONTRIBUTING.md) for build and locked-restore instructions.
-
-`Logger.cs` forwards messages to Jellyfin's main log and writes `JellyfinEnhanced_YYYY-MM-DD.log` under Jellyfin's log directory. `Services/HostCompatibilityService.cs` compares the assembly's build target with the running host and exposes mismatch diagnostics.
+`Logger.cs` forwards messages to Jellyfin's main log and writes `JellyfinEnhanced_YYYY-MM-DD.log` under Jellyfin's log directory. `Services/HostCompatibilityService.cs` reports a server newer than Jellyfin 12 and a plugin file replaced after it was loaded.
 
 ### Configuration and persistence
 
@@ -614,10 +608,10 @@ The client interacts with server classes through endpoints, cookies and image re
 | `HiddenContentResponseFilter.cs` | Filters supported Jellyfin item lists and Home Screen Sections responses using the viewer's hidden-content scopes. |
 | `ReviewAuthorCache.cs` | Cached author lookups for review visibility, invalidated by user changes/deletion/lockout. |
 | `UserLookupMemo.cs` | Reads each user once per request or filter invocation (controller admin/access/parental checks, Spoiler Guard field strip and Seerr redaction); parallel lookups share one read; never kept across requests. |
-| `UserIdentityCache.cs` | Jellyfin 12: users that exist, kept across requests for identity-only callers (Spoiler Guard's image filter passes them to `GetUserData` for movie and episode images); cleared when a user is deleted. Not for policy checks. On 10.11 it keeps nothing. |
+| `UserIdentityCache.cs` | Users that exist, kept across requests for identity-only callers (Spoiler Guard's image filter passes them to `GetUserData` for movie and episode images); cleared when a user is deleted. Not for policy checks. |
 | `CdnAssetService.cs` | Local routes and disk caching for third-party static assets; separate from generated embedded poster assets. |
 | `ScriptInjectionStartupFilter.cs`, `BrandingAssetStartupFilter.cs` | Request-time loader injection and custom branding asset delivery. |
-| `StartupService.cs`, `HostCompatibilityService.cs` | Scheduled startup initialization and build/host compatibility diagnostics. |
+| `StartupService.cs`, `HostCompatibilityService.cs` | Scheduled startup initialization and unsupported-server and replaced-file diagnostics. |
 | `WhatsNewService.cs` | Admin control-schema discovery and change-baseline persistence. |
 | `UsageEventCounterService.cs`, `AnalyticsReportingService.cs` | Usage counters and opt-in report construction/sending; see [Community Analytics](community-analytics.md). |
 | `WikidataAwardsService.cs`, `MdblistService.cs` | Awards and MDBList fetching/cache ownership. |
@@ -696,7 +690,7 @@ Missing or wrong-length keys are recreated; old URLs can serve original artwork 
 | `Helpers/` | `ArrUrlGuard.cs` checks integration URLs; `BuildAttestation.cs` handles release attestation; `PluginConfigurationPatch.cs` writes a few configuration fields on top of the live configuration and reports conflicting edits (the Media Tags tab's saves); `MediaTagsPageFields.cs` is the list of fields those saves may write, read from the page's section modules; `MediaTagsPortable.cs` reads and writes the versioned Media Tags documents (user and server export, import preview with the save paths' validators, presets: built-in, per-user and offered); `DiscoveryFilterProfiles.cs` checks and stores a user's saved Seerr filter profiles; `ProviderHelper.cs` and `UserHelper.cs` resolve provider/user identifiers; `ReviewVisibility.cs` applies author visibility; `TagEpisodeSelector.cs` chooses representative episodes with usable streams. |
 | `Helpers/` language handling | `MatroskaLanguageReader.cs`, `MediaStreamLanguageResolver.cs` recover stream language data; `MatroskaLanguageCache.cs` keeps each file's parsed languages (persisted, keyed by path, size and modification time) so unchanged files are not reopened; `AudioLanguageTagHelper.cs` maps base/regional codes to tag names and computes changes. |
 | `Helpers/Jellyseerr/` | `SeerrHttpHelper.cs`, `JellyseerrPermissionHelper.cs`, `JellyseerrUserImportHelper.cs`: HTTP, permission and import helpers. `SeerrResponseCache.cs`: the proxy's response cache (expires in write order, 256 MB budget). `ParentalRatingDecision.cs`, `ParentalTagDecision.cs`, `SeerrCertificationExtractor.cs`, `SeerrTagSignatureExtractor.cs`: shared parental decisions/extraction. |
-| `Extensions/` | `ItemRepositoryExtensions.cs`, `JellyfinDbContextExtensions.cs`, `UserManagerExtensions.cs`: repository/database provider lookups and compatible user enumeration across server API changes. |
+| `Extensions/` | `ItemRepositoryExtensions.cs`, `JellyfinDbContextExtensions.cs`: repository/database provider lookups. |
 | `Services/MediaNamingTags.cs` | Server-side source/edition detection from file and immediate parent-folder names, physical-stub priority and resolution-ranked multi-version selection. Shared by the tag cache and `/tag-data`; only labels reach clients. |
 | `Model/TagCacheEntry.cs` | Tag data at the current cache schema (`CurrentCacheSchemaVersion` in `Services/TagCacheService.cs`), including source/edition labels, named-source ratings, Custom rule matches, Logos (`Model/TagLogo.cs`), series/season quality summaries, Status Tags facts and server-only contributor IDs for access filtering, plus precomputed item tag data, including parent-series IDs for Spoiler Guard filtering without per-entry library lookups. `Model/TagCacheFacetPatch.cs` is the facets-only form of an entry (with its access-dependent latest-episode and Status facts) that a `facets=1` delta sends when nothing else changed since the caller's cursor. |
 | `Model/TagQualitySummary.cs`, `Services/SeriesQualityAggregation.cs` | Policy-independent container quality facts, bounded distinct values, audio-language variants and policy resolution; built from existing episode streams and recomputed through the cache access filter for restricted users. |
@@ -849,7 +843,7 @@ Use this tree to find test suites, shared fixtures and supporting evidence.
 tests/
 ├── run.py
 ├── README.md
-├── backend/                          # JE.Tests.csproj + jf12/jf10 package locks
+├── backend/                          # JE.Tests.csproj + package lock
 │   ├── Api/
 │   ├── Core/
 │   ├── Integrations/
@@ -901,7 +895,7 @@ The inventory at `tests/docs/production-inventory.json` records lexical producti
 
 | Workflows | Purpose |
 |---|---|
-| `regression.yml` | Every test: backend (both targets, with lock checks), frontend, per-browser, real-server, poster, mutation, past-bug replay and production inventory. |
+| `regression.yml` | Every test: backend (with lock checks), frontend, per-browser, real-server, poster, mutation, past-bug replay and production inventory. |
 | `inventory-sync.yml` | Inventory regeneration after a push to `main`. |
 | `docs.yml` | Generated config groups, Zensical build, versioned Pages deployment with mike, and a build-only run on pull requests. |
 | `translation_validation.yml`, `check-unused-translations.yml` | Locale validation and unused-key reporting. |

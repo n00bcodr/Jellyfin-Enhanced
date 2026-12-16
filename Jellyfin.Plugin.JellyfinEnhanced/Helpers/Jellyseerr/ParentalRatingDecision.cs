@@ -7,7 +7,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
     /// to a given Jellyfin user:
     ///  - no usable rating -> allowed unless the user blocks unrated items of this type;
     ///  - the user has no rating limit -> allowed;
-    ///  - otherwise the limit is applied exactly as core does (10.11 and 12): a score
+    ///  - otherwise the limit is applied exactly as core does: a score
     ///    below the limit's score is allowed whatever its sub-score, a higher one is
     ///    not, and at the limit's own score the sub-score limit (when set) decides.
     ///
@@ -49,7 +49,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
             }
 
             // (score, sub-score) compared in order, as BaseItem.IsParentalAllowed and the
-            // library query do in Jellyfin 10.11 and 12: under a (12, 0) limit the library
+            // library query do in Jellyfin: under a (12, 0) limit the library
             // shows (6, 1) and hides (12, 1).
             if (itemScore.Value != maxScore.Value)
             {

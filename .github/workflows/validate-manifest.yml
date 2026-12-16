@@ -24,9 +24,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: n00bcodr/jellyfin-plugins
-          # Shared validator from jellyfin-plugins PR #2. Keep this immutable;
+          # Shared validator from jellyfin-plugins. Keep this immutable;
           # update deliberately when its validation policy changes.
-          ref: 14154a1840341c61ec62fb0b971d7299fb959c9d
+          ref: 77c8f1fd81ee00acc1e95305e032834f20dea197
           path: .manifest-validator
           persist-credentials: false
       - name: Validate ordering, build pairs and latest ZIP checksums

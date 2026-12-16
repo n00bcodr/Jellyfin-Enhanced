@@ -1,17 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <!-- Build target selector (the default is the JellyfinTarget value set just below).
-             The same source produces two artifacts — one per runtime, never one DLL for both:
-               -p:JellyfinTarget=jf12  -> Jellyfin 12, .NET 10
-               -p:JellyfinTarget=jf10  -> Jellyfin 10.11, .NET 9
-             The request-time injection (ScriptInjectionStartupFilter /
-             BrandingAssetStartupFilter) uses only standard ASP.NET, so it works on
-             both runtimes. -->
-        <JellyfinTarget Condition="'$(JellyfinTarget)' == ''">jf12</JellyfinTarget>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.$(JellyfinTarget).lock.json</NuGetLockFilePath>
 
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <AssemblyVersion>12.19.0.0</AssemblyVersion>
@@ -20,26 +12,9 @@
         <AssemblyName>Jellyfin.Plugin.JellyfinEnhanced</AssemblyName>
     </PropertyGroup>
 
-    <!-- Jellyfin 12 / .NET 10. The Jellyfin.Controller/Model 12.0.0 NuGet packages
-         bring the rest (incl. EF Core) transitively. -->
-    <PropertyGroup Condition="'$(JellyfinTarget)' == 'jf12'">
-        <TargetFramework>net10.0</TargetFramework>
-        <JellyfinVersion>12.0.0</JellyfinVersion>
-        <!-- Explicit target symbol so code never has to infer the Jellyfin line from the TFM. -->
-        <DefineConstants>$(DefineConstants);JF12</DefineConstants>
-    </PropertyGroup>
-
-    <!-- Jellyfin 10.11 / .NET 9. Pinned to 10.11.0 (as upstream does) so the artifact
-         loads across the whole 10.11.x line — a newer host satisfies the lower ref. -->
-    <PropertyGroup Condition="'$(JellyfinTarget)' == 'jf10'">
-        <TargetFramework>net9.0</TargetFramework>
-        <JellyfinVersion>10.11.0</JellyfinVersion>
-        <DefineConstants>$(DefineConstants);JF10</DefineConstants>
-    </PropertyGroup>
-
     <ItemGroup>
-      <PackageReference Include="Jellyfin.Controller" Version="$(JellyfinVersion)" />
-      <PackageReference Include="Jellyfin.Model" Version="$(JellyfinVersion)" />
+      <PackageReference Include="Jellyfin.Controller" Version="12.0.0" />
+      <PackageReference Include="Jellyfin.Model" Version="12.0.0" />
       <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
       <!--
         Spoiler Blur uses SkiaSharp for the Gaussian blur. Jellyfin ships SkiaSharp.dll in /usr/lib/jellyfin/bin/ as its own thumbnail engine, so we compile against the package but exclude the runtime asset (Private=false + ExcludeAssets=runtime). The host's already-loaded copy wins. This keeps the plugin DLL deployment a single file with no native deps.
@@ -49,7 +24,7 @@
       </PackageReference>
       <!--
         Native poster tags shape text with HarfBuzz (kerning). Jellyfin.Drawing.Skia ships SkiaSharp.HarfBuzz and
-        HarfBuzzSharp next to SkiaSharp on both 10.11 and 12, so it is referenced the same way: compile-only, the
+        HarfBuzzSharp next to SkiaSharp so it is referenced the same way: compile-only, the
         host's copy is used at runtime. The renderer falls back to unshaped text if a host lacks it.
       -->
       <PackageReference Include="SkiaSharp.HarfBuzz" Version="3.116.1" PrivateAssets="all">

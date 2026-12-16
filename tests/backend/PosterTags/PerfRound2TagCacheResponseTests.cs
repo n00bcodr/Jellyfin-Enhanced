@@ -1451,7 +1451,7 @@ public class PerfRound2TagCacheResponseTests
         var box = new MediaBrowser.Controller.Entities.Movies.BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { ItemId = boxed }] };
         int boxLookups = 0, failingLookup = 0;
         endpoint.Library.Setup(x => x.GetItemById(box.Id)).Returns(() => ++boxLookups == failingLookup ? throw new InvalidOperationException("transient") : box);
-        // Jellyfin 10.11 resolves a member by id, 12 in one query for all of them.
+        // Members resolve by id or in one query for all of them.
         var member = new MediaBrowser.Controller.Entities.Movies.Movie { Id = boxed, Name = "Boxed" };
         endpoint.Library.Setup(x => x.GetItemById(boxed)).Returns(member);
         endpoint.Library.Setup(x => x.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds != null && q.ItemIds.Contains(boxed)))).Returns(new List<BaseItem> { member });

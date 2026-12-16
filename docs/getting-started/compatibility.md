@@ -1,39 +1,31 @@
 # Compatibility
 
-JE supports Jellyfin Server 12.x and 10.11.x with separate builds. You'll get the web features in clients that load your server's web interface. Native apps can use some server features too.
+JE supports Jellyfin Server 12.x. You'll get the web features in clients that load your server's web interface. Native apps can use some server features too.
 
 ## Jellyfin versions
 
-Install the build that matches your Jellyfin server, then restart Jellyfin (see [installation](../installation/installation.md)). Both builds support the seven JE pages, tags and automatic requests.
+Install JE from the plugin catalog, then restart Jellyfin (see [installation](../installation/installation.md)). The release file is `Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip` (.NET 10).
 
-| Server | Build file | Runtime |
-| --- | --- | --- |
-| Jellyfin 12.x | `Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip` | .NET 10 |
-| Jellyfin 10.11.x | `Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip` | .NET 9 |
-
-Two differences you will notice: Jellyfin 12's Modern Layout adds a **Jellyfin Enhanced** entry to the avatar menu but has [navigation limits](#modern-and-legacy-layouts), and Jellyfin 10.11 supports native Home tabs without those limits.
+Jellyfin 12's Modern Layout adds a **Jellyfin Enhanced** entry to the avatar menu but has [navigation limits](#modern-and-legacy-layouts).
 
 !!! note "Older Jellyfin servers"
 
-    Jellyfin 10.10 needs the historical plugin line, frozen at 10.11.1.0.
+    | Server | Last JE release | Build file |
+    | --- | --- | --- |
+    | Jellyfin 10.11.x | 12.19 | `Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip` |
+    | Jellyfin 10.10 | 10.11.1.0 | See the release assets |
 
-!!! warning "Wrong build installed"
-
-    If **Wrong plugin build for this Jellyfin version** appears on the admin page, reinstall the matching build and restart. See [troubleshooting](../installation/troubleshooting.md).
+    These releases get no new features or fixes. The catalog keeps offering them to those servers.
 
 ??? info "Build and API details"
 
-    Script loading and branding use built-in request-time middleware on both versions. The conditional server code adapts Activity library access and item statistics. Jellyfin 12 uses access-scoping and batch APIs; 10.11 uses compatible access queries and individual user-data reads. These differences don't reserve the seven JE pages, tags, or automatic requests for Jellyfin 12.
-
-    The startup log reports a wrong build as `BUILD/HOST MISMATCH`. The authenticated, administrator-only `/JellyfinEnhanced/host-compat` diagnostic identifies the expected artifact on Jellyfin 12.x and 10.11.x; on Jellyfin 13 and newer there is none. There is no setting to turn off this check.
+    Script loading and branding use built-in request-time middleware. The authenticated, administrator-only `/JellyfinEnhanced/host-compat` diagnostic reports whether the server is supported and whether the plugin file changed after Jellyfin loaded it.
 
 ## Support policy
 
-Jellyfin 12.x is JE's primary target. New features and fixes are built and tested there first.
+New features and fixes are built and tested for Jellyfin 12.x. If you're on 10.11, plan your move to Jellyfin 12: 10.11 runs on .NET 9, which no longer gets security updates from Microsoft after November 10, 2026.
 
-The Jellyfin 10.11.x build keeps compiling and shipping with each release, on a best-effort basis, without 10.11-only features or fixes. Jellyfin 10.11 runs on .NET 9, which Microsoft stops supporting after November 10, 2026. The 10.11 build keeps loading after that date, but on a runtime that no longer gets security updates. If you're on 10.11, plan your move to Jellyfin 12.
-
-Jellyfin 13 isn't supported yet. It's expected to change server interfaces JE is built against, and Jellyfin still loads older plugin builds, so features could fail or return the wrong items without an error. On Jellyfin 13, the admin page shows **This Jellyfin version is not supported yet** and the startup log reports `BUILD/HOST MISMATCH`. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support. See [troubleshooting](../installation/troubleshooting.md#wrong-plugin-build).
+Jellyfin 13 isn't supported yet. It's expected to change server interfaces JE is built against, and Jellyfin still loads older plugin builds, so features could fail or return the wrong items without an error. On Jellyfin 13, the admin page shows **This Jellyfin version is not supported yet** and the startup log reports `UNSUPPORTED JELLYFIN VERSION`. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support. See [troubleshooting](../installation/troubleshooting.md#unsupported-jellyfin-version).
 
 ## Clients and playback
 
@@ -83,7 +75,7 @@ Native apps can benefit from JE's server features even though they don't show it
 
 ## Modern and Legacy layouts
 
-Your layout changes where you'll find JE's settings and pages. Native Home tabs work on Jellyfin 12's Modern and Legacy layouts, and on 10.11.
+Your layout changes where you'll find JE's settings and pages. Native Home tabs work on Jellyfin 12's Modern and Legacy layouts.
 
 | Layout | How to reach JE |
 | --- | --- |

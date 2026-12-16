@@ -96,7 +96,7 @@ public class PosterBlurFilterTests
             var movie=new Movie{Id=Guid.NewGuid()};
             var boxSet=new BoxSet{Id=Guid.NewGuid(),LinkedChildren=[new LinkedChild{ItemId=movie.Id}]};
             Library.Setup(l=>l.GetItemById(movie.Id)).Returns(movie);Library.Setup(l=>l.GetItemById(boxSet.Id)).Returns(boxSet);
-            // 10.11 resolves linked children one by one through GetItemById; 12 batches them through GetItemList(ItemIds).
+            // Linked children are resolved in a batch through GetItemList(ItemIds).
             Library.Setup(l=>l.GetItemList(It.Is<InternalItemsQuery>(q=>q.ItemIds.Contains(movie.Id)))).Returns(new BaseItem[]{movie});
             BaseItem.LibraryManager=Library.Object;
             UserData.Setup(u=>u.GetUserData(User,movie)).Returns(new UserItemData{Key="collection-movie",Played=false});
@@ -407,16 +407,12 @@ public class PosterBlurFilterTests
     }
 
     // The viewer used to be read from the database for every guarded image. Episode and movie images
-    // need only the viewer's identity (GetUserData reads its id), so on Jellyfin 12 a viewer that exists
-    // is kept. On 10.11 every image still reads it, as before.
+    // need only the viewer's identity (GetUserData reads its id), so a viewer that exists
+    // is kept.
     [Fact]
     public async Task Guarded_episode_and_movie_images_keep_the_viewer_on_jellyfin_12()
     {
-#if JF12
         const int readsPerLaterImage=0;
-#else
-        const int readsPerLaterImage=1;
-#endif
         using var f=new Fixture();var bytes=PosterBlurTests.Source();
         foreach(var item in new[]{f.Episode.Id,f.Episode.Id,f.Movie.Id,f.Movie.Id})
         {
@@ -480,7 +476,6 @@ public class PosterBlurFilterTests
         f.Users.Verify(u=>u.GetUserById(f.UserId),Times.Exactly(4));
     }
 
-#if JF12
     [Fact]
     public void A_user_lookup_that_races_a_deletion_is_not_kept()
     {
@@ -502,17 +497,6 @@ public class PosterBlurFilterTests
         Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
         users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(2));
     }
-#else
-    // Jellyfin 10.11 keeps nothing: every lookup reads the user manager, as the image filter did before.
-    [Fact]
-    public void On_jellyfin_10_11_the_identity_cache_reads_every_time()
-    {
-        var users=new Mock<IUserManager>();var user=new User("viewer","default","default"){Id=Guid.NewGuid()};var cache=new UserIdentityCache(users.Object);
-        users.Setup(u=>u.GetUserById(user.Id)).Returns(user);
-        Assert.Same(user,cache.Get(user.Id));Assert.Same(user,cache.Get(user.Id));
-        users.Verify(u=>u.GetUserById(user.Id),Times.Exactly(2));
-    }
-#endif
 
     // Render cache keys (hide-mode parent art and blurred renders).
     private static FileContentResult Png(int width,int height,bool inverse=false)=>new(PosterBlurTests.Source(width,height,inverse),"image/png");

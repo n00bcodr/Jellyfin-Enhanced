@@ -11,7 +11,7 @@
 // so every per-user cache can reset itself.
 //
 // Detection is belt-and-braces, because no single signal is reliable across
-// Jellyfin 10.11 and 12:
+// Jellyfin:
 //   1. A wrapper around ApiClient.setAuthenticationInfo — the one call every
 //      login/logout path goes through — so the reset runs the moment
 //      credentials change, even when no navigation happens.
@@ -51,7 +51,7 @@
 
     /**
      * Read the signed-in identity from the host ApiClient. Never throws.
-     * ApiClient.serverId is a function on 10.11/12 apiclients but has been a
+     * ApiClient.serverId is a function on current apiclients but has been a
      * bare property on older builds, so both shapes are probed.
      * @returns {{userId: string|null, serverId: string|null}}
      */

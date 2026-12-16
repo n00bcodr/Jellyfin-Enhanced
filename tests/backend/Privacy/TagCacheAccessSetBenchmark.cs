@@ -14,7 +14,7 @@ namespace JellyfinEnhanced.Tests;
 
 /// <summary>
 /// Opt-in server benchmark of per-user access-set recomputes: set JE_BENCH_ACCESS_SET=1 and run
-/// <c>dotnet test tests/backend -p:JellyfinTarget=jf12 --filter TagCacheAccessSetBenchmark --logger "console;verbosity=detailed"</c>.
+/// <c>dotnet test tests/backend --filter TagCacheAccessSetBenchmark --logger "console;verbosity=detailed"</c>.
 /// Without the variable it does nothing. It uses only APIs older builds have, so the same file measures a
 /// build before and after a change. Per library size it reports, for the delta a page load sends after a
 /// library change dropped the user's set (median of runs): the time and the bytes allocated on the request

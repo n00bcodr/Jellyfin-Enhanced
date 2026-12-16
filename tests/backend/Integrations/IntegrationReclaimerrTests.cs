@@ -123,7 +123,7 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         return item;
     }
 
-    /// <summary>Make <paramref name="alternate"/> a hidden alternate version of <paramref name="primary"/> (a Guid on 12, text on 10.11).</summary>
+    /// <summary>Make <paramref name="alternate"/> a hidden alternate version of <paramref name="primary"/>.</summary>
     private static void AlternateOf(Video alternate, BaseItem primary)
     {
         var property = typeof(Video).GetProperty(nameof(Video.PrimaryVersionId))!;

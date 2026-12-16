@@ -504,7 +504,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             /// <summary>
             /// The <see cref="AccessFingerprint"/> of the user record the query ran with. Every save of a user
-            /// moves its <c>RowVersion</c>: a policy save, which Jellyfin 10.11 publishes no event for, and also
+            /// moves its <c>RowVersion</c>: a policy save, and also
             /// the activity save Jellyfin makes at most once a minute per user. So a set is served to a request
             /// whose copy of the user has the same access columns, whatever its version (see <see cref="Serves"/>).
             /// </summary>
@@ -633,8 +633,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <summary>
         /// Drop every cached per-user access set, so the next request filters
         /// with the user's current access. Called when a user's policy changes
-        /// (Jellyfin 12 publishes a policy save; 10.11 does not, and the user-record
-        /// version each set keeps covers that, see UserAccess.UserVersion)
+        /// (Jellyfin publishes a policy save, and the user-record
+        /// version each set keeps also covers it, see UserAccess.UserVersion)
         /// and when library changes are applied to the cache: tag-cache deltas
         /// are filtered by this set and clients keep their copy across page
         /// loads, so a stale set would either skip a newly added item for good
@@ -3147,7 +3147,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// no access rule reads, then every permission and preference (kind and value) and access schedule, sorted.
         /// Copies with the same fingerprint get the same answer from the access query for one library state, so a
         /// set outlives Jellyfin's activity save (at most once a minute per user) but not a save that changes any
-        /// other column, such as a policy save Jellyfin 10.11 publishes no event for. Every value is
+        /// other column, such as a policy save. Every value is
         /// length-prefixed, so no value can run into the next.
         /// </summary>
         /// <param name="user">A copy of the user record.</param>

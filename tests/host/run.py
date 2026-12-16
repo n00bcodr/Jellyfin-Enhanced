@@ -16,13 +16,10 @@ import uuid
 import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# Floating tags: each run pulls the newest release of its compatibility line and
-# records the digest and server version it actually tested in report.json.
+# A floating tag: each run pulls the newest Jellyfin 12 release and records the digest
+# and server version it actually tested in report.json.
 # Never use `latest`, which would move to the next major line.
-IMAGES = {
-    "jf10": "jellyfin/jellyfin:10.11",
-    "jf12": "jellyfin/jellyfin:12",
-}
+IMAGE = "jellyfin/jellyfin:12"
 PLUGIN_ID = "f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b"
 # Every container and network carries this label (value: the run's unique name).
 LABEL = "je-regression.run"
@@ -122,20 +119,19 @@ def pull(image):
     return resolved
 
 
-def run(target, artifacts, browser=False):
-    output = artifacts / target
+def run(output, browser=False):
     output.mkdir(parents=True, exist_ok=True)
     name = "je-regression-" + uuid.uuid4().hex[:12]
     host = None
-    report = {"target": target, "image": IMAGES[target], "resolved_image": None, "server_version": None}
+    report = {"image": IMAGE, "resolved_image": None, "server_version": None}
     with tempfile.TemporaryDirectory(prefix=name) as temporary:
         temp = pathlib.Path(temporary)
         temp.chmod(0o755)
         try:
-            report["resolved_image"] = pull(IMAGES[target])
-            print(f"Building {target}", flush=True)
+            report["resolved_image"] = pull(IMAGE)
+            print("Building the plugin", flush=True)
             result = subprocess.run(["dotnet", "build", str(ROOT / "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj"),
-                "-c", "Release", f"-p:JellyfinTarget={target}", "--artifacts-path", str(temp / "build")],
+                "-c", "Release", "--artifacts-path", str(temp / "build")],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             (output / "build.log").write_text(result.stdout)
             assert result.returncode == 0, f"Build failed: {output / 'build.log'}"
@@ -218,8 +214,7 @@ def run(target, artifacts, browser=False):
 
             def compatibility():
                 info = host.request(prefix + "/host-compat", token=admin_token)
-                assert info["mismatch"] is False, info
-                assert info["builtFor"] == info["hostTarget"], info
+                assert info["unsupported"] is False, info
             host.check("plugin loads and matches host runtime", compatibility)
             def web_injection():
                 html = host.request("/web/index.html")
@@ -274,7 +269,7 @@ def run(target, artifacts, browser=False):
                 print(result.stdout, flush=True)
             report.update({"passed": host.passed, "status": "passed"})
             (output / "report.json").write_text(json.dumps(report, indent=2))
-            print(f"{target}: {len(host.passed)} checks passed on Jellyfin {report['server_version']} ({report['resolved_image']})", flush=True)
+            print(f"{len(host.passed)} checks passed on Jellyfin {report['server_version']} ({report['resolved_image']})", flush=True)
         except BaseException as error:
             report.update({"passed": host.passed if host else [], "status": "failed", "error": str(error)})
             (output / "report.json").write_text(json.dumps(report, indent=2))
@@ -301,7 +296,7 @@ def run(target, artifacts, browser=False):
                     cleanup_errors.append(str(error))
             if cleanup_errors:
                 report_path = output / "report.json"
-                report = json.loads(report_path.read_text()) if report_path.exists() else {"target": target}
+                report = json.loads(report_path.read_text()) if report_path.exists() else {}
                 report.update({"status": "failed", "cleanup_errors": cleanup_errors})
                 report_path.write_text(json.dumps(report, indent=2))
                 raise RuntimeError("Cleanup failed: " + "; ".join(cleanup_errors))
@@ -310,7 +305,6 @@ def run(target, artifacts, browser=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=["all", *IMAGES], default="all")
     parser.add_argument("--artifacts", type=pathlib.Path, default=ROOT / ".engineering-artifacts/host")
     parser.add_argument("--browser", action="store_true", help="Run real Chromium login/settings journeys; requires npm ci and Playwright Chromium")
     args = parser.parse_args()
@@ -321,14 +315,12 @@ def main():
         if not shutil.which(binary):
             parser.error(f"{binary} is required; install .NET 10 SDK and start Docker")
     command("docker", "info", "--format", "{{.ServerVersion}}")
-    failures = []
-    for target in IMAGES if args.target == "all" else [args.target]:
-        try:
-            run(target, args.artifacts.resolve(), args.browser)
-        except Exception as error:
-            print(f"FAIL {target}: {error}", flush=True)
-            failures.append(target)
-    return bool(failures)
+    try:
+        run(args.artifacts.resolve(), args.browser)
+    except Exception as error:
+        print(f"FAIL: {error}", flush=True)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

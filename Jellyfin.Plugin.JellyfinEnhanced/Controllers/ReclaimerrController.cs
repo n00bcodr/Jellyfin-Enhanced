@@ -302,7 +302,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (config == null || !LeavingSoonService.UsesReclaimerr(config) || !LeavingSoonService.ApiConfigured(config)) return BadRequest(new { error = SetUpFirst });
             try
             {
-                var users = UserManager.GetAllUsers().Select(u => (u.Id, u.Username, u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))).ToList();
+                var users = UserManager.GetUsers().Select(u => (u.Id, u.Username, u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))).ToList();
                 return Ok(await _reclaimerr.AuditUsersAsync(config, users, token).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
@@ -330,7 +330,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (config == null || !LeavingSoonService.UsesReclaimerr(config) || !LeavingSoonService.ApiConfigured(config)) return BadRequest(new { error = SetUpFirst });
             try
             {
-                var users = UserManager.GetAllUsers().ToDictionary(u => u.Id, u => u.Username);
+                var users = UserManager.GetUsers().ToDictionary(u => u.Id, u => u.Username);
                 var result = await _reclaimerr.ImportUsersAsync(config, users, request?.Permissions ?? Array.Empty<string>(), request?.Pages ?? Array.Empty<string>(), token).ConfigureAwait(false);
                 return Ok(new { created = result.Created, alreadyLinked = result.AlreadyLinked, needsReview = result.NeedsReview, skipped = result.Skipped });
             }

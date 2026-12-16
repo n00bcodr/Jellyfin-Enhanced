@@ -39,14 +39,11 @@ public class ActivityFeedHiddenItemsTests
     /// - Like Jellyfin, a user query that may return videos keeps one id per presentation key
     ///   unless GroupByPresentationUniqueKey is off: every version shares its primary's key, and
     ///   the primary (else the smallest id) stands for the group. Grouping runs last.
-    /// On 10.11 the feed asks once for every item the viewer can reach (a recursive user query).
     /// </summary>
     private sealed class FakeLibrary
     {
         private readonly Dictionary<Guid, (BaseItem Item, Guid? Library)> _items = new();
-#if JF12
         private readonly Dictionary<InternalItemsQuery, User> _scoped = new(ReferenceEqualityComparer.Instance);
-#endif
 
         public Mock<ILibraryManager> Manager { get; } = new();
         public Dictionary<Guid, HashSet<Guid>> ViewerLibraries { get; } = new();
@@ -59,10 +56,8 @@ public class ActivityFeedHiddenItemsTests
 
         public FakeLibrary()
         {
-#if JF12
             Manager.Setup(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()))
                 .Callback<InternalItemsQuery, User>((query, user) => { if (query.ItemIds.Length == 0) _scoped[query] = user; });
-#endif
             Manager.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns<InternalItemsQuery>(query =>
             {
                 Queries.Add(query);
@@ -84,15 +79,8 @@ public class ActivityFeedHiddenItemsTests
 
         private List<Guid> Evaluate(InternalItemsQuery query)
         {
-#if JF12
             if (!_scoped.TryGetValue(query, out var user)) return [];
             var ids = query.ItemIds;
-#else
-            // 10.11: the one recursive user query, never narrowed to ids.
-            var user = query.User;
-            if (user == null || query.ItemIds.Length > 0) return [];
-            var ids = _items.Keys.ToArray();
-#endif
             var libraries = ViewerLibraries.GetValueOrDefault(user.Id) ?? [];
             var result = new List<Guid>();
             foreach (var id in ids)
@@ -102,19 +90,15 @@ public class ActivityFeedHiddenItemsTests
                 if (query.IncludeItemTypes.Length > 0 && !query.IncludeItemTypes.Contains(kind)) continue;
                 if (ByNameKinds.Contains(kind) && query.IncludeItemTypes.Contains(kind))
                 {
-#if JF12
                     // Jellyfin reads the flag InternalItemsQuery(user) copies from the user.
                     if (query.UserHasContentRestrictions && !ReachableByName.Contains(id)) continue;
-#endif
                 }
                 else if (entry.Library is not { } library || !libraries.Contains(library)) continue;
                 if (ParentalBlocked.Contains(id)) continue;
-#if JF12
                 if (!query.IncludeOwnedItems && entry.Item is Video video
                     && ((video.PrimaryVersionId is { } primary && _items.TryGetValue(primary, out var owner) && owner.Library == entry.Library)
                         || (video.OwnerId != Guid.Empty && video.ExtraType == null)))
                     continue;
-#endif
                 result.Add(id);
             }
             var videoKinds = new[] { BaseItemKind.Episode, BaseItemKind.Video, BaseItemKind.Movie, BaseItemKind.MusicVideo, BaseItemKind.Series, BaseItemKind.Season };
@@ -131,11 +115,7 @@ public class ActivityFeedHiddenItemsTests
 
         private static Guid? PrimaryOf(BaseItem item)
         {
-#if JF12
             return item is Video { PrimaryVersionId: { } primary } ? primary : null;
-#else
-            return item is Video video && Guid.TryParse(video.PrimaryVersionId, out var primary) ? primary : null;
-#endif
         }
     }
 
@@ -163,7 +143,6 @@ public class ActivityFeedHiddenItemsTests
 
     private static (string Type, string User, string? Card) Shape(ActivityFeedItem row) => (row.ActivityType, row.UserId, CardId(row));
 
-#if JF12
     [Fact]
     public void PlaysAndFavoritesOfAVersionShowAsItsTitleForEveryoneWhoCanReachIt()
     {
@@ -473,23 +452,4 @@ public class ActivityFeedHiddenItemsTests
         Assert.Empty(rows);
         Assert.Empty(library.Lookups);
     }
-#else
-    [Fact]
-    public void OnJellyfin1011TheFeedKeepsItsOneLibraryQueryAndByNameFavoritesStayHidden()
-    {
-        using var env = new CoreFixture();
-        var library = new FakeLibrary();
-        var movies = Guid.NewGuid();
-        var movie = library.Add(new Movie { Id = Guid.NewGuid(), Name = "Tears of Steel" }, movies);
-        var person = library.Add(new Person { Id = Guid.NewGuid(), Name = "A. C. Green" }, null);
-        var viewer = Viewer();
-        library.ViewerLibraries[viewer.Id] = [movies];
-        var rows = Builder(library, env, null, viewer).Build(
-            [Entry(viewer, movie.Id, "Watched", "2026-11-04T00:00:00Z", progress: 0.5),
-             Entry(viewer, person.Id, "Favorited", "2026-11-03T00:00:00Z")], [], viewer, false, new PluginConfiguration(), 10);
-        // 10.11 has no ConfigureUserAccess, so its by-name rule can't be applied: unchanged.
-        Assert.Equal(movie.Id.ToString("N"), CardId(Assert.Single(rows)));
-        Assert.Single(library.Queries);
-    }
-#endif
 }

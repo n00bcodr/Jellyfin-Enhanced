@@ -11,7 +11,7 @@ edits and translation updates leave it unchanged. It changes when any of these d
   assignment;
 - a scheduled task (any class implementing IScheduledTask) or its Key;
 - a .json/.xml/.db/.sqlite storage literal in a .cs or .js file;
-- a build target's selector, TargetFramework or JellyfinVersion in JellyfinEnhanced.csproj.
+- the TargetFramework or Jellyfin.Controller version in JellyfinEnhanced.csproj.
 Run with --check in CI to detect an inventory needing regeneration. On pull requests,
 --base names a checkout of the base branch, so drift the PR inherited from it (for
 example a push to main that skipped regeneration) warns instead of failing.
@@ -31,15 +31,12 @@ OUTPUT = ROOT / 'tests/docs/production-inventory.json'
 
 def inventory():
     project = ET.parse(PRODUCTION / 'JellyfinEnhanced.csproj')
-    targets = []
-    for group in project.findall('PropertyGroup'):
-        selector = re.search(r"==\s*'([^']+)'", group.get('Condition', ''))
-        if selector and group.findtext('TargetFramework'):
-            targets.append({'selector': selector[1], 'framework': group.findtext('TargetFramework'),
-                            'jellyfin_reference': group.findtext('JellyfinVersion')})
-    result = {'schema_version': 2,
+    controller = project.find("ItemGroup/PackageReference[@Include='Jellyfin.Controller']")
+    target = {'framework': project.findtext('PropertyGroup/TargetFramework'),
+              'jellyfin_reference': None if controller is None else controller.get('Version')}
+    result = {'schema_version': 3,
               'extraction': 'Lexical inventory only; entries do not imply behavioral coverage. Public property types/defaults and route attributes require semantic review.',
-              'build_targets': targets,
+              'build_target': target,
               'files': [], 'routes': [], 'configuration_properties': [],
               'storage_references': [], 'scheduled_tasks': [], 'locales': []}
     # as_posix key: Path ordering is case-insensitive on Windows, so sort by string for identical output everywhere

@@ -35,7 +35,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     // HiddenContentResponseFilter).
     public sealed class SpoilerFieldStripFilter : IAsyncActionFilter
     {
-        // Action-name table built from live observation on Jellyfin 10.11.x:
+        // Action-name table built from live observation on Jellyfin:
         // - /Items                        → Items.GetItems
         // - /Items?<filter>               → Items.GetItems (same)
         // - /Items/Resume                 → Items.GetResumeItems / GetResumeItemsLegacy

@@ -6,11 +6,10 @@ using MediaBrowser.Controller.Library;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
     /// <summary>
-    /// Users that exist, kept across requests on Jellyfin 12 for callers that need only a user's
+    /// Users that exist, kept across requests for callers that need only a user's
     /// identity. Spoiler Guard's image filter looked the viewer up on every guarded image (a database
     /// read), only to hand the user to <c>IUserDataManager.GetUserData</c>, which reads just the user's
-    /// <c>Id</c>. That never changes for a user. On Jellyfin 10.11 nothing is kept: every call reads the
-    /// user manager, exactly as the callers did before.
+    /// <c>Id</c>. That never changes for a user.
     ///
     /// Never use it where the user's policy matters (administrator, library access, parental limits,
     /// <c>GetEpisodes(user)</c>, hidden or disabled flags): those must read the user on each request.
@@ -23,13 +22,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     public sealed class UserIdentityCache
     {
         private readonly IUserManager _userManager;
-#if JF12
+
         private const int MaxEntries = 1024;
         private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
 
         private readonly ConcurrentDictionary<Guid, (JUser User, DateTime CachedAt, long Generation)> _entries = new();
         private long _generation;
-#endif
 
         /// <summary>Initializes a new instance of the <see cref="UserIdentityCache"/> class.</summary>
         /// <param name="userManager">The host's user manager.</param>
@@ -46,7 +44,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         /// <returns>The user, or null.</returns>
         public JUser? Get(Guid userId)
         {
-#if JF12
             var generation = Interlocked.Read(ref _generation);
             var now = DateTime.UtcNow;
             if (_entries.TryGetValue(userId, out var cached)
@@ -72,18 +69,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             return user;
-#else
-            return _userManager.GetUserById(userId);
-#endif
         }
 
         /// <summary>Drops every cached user (a user was deleted).</summary>
         public void Invalidate()
         {
-#if JF12
             Interlocked.Increment(ref _generation);
             _entries.Clear();
-#endif
         }
     }
 }

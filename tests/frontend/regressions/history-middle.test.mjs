@@ -9,7 +9,7 @@ test('history551 protected avatars preserve the configured Jellyfin base path an
   t.after(()=>h.close());h.window.URL.createObjectURL=()=> 'blob:avatar';h.load('enhanced/helpers.js');
   assert.equal(await h.JE.helpers.resolveProtectedAvatarUrl('/JellyfinEnhanced/proxy/avatar?path=%2Favatar%2F1'),'blob:avatar');
   assert.equal(requests[0].url,'https://media.test/jellyfin/JellyfinEnhanced/proxy/avatar?path=%2Favatar%2F1');
-  assert.equal(requests[0].options.headers['X-MediaBrowser-Token'],'test-token');
+  assert.equal(requests[0].options.headers.Authorization,'MediaBrowser Token="test-token"');
 });
 
 // #504: simultaneous and repeated renders share a single authenticated blob download.

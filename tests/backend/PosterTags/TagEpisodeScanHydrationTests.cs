@@ -81,7 +81,7 @@ public class TagEpisodeScanHydrationTests
     }
 
     /// <summary>
-    /// Answers library queries the way Jellyfin 10.11 and 12's item repository does
+    /// Answers library queries the way Jellyfin's item repository does
     /// for what these tests depend on (BaseItemRepository.ApplyNavigations and
     /// GetItemList/GetItemIds): an item query joins provider rows only for
     /// <see cref="ItemFields.ProviderIds"/>, locked fields only for

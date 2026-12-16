@@ -565,11 +565,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         }
 
         /// <summary>
-        /// The primary version of a hidden alternate version of a movie, or null. <c>Video.PrimaryVersionId</c> is a <c>Guid?</c> on
-        /// Jellyfin 12 and a <c>string</c> on 10.11, so it is read through its text.
+        /// The primary version of a hidden alternate version of a movie, or null.
         /// </summary>
         private Guid? PrimaryVersionOf(Guid id)
-            => _library?.GetItemById(id) is MediaBrowser.Controller.Entities.Video v && Guid.TryParse(v.PrimaryVersionId?.ToString(), out var primary) && primary != Guid.Empty ? primary : null;
+            => _library?.GetItemById(id) is MediaBrowser.Controller.Entities.Video v && v.PrimaryVersionId is { } primary && primary != Guid.Empty ? primary : null;
 
         /// <summary>
         /// Leaving-soon entries to members, one per Jellyfin item each names (<c>media_server_items</c>: the item, and for a movie the

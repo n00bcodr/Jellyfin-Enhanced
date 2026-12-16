@@ -120,7 +120,7 @@ Adding a client module:
    and tested all changes and understand the implementation.
 
    ## Testing
-   - [ ] Tested on Jellyfin 10.11
+   - [ ] Tested on Jellyfin 12
    - [ ] Verified no basic errors
    ```
 
@@ -168,7 +168,7 @@ Adding a client module:
 
 ## ✅ CI Checks
 
-Pull requests run automated backend regressions for both Jellyfin targets, JavaScript behavioral tests with coverage, browser tests, real Jellyfin server checks, poster tag checks and fault-injection checks, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
+Pull requests run automated backend regressions, JavaScript behavioral tests with coverage, browser tests, real Jellyfin server checks, poster tag checks and fault-injection checks, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
 
 | Check | What it does | Reproduce locally |
 |---|---|---|
@@ -176,8 +176,8 @@ Pull requests run automated backend regressions for both Jellyfin targets, JavaS
 | **Dependency Review** | Flags newly-introduced dependencies with known vulnerabilities or incompatible licenses | Only relevant if your PR changes `.csproj` package references |
 | **Security Scan** | Scans the diff for accidentally-committed secrets (API keys, tokens, credentials) with TruffleHog | `git diff` your changes yourself before pushing if you're unsure |
 | **Translation Checks** | Fails a pull request that edits, renames or deletes a locale file other than `en.json`, unless Weblate opened it. Also verifies that changed non-English locale files have valid JSON and the same key set as `en.json` | Add new strings to `js/locales/en.json` only; change translations on [Weblate](https://hosted.weblate.org/projects/jellyfinenhanced/) |
-| **NuGet lock files** | The backend regression jobs restore in locked mode from per-target lock files (`packages.jf12.lock.json`, `packages.jf10.lock.json`) beside the plugin and test projects, so a changed package reference fails with NU1004 until they are regenerated. Dependabot can't update these files, so its NuGet PRs fail a dedicated check with this fix | For each `JellyfinTarget` (`jf12`, `jf10`), run `dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj -p:JellyfinTarget=<target> --force-evaluate` and the same for `tests/backend/JE.Tests.csproj`, then commit the four lock files |
-| **Production inventory** | Part of the regression workflow: fails when `tests/docs/production-inventory.json` no longer matches the plugin. Ordinary edits and translation updates don't change it. It does change when you add, remove or rename a production file, locale, HTTP route (or its method), configuration property, scheduled task (any class implementing `IScheduledTask`) or storage literal; when a route's following attributes such as `[Authorize]` change; when a configuration property's type, default value or constructor assignment changes; or when a build target's `TargetFramework` or `JellyfinVersion` changes. On a pull request it only warns when the base branch is already stale and the PR adds no drift of its own; after a push to `main` the workflow commits the regenerated file itself | Run `python3 tests/inventory/generate.py` and commit the regenerated file (`--check` only verifies it) |
+| **NuGet lock files** | The backend regression job restores in locked mode from the `packages.lock.json` beside the plugin and test projects, so a changed package reference fails with NU1004 until they are regenerated. Dependabot can't update these files, so its NuGet PRs fail a dedicated check with this fix | Run `dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj --force-evaluate` and the same for `tests/backend/JE.Tests.csproj`, then commit both lock files |
+| **Production inventory** | Part of the regression workflow: fails when `tests/docs/production-inventory.json` no longer matches the plugin. Ordinary edits and translation updates don't change it. It does change when you add, remove or rename a production file, locale, HTTP route (or its method), configuration property, scheduled task (any class implementing `IScheduledTask`) or storage literal; when a route's following attributes such as `[Authorize]` change; when a configuration property's type, default value or constructor assignment changes; or when the `TargetFramework` or `Jellyfin.Controller` version changes. On a pull request it only warns when the base branch is already stale and the PR adds no drift of its own; after a push to `main` the workflow commits the regenerated file itself | Run `python3 tests/inventory/generate.py` and commit the regenerated file (`--check` only verifies it) |
 
 Two more workflows exist but aren't part of the PR gate: **Check Unused Translation Keys** and **OpenSSF Scorecard** are both maintainer-triggered/scheduled, not run against your PR - a scorecard badge or unused-key report you might see elsewhere in the repo isn't something your PR needs to pass.
 
@@ -189,7 +189,7 @@ For behavior outside automated coverage, also verify:
 
 - [ ] Feature works as expected
 - [ ] No console errors
-- [ ] Compatible with Jellyfin 10.11.x
+- [ ] Compatible with Jellyfin 12.x
 - [ ] Works on different browsers (Chrome, Firefox, Edge)
 - [ ] Doesn't break existing functionality
 - [ ] Mobile compatibility (if applicable)

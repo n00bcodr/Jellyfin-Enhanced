@@ -327,7 +327,7 @@ public class TagCacheAccessSetTests
     [Fact]
     public async Task ARequestAfterAPolicySaveWithoutAnEventNeverJoinsAQueryStartedBeforeIt()
     {
-        // Jellyfin 10.11 saves a policy without publishing UserUpdated; the save moves the user's RowVersion. Every
+        // A policy can be saved without publishing UserUpdated; the save moves the user's RowVersion. Every
         // lookup returns its own copy of the record: copies of one saved version share a query, a newer one never
         // joins a query of an older one.
         using var f = new JE.Tests.ApiPluginFixture();
@@ -568,7 +568,7 @@ public class TagCacheAccessSetTests
     [Fact]
     public async Task ASetWarmedJustBeforeAPolicySaveWithoutAnEventIsNotUsedAfterIt()
     {
-        // Jellyfin 10.11 saves a policy without publishing UserUpdated; the save moves the user's RowVersion.
+        // A policy can be saved without publishing UserUpdated; the save moves the user's RowVersion.
         // Bootstrap warms her set with her record just before an administrator restricts her: her next request,
         // with the saved record, queries again. Another copy of that saved record then uses the new set.
         using var server = new Server();

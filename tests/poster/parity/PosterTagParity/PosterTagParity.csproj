@@ -23,7 +23,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" AdditionalProperties="JellyfinTarget=jf12" />
+        <ProjectReference Include="../../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" />
     </ItemGroup>
 
 </Project>

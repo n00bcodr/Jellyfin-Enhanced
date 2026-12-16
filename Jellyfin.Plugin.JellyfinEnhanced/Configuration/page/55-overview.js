@@ -281,7 +281,7 @@
         }
         // jeMediaTagsWhatsNewEntries: end
 
-        // Warns when this build targets a different Jellyfin line or the file was replaced (GET host-compat).
+        // Warns when this build does not support the running Jellyfin or the file was replaced (GET host-compat).
         function checkHostCompat() {
             ApiClient.ajax({
                 type: 'GET',
@@ -290,30 +290,18 @@
             }).then(function(data) {
                 var banner = document.getElementById('je-host-mismatch-warning');
                 if (!banner) return;
-                if (!data || (!data.mismatch && !data.stale)) {
+                if (!data || (!data.unsupported && !data.stale)) {
                     banner.style.display = 'none';
                     return;
                 }
-                // No build of this release supports the host (Jellyfin 13+); a missing expected asset is the fallback signal.
-                var unsupported = !!data.mismatch && (data.hostTarget === 'unsupported' || !data.expectedAsset);
+                var unsupported = !!data.unsupported;
                 document.getElementById('je-host-mismatch-title').textContent = data.stale
                     ? 'Plugin restart required'
-                    : unsupported
-                        ? 'This Jellyfin version is not supported yet'
-                        : 'Wrong plugin build for this Jellyfin version';
+                    : 'This Jellyfin version is not supported yet';
                 document.getElementById('je-host-mismatch-msg').textContent = ' ' + (data.message || '');
-                document.getElementById('je-host-mismatch-install').style.display = data.mismatch && !unsupported ? '' : 'none';
-                document.getElementById('je-host-mismatch-asset').textContent = data.expectedAsset || '';
                 var hostMajor = parseInt(String(data.hostVersion || ''), 10);
                 document.getElementById('je-host-unsupported-check').style.display = unsupported ? '' : 'none';
                 document.getElementById('je-host-unsupported-line').textContent = isNaN(hostMajor) ? 'this Jellyfin version' : 'Jellyfin ' + hostMajor;
-                var link = document.getElementById('je-host-mismatch-link');
-                link.textContent = data.manifestUrl || '';
-                if (/^https:\/\//i.test(data.manifestUrl || '')) {
-                    link.href = data.manifestUrl;
-                } else {
-                    link.removeAttribute('href');
-                }
                 banner.style.display = '';
             }).catch(function(err) {
                 console.warn('[JE] host-compat check failed:', err);
