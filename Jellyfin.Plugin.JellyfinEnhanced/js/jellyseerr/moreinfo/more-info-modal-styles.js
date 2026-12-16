@@ -630,6 +630,25 @@ const css = `
             text-overflow: ellipsis;
         }
 
+        .je-more-info-modal .je-tv-clip {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
+        }
+        .je-tv-clip .je-clip-screen {
+            width: 88vw; height: 65vh; min-width: 200px; min-height: 200px;
+        }
+        .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
+        .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;
+            font: inherit; margin: .7em; padding: .6em 1.2em; cursor: pointer; }
+        .je-tv-clip button:focus, .je-more-info-modal button.trailer-item:focus {
+            outline: 3px solid white; outline-offset: -3px; background: #005479;
+        }
+        .je-more-info-modal button.trailer-item { font: inherit; text-align: left; padding: 0; }
+        .je-more-info-modal .je-clip-unavailable { max-width: 18em; flex-shrink: 0; }
+        .je-more-info-modal span.je-more-info-fact.imdb,
+        .je-more-info-modal span[title="IMDb Rating"] {
+            width: auto; height: auto; cursor: default; white-space: nowrap; padding: .3em;
+        }
         .je-more-info-modal .trailers-section {
             margin-bottom: 1rem;
         }

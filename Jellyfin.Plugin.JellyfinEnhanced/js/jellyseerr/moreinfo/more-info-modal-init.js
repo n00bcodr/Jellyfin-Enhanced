@@ -25,6 +25,7 @@
  * @param {string} mediaType - 'movie' or 'tv'
  */
 moreInfoModal.open = async function(tmdbId, mediaType) {
+    activeClip?.dismiss(null);
     const generation = ++openGeneration;
     // Opening another title while the modal is open keeps the original opener.
     if (!state.currentModal || state.currentModal._isClosing) restoreFocus = JE.core?.ui?.rememberFocus?.();
@@ -116,9 +117,199 @@ async function refreshModalData(data, mediaType, modal, refreshBtn) {
     }
 }
 
-/**
- * Show the modal with media information
- */
+// je-tv-trailer-v1. One owner per More Info modal, independent of Web's queue.
+let activeClip = null;
+
+function openClip(modal, tile) {
+    if (activeClip || state.currentModal !== modal || modal._isClosing || !JE.core.ui.isTvLayout()) return;
+    const videoId = tile.dataset.video;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId || '')) return;
+    const overlay = modal.querySelector('.modal-overlay');
+    const panel = document.createElement('section');
+    panel.className = 'je-tv-clip';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', tile.title || 'YouTube');
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    const screen = document.createElement('div');
+    screen.className = 'je-clip-screen';
+    const controls = document.createElement('div');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'je-clip-close';
+    close.textContent = JE.t('awards_close');
+    controls.appendChild(close);
+    panel.append(status, screen, controls);
+    overlay.style.display = 'none';
+    modal.appendChild(panel);
+    let player, poll, deadline, script, blurTimer;
+    let finished = false;
+    const owner = activeClip = { dismiss };
+    const current = () => activeClip === owner && !finished;
+    const busy = () => document.querySelector('.youtubePlayerContainer') ||
+        Array.from(document.querySelectorAll('video,audio')).some(el => !el.paused && !el.ended);
+
+    function release() {
+        finished = true;
+        clearInterval(poll);
+        clearTimeout(deadline);
+        clearTimeout(blurTimer);
+        script?.removeEventListener('error', networkError);
+        try { player?.destroy(); } catch (_) { /* A partial iframe can already be detached. */ }
+        player = null;
+        screen.textContent = '';
+        screen.hidden = true;
+    }
+    function dismiss(focus = tile) {
+        if (activeClip !== owner) return;
+        activeClip = null;
+        release();
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('blur', reclaim);
+        window.removeEventListener('pagehide', leave);
+        panel.remove();
+        overlay.style.display = '';
+        if (focus?.isConnected) focus.focus({preventScroll: focus === tile});
+    }
+    function leave() { dismiss(null); }
+    function reclaim() {
+        // A pointer press inside a cross-origin frame cannot bubble Back to us.
+        clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+            if (current() && screen.contains(document.activeElement)) close.focus();
+        }, 0);
+    }
+    function onKey(e) {
+        e.stopImmediatePropagation();
+        if (JE.core.ui.isTvBackKey(e)) {
+            e.preventDefault();
+            JE.core.ui.swallowTvBack();
+            dismiss();
+        } else if (e.key === 'Enter' || e.key === ' ' || e.keyCode === 13) {
+            e.preventDefault();
+            if (!e.repeat && controls.contains(document.activeElement)) document.activeElement.click();
+        } else if (e.key === 'Tab' || e.key?.startsWith('Arrow')) {
+            e.preventDefault();
+            const buttons = Array.from(controls.children);
+            const step = e.shiftKey || e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+            buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length].focus();
+        }
+    }
+    function action(text, fn) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = text;
+        button.onclick = fn;
+        controls.prepend(button);
+        button.focus();
+    }
+    function fail(message) {
+        if (!current()) return;
+        release();
+        status.textContent = message;
+        controls.textContent = '';
+        controls.appendChild(close);
+        close.focus();
+        const other = Array.from(modal.querySelectorAll('button.trailer-item')).find(b => b.dataset.video !== videoId);
+        if (other) action(JE.t('tv_clip_other'), () => dismiss(other));
+    }
+    function networkError() {
+        if (script?.dataset.jeClip) script.remove();
+        fail(JE.t('tv_clip_network'));
+    }
+    function arm() {
+        clearTimeout(deadline);
+        deadline = setTimeout(networkError, 15000);
+    }
+    function blocked() {
+        if (!current()) return;
+        clearTimeout(deadline);
+        status.textContent = JE.t('tv_clip_blocked');
+        if (controls.children.length > 1) controls.firstChild.remove();
+        action(JE.t('tv_clip_play'), play);
+    }
+    function play() {
+        if (!current()) return;
+        arm();
+        try { player.playVideo(); } catch (_) { networkError(); }
+    }
+    function mount() {
+        if (!current() || typeof window.YT?.Player !== 'function') return;
+        clearInterval(poll);
+        if (busy()) return fail(JE.t('tv_clip_busy'));
+        const target = document.createElement('div');
+        screen.appendChild(target);
+        try {
+            player = new window.YT.Player(target, {
+                videoId, width: '100%', height: '100%',
+                playerVars: {origin: location.origin, controls: 1, playsinline: 1, fs: 0},
+                events: {
+                    onReady: play,
+                    onAutoplayBlocked: blocked,
+                    onStateChange: e => {
+                        if (!current()) return;
+                        if (e.data === 0) dismiss();
+                        if (e.data === 1 || e.data === 2) {
+                            clearTimeout(deadline);
+                            status.textContent = '';
+                            if (controls.children.length > 1) controls.firstChild.remove();
+                            if (e.data === 1) action(JE.t('tv_clip_pause'), () => player.pauseVideo());
+                            else action(JE.t('tv_clip_play'), play);
+                            close.focus();
+                        }
+                    },
+                    onError: e => {
+                        if (e.data === 101 || e.data === 150) fail(JE.t('tv_clip_denied'));
+                        else if (e.data === 153) fail(JE.t('tv_clip_identity'));
+                        else fail(JE.t('tv_clip_unavailable'));
+                    }
+                }
+            });
+            const frame = player.getIframe?.();
+            if (frame) frame.tabIndex = -1;
+        } catch (_) { networkError(); }
+    }
+    function load() {
+        if (window.YT?.Player) return mount();
+        // Observe readiness without overwriting Jellyfin's global API callback.
+        const url = 'https://www.youtube.com/iframe_api';
+        script = Array.from(document.scripts).find(s => s.src === url);
+        if (!script) {
+            script = document.createElement('script');
+            script.src = url;
+            script.referrerPolicy = 'strict-origin-when-cross-origin';
+            script.dataset.jeClip = '1';
+            document.head.appendChild(script);
+        }
+        script.addEventListener('error', networkError);
+        poll = setInterval(mount, 100);
+    }
+    close.onclick = () => dismiss();
+    close.focus();
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', reclaim);
+    window.addEventListener('pagehide', leave);
+    status.textContent = JE.t('tv_clip_loading');
+    if (busy()) return fail(JE.t('tv_clip_busy'));
+    if (window.innerWidth < 240 || window.innerHeight < 380) return fail(JE.t('tv_clip_unavailable'));
+    arm();
+    // Do not trust a cached policy after an administrator changed access.
+    (async () => {
+        try {
+            const api = window.ApiClient;
+            const id = api.getCurrentUserId();
+            if (!id) throw new Error();
+            const me = await api.ajax({type:'GET', url:api.getUrl('/Users/Me'), dataType:'json', cache:false});
+            if (!current()) return;
+            if (api !== window.ApiClient || api.getCurrentUserId() !== id || me?.Id !== id
+                || me.Policy?.EnableMediaPlayback !== true) throw new Error();
+            load();
+        } catch (_) { fail(JE.t('tv_clip_policy')); }
+    })();
+}
+
+/** Show the modal with media information. */
 function showModal(data, mediaType) {
     // Replace the current modal without canceling this open operation.
     closeCurrentModal();
@@ -130,6 +321,14 @@ function showModal(data, mediaType) {
     modal.dataset.tmdbId = String(data.id || '');
     modal.dataset.mediaType = mediaType;
 
+    modal.addEventListener('click', e => {
+        const tile = e.target.closest?.('button.trailer-item[data-video]');
+        if (tile) {
+            e.preventDefault();
+            e.stopPropagation();
+            openClip(modal, tile);
+        }
+    });
     // Add event listeners
     modal.addEventListener('click', (e) => {
         if (e.target === modal || e.target.classList.contains('modal-overlay')) {
@@ -245,6 +444,7 @@ function showModal(data, mediaType) {
 
 /** Focuses the modal's first enabled action, else Close. */
 function focusFirstAction(modal) {
+    if (activeClip) return;
     (modal.querySelector('.je-more-info-actions button:not([disabled])') || modal.querySelector('.modal-close'))?.focus();
 }
 
@@ -306,6 +506,7 @@ function trapDirectionalFocus(e, modal) {
  * Close the modal
  */
 function closeCurrentModal() {
+    activeClip?.dismiss(null);
     if (state.currentModal) {
         if (state.currentModal._isClosing) return;
         state.currentModal._isClosing = true;
@@ -349,6 +550,11 @@ function closeCurrentModal() {
     moreInfoModal.close = () => closeModal(true);
 
     window.addEventListener('popstate', function() {
+    if (activeClip) {
+        activeClip.dismiss();
+        history.pushState(null, '', location.href);
+        return;
+    }
         if (!historyEntryActive) return;
         // A dialog stacked above the modal closes first and keeps this entry.
         if (document.body.classList.contains('jellyseerr-modal-is-open')) return;
