@@ -4,7 +4,7 @@ Get Jellyfin Enhanced running, choose a few settings, and try it in your browser
 
 ## 1. Install and reload
 
-1. Follow the [installation guide](../installation/installation.md) to add the repository and install **Jellyfin Enhanced**. Choose the build for your server: Jellyfin 12.x or 10.11.x.
+1. Follow the [installation guide](../installation/installation.md) to add the repository and install **Jellyfin Enhanced**. JE needs Jellyfin 12.x.
 2. Restart Jellyfin.
 3. Open the web interface served by your Jellyfin server and refresh it.
 

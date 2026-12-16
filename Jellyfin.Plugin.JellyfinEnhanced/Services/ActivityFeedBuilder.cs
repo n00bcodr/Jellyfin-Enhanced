@@ -112,12 +112,6 @@ internal sealed class ActivityFeedBuilder(
         // One Watched/Favorited row per person and title: two versions of one title
         // resolve to the same card (see the merge below).
         var shownRows = new Dictionary<(Guid Author, Guid Item, string Type), ActivityFeedItem>();
-#if !JF12
-        HashSet<Guid>? accessibleIds = null;
-        // 10.11 keeps its one library query: no version or by-name resolution there.
-        var shownAsOwner = new Dictionary<Guid, Guid>();
-        var byNameFavorites = new HashSet<Guid>();
-#endif
 
         JUser? GetAuthor(Guid id)
         {
@@ -170,7 +164,6 @@ internal sealed class ActivityFeedBuilder(
             // Empty/invalid/hidden-author-only feeds never enumerate the library.
             if (page.Count == 0) continue;
             cancellationToken.ThrowIfCancellationRequested();
-#if JF12
             var pageIds = page.Select(p => p.ItemId).Distinct().ToArray();
             var permitted = PermittedIds(viewer, pageIds);
             // Jellyfin 12 hides alternate versions from every user query and gives by-name
@@ -183,13 +176,6 @@ internal sealed class ActivityFeedBuilder(
                 .Where(p => p.Candidate.Row.ActivityType == ActivityService.ActivityTypeFavorited
                     && !permitted.Contains(p.ItemId) && !shownAsOwner.ContainsKey(p.ItemId))
                 .Select(p => p.ItemId).Distinct().ToArray(), GetItem);
-#else
-            // 10.11 has no ConfigureUserAccess API. Preserve its original safe
-            // recursive user query, lazily once per request; a naked ItemIds query
-            // would bypass allowed-library restrictions on that host.
-            accessibleIds ??= new HashSet<Guid>(libraryManager.GetItemIds(new InternalItemsQuery(viewer) { Recursive = true }));
-            var permitted = accessibleIds;
-#endif
             foreach (var (candidate, itemId, author) in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -230,13 +216,10 @@ internal sealed class ActivityFeedBuilder(
                 }
             }
         }
-#if JF12
         MergeLaterVersionPlays(ordered[next..], shownRows, viewer, GetItem, cancellationToken);
-#endif
         return results;
     }
 
-#if JF12
     // Jellyfin's by-name kinds: items with no library of their own (its
     // BaseItemRepository and SimilarItemsAccessFilter use the same list).
     private static readonly Jellyfin.Data.Enums.BaseItemKind[] ItemByNameKinds =
@@ -406,7 +389,6 @@ internal sealed class ActivityFeedBuilder(
             }
         }
     }
-#endif
 
     /// <summary>
     /// Preserves admin/self exceptions and the configured missing-author fallback. The hidden/disabled author

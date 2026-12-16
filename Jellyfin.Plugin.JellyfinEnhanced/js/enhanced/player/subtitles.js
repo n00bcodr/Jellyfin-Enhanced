@@ -211,7 +211,7 @@
 
     /**
      * Directly modifies the inline style of a subtitle element to ensure overrides.
-     * This function is the core of the fix for Jellyfin 10.11+.
+     * This function is the core of the fix for subtitle styling.
      */
     function forceApplyInlineStyles(element) {
         if (!element || JE.currentSettings.disableCustomSubtitleStyles) return;

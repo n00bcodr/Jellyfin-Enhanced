@@ -128,14 +128,6 @@
         // instead of the blunt "Not installed".
         var hasPluginPages = null;
         var hasCustomTabs = null;
-        var isJellyfin12 = (function() {
-            try {
-                var version = typeof ApiClient !== 'undefined' && ApiClient.serverVersion && ApiClient.serverVersion();
-                return parseInt((version || '').split('.')[0], 10) >= 12;
-            } catch (e) {
-                return false;
-            }
-        })();
         var hasIntroSkipper = null;
         var hasTheIntroDb = null;
         var hasInPlayerEpisodePreview = null;

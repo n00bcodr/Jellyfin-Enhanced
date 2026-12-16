@@ -58,7 +58,7 @@ public class PrivacySpoilerCollectionScopeTests
             Library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) =>
                 _broken.Contains(id) ? throw new InvalidOperationException("fixture: unreadable collection") : _items.GetValueOrDefault(id));
             Library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User>())).Returns((Guid id, User? _) => _items.GetValueOrDefault(id));
-            // 10.11 resolves linked children one by one through GetItemById; 12 batches them through GetItemList(ItemIds).
+            // Linked children are resolved in a batch through GetItemList(ItemIds).
             Library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
                 (IReadOnlyList<BaseItem>)q.ItemIds.Where(_items.ContainsKey).Select(id => _items[id]).ToList());
             Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>

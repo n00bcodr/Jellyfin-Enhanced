@@ -159,7 +159,7 @@ public class ItemLookupAccessTests
     public async Task APersonIsNamedForAnySignedInCallerAsJellyfinsOwnRouteAndPeopleInfoDo()
     {
         using var library = new Library();
-        // Hidden from the user item route (as Jellyfin 10.11 hides an untagged person from a user with an
+        // Hidden from the user item route (as a server may hide an untagged person from a user with an
         // Allowed Tags list); /Persons/{name} and JE's people/info still answer it.
         var person = library.Add(new Person { Name = "Open actor" }, canSee: false);
         var controller = library.Controller(admin: false);

@@ -21,7 +21,7 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.116.1" />
     <!-- Host-provided at run time in Jellyfin; PosterTagSettings reads settings.json with it. -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-    <ProjectReference Include="../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" AdditionalProperties="JellyfinTarget=jf12" Condition="'$(PluginDir)' == ''" />
+    <ProjectReference Include="../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" Condition="'$(PluginDir)' == ''" />
     <Reference Include="Jellyfin.Plugin.JellyfinEnhanced" Condition="'$(PluginDir)' != ''">
       <HintPath>$(PluginDir)/Jellyfin.Plugin.JellyfinEnhanced.dll</HintPath>
     </Reference>

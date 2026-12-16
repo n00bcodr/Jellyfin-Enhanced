@@ -29,7 +29,7 @@ python3 tests/run.py fast --artifacts artifacts/history-audit/integrated
 python3 tests/run.py history --artifacts artifacts/history-audit/history-suite
 ```
 
-`history` runs **13 distinct fault scenarios**: nine JavaScript cases and four backend cases on each build target, for 17 baseline/fault/restored experiments. Each must pass first, fail the selected test with the expected failure signature after mutation, and pass after restoration. Compilation errors and zero selected tests do not count. Manifests in `tests/history/*-mutations.json` record source links and exact-reversal versus representative-fault distinctions. Current-code tests run normally in PR suites; historical replay is part of `all` and scheduled/manual extended CI.
+`history` runs **13 distinct fault scenarios**: nine JavaScript cases and four backend cases, for 13 baseline/fault/restored experiments. Each must pass first, fail the selected test with the expected failure signature after mutation, and pass after restoration. Compilation errors and zero selected tests do not count. Manifests in `tests/history/*-mutations.json` record source links and exact-reversal versus representative-fault distinctions. Current-code tests run normally in PR suites; historical replay is part of `all` and scheduled/manual extended CI.
 
 The runner copies local sources into temporary storage, rejects absolute/traversing manifest paths, checks targets remain inside the copy, and never modifies live production source. Two tooling tests guard empty-case false success and escaping the disposable checkout. Historical proofs require no GitHub access after setup.
 

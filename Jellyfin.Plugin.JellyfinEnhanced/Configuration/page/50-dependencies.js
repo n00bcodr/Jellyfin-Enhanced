@@ -288,8 +288,8 @@
         ];
 
         /**
-         * Shows the `je-note-banner` under a `*UseCustomTabs` checkbox, on
-         * Jellyfin 12, when it's checked and its Native Tab counterpart isn't.
+         * Shows the `je-note-banner` under a `*UseCustomTabs` checkbox
+         * when it's checked and its Native Tab counterpart isn't.
          * @param {Object} dep - Entry from CUSTOM_TABS_V12_HINTS
          */
         function updateCustomTabsV12Hint(dep) {
@@ -297,7 +297,7 @@
             var banner = document.getElementById(dep.bannerId);
             if (!checkbox || !banner) return;
             var nativeCheckbox = document.getElementById(dep.nativeId);
-            var shouldWarn = isJellyfin12 && checkbox.checked && !(nativeCheckbox && nativeCheckbox.checked);
+            var shouldWarn = checkbox.checked && !(nativeCheckbox && nativeCheckbox.checked);
             banner.style.display = shouldWarn ? '' : 'none';
         }
 

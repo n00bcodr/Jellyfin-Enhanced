@@ -369,7 +369,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
         /// <summary>
         /// How many copies Jellyfin holds of a movie, or null when it cannot tell (a hidden alternate): its media sources (what Reclaimerr
-        /// syncs versions from, and what Jellyfin itself counts on both targets), or the alternate versions stored on the item, whichever
+        /// syncs versions from, and what Jellyfin itself counts), or the alternate versions stored on the item, whichever
         /// is more. More is the safe side: it only ever demands a matching copy where a lower count would schedule the whole movie.
         /// </summary>
         private static int? JellyfinCopies(BaseItem item)

@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 {
     /// <summary>
     /// <see cref="IUserManager.GetUserById"/> answered at most once per user for the lifetime of one
-    /// request or one filter invocation. Each call reads the database on Jellyfin 10.11 and 12, and a
+    /// request or one filter invocation. Each call reads the database and a
     /// single request used to repeat it: once per Seerr title in a batch, once per item a filter falls
     /// back on, once for the admin check and again for the parental check.
     ///

@@ -766,7 +766,7 @@
     // ── Segment-data skip (primary), skip-button click (fallback) ───────────
     //
     // The server's native Media Segments API (GET /MediaSegments/{itemId},
-    // available on both 10.11 and 12) gives the exact intro/outro boundaries,
+    // built into Jellyfin) gives the exact intro/outro boundaries,
     // so the shortcut can seek straight past the segment the position is inside
     // — no button, no DOM. The visible skip-button click remains the fallback
     // for items without segment data and for third-party skip-button plugins.
@@ -1457,7 +1457,7 @@
     // Tracks are switched through the server's remote-control channel:
     // POST /Sessions/{id}/Command with SetAudioStreamIndex / SetSubtitleStreamIndex.
     // The web client routes both commands straight into its internal
-    // playbackManager (serverNotifications.js in both jellyfin-web 10.11 and 12,
+    // playbackManager (serverNotifications.js in both jellyfin-web,
     // with Index -1 meaning "subtitles off"), so no action sheet ever opens.
     // The hardened OSD menu cycle above remains the fallback for an unmoved
     // surface when the session cannot be resolved or the command fails.
@@ -1820,8 +1820,8 @@
 
     // ── DOM-free aspect ratio cycling ────────────────────────────────────────
     //
-    // Mirrors jellyfin-web's htmlVideoPlayer.setAspectRatio (identical in 10.11
-    // and 12): the mode lives in the native appSettings localStorage key
+    // Mirrors jellyfin-web's htmlVideoPlayer.setAspectRatio:
+    // the mode lives in the native appSettings localStorage key
     // `aspectRatio` (unprefixed — AppSettings.set only prefixes user-scoped
     // keys), and applying it is `object-fit` on the media element ('auto'
     // removes the property; the PGS graphical-subtitle canvas maps 'auto' to

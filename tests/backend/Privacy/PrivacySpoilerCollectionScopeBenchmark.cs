@@ -11,7 +11,7 @@ namespace JE.Tests;
 /// <summary>
 /// Opt-in server benchmark of Spoiler Guard's movie collection scope in a tag-cache strip (the walk every
 /// GET /tag-cache delta, page and full load runs): set JE_BENCH_SG_SCOPE=1 and run
-/// <c>dotnet test tests/backend -p:JellyfinTarget=jf12 --filter PrivacySpoilerCollectionScopeBenchmark --logger "console;verbosity=detailed"</c>.
+/// <c>dotnet test tests/backend --filter PrivacySpoilerCollectionScopeBenchmark --logger "console;verbosity=detailed"</c>.
 /// Without the variable it does nothing. Reports, per library size, the cold walk (nothing memoised) and the warm
 /// walk (every movie memoised) with their collection lookups; each lookup reads the collection's members, which is a
 /// library query per collection on Jellyfin 12 (here a mock, so the time shows the plugin's own cost only). Uses only

@@ -380,7 +380,7 @@ Collect evidence promptly. Then follow [Report issues](report-issues.md) for the
 
 | Error or symptom | Next step |
 | --- | --- |
-| `BUILD/HOST MISMATCH` | [Install the matching build](../installation/troubleshooting.md#wrong-plugin-build). |
+| `UNSUPPORTED JELLYFIN VERSION` | [Check which Jellyfin versions are supported](../installation/troubleshooting.md#unsupported-jellyfin-version). |
 | `index.html` access denied | [Check whether JE was removing an old script or writing a new one](../installation/troubleshooting.md#permission-issues). |
 | Plugin loaded but panel missing | [Inspect HTML and client requests](../installation/troubleshooting.md#scripts-not-loading). |
 | Bookmarks/settings fail to save | [Check the failing storage operation](../installation/troubleshooting.md#permission-issues). |

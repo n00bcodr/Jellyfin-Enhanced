@@ -17,7 +17,7 @@ Every enabled report includes these fields, even if you uncheck all three catego
 
 ??? info "How it works"
 
-    The build target is `jf10` or `jf12`. During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
+    The build target is `jf12` (releases that also supported Jellyfin 10.11 could report `jf10`). During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
 
 ## Feature toggle states
 

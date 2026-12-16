@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Linq.Expressions;
 using System.Runtime.Versioning;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced;
@@ -43,11 +42,7 @@ public class PrivacyHiddenContentPruneTests
             Users = Enumerable.Range(0, users).Select(i => new User("user" + i, "default", "default") { Id = Guid.NewGuid() }).ToArray();
             if (holdFirstPass) _releaseFirstListing.Reset();
             var userManager = new Mock<IUserManager>();
-            // Jellyfin 10.11.9+ and 12 expose GetUsers(); older 10.11 a Users property (UserManagerExtensions).
-            var parameter = Expression.Parameter(typeof(IUserManager), "u");
-            var method = typeof(IUserManager).GetMethod("GetUsers", Type.EmptyTypes);
-            Expression body = method != null ? Expression.Call(parameter, method) : Expression.Property(parameter, "Users");
-            userManager.Setup(Expression.Lambda<Func<IUserManager, IEnumerable<User>>>(body, parameter)).Returns(() =>
+            userManager.Setup(u => u.GetUsers()).Returns(() =>
             {
                 var call = Interlocked.Increment(ref _listings);
                 if (call == 1)

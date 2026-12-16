@@ -16,7 +16,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     /// Jellyfin 12 serves index.html as a plain static file with no native
     /// script-injection hook, so the plugin injects its own script by running
     /// middleware ahead of the static-file handler. This keeps script injection
-    /// self-contained and works on both Jellyfin 10.11 and 12, without writing to
+    /// self-contained without writing to
     /// the web folder (the legacy on-disk rewrite needs a writable web folder /
     /// root container and is wiped on every jellyfin-web update).
     ///

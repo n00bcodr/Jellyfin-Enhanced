@@ -35,7 +35,7 @@ The examples use `!important` where needed to beat built-in colors, inline style
 
     JE appends shared styles, pause-screen styles, and Tag Styles overrides to the document head. On Jellyfin 12 web, Custom CSS is rendered in the body, after those head styles. Equal-specificity rules can therefore win even if JE injected its style later in time.
 
-    The panel also embeds its own style element in the body. Inspect the winning declaration instead of assuming all styles have the same order, especially on Jellyfin 10.11.
+    The panel also embeds its own style element in the body. Inspect the winning declaration instead of assuming all styles have the same order.
 
 ## Pause Screen
 

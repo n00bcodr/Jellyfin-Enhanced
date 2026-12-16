@@ -112,7 +112,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var blockedIds = Helpers.Jellyseerr.JellyseerrUserImportHelper
                 .GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
-            var allUsers = _userManager.GetAllUsers().ToList();
+            var allUsers = _userManager.GetUsers().ToList();
             var jellyfinUsers = allUsers
                 .Where(u => !blockedIds.Contains(u.Id.ToString().Replace("-", ""), StringComparer.OrdinalIgnoreCase))
                 .ToList();

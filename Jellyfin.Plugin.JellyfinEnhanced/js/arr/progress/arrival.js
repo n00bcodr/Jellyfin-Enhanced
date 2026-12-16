@@ -504,8 +504,8 @@
     }
 
     /**
-     * Subscribes to Jellyfin's LibraryChanged message once per API client: Jellyfin 12's
-     * `ApiClient.subscribe`, or the 10.11 API client's `message` event.
+     * Subscribes to Jellyfin's LibraryChanged message once per API client
+     * (`ApiClient.subscribe`).
      * @returns {void}
      */
     function listen() {
@@ -517,15 +517,6 @@
             if (typeof client.subscribe === 'function') {
                 const result = client.subscribe(['LibraryChanged'], msg => onLibrary(msg?.Data));
                 off = typeof result === 'function' ? result : null;
-            } else {
-                client._callbacks = client._callbacks || {};
-                const list = client._callbacks.message = client._callbacks.message || [];
-                const handler = (e, msg) => { if (msg?.MessageType === 'LibraryChanged') onLibrary(msg.Data); };
-                list.push(handler);
-                off = () => {
-                    const at = list.indexOf(handler);
-                    if (at !== -1) list.splice(at, 1);
-                };
             }
         } catch {
             off = null;

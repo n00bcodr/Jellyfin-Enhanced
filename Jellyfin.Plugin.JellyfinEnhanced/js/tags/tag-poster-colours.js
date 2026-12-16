@@ -332,7 +332,7 @@
     /**
      * The artwork a host sits on (reads only, no layout): the card image's
      * <img> once it has loaded (Jellyfin 12), the image container's
-     * background-image once the lazy loader set it (10.11, legacy cards), or
+     * background-image once the lazy loader set it (legacy cards), or
      * an element declaring its colour (data-je-poster-rgb, the settings
      * panel's sample cards).
      * @param {HTMLElement} host

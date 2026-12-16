@@ -27,8 +27,7 @@ JE_BROWSER_LAB_URL=http://127.0.0.1:18541 npx playwright test -c tests/browser/p
 ```
 
 For deliberate baseline regeneration, add `JE_UPDATE_OVERFLOW_FIXTURES=1`
-to that command, inspect all four PNGs, then run `dotnet test tests/backend
--p:JellyfinTarget=jf12`. The browser spec reads the production group styles,
+to that command, inspect all four PNGs, then run `dotnet test tests/backend`. The browser spec reads the production group styles,
 layout CSS, container-query CSS and actual fitter; it never supplies chip
 widths to the natural regression. Other browser projects verify geometry
 without overwriting the Chromium pixel fixtures.

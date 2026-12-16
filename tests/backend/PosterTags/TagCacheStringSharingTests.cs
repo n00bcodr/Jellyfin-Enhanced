@@ -524,7 +524,7 @@ public class TagCacheStringSharingTests
 
 /// <summary>
 /// Opt-in measurement of what sharing saves on a real snapshot: set JE_BENCH_TAG_STRINGS to a tag-cache.json path and
-/// run <c>dotnet test tests/backend -p:JellyfinTarget=jf12 --filter TagCacheStringSharingBenchmark --logger "console;verbosity=detailed"</c>.
+/// run <c>dotnet test tests/backend --filter TagCacheStringSharingBenchmark --logger "console;verbosity=detailed"</c>.
 /// Without the variable it does nothing. After a warm-up, each run loads the snapshot twice, one load at a time: once the way
 /// LoadFromDisk did before this change (deserialize, then intern equal contributor lists) and once the way it does now
 /// (the sharing pass first). It reports the heap each load retains (forced full collections) and the pass time, over

@@ -12,8 +12,8 @@
  * It also never read the segment's StartTicks/EndTicks, so it could not honour
  * the real boundary; it landed wherever the native button happened to seek.
  *
- * This engine reads the native Media Segments (GET /MediaSegments/{itemId},
- * available on Jellyfin 10.10+ and 12) and seeks to the segment's exact EndTicks
+ * This engine reads the native Media Segments (GET /MediaSegments/{itemId}) and
+ * seeks to the segment's exact EndTicks
  * itself, driven by the media element's `timeupdate` event (no polling; the
  * per-tick scan is bounded by the handful of segments an item has). It mirrors
  * the native MediaSegmentManager's guards (backward-entry `lastTime > StartTicks`
@@ -468,8 +468,8 @@
     }
 
     /**
-     * Fetch the item's provider-filtered media segments via the native REST API
-     * (Jellyfin 10.10+ / 12). No cacheKey is supplied, so every item view reads
+     * Fetch the item's provider-filtered media segments via the native REST API.
+     * No cacheKey is supplied, so every item view reads
      * fresh segments.
      * @param {string} itemId
      * @returns {Promise<MediaSegment[]>}

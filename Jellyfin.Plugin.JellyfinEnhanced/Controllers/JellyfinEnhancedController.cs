@@ -1957,7 +1957,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 string.IsNullOrEmpty(config.JellyseerrUrls))
                 return StatusCode(503, "Seerr integration is not configured or enabled.");
 
-            var jellyfinUsers = _userManager.GetAllUsers()
+            var jellyfinUsers = _userManager.GetUsers()
                 .GroupBy(u => u.Id)
                 .Select(g => g.First())
                 .ToList();
@@ -2192,7 +2192,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         }
 
         /// <summary>
-        /// Which Jellyfin line this DLL was built for vs which one is running it.
+        /// Whether this build supports the running Jellyfin, and whether the plugin file was replaced.
         /// Exposes build/host compatibility for administrator diagnostics.
         /// </summary>
         [HttpGet("host-compat")]
@@ -2208,13 +2208,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             return new JsonResult(new
             {
                 builtFor = Services.HostCompatibilityService.BuiltFor,
-                hostTarget = _hostCompatibility.HostTarget,
                 hostVersion = _hostCompatibility.HostVersionString,
                 pluginVersion = JellyfinEnhanced.Instance?.Version.ToString(),
-                mismatch = _hostCompatibility.IsMismatch,
+                unsupported = _hostCompatibility.IsHostUnsupported,
                 stale = isStale,
-                expectedAsset = _hostCompatibility.ExpectedAssetName,
-                manifestUrl = Services.HostCompatibilityService.ManifestUrl,
                 message = _hostCompatibility.GetCompatibilityMessage(isStale)
             });
         }
@@ -3945,7 +3942,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                 var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var blockedIds = Helpers.Jellyseerr.JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
-                var userIds = _userManager.GetAllUsers()
+                var userIds = _userManager.GetUsers()
                     .Select(u => u.Id.ToString().Replace("-", ""))
                     .Where(id => !blockedIds.Contains(id))
                     .ToList();
@@ -15648,7 +15645,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         public IActionResult GetMaintenanceModeUsers()
         {
             if (!IsAdminUser()) return Forbid();
-            var users = _userManager.GetAllUsers()
+            var users = _userManager.GetUsers()
                 .Where(u => !u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))
                 // HasImage lets the page skip avatar requests that can only 404.
                 .Select(u => new { Id = u.Id.ToString(), u.Username, HasImage = u.ProfileImage != null })

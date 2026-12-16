@@ -54,7 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         // weaken caching, even before the OnStarting callback has run.
         public const string NoStoreHttpContextItem = "JE.Img.SpoilerNoStore";
 
-        // Image controller actions we care about. Jellyfin 10.11.x decorates
+        // Image controller actions we care about. Jellyfin decorates
         // the same C# methods with both [HttpGet] and [HttpHead(Name="HeadItemImage")];
         // Name= only affects link generation, so RouteValues["action"] for a HEAD
         // request still resolves to the GET method name. We therefore only need

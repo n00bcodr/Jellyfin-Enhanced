@@ -61,10 +61,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             {
                 _logger.Info("Jellyfin Enhanced Startup Task run successfully.");
                 var isStale = _hostCompatibility.IsStale;
-                if (_hostCompatibility.IsMismatch)
+                if (_hostCompatibility.IsHostUnsupported)
                 {
-                    // Loud on purpose: a mismatched build is a common cause of "random feature X throws" reports.
-                    _logger.Error($"BUILD/HOST MISMATCH: {_hostCompatibility.GetCompatibilityMessage(isStale, includeInstallAdvice: true)}");
+                    // Loud on purpose: an unsupported server is a common cause of "random feature X throws" reports.
+                    _logger.Error($"UNSUPPORTED JELLYFIN VERSION: {_hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
                 }
                 else if (isStale)
                 {
@@ -168,7 +168,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _ = _analyticsReportingService.ReportIfDueAsync(CancellationToken.None);
         }
 
-        // Request-time script injection (Jellyfin 10.11 & 12).
+        // Request-time script injection.
         //
         // The client <script> tag is injected into web/index.html at request time by
         // ScriptInjectionStartupFilter (and branding by BrandingAssetStartupFilter), so
