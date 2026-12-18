@@ -5,7 +5,14 @@ const path = require('node:path');
 for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
   test(`TV trailer controls fit and are operable at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.setContent('<style>body { margin: 0; background: black; color: white; font: 20px sans-serif; }</style>');
+    // Give Firefox a real document origin for the modal's history.pushState().
+    // Fulfill the navigation locally; the fixture does not need a web server.
+    const fixtureUrl = 'http://tv-trailer.test/';
+    await page.route(fixtureUrl, route => route.fulfill({
+      contentType: 'text/html',
+      body: '<style>body { margin: 0; background: black; color: white; font: 20px sans-serif; }</style>'
+    }));
+    await page.goto(fixtureUrl);
     await page.evaluate(() => {
       const state = { currentModal: null };
       window.JellyfinEnhanced = {
