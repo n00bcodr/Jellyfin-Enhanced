@@ -60,7 +60,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 108
     await page.keyboard.press('ArrowRight');
     await expect(page.locator('input[type=checkbox]')).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page.locator('input[type=checkbox]')).toBeChecked();
+    await expect(page.locator('input[type=checkbox]')).not.toBeChecked();
     await page.locator('.je-clip-next').click();
     await expect(page.locator('.je-clip-next')).toBeDisabled();
     await expect(page.locator('.je-clip-close')).toBeFocused();

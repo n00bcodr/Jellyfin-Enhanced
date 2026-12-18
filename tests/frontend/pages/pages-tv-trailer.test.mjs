@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createHarness } from '../helpers/harness.mjs';
 
-async function open(t, {loading = false, videos = ['ABCDEFGHIJK'], selected = 0} = {}) {
+async function open(t, {loading = false, videos = ['ABCDEFGHIJK'], selected = 0, saved, denied = false} = {}) {
     const state = {currentModal:null};
     const internal = { state, fetchMediaDetails: async id => ({id}), fetchRatings:async()=>null,
-        buildModalContent:()=>`<div class="modal-overlay"><button class="modal-close"></button>${videos.map(id => `<button class="trailer-item" data-video="${id}"></button>`).join('')}</div>`,
+        buildModalContent:()=>`<div class="modal-overlay"><button class="modal-close"></button>${videos.map(id => `<button class="trailer-item" title="${id}" data-video="${id}"></button>`).join('')}</div>`,
         renderActions:()=>{}, showError:assert.fail };
     const h=createHarness({JE:{internals:{moreInfoModal:internal},t:key=>key}});
     t.after(()=>h.close());
     h.load('core/ui-kit.js');
     const {window:w,document:d}=h;
+    if (saved !== undefined) w.localStorage.setItem('JE_tv_clip_auto_next:u', saved);
+    if (denied) Object.defineProperty(w, 'localStorage', {get() { throw new Error('denied'); }});
     d.documentElement.classList.add('layout-tv');
     const requests=[];
     w.ApiClient={getCurrentUserId:()=> 'u', getUrl:x=>x, ajax:async request=>{requests.push(request);return {Id:'u',Policy:{EnableMediaPlayback:false}};}};
@@ -72,6 +74,7 @@ test('end stays open, duplicate ready is inert, and explicit Play replays',async
     assert.equal(p.plays,1);
     e.onStateChange({data:1}); e.onStateChange({data:0}); e.onStateChange({data:0}); e.onReady();
     assert.ok(d.querySelector('.je-tv-clip'));
+    assert.equal(d.querySelector('.je-clip-screen').children.length,0);
     assert.equal(p.plays,1);
     d.querySelector('.je-clip-play').click();
     assert.equal(p.plays,1);
@@ -90,6 +93,7 @@ test('adjacent navigation, boundaries, and stale callbacks',async t=>{
     const old=instances[0]; old.opts.events.onReady();
     next.focus(); next.click();
     assert.equal(instances[1].opts.videoId,'abcdefghijk');
+    assert.equal(d.querySelector('.je-tv-clip').getAttribute('aria-label'),'abcdefghijk');
     assert.equal(next.disabled,true);
     assert.notEqual(d.activeElement,next);
     old.opts.events.onReady(); old.opts.events.onStateChange({data:0}); old.opts.events.onError({data:100});
@@ -100,10 +104,10 @@ test('adjacent navigation, boundaries, and stale callbacks',async t=>{
     assert.equal(calls.filter(call=>call==='destroy').length,3);
 });
 
-test('auto next is session-local, advances once and stops at last',async t=>{
+test('auto next defaults on, advances once and stops at last',async t=>{
     const {d,instances,tile}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
     const check=d.querySelector('input[type=checkbox]');
-    assert.equal(check.checked,false); check.click();
+    assert.equal(check.checked,true);
     const first=instances[0]; first.opts.events.onReady();
     first.opts.events.onStateChange({data:2}); first.opts.events.onStateChange({data:3});
     assert.equal(instances.length,1);
@@ -112,7 +116,7 @@ test('auto next is session-local, advances once and stops at last',async t=>{
     const last=instances[1]; last.opts.events.onReady(); last.opts.events.onStateChange({data:0}); last.opts.events.onReady();
     assert.equal(instances.length,2); assert.equal(last.plays,1);
     d.querySelector('.je-clip-close').click(); assert.equal(d.activeElement,tile);
-    tile.click(); assert.equal(d.querySelector('input[type=checkbox]').checked,false);
+    tile.click(); assert.equal(d.querySelector('input[type=checkbox]').checked,true);
 });
 
 test('state changes do not steal focus and remote reaches checkbox',async t=>{
@@ -123,14 +127,16 @@ test('state changes do not steal focus and remote reaches checkbox',async t=>{
     w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
     assert.equal(d.activeElement,d.querySelector('input[type=checkbox]'));
     w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
-    assert.equal(d.activeElement.checked,true);
+    assert.equal(d.activeElement.checked,false);
 });
 
 test('auto next off never advances after a natural end',async t=>{
     const {d,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    d.querySelector('input[type=checkbox]').click();
     const first=instances[0]; first.opts.events.onReady();
     first.opts.events.onStateChange({data:0}); first.opts.events.onStateChange({data:0});
     assert.equal(instances.length,1);
+    assert.equal(d.querySelector('.je-clip-screen').children.length,0);
     assert.ok(d.querySelector('.je-tv-clip'));
     assert.equal(d.querySelector('.je-clip-play').textContent,'tv_clip_play');
 });
@@ -153,7 +159,6 @@ test('blocked autoplay allows explicit play without repeated ready restarting',a
 
 test('pause, buffering and error do not advance with auto next enabled',async t=>{
     const {d,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
-    d.querySelector('input[type=checkbox]').click();
     const first=instances[0]; first.opts.events.onReady(); first.opts.events.onStateChange({data:1});
     d.querySelector('.je-clip-play').click(); assert.equal(first.pauses,1);
     first.opts.events.onStateChange({data:2}); first.opts.events.onStateChange({data:3});
@@ -204,4 +209,40 @@ test('active local playback is not interrupted',async t=>{
     w.YT={Player};await new Promise(resolve=>setTimeout(resolve,150));
     assert.match(d.body.textContent,/tv_clip_busy/);
     assert.deepEqual(calls,[]);
+});
+
+test('poll ENDED finishes once and cancels generation timers',async t=>{
+    const {d,w,instances,calls}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const timers = new Map(); let id=0;
+    w.setInterval = fn => { timers.set(++id,fn); return id; };
+    w.clearInterval = handle => timers.delete(handle);
+    const first=instances[0]; let state=1, position=5, duration=100;
+    first.getPlayerState=()=>state; first.getCurrentTime=()=>position; first.getDuration=()=>duration;
+    first.opts.events.onReady(); first.opts.events.onReady();
+    assert.equal(timers.size,1);
+    const sample=[...timers.values()][0];
+    for (const value of [2,3,1]) { state=value; sample(); }
+    position=99; sample(); position=1; sample(); duration=0; sample();
+    assert.equal(instances.length,1);
+    state=0; sample();
+    assert.equal(instances.length,2);
+    assert.equal(calls.filter(v=>v==='destroy').length,1);
+    assert.equal(timers.size,0);
+    first.opts.events.onStateChange({data:0}); first.opts.events.onError({data:100}); sample();
+    assert.equal(instances.length,2);
+    assert.equal(d.querySelector('.je-tv-clip').getAttribute('aria-label'),'LMNOPQRSTUV');
+    instances[1].opts.events.onReady(); assert.equal(timers.size,1);
+    d.querySelector('.je-clip-close').click(); assert.equal(timers.size,0);
+});
+
+test('preference restores saved booleans and survives denied storage in this client',async t=>{
+    for (const value of ['false','true','malformed']) {
+        const {d}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV'],saved:value});
+        assert.equal(d.querySelector('input[type=checkbox]').checked,value !== 'false');
+    }
+    const {d,tile}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV'],denied:true});
+    const checkbox=d.querySelector('input[type=checkbox]');
+    assert.equal(checkbox.checked,true); checkbox.click();
+    d.querySelector('.je-clip-close').click(); tile.click();
+    assert.equal(d.querySelector('input[type=checkbox]').checked,false);
 });
