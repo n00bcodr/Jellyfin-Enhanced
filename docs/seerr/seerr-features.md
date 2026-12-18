@@ -244,7 +244,7 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
-    On TV layouts, YouTube trailers play in More Info and supported external links open QR codes that can be scanned with a phone.
+    On TV layouts, YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default); supported external links open QR codes that can be scanned with a phone.
 
     On a title protected by Spoiler Guard, More Info and result cards follow your [Spoiler Guard settings](../spoiler-guard/spoiler-guard-features.md#what-spoiler-guard-protects), wherever you open them from. External links in More Info, such as **View on Seerr**, lead to the unprotected pages on those sites.
 

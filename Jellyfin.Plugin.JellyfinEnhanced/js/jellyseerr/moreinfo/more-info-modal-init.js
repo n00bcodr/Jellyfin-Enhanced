@@ -287,27 +287,8 @@ function openClip(modal, tile) {
     overlay.style.display = 'none';
     modal.appendChild(panel);
     let finished = false, generation = 0, completed = false, readyStarted = false, playing = false;
-    let player, poll, monitor, deadline, script, scriptError, blurTimer, tracePresses = 0;
+    let player, poll, monitor, deadline, script, scriptError, blurTimer;
     let invalidateProgress = () => {};
-    // Lab-only: five remote 8 presses (or ?jeClipTrace=1); no network or IDs.
-    let traceNode;
-    function enableTrace() {
-        if (traceNode) return;
-        traceNode = document.createElement('pre');
-        traceNode.style.cssText = 'position:absolute;top:1em;left:1em;z-index:10;background:#000d;color:#fff;font:14px monospace;pointer-events:none;white-space:pre';
-        panel.appendChild(traceNode);
-        trace('enabled; loop=0, no playlist');
-    }
-    const traceLines = [];
-    try {
-        if (new URLSearchParams(location.search).get('jeClipTrace') === '1') enableTrace();
-    } catch (_) { /* Diagnostics are optional. */ }
-    function trace(text) {
-        if (!traceNode) return;
-        traceLines.push(`g${generation} ${text}`);
-        if (traceLines.length > 12) traceLines.shift();
-        traceNode.textContent = traceLines.join('\n');
-    }
     const owner = activeChildDialog = { dismiss };
     const current = () => activeChildDialog === owner && !finished;
     const busy = () => document.querySelector('.youtubePlayerContainer') ||
@@ -353,9 +334,7 @@ function openClip(modal, tile) {
     }
     function onKey(e) {
         e.stopImmediatePropagation();
-        if (!e.repeat && (e.key === '8' || e.keyCode === 56 || e.keyCode === 104)) {
-            if (++tracePresses === 5) enableTrace();
-        } else if (!e.repeat) tracePresses = 0;
+
         if (JE.core.ui.isTvBackKey(e)) {
             e.preventDefault();
             JE.core.ui.swallowTvBack();
@@ -424,9 +403,8 @@ function openClip(modal, tile) {
         arm();
         load();
     }
-    function finish(token, source) {
+    function finish(token) {
         if (!current() || token !== generation || completed) return;
-        trace(`finish ${source}`);
         completed = true;
         releasePlayer();
         playing = false;
@@ -437,7 +415,7 @@ function openClip(modal, tile) {
     }
     function startMonitor(token) {
         if (monitor) return;
-        let lastState, lastPosition, referenceDuration, samples = 0, progress = 0, idle = 0;
+        let lastState, lastPosition, referenceDuration, progress = 0, idle = 0;
         invalidateProgress = () => { progress = 0; idle = 0; lastPosition = undefined; referenceDuration = undefined; };
         monitor = setInterval(() => {
             if (!current() || generation !== token || !player) return;
@@ -445,15 +423,9 @@ function openClip(modal, tile) {
             try { stateValue = player.getPlayerState?.(); } catch (_) { /* Getter unavailable. */ }
             try { position = player.getCurrentTime?.(); } catch (_) { /* Getter unavailable. */ }
             try { duration = player.getDuration?.(); } catch (_) { /* Getter unavailable. */ }
-            const pos = Number.isFinite(position) ? position.toFixed(1) : '?';
-            const dur = Number.isFinite(duration) && duration > 0 ? duration.toFixed(1) : '?';
-            const wrap = Number.isFinite(lastPosition) && Number.isFinite(position) &&
-                Number.isFinite(duration) && duration > 0 && lastPosition >= duration - 2 && position <= 2;
-            if (stateValue !== lastState || wrap || ++samples % 8 === 0) {
-                trace(`poll s=${Number.isFinite(stateValue) ? stateValue : '?'} ${pos}/${dur}${wrap ? ' near-end->start' : ''}`);
-            }
-            if (stateValue === 0) return finish(token, 'poll-ended');
-            // An in-frame seek can imitate this reset; bound stale evidence.
+            if (stateValue === 0) return finish(token);
+            // ENDED is authoritative, but some embeds reset near the end without it.
+            // An intentional in-frame seek from near the end to the start can resemble a reset.
             const valid = Number.isFinite(position) && position >= 0 &&
                 Number.isFinite(duration) && duration > 2 && position <= duration + 0.25;
             const stable = valid && Number.isFinite(referenceDuration) && Math.abs(duration - referenceDuration) <= 0.25;
@@ -461,7 +433,7 @@ function openClip(modal, tile) {
             const delta = position - lastPosition;
             if (stable && active && progress >= 2 && idle <= 6 &&
                 lastPosition >= duration - 2 && position <= 2 && delta < -1.5)
-                return finish(token, 'confirmed-reset');
+                return finish(token);
             if (!stable || !active || delta < -0.05 || delta > 1.5) {
                 progress = 0;
                 idle = 0;
@@ -478,7 +450,7 @@ function openClip(modal, tile) {
     }
     function blocked() {
         if (!current()) return;
-        trace('autoplay blocked');
+
         clearTimeout(deadline);
         playing = false;
         playButton.disabled = false;
@@ -489,7 +461,7 @@ function openClip(modal, tile) {
         if (!current()) return;
         if (completed) return navigate(index);
         arm();
-        trace('play request');
+
         try { player.playVideo(); } catch (_) { networkError(); }
     }
     playButton.onclick = () => {
@@ -514,7 +486,7 @@ function openClip(modal, tile) {
                 events: {
                     onReady: () => {
                         if (!valid() || completed) return;
-                        trace('ready');
+
                         startMonitor(token);
                         if (readyStarted) return;
                         readyStarted = true;
@@ -524,10 +496,10 @@ function openClip(modal, tile) {
                     onAutoplayBlocked: () => { if (valid() && !completed) blocked(); },
                     onStateChange: e => {
                         if (!valid()) return;
-                        trace(`event s=${Number.isFinite(e.data) ? e.data : '?'}`);
+
                         if (e.data === 2) invalidateProgress();
                         if (e.data === 0) {
-                            finish(token, 'event-ended');
+                            finish(token);
                         } else if (!completed && (e.data === 1 || e.data === 2)) {
                             clearTimeout(deadline);
                             status.textContent = '';
@@ -539,7 +511,7 @@ function openClip(modal, tile) {
                     },
                     onError: e => {
                         if (!valid()) return;
-                        trace(`error=${Number.isFinite(e.data) ? e.data : '?'}`);
+
                         if (e.data === 101 || e.data === 150) fail(JE.t('tv_clip_denied'));
                         else fail(JE.t('tv_clip_unavailable'));
                     }
@@ -548,12 +520,7 @@ function openClip(modal, tile) {
             const frame = player.getIframe?.();
             if (frame) {
                 frame.tabIndex = -1;
-                if (traceNode) {
-                    try {
-                        const params = new URL(frame.src).searchParams;
-                        trace(`iframe loop=${params.get('loop') || '-'} playlist=${params.has('playlist') ? 'yes' : 'no'}`);
-                    } catch (_) { trace('iframe config unavailable'); }
-                }
+
             }
         } catch (_) { if (valid()) networkError(); }
     }
