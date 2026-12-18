@@ -654,8 +654,14 @@ const css = `
             width: min(96vw, 156.44vh); height: min(54vw, 88vh); min-width: 200px; min-height: 200px;
         }
         .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
+        .je-tv-clip .je-clip-controls { display: flex; flex-wrap: nowrap; align-items: center;
+            justify-content: center; gap: .3em; max-width: 100%; white-space: nowrap; }
+        .je-tv-clip .je-clip-controls svg { display: block; width: 1.2em; height: 1.2em; fill: currentColor; }
+        .je-tv-clip .je-clip-controls label { display: inline-flex; align-items: center; gap: .3em; padding: .5em; cursor: pointer; }
+        .je-tv-clip .je-clip-controls input:focus { outline: 3px solid white; outline-offset: 3px; }
         .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;
-            font: inherit; margin: .7em; padding: .6em 1.2em; cursor: pointer; }
+            font: inherit; margin: .25em 0; padding: .45em .7em; cursor: pointer; }
+        .je-tv-clip button:disabled { opacity: .45; cursor: default; }
         .je-tv-clip button:focus, .je-more-info-modal button.trailer-item:focus {
             outline: 3px solid white; outline-offset: -3px; background: #005479;
         }

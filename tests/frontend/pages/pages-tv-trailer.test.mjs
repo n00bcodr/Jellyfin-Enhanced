@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createHarness } from '../helpers/harness.mjs';
 
-async function open(t, {loading = false} = {}) {
+async function open(t, {loading = false, videos = ['ABCDEFGHIJK'], selected = 0} = {}) {
     const state = {currentModal:null};
     const internal = { state, fetchMediaDetails: async id => ({id}), fetchRatings:async()=>null,
-        buildModalContent:()=>'<div class="modal-overlay"><button class="modal-close"></button><button class="trailer-item" data-video="ABCDEFGHIJK"></button></div>',
+        buildModalContent:()=>`<div class="modal-overlay"><button class="modal-close"></button>${videos.map(id => `<button class="trailer-item" data-video="${id}"></button>`).join('')}</div>`,
         renderActions:()=>{}, showError:assert.fail };
     const h=createHarness({JE:{internals:{moreInfoModal:internal},t:key=>key}});
     t.after(()=>h.close());
@@ -16,14 +16,15 @@ async function open(t, {loading = false} = {}) {
     const requests=[];
     w.ApiClient={getCurrentUserId:()=> 'u', getUrl:x=>x, ajax:async request=>{requests.push(request);return {Id:'u',Policy:{EnableMediaPlayback:false}};}};
     const calls=[];
-    const Player=class {constructor(el,opts){calls.push(opts);this.destroy=()=>calls.push('destroy');}};
+    const instances=[];
+    const Player=class {constructor(el,opts){calls.push(opts);instances.push(this);this.opts=opts;this.plays=0;this.pauses=0;this.seeks=[];this.destroy=()=>calls.push('destroy');this.playVideo=()=>this.plays++;this.pauseVideo=()=>this.pauses++;this.seekTo=(...args)=>this.seeks.push(args);}};
     if (!loading) w.YT={Player};
     w.NativeShell={openUrl:assert.fail};
     h.load('jellyseerr/moreinfo/more-info-modal-init.js');
     await h.JE.jellyseerrMoreInfo.open(1,'movie');
-    const tile=d.querySelector('.trailer-item');
+    const tile=d.querySelectorAll('.trailer-item')[selected];
     tile.focus();tile.click();tile.click();await tick();
-    return {d,w,tile,calls,requests,Player};
+    return {d,w,tile,calls,requests,Player,instances};
 }
 
 test('TV trailer does not request or depend on Jellyfin playback permission',async t=>{
@@ -59,6 +60,142 @@ test('remote can pause and resume without entering the frame',async t=>{
     assert.match(d.body.textContent,/tv_clip_pause/);
     calls[0].events.onStateChange({data:2});
     assert.match(d.body.textContent,/tv_clip_play/);
+});
+
+test('end stays open, duplicate ready is inert, and explicit Play replays',async t=>{
+    const {d,instances}=await open(t);
+    const p=instances[0], e=p.opts.events;
+    assert.equal(p.opts.playerVars.loop,0);
+    assert.equal(d.querySelector('.je-clip-prev'),null);
+    assert.equal(d.querySelector('input[type=checkbox]'),null);
+    e.onReady(); e.onReady();
+    assert.equal(p.plays,1);
+    e.onStateChange({data:1}); e.onStateChange({data:0}); e.onStateChange({data:0}); e.onReady();
+    assert.ok(d.querySelector('.je-tv-clip'));
+    assert.equal(p.plays,1);
+    d.querySelector('.je-clip-play').click();
+    assert.equal(p.plays,1);
+    assert.equal(instances.length,2);
+    instances[1].opts.events.onReady();
+    assert.equal(instances[1].plays,1);
+    assert.equal(instances[1].opts.videoId,p.opts.videoId);
+    e.onStateChange({data:0}); e.onReady();
+    assert.equal(instances.length,2);
+});
+
+test('adjacent navigation, boundaries, and stale callbacks',async t=>{
+    const {d,instances,calls}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV','abcdefghijk'],selected:1});
+    const prev=d.querySelector('.je-clip-prev'), next=d.querySelector('.je-clip-next');
+    assert.equal(prev.disabled,false); assert.equal(next.disabled,false);
+    const old=instances[0]; old.opts.events.onReady();
+    next.focus(); next.click();
+    assert.equal(instances[1].opts.videoId,'abcdefghijk');
+    assert.equal(next.disabled,true);
+    assert.notEqual(d.activeElement,next);
+    old.opts.events.onReady(); old.opts.events.onStateChange({data:0}); old.opts.events.onError({data:100});
+    assert.equal(instances.length,2);
+    prev.click(); assert.equal(instances[2].opts.videoId,'LMNOPQRSTUV');
+    prev.click(); assert.equal(instances[3].opts.videoId,'ABCDEFGHIJK');
+    assert.equal(prev.disabled,true);
+    assert.equal(calls.filter(call=>call==='destroy').length,3);
+});
+
+test('auto next is session-local, advances once and stops at last',async t=>{
+    const {d,instances,tile}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const check=d.querySelector('input[type=checkbox]');
+    assert.equal(check.checked,false); check.click();
+    const first=instances[0]; first.opts.events.onReady();
+    first.opts.events.onStateChange({data:2}); first.opts.events.onStateChange({data:3});
+    assert.equal(instances.length,1);
+    first.opts.events.onStateChange({data:0}); first.opts.events.onStateChange({data:0});
+    assert.equal(instances.length,2); assert.equal(check.checked,true);
+    const last=instances[1]; last.opts.events.onReady(); last.opts.events.onStateChange({data:0}); last.opts.events.onReady();
+    assert.equal(instances.length,2); assert.equal(last.plays,1);
+    d.querySelector('.je-clip-close').click(); assert.equal(d.activeElement,tile);
+    tile.click(); assert.equal(d.querySelector('input[type=checkbox]').checked,false);
+});
+
+test('state changes do not steal focus and remote reaches checkbox',async t=>{
+    const {d,w,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const next=d.querySelector('.je-clip-next'); next.focus();
+    instances[0].opts.events.onReady(); instances[0].opts.events.onStateChange({data:1});
+    assert.equal(d.activeElement,next);
+    w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    assert.equal(d.activeElement,d.querySelector('input[type=checkbox]'));
+    w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    assert.equal(d.activeElement.checked,true);
+});
+
+test('auto next off never advances after a natural end',async t=>{
+    const {d,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const first=instances[0]; first.opts.events.onReady();
+    first.opts.events.onStateChange({data:0}); first.opts.events.onStateChange({data:0});
+    assert.equal(instances.length,1);
+    assert.ok(d.querySelector('.je-tv-clip'));
+    assert.equal(d.querySelector('.je-clip-play').textContent,'tv_clip_play');
+});
+
+test('playing reported before ready does not cause a second start',async t=>{
+    const {instances}=await open(t);
+    const first=instances[0];
+    first.opts.events.onStateChange({data:1});
+    first.opts.events.onReady(); first.opts.events.onReady();
+    assert.equal(first.plays,0);
+});
+
+test('blocked autoplay allows explicit play without repeated ready restarting',async t=>{
+    const {d,instances}=await open(t);
+    const first=instances[0]; first.opts.events.onReady(); first.opts.events.onAutoplayBlocked();
+    assert.match(d.body.textContent,/tv_clip_blocked/);
+    first.opts.events.onReady(); assert.equal(first.plays,1);
+    d.querySelector('.je-clip-play').click(); assert.equal(first.plays,2);
+});
+
+test('pause, buffering and error do not advance with auto next enabled',async t=>{
+    const {d,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    d.querySelector('input[type=checkbox]').click();
+    const first=instances[0]; first.opts.events.onReady(); first.opts.events.onStateChange({data:1});
+    d.querySelector('.je-clip-play').click(); assert.equal(first.pauses,1);
+    first.opts.events.onStateChange({data:2}); first.opts.events.onStateChange({data:3});
+    first.opts.events.onError({data:101}); first.opts.events.onStateChange({data:0});
+    assert.equal(instances.length,1);
+    assert.match(d.body.textContent,/tv_clip_denied/);
+});
+
+test('Back restores focus and late callbacks cannot restart or advance',async t=>{
+    const {d,w,tile,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const first=instances[0]; first.opts.events.onReady();
+    w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(d.querySelector('.je-tv-clip'),null); assert.equal(d.activeElement,tile);
+    first.opts.events.onReady(); first.opts.events.onStateChange({data:0});
+    assert.equal(first.plays,1); assert.equal(instances.length,1);
+});
+
+test('rapid navigation while API loads selects only the final valid trailer',async t=>{
+    const {d,w,Player,instances}=await open(t,{loading:true,videos:['ABCDEFGHIJK','LMNOPQRSTUV','abcdefghijk']});
+    d.querySelector('.je-clip-next').click(); d.querySelector('.je-clip-next').click();
+    w.YT={Player}; await new Promise(resolve=>setTimeout(resolve,150));
+    assert.equal(instances.length,1); assert.equal(instances[0].opts.videoId,'abcdefghijk');
+});
+
+test('navigation skips invalid rendered IDs and retains displayed order',async t=>{
+    const {d,instances}=await open(t,{videos:['ABCDEFGHIJK','bad','LMNOPQRSTUV']});
+    const next=d.querySelector('.je-clip-next');
+    assert.equal(next.getAttribute('aria-label'),'tv_clip_next');
+    assert.equal(d.querySelector('.je-clip-prev').getAttribute('aria-label'),'tv_clip_previous');
+    assert.equal(d.querySelector('input[type=checkbox]').parentElement.textContent,'tv_clip_auto_next');
+    next.click();
+    assert.equal(instances.length,2);
+    assert.equal(instances[1].opts.videoId,'LMNOPQRSTUV');
+    assert.equal(next.disabled,true);
+});
+
+test('dismissing while loading suppresses late player creation',async t=>{
+    const {d,w,tile,Player,instances}=await open(t,{loading:true,videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    d.querySelector('.je-clip-close').click();
+    assert.equal(d.activeElement,tile);
+    w.YT={Player}; await new Promise(resolve=>setTimeout(resolve,150));
+    assert.equal(instances.length,0);
 });
 
 test('active local playback is not interrupted',async t=>{
