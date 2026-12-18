@@ -260,8 +260,33 @@ test('LG near-end buffering reset confirms completion once',async t=>{
     assert.equal(instances.length,2); assert.equal(calls.filter(v=>v==='destroy').length,1);
 });
 
-test('reset inference rejects discontinuity, pause, unstable duration and unconfirmed reset',async t=>{
-    for (const kind of ['seek','pause','duration','unconfirmed','auto-off']) {
+test('LG repeated positions and multiple buffering samples finish immediately on reset',async t=>{
+    const {w,instances,calls}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const timers=new Map();let id=0;w.setInterval=fn=>{timers.set(++id,fn);return id;};w.clearInterval=x=>timers.delete(x);
+    const p=instances[0];let state=1,position=15,duration=17.6;
+    p.getPlayerState=()=>state;p.getCurrentTime=()=>position;p.getDuration=()=>duration;
+    p.opts.events.onReady();p.opts.events.onStateChange({data:1});const sample=[...timers.values()][0];
+    for (const [s,n] of [[1,15],[1,15],[1,15.5],[3,15.5],[3,15.5],[1,16],[1,16],[1,16.5],[3,16.5],[3,17],[1,17.2],[3,1.3]]) {state=s;position=n;sample();}
+    assert.equal(instances.length,2);sample();p.opts.events.onStateChange({data:0});
+    assert.equal(instances.length,2);assert.equal(calls.filter(v=>v==='destroy').length,1);
+});
+
+test('stale evidence and buffering alone do not infer completion',async t=>{
+    for (const kind of ['stale','buffer-only']) {
+        const {d,w,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+        const timers=new Map();let id=0;w.setInterval=fn=>{timers.set(++id,fn);return id;};w.clearInterval=x=>timers.delete(x);
+        const p=instances[0];let state=kind==='stale'?1:3,position=15,duration=17.6;
+        p.getPlayerState=()=>state;p.getCurrentTime=()=>position;p.getDuration=()=>duration;
+        p.opts.events.onReady();const sample=[...timers.values()][0];
+        for (const n of [15,16,17]) {position=n;sample();}
+        if(kind==='stale') for(let i=0;i<7;i++) sample();
+        position=1;sample();assert.equal(instances.length,1,kind);
+        d.querySelector('.je-clip-close').click();
+    }
+});
+
+test('reset inference rejects discontinuity, pause and unstable duration',async t=>{
+    for (const kind of ['seek','pause','duration','auto-off']) {
         const {d,w,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
         const timers=new Map();let id=0;w.setInterval=fn=>{timers.set(++id,fn);return id;};w.clearInterval=x=>timers.delete(x);
         if(kind==='auto-off') d.querySelector('input[type=checkbox]').click();
@@ -273,7 +298,7 @@ test('reset inference rejects discontinuity, pause, unstable duration and unconf
         if(kind==='duration') duration=20;
         if(kind==='seek') {position=8;sample(); position=17.2;sample();}
         state=3;position=0;sample();
-        if(kind!=='unconfirmed') {state=1;position=.2;sample();}
+        state=1;position=.2;sample();
         assert.equal(instances.length,1,kind);
         if(kind==='auto-off') {assert.equal(d.querySelector('.je-clip-screen').children.length,0);d.querySelector('.je-clip-play').click();assert.equal(instances.length,2);}
         d.querySelector('.je-clip-close').click();
