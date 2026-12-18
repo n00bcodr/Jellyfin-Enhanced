@@ -288,6 +288,7 @@ function openClip(modal, tile) {
     modal.appendChild(panel);
     let finished = false, generation = 0, completed = false, readyStarted = false, playing = false;
     let player, poll, monitor, deadline, script, scriptError, blurTimer, tracePresses = 0;
+    let invalidateProgress = () => {};
     // Lab-only: five remote 8 presses (or ?jeClipTrace=1); no network or IDs.
     let traceNode;
     function enableTrace() {
@@ -323,6 +324,7 @@ function openClip(modal, tile) {
         clearInterval(poll);
         clearInterval(monitor);
         monitor = null;
+        invalidateProgress = () => {};
         clearTimeout(deadline);
         script?.removeEventListener('error', scriptError);
         const old = player;
@@ -435,7 +437,8 @@ function openClip(modal, tile) {
     }
     function startMonitor(token) {
         if (monitor) return;
-        let lastState, lastPosition, samples = 0;
+        let lastState, lastPosition, lastDuration, samples = 0, progress = 0, pendingReset = false;
+        invalidateProgress = () => { progress = 0; pendingReset = false; lastPosition = undefined; lastDuration = undefined; };
         monitor = setInterval(() => {
             if (!current() || generation !== token || !player) return;
             let stateValue, position, duration;
@@ -449,10 +452,31 @@ function openClip(modal, tile) {
             if (stateValue !== lastState || wrap || ++samples % 8 === 0) {
                 trace(`poll s=${Number.isFinite(stateValue) ? stateValue : '?'} ${pos}/${dur}${wrap ? ' near-end->start' : ''}`);
             }
+            if (stateValue === 0) return finish(token, 'poll-ended');
+            // Infer the observed LG reset only after ordinary forward samples and a
+            // second near-zero PLAYING sample; a deliberate seek can still mimic it.
+            const valid = Number.isFinite(position) && position >= 0 &&
+                Number.isFinite(duration) && duration > 2 && position <= duration + 0.25;
+            const stable = valid && Number.isFinite(lastDuration) && Math.abs(duration - lastDuration) <= 0.25;
+            const delta = position - lastPosition;
+            if (pendingReset) {
+                if (stable && stateValue === 1 && position <= 2 && delta >= 0.05 && delta <= 1.5)
+                    return finish(token, 'confirmed-reset');
+                pendingReset = false;
+                progress = 0;
+            } else if (stable && progress >= 3 && lastState === 1 &&
+                       (stateValue === 1 || stateValue === 3) &&
+                       lastPosition >= duration - 2 && position <= 0.5) {
+                pendingReset = true;
+                trace('reset candidate');
+            } else if (stable && stateValue === 1 && lastState === 1 && delta >= 0.05 && delta <= 1.5) {
+                progress++;
+            } else {
+                progress = 0;
+            }
             lastState = stateValue;
-            lastPosition = position;
-            // A seek can mimic a wrap; only the documented ENDED state is decisive.
-            if (stateValue === 0) finish(token, 'poll-ended');
+            lastPosition = valid ? position : undefined;
+            lastDuration = valid ? duration : undefined;
         }, 500);
     }
     function blocked() {
@@ -473,6 +497,7 @@ function openClip(modal, tile) {
     }
     playButton.onclick = () => {
         if (playing) {
+            invalidateProgress();
             try { player.pauseVideo(); } catch (_) { networkError(); }
         } else play();
     };
@@ -503,6 +528,7 @@ function openClip(modal, tile) {
                     onStateChange: e => {
                         if (!valid()) return;
                         trace(`event s=${Number.isFinite(e.data) ? e.data : '?'}`);
+                        if (e.data === 2) invalidateProgress();
                         if (e.data === 0) {
                             finish(token, 'event-ended');
                         } else if (!completed && (e.data === 1 || e.data === 2)) {

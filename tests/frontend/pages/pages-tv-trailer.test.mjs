@@ -246,3 +246,36 @@ test('preference restores saved booleans and survives denied storage in this cli
     d.querySelector('.je-clip-close').click(); tile.click();
     assert.equal(d.querySelector('input[type=checkbox]').checked,false);
 });
+
+test('LG near-end buffering reset confirms completion once',async t=>{
+    const {w,instances,calls}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+    const timers=new Map(); let id=0;
+    w.setInterval=fn=>{timers.set(++id,fn); return id;}; w.clearInterval=x=>timers.delete(x);
+    const p=instances[0]; let state=1, position=15.5, duration=17.6;
+    p.getPlayerState=()=>state; p.getCurrentTime=()=>position; p.getDuration=()=>duration;
+    p.opts.events.onReady(); p.opts.events.onStateChange({data:1});
+    const sample=[...timers.values()][0]; sample(); position=16; sample(); position=16.5; sample(); position=17.2; sample();
+    state=3; position=0; sample(); state=1; position=.2; sample();
+    assert.equal(instances.length,2); sample(); p.opts.events.onStateChange({data:0});
+    assert.equal(instances.length,2); assert.equal(calls.filter(v=>v==='destroy').length,1);
+});
+
+test('reset inference rejects discontinuity, pause, unstable duration and unconfirmed reset',async t=>{
+    for (const kind of ['seek','pause','duration','unconfirmed','auto-off']) {
+        const {d,w,instances}=await open(t,{videos:['ABCDEFGHIJK','LMNOPQRSTUV']});
+        const timers=new Map();let id=0;w.setInterval=fn=>{timers.set(++id,fn);return id;};w.clearInterval=x=>timers.delete(x);
+        if(kind==='auto-off') d.querySelector('input[type=checkbox]').click();
+        const p=instances[0];let state=1,position=15.5,duration=17.6;
+        p.getPlayerState=()=>state;p.getCurrentTime=()=>position;p.getDuration=()=>duration;
+        p.opts.events.onReady();p.opts.events.onStateChange({data:1});const sample=[...timers.values()][0];
+        sample();for (const n of [16,16.5,17.2]) {position=n;sample();}
+        if(kind==='pause') p.opts.events.onStateChange({data:2});
+        if(kind==='duration') duration=20;
+        if(kind==='seek') {position=8;sample(); position=17.2;sample();}
+        state=3;position=0;sample();
+        if(kind!=='unconfirmed') {state=1;position=.2;sample();}
+        assert.equal(instances.length,1,kind);
+        if(kind==='auto-off') {assert.equal(d.querySelector('.je-clip-screen').children.length,0);d.querySelector('.je-clip-play').click();assert.equal(instances.length,2);}
+        d.querySelector('.je-clip-close').click();
+    }
+});
