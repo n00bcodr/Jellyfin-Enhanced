@@ -18,16 +18,47 @@ const imdb = 'https://www.imdb.com/title/tt1234567';
 test('TV phone links accept public title routes only', t => {
     const { internal: { phoneProvider } } = setup(t);
     for (const [provider, url] of [
-        ['IMDb', imdb], ['TMDB', 'https://www.themoviedb.org/tv/1?language=en'],
+        ['IMDb', imdb], ['SIMKL', 'https://api.simkl.com/redirect?to=Simkl&imdb=tt0133093'],
+        ['SIMKL', 'https://api.simkl.com/redirect?to=Simkl&imdb=tt0903747'],
+        ['TMDB', 'https://www.themoviedb.org/tv/1?language=en'],
         ['TheTVDB', 'https://www.thetvdb.com/?tab=series&id=1'],
         ['Rotten Tomatoes', 'https://www.rottentomatoes.com/tv/series/s1'],
         ['Letterboxd', 'https://letterboxd.com/tmdb/1'], ['Trakt', 'https://trakt.tv/search/tmdb/1?id_type=show']
     ]) assert.equal(phoneProvider(url), provider);
     for (const url of [null, imdb + '?next=x', imdb + '#', imdb + '\n', imdb.replace('https:', 'http:'),
         imdb.replace('imdb.com', 'imdb.com.example.org'), imdb.replace('www.', 'other@www.'),
-        'https://api.simkl.com/redirect', 'https://www.rottentomatoes.com/m/' + 'a'.repeat(256)]) {
+        'https://api.simkl.com/redirect', 'https://api.simkl.com/redirect?to=Simkl&imdb=',
+        'https://api.simkl.com/redirect?to=Simkl&imdb=tt123',
+        'https://api.simkl.com/redirect?to=Simkl&imdb=tt1234567&next=x',
+        'https://api.simkl.com/redirect?to=Other&imdb=tt1234567',
+        'https://api.simkl.com/redirect?imdb=tt1234567&to=Simkl',
+        'http://api.simkl.com/redirect?to=Simkl&imdb=tt1234567',
+        'https://api.simkl.com.example.org/redirect?to=Simkl&imdb=tt1234567',
+        'https://www.rottentomatoes.com/m/' + 'a'.repeat(256)]) {
         assert.equal(phoneProvider(url), null);
     }
+});
+
+test('SIMKL facts use the exact title URL on TV and preserve non-TV links', t => {
+    const { JE, document, internal } = setup(t);
+    JE.seerrStatus = { MEDIA: { AVAILABLE: 5 } };
+    for (const [type, id] of [['movie', 'tt0133093'], ['tv', 'tt0903747']]) {
+        const data = { externalIds: { imdbId: id, tvdbId: 42 } };
+        const url = `https://api.simkl.com/redirect?to=Simkl&imdb=${id}`;
+        const root = document.createElement('div');
+        root.innerHTML = internal.buildMediaFacts(data, type, 1);
+        assert.equal(root.querySelector('button.simkl').dataset.qr, url);
+        document.documentElement.classList.remove('layout-tv');
+        root.innerHTML = internal.buildMediaFacts(data, type, 1);
+        assert.equal(root.querySelector('a.simkl').getAttribute('href'), url);
+        if (type === 'tv') assert.equal(root.querySelector('a.tvdb').getAttribute('href'), 'https://www.thetvdb.com/?tab=series&id=42');
+        document.documentElement.classList.add('layout-tv');
+    }
+    const root = document.createElement('div');
+    root.innerHTML = internal.buildMediaFacts({externalIds:{imdbId:'invalid'}}, 'movie', 1);
+    assert.ok(root.querySelector('span.simkl'));
+    root.innerHTML = internal.buildMediaFacts({externalIds:{}}, 'movie', 1);
+    assert.equal(root.querySelector('.simkl'), null);
 });
 
 test('TV QR revalidates the target and restores focus after each Back', async t => {

@@ -4,6 +4,22 @@
  * converters and output helpers. Infinite loops use for (;;) for lint.
  * Wrapped for the More Info lazy group.
  *
+ * Reproduce in a temporary directory with npm pack --ignore-scripts
+ * qrcode-generator@2.0.4. Extract package/dist/qrcode.mjs (SHA-256
+ * ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0).
+ * Keep this notice, strict IIFE and final assignment. Between the strict
+ * directive and the blank line before the assignment, copy upstream lines
+ * 18-384 (inclusive, one-based), dropping export from const qrcode. Insert:
+ *     if (mode && mode !== 'Byte') throw new Error('Expected byte mode');
+ *     const newData = qr8BitByte(data);
+ * Append lines 406-451, 728-742, 814-1595 and 1716-1744 in order. Replace
+ * both while (true) with for (;;), trim trailing spaces and use LF. Compare
+ * byte-for-byte before updating. For a new release review the upstream diff,
+ * integrity and license; reselect by function rather than line offsets, update
+ * this notice and recipe, run TV QR tests and independently decode short and
+ * long URLs from rendered pixels before merging. Only pass validated printable
+ * ASCII URLs. Canvas rendering and the four-module border belong to the dialog.
+ *
  * qrcode-generator 2.0.4 — MIT License
  * Copyright (c) 2009 Kazuhiko Arase
  * https://github.com/kazuhikoarase/qrcode-generator

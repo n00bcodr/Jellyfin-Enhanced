@@ -651,7 +651,7 @@ const css = `
             width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
         }
         .je-tv-clip .je-clip-screen {
-            width: 88vw; height: 65vh; min-width: 200px; min-height: 200px;
+            width: min(96vw, 156.44vh); height: min(54vw, 88vh); min-width: 200px; min-height: 200px;
         }
         .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
         .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;

@@ -309,7 +309,7 @@ function openClip(modal, tile) {
     }
     function networkError() {
         if (script?.dataset.jeClip) script.remove();
-        fail(JE.t('tv_clip_network'));
+        fail(JE.t('tv_clip_unavailable'));
     }
     function arm() {
         clearTimeout(deadline);
@@ -354,7 +354,7 @@ function openClip(modal, tile) {
                     },
                     onError: e => {
                         if (e.data === 101 || e.data === 150) fail(JE.t('tv_clip_denied'));
-                        else if (e.data === 153) fail(JE.t('tv_clip_identity'));
+                        else if (e.data === 153) fail(JE.t('tv_clip_unavailable'));
                         else fail(JE.t('tv_clip_unavailable'));
                     }
                 }
@@ -387,19 +387,7 @@ function openClip(modal, tile) {
     if (busy()) return fail(JE.t('tv_clip_busy'));
     if (window.innerWidth < 240 || window.innerHeight < 380) return fail(JE.t('tv_clip_unavailable'));
     arm();
-    // Do not trust a cached policy after an administrator changed access.
-    (async () => {
-        try {
-            const api = window.ApiClient;
-            const id = api.getCurrentUserId();
-            if (!id) throw new Error();
-            const me = await api.ajax({type:'GET', url:api.getUrl('/Users/Me'), dataType:'json', cache:false});
-            if (!current()) return;
-            if (api !== window.ApiClient || api.getCurrentUserId() !== id || me?.Id !== id
-                || me.Policy?.EnableMediaPlayback !== true) throw new Error();
-            load();
-        } catch (_) { fail(JE.t('tv_clip_policy')); }
-    })();
+    load();
 }
 
 /** Show the modal with media information. */
@@ -650,11 +638,11 @@ function closeCurrentModal() {
     moreInfoModal.close = () => closeModal(true);
 
     window.addEventListener('popstate', function() {
-    if (activeChildDialog) {
-        activeChildDialog.dismiss();
-        history.pushState(null, '', location.href);
-        return;
-    }
+        if (activeChildDialog) {
+            activeChildDialog.dismiss();
+            history.pushState(null, '', location.href);
+            return;
+        }
         if (!historyEntryActive) return;
         // A dialog stacked above the modal closes first and keeps this entry.
         if (document.body.classList.contains('jellyseerr-modal-is-open')) return;
