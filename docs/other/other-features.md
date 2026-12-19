@@ -488,7 +488,7 @@ After you have picked triggers:
 
 ### Request budget
 
-DoesTheDogDie's free tier allows 5,000 requests a month for the whole server and is for non-commercial use only. JE keeps requests low:
+DoesTheDogDie's free tier allows 1,000 requests a month for the whole server and is for non-commercial use only. Some keys have a higher allowance; the DoesTheDogDie card on the Overview tab shows what yours reports. JE keeps requests low:
 
 - One shared cache serves every user, and your personal trigger filter is applied in the browser, so it costs nothing.
 - A title that has not been opened before costs two requests. After that it costs none: results are kept for 30 days, and a title DoesTheDogDie does not know is remembered for 14 days.
