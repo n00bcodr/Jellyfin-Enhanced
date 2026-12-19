@@ -630,6 +630,47 @@ const css = `
             text-overflow: ellipsis;
         }
 
+        .je-more-info-modal .je-phone {
+            box-sizing: border-box; padding: 2vh 2vw; max-width: 98vw; max-height: 98vh;
+            display: flex; flex-direction: column; align-items: center; overflow: auto;
+            border: 1px solid #42556a; border-radius: 1em; background: #101b26; color: white;
+            text-align: center; font-size: clamp(14px, 2.8vh, 30px); line-height: 1.3;
+        }
+        .je-phone strong { font-size: 1.28em; }
+        .je-phone small { color: #c4deef; font-size: .95em; }
+        .je-phone canvas { flex: none; margin: 1.5vh 0; image-rendering: pixelated; }
+        .je-phone button { margin-top: 1.4vh; padding: .38em 2em; background: #075685;
+            border: none; border-radius: .4em; color: white; font: inherit; cursor: pointer; }
+        .je-more-info-modal button[data-qr] { border: none; color: inherit; font: inherit; cursor: pointer; background: transparent; }
+        .je-more-info-modal button.je-more-info-fact { padding: 0; background: transparent; }
+        .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
+            outline: 3px solid white; outline-offset: 2px; opacity: 1;
+        }
+        .je-more-info-modal .je-tv-clip {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
+        }
+        .je-tv-clip .je-clip-screen {
+            width: min(96vw, 156.44vh); height: min(54vw, 88vh); min-width: 200px; min-height: 200px;
+        }
+        .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
+        .je-tv-clip .je-clip-controls { display: flex; flex-wrap: nowrap; align-items: center;
+            justify-content: center; gap: .3em; max-width: 100%; white-space: nowrap; }
+        .je-tv-clip .je-clip-controls svg { display: block; width: 1.2em; height: 1.2em; fill: currentColor; }
+        .je-tv-clip .je-clip-controls label { display: inline-flex; align-items: center; gap: .3em; padding: .5em; cursor: pointer; }
+        .je-tv-clip .je-clip-controls input:focus { outline: 3px solid white; outline-offset: 3px; }
+        .je-tv-clip button { background: #30343c; color: white; border: 0; border-radius: .4em;
+            font: inherit; margin: .25em 0; padding: .45em .7em; cursor: pointer; }
+        .je-tv-clip button:disabled { opacity: .45; cursor: default; }
+        .je-tv-clip button:focus, .je-more-info-modal button.trailer-item:focus {
+            outline: 3px solid white; outline-offset: -3px; background: #005479;
+        }
+        .je-more-info-modal button.trailer-item { font: inherit; text-align: left; padding: 0; }
+        .je-more-info-modal .je-clip-unavailable { max-width: 18em; flex-shrink: 0; }
+        .je-more-info-modal span.je-more-info-fact.imdb,
+        .je-more-info-modal span[title="IMDb Rating"] {
+            width: auto; height: auto; cursor: default; white-space: nowrap; padding: .3em;
+        }
         .je-more-info-modal .trailers-section {
             margin-bottom: 1rem;
         }
@@ -977,7 +1018,7 @@ const css = `
             flex-wrap: wrap;
         }
 
-        .je-more-info-media-facts-row a {
+        .je-more-info-media-facts-row a, .je-more-info-media-facts-row .je-more-info-fact {
             display: flex;
             align-items: center;
             justify-content: center;
