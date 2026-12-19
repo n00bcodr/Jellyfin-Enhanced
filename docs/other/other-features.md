@@ -218,6 +218,8 @@ Choose a color palette from Jellyfin's user-preferences menu. Install the Jellyf
 
     The 16 choices are **Default**, **Aurora**, **Banana**, **Coal**, **Coral**, **Forest**, **Grass**, **Jellyblue**, **Jellyflix**, **Jellypurple**, **Lavender**, **Midnight**, **Mint**, **Ocean**, **Peach**, and **Watermelon**.
 
+    The palette is one `@import` line in this browser's **Custom CSS code** (Jellyfin user preferences, **Display**). The selector adds, replaces or removes only that line, so your own CSS stays.
+
     Selections use user-prefixed browser storage rather than JE's server-stored personal settings. Daily selection uses a UTC date and is evaluated during initialization; an already-open page does not necessarily switch at midnight. This selector changes native Jellyfish colors and is not a KefinTweaks theme selector.
 
 ### Active Streams Widget

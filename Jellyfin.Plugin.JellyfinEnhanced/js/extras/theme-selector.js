@@ -69,6 +69,71 @@
         }
     };
 
+    // --- The user's Custom CSS ---
+    // The theme is one @import line inside Jellyfin's "Custom CSS code", which holds the user's own CSS
+    // too, so only that line is ever added, replaced or removed.
+
+    // One thing that may stand before the style rules: space, a comment, or an @charset, @layer or @import
+    // statement. Strings are read whole, as font URLs carry semicolons.
+    const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+
+    // An unconditional import of a Jellyfish colour sheet, from the plugin's CDN route or from jsDelivr.
+    const COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
+
+    // A comment that follows a statement on its own line, which stays with that statement.
+    const TRAILING_COMMENT = /[ \t]*\/\*(?:[^*\r\n]|\*(?!\/))*\*\//y;
+
+    /**
+     * Lists the statements ahead of the first style rule, the only place a browser honours an @import.
+     * @param {string} css The user's Custom CSS.
+     * @returns {{start: number, end: number, isImport: boolean, file: (string|null), open: boolean}[]} In
+     *     source order; `file` is set on a theme import, `open` on a last statement written without its semicolon.
+     */
+    const readStatements = (css) => {
+        const statements = [];
+        HEAD_ITEM.lastIndex = 0;
+        for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+            const text = match[0];
+            if (text[0] !== '@') continue;
+            const isImport = /^@import/i.test(text);
+            // An @layer after an @import ends the import section: a browser ignores any later import.
+            if (/^@layer/i.test(text) && statements.some(statement => statement.isImport)) break;
+            const file = COLOR_IMPORT.exec(text)?.[1].toLowerCase() ?? null;
+            statements.push({
+                start: match.index,
+                end: HEAD_ITEM.lastIndex,
+                isImport,
+                file: Object.values(THEMES).includes(file) ? file : null,
+                open: !text.endsWith(';')
+            });
+        }
+        return statements;
+    };
+
+    /**
+     * Puts a theme into the user's Custom CSS, leaving everything else as written.
+     * @param {string} css The current Custom CSS.
+     * @param {string} filename The colour sheet, or '' for the default theme.
+     * @returns {string} The new Custom CSS.
+     */
+    const withTheme = (css, filename) => {
+        const line = getThemeImport(filename);
+        let rest = css;
+        // Last first, so the earlier positions stay true.
+        for (const theme of readStatements(css).filter(statement => statement.file).reverse()) {
+            rest = rest.slice(0, theme.start) + rest.slice(theme.end).replace(/^\r?\n/, '');
+        }
+        if (!line) return rest;
+
+        // After the last import, so no other sheet (Jellyfish's theme.css sets a colour too) overrides it.
+        const statements = readStatements(rest);
+        const last = statements.filter(statement => statement.isImport).pop() || statements.pop();
+        if (!last) return rest ? `${line}\n${rest}` : line;
+        TRAILING_COMMENT.lastIndex = last.end;
+        const end = TRAILING_COMMENT.test(rest) ? TRAILING_COMMENT.lastIndex : last.end;
+        return `${rest.slice(0, last.end)}${last.open ? ';' : ''}${rest.slice(last.end, end)}\n${line}${rest.slice(end)}`;
+    };
+
     // --- Random Theme Functions ---
     const isRandomThemeEnabled = (userId) => {
         const setting = getLocalStorageValue(userId, 'randomThemeEnabled');
@@ -159,17 +224,29 @@
     };
 
     // --- Theme Management ---
-    const getCurrentTheme = (userId) => getLocalStorageValue(userId, 'customCss', '');
+    const getCurrentTheme = (userId) => {
+        const themes = readStatements(getLocalStorageValue(userId, 'customCss', '')).filter(s => s.file);
+        const file = themes.length ? themes[themes.length - 1].file : '';
+        return Object.keys(THEMES).find(name => THEMES[name] === file) || 'Default';
+    };
 
     const setTheme = (userId, themeFilename, themeName = 'Default') => {
-        const themeValue = getThemeImport(themeFilename);
-        if (themeValue) {
-            setLocalStorageValue(userId, 'customCss', themeValue);
-            console.log(`🪼 Jellyfin Enhanced: Jellyfish Theme Selector: Theme set to: ${themeName}`);
+        let css;
+        try {
+            // Read directly: a failed read must not be taken for empty CSS and written over.
+            css = localStorage.getItem(getStorageKey(userId, 'customCss')) || '';
+        } catch (e) {
+            console.error('🪼 Jellyfin Enhanced: Theme selector storage read error', e);
+            return;
+        }
+
+        const next = withTheme(css, themeFilename);
+        if (next.trim()) {
+            setLocalStorageValue(userId, 'customCss', next);
         } else {
             removeLocalStorageValue(userId, 'customCss');
-            console.log('🪼 Jellyfin Enhanced: Jellyfish Theme Selector: Theme cleared (default)');
         }
+        console.log(`🪼 Jellyfin Enhanced: Jellyfish Theme Selector: Theme set to: ${themeName}`);
     };
 
     // --- Notifications ---
@@ -236,21 +313,12 @@
         return icon;
     };
 
-    const createThemeSelect = (userId, currentThemeValue) => {
+    const createThemeSelect = (userId, selectedThemeName) => {
         const select = document.createElement('select', 'emby-select');
         select.classList.add('emby-select-withcolor', 'emby-select');
         select.id = 'theme-selector-select';
         select.setAttribute('aria-label', 'Select theme');
         select.removeAttribute('label');
-
-        let selectedThemeName = 'Default';
-        for (const [name, filename] of Object.entries(THEMES)) {
-            const themeValue = getThemeImport(filename);
-            if (themeValue === currentThemeValue) {
-                selectedThemeName = name;
-                break;
-            }
-        }
 
         Object.keys(THEMES).forEach(themeName => {
             const option = document.createElement('option');
@@ -353,8 +421,7 @@
         textLabel.id = 'theme-selector-label';
         textLabel.textContent = 'Theme';
 
-        const currentThemeValue = getCurrentTheme(userId);
-        const select = createThemeSelect(userId, currentThemeValue);
+        const select = createThemeSelect(userId, getCurrentTheme(userId));
         const randomButton = createRandomButton(userId);
 
         contentDiv.appendChild(textLabel);

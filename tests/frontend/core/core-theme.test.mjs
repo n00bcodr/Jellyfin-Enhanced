@@ -20,3 +20,48 @@ test('daily-theme preference toggles accessibly without rerolling an already sel
  h.window.localStorage.setItem('user-a-lastRandomThemeDate',new h.window.Date().toISOString().split('T')[0]);h.JE.initializeThemeSelector();h.change();h.flush(100);const button=h.document.querySelector('#random-theme-button');
  assert.equal(button.getAttribute('aria-pressed'),'false');button.click();assert.equal(button.getAttribute('aria-pressed'),'true');assert.equal(h.window.localStorage.getItem('user-a-randomThemeEnabled'),'true');button.click();assert.equal(button.getAttribute('aria-pressed'),'false');
 });
+const COLORS='/JellyfinEnhanced/cdn/jellyfish/colors/';
+const line=name=>`@import url("${COLORS}${name}.css");`;
+/** Opens the preferences row over the given Custom CSS and returns a way to pick themes and read the stored value. */
+function picker(t,css){
+ const h=setup(t);if(css!==null)h.window.localStorage.setItem('user-a-customCss',css);h.JE.initializeThemeSelector();h.change();h.flush(100);const select=h.document.querySelector('select');
+ return {shown:select.value,pick(name){select.value=name;select.dispatchEvent(new h.window.Event('change'));return h.window.localStorage.getItem('user-a-customCss');}};
+}
+const FONT='@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap");';
+const BASE='@import url("https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfish/theme.css");';
+const RULES=':root { --x: 1; }\n.a::after { content: ";@import"; }';
+test('choosing a theme keeps the rest of the custom CSS and Default takes only the theme back out (#1173)',t=>{
+ const css=`/* mine; ${line('mint')} */\n${BASE}\n${FONT}\n${RULES}`;
+ const p=picker(t,css);assert.equal(p.shown,'Default');
+ const forest=`/* mine; ${line('mint')} */\n${BASE}\n${FONT}\n${line('forest')}\n${RULES}`;
+ assert.equal(p.pick('Forest'),forest);
+ assert.equal(p.pick('Ocean'),forest.replace(line('forest'),line('ocean')));
+ assert.equal(p.pick('Default'),css);
+});
+test('the theme goes before style rules, after every leading statement (#1173)',t=>{
+ assert.equal(picker(t,RULES).pick('Coal'),`${line('coal')}\n${RULES}`);
+ assert.equal(picker(t,`@charset "utf-8";\n@layer a, b;\n${RULES}`).pick('Coal'),`@charset "utf-8";\n@layer a, b;\n${line('coal')}\n${RULES}`);
+ assert.equal(picker(t,'@import "a.css" screen and (min-width: 1px)').pick('Coal'),`@import "a.css" screen and (min-width: 1px);\n${line('coal')}`);
+});
+test('older and hand-added colour imports are recognised and replaced, other imports are not (#1173)',t=>{
+ const old='@import url("https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfish/colors/aurora.css");';
+ const absolute='@import url("http://media.example/jf/JellyfinEnhanced/cdn/jellyfish/colors/banana.css");';
+ const p=picker(t,`${old}\n${absolute}\n${RULES}`);assert.equal(p.shown,'Banana');
+ assert.equal(p.pick('Mint'),`${line('mint')}\n${RULES}`);
+ const kept=[BASE,'@import url("https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfish/colors/mine.css");','@import url("https://example.com/colors/ocean.css");',`@import url("${COLORS}ocean.css") screen;`].join('\n');
+ const q=picker(t,kept);assert.equal(q.shown,'Default');assert.equal(q.pick('Default'),kept);
+});
+test('comments around statements never put the theme inside a rule or stall the page (#1173)',t=>{
+ const layered='@layer base /* tweaks */ {\n  .a { /* note */ margin: 0; }\n}\n/* end */';
+ assert.equal(picker(t,layered).pick('Mint'),`${line('mint')}\n${layered}`);
+ const many=`@import url("a.css")\n${'/* section */\n'.repeat(40)}body { color: red; }`;
+ const started=Date.now();assert.equal(picker(t,many).pick('Mint'),`${line('mint')}\n${many}`);assert.ok(Date.now()-started<2000);
+});
+test('the theme lands where the browser applies it and nothing later overrides it (#1173)',t=>{
+ // An @layer statement after an @import ends the import section.
+ assert.equal(picker(t,'@import url("a.css");\n@layer a, b;\n.x{}').pick('Coal'),`@import url("a.css");\n${line('coal')}\n@layer a, b;\n.x{}`);
+ // theme.css imports a colour of its own, so the chosen one has to follow it.
+ const p=picker(t,`${line('ocean')}\n${BASE}\n${line('mint')}\n${RULES}`);assert.equal(p.shown,'Mint');
+ assert.equal(p.pick('Coal'),`${BASE}\n${line('coal')}\n${RULES}`);
+ assert.equal(picker(t,'@import "a.css"; /* base */\n.x{}').pick('Coal'),`@import "a.css"; /* base */\n${line('coal')}\n.x{}`);
+});
