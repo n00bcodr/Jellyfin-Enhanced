@@ -3227,6 +3227,7 @@
 <details class="note">
 <summary>Details</summary>
 <p>The 16 choices are <strong>Default</strong>, <strong>Aurora</strong>, <strong>Banana</strong>, <strong>Coal</strong>, <strong>Coral</strong>, <strong>Forest</strong>, <strong>Grass</strong>, <strong>Jellyblue</strong>, <strong>Jellyflix</strong>, <strong>Jellypurple</strong>, <strong>Lavender</strong>, <strong>Midnight</strong>, <strong>Mint</strong>, <strong>Ocean</strong>, <strong>Peach</strong>, and <strong>Watermelon</strong>.</p>
+<p>The palette is one <code>@import</code> line in this browser's <strong>Custom CSS code</strong> (Jellyfin user preferences, <strong>Display</strong>). The selector adds, replaces or removes only that line, so your own CSS stays.</p>
 <p>Selections use user-prefixed browser storage rather than JE's server-stored personal settings. Daily selection uses a UTC date and is evaluated during initialization; an already-open page does not necessarily switch at midnight. This selector changes native Jellyfish colors and is not a KefinTweaks theme selector.</p>
 </details>
 <h3 id="active-streams-widget">Active Streams Widget<a class="headerlink" href="#active-streams-widget" title="Permanent link">&para;</a></h3>
@@ -3493,11 +3494,13 @@
 <li>Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=content-warnings-doesthedogdie"><strong>Display</strong> → <strong>Content Warnings (DoesTheDogDie)</strong></a> and turn on <strong>Show Content Warnings</strong>.</li>
 <li>Paste the key into <strong>DoesTheDogDie API Key</strong>, click <strong>Apply</strong>, and reload the web client.</li>
 <li>Open a movie or series that DoesTheDogDie knows about. A <strong>Content Warnings</strong> section appears above Reviews.</li>
+<li>Click the <strong>Content Warnings</strong> title to open the section.</li>
 <li>Click the gear icon on the section to choose your own triggers.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/other/content-warnings-admin.webp"><img alt="Content Warnings (DoesTheDogDie) settings in the admin Display tab, with the master switch and API key field" src="../../images/other/content-warnings-admin.webp" /></a></p>
 <p>Every option and default is in <a href="../other-settings/#content-warnings">Other settings → Content Warnings</a>.</p>
 <h3 id="reading-the-section">Reading the section<a class="headerlink" href="#reading-the-section" title="Permanent link">&para;</a></h3>
+<p>The section starts closed, because a warning's name can give away part of the plot, and it remembers whether you last left it open or closed. Spoiler Guard does not hide it.</p>
 <p>Each chip is one trigger with the share of votes that say it happens in the title and the total number of votes, for example <code>A dog dies 91% · 1,509</code>. Hover a chip to see the yes/no split.</p>
 <table>
 <thead>
