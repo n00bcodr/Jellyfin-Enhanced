@@ -456,13 +456,16 @@ Show community-voted content warnings, such as "a dog dies", gore or flashing li
 2. Open admin [**Display** → **Content Warnings (DoesTheDogDie)**](../open-in-jellyfin.md?tab=display&card=content-warnings-doesthedogdie) and turn on **Show Content Warnings**.
 3. Paste the key into **DoesTheDogDie API Key**, click **Apply**, and reload the web client.
 4. Open a movie or series that DoesTheDogDie knows about. A **Content Warnings** section appears above Reviews.
-5. Click the gear icon on the section to choose your own triggers.
+5. Click the **Content Warnings** title to open the section.
+6. Click the gear icon on the section to choose your own triggers.
 
 ![Content Warnings (DoesTheDogDie) settings in the admin Display tab, with the master switch and API key field](../images/other/content-warnings-admin.webp)
 
 Every option and default is in [Other settings → Content Warnings](other-settings.md#content-warnings).
 
 ### Reading the section
+
+The section starts closed, because a warning's name can give away part of the plot, and it remembers whether you last left it open or closed. Spoiler Guard does not hide it.
 
 Each chip is one trigger with the share of votes that say it happens in the title and the total number of votes, for example `A dog dies 91% · 1,509`. Hover a chip to see the yes/no split.
 
