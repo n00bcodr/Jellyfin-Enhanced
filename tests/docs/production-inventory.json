@@ -10188,6 +10188,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "ContentWarningsExpanded",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "NativePosterDateLocale",
       "type": "string?",
       "initializer": null,
@@ -11437,6 +11445,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
     },
     {
+      "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
+    },
+    {
       "literal": "bookmark.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
     },
@@ -11649,8 +11661,8 @@
     "build_targets": 2,
     "files": 573,
     "routes": 244,
-    "configuration_properties": 815,
-    "storage_references": 93,
+    "configuration_properties": 816,
+    "storage_references": 94,
     "scheduled_tasks": 17,
     "locales": 33
   }
