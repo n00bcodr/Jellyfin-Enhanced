@@ -824,10 +824,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#wrong-plugin-build" class="md-nav__link">
+  <a href="#unsupported-jellyfin-version" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Wrong plugin build
+        Unsupported Jellyfin version
       </span>
     </span>
   </a>
@@ -918,10 +918,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#wrong-plugin-build-or-restart-required" class="md-nav__link">
+  <a href="#plugin-restart-required" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Wrong Plugin Build or Restart Required
+        Plugin Restart Required
       </span>
     </span>
   </a>
@@ -2588,23 +2588,11 @@
 <p>Open <code>/JellyfinEnhanced/version</code> on the same server. Include your Jellyfin base URL prefix if configured. A successful response reports the loaded JE version; you do not need to sign in. A 404 can mean the plugin did not load or your proxy did not send the request to Jellyfin.</p>
 <p>Clearing browser caches cannot repair a server plugin that failed to load.</p>
 </details>
-<h3 id="wrong-plugin-build">Wrong plugin build<a class="headerlink" href="#wrong-plugin-build" title="Permanent link">&para;</a></h3>
-<p>Install the build that matches your Jellyfin version, then restart the server. See <a href="../../getting-started/compatibility/">Compatibility</a> for version requirements.</p>
-<ol>
-<li>Back up your configuration.</li>
-<li>Replace the mismatched installation using the shared repository in the <a href="../installation/">Installation Guide</a>.</li>
-<li>Restart Jellyfin.</li>
-</ol>
-<div class="admonition warning">
-<p class="admonition-title">Jellyfin 13 and newer</p>
-<p>Skip the steps above. The page shows <strong>This Jellyfin version is not supported yet</strong> instead and names no build to install, because no current JE build supports that version, so replacing the build and restarting won't help. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support.</p>
-</div>
+<h3 id="unsupported-jellyfin-version">Unsupported Jellyfin version<a class="headerlink" href="#unsupported-jellyfin-version" title="Permanent link">&para;</a></h3>
+<p>This release supports Jellyfin 12.x. On Jellyfin 13 and newer the administrator page shows <strong>This Jellyfin version is not supported yet</strong> and the startup log reports <code>UNSUPPORTED JELLYFIN VERSION</code>. Replacing the file or restarting won't help. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>The administrator page can show <strong>Wrong plugin build for this Jellyfin version</strong>. The startup log reports <code>BUILD/HOST MISMATCH</code>. On Jellyfin 12.x and 10.11.x it also names the expected release asset: <code>Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip</code> for Jellyfin 12, or <code>Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip</code> for Jellyfin 10.11. On Jellyfin 13 and newer there is no expected asset.</p>
-<p>These filenames identify the build target, not the JE release version.</p>
-<p>For administrator diagnostics, authenticated <code>GET /JellyfinEnhanced/host-compat</code> reports the build target, host target, expected asset (on Jellyfin 12.x and 10.11.x only; on 13 and newer there is none), and manifest URL. It also checks administrator access; a signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the compatibility check.</p>
-<p>The same JE version number on two ZIP files does not make their build targets interchangeable.</p>
+<p>For administrator diagnostics, authenticated <code>GET /JellyfinEnhanced/host-compat</code> reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the check.</p>
 </details>
 <h2 id="scripts-not-loading">Scripts Not Loading<a class="headerlink" href="#scripts-not-loading" title="Permanent link">&para;</a></h2>
 <p>Check the page Jellyfin sends to your browser, then check whether JE's scripts load.</p>
@@ -2672,9 +2660,9 @@
 <p>Confirm Jellyfin restarted with the updated plugin, then check for an old page or script in your browser or proxy cache.</p>
 <ol>
 <li>Compare <code>/JellyfinEnhanced/version</code> with the version shown by the installed plugin. Confirm the server restarted after the update.</li>
-<li>Check <a href="#wrong-plugin-build">Wrong plugin build</a> if you changed Jellyfin server lines.</li>
+<li>Check <a href="#unsupported-jellyfin-version">Unsupported Jellyfin version</a> if you upgraded Jellyfin.</li>
 <li>Hard-refresh the browser, then compare the served script tag and script/bundle responses using <a href="#scripts-not-loading">Scripts Not Loading</a>. Check proxy caching if local access works but remote access does not.</li>
-<li>If the installed plugin files are still wrong, back up configuration/data, remove the affected JE installation through the plugin manager, and restart. Use the <a href="../installation/">Installation Guide</a> to install the matching build again.</li>
+<li>If the installed plugin files are still wrong, back up configuration/data, remove the affected JE installation through the plugin manager, and restart. Use the <a href="../installation/">Installation Guide</a> to install it again.</li>
 </ol>
 <details class="note">
 <summary>Details</summary>
@@ -2694,15 +2682,14 @@
 <p>JE stores each user's data in a folder named with their lowercase ID, without hyphens. When Jellyfin starts, JE checks older uppercase or hyphenated folders and renames them if the lowercase folder is missing. If a hyphenated old folder and the lowercase folder both exist, JE tries to keep the newer copy of each file; the lowercase folder's copy wins when modification times match. It chooses whole files rather than combining the bookmarks or settings inside them. Keep <code>.pre-case-merge-…</code> file backups and <code>.migrated-…</code> copies of old folders when investigating unexpected changes.</p>
 <p>On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. If their names differ only in capitalization, JE can move the uppercase folder to a <code>.case-rename-…</code> name and then fail because the lowercase folder already exists. The old data stays in that <code>.case-rename-…</code> folder without a file merge. JE checks old ID-named folders again on later starts, but skips folders with the <code>.case-rename-…</code> suffix, so restarting does not recover that data automatically.</p>
 </details>
-<h2 id="wrong-plugin-build-or-restart-required">Wrong Plugin Build or Restart Required<a class="headerlink" href="#wrong-plugin-build-or-restart-required" title="Permanent link">&para;</a></h2>
-<p>If the configuration page shows <strong>Wrong plugin build for this Jellyfin version</strong> or the logs contain <code>BUILD/HOST MISMATCH:</code>, the running plugin build targets a different Jellyfin version. If the warning names a zip to install, install it from the plugin repository, then stop and start the Jellyfin service or container.</p>
-<p>Both builds share the same plugin version number and installation path. Jellyfin's <strong>Dashboard</strong> → <strong>Restart</strong> restarts the server inside the same process and keeps the previous build loaded in memory, even after the correct file is installed. If the warning says the plugin file on disk was replaced after Jellyfin loaded it, or shows <strong>Plugin restart required</strong> (<code>STALE PLUGIN BUILD:</code> in the logs), start with a full process restart:</p>
+<h2 id="plugin-restart-required">Plugin Restart Required<a class="headerlink" href="#plugin-restart-required" title="Permanent link">&para;</a></h2>
+<p>If the configuration page shows <strong>Plugin restart required</strong> or the logs contain <code>STALE PLUGIN BUILD:</code>, the plugin file on disk was replaced after Jellyfin loaded it. Jellyfin's <strong>Dashboard</strong> → <strong>Restart</strong> restarts the server inside the same process and keeps the previous build loaded in memory. Do a full process restart:</p>
 <ul>
 <li>Linux service: <code>sudo systemctl restart jellyfin</code></li>
 <li>Docker: <code>docker restart &lt;container&gt;</code></li>
 <li>Windows: stop and start the Jellyfin service</li>
 </ul>
-<p>Refresh the configuration page after Jellyfin starts again. If the wrong-build warning is still there, the file on disk is the wrong build too: install the zip it names, then restart the process again.</p>
+<p>Refresh the configuration page after Jellyfin starts again. If the warning is still there, reinstall the plugin from the catalog, then restart the process again.</p>
 <h2 id="permission-issues">Permission Issues<a class="headerlink" href="#permission-issues" title="Permanent link">&para;</a></h2>
 <p>Find the path and operation in the full error before changing permissions. The account running Jellyfin needs write access to plugin configuration/data and log storage.</p>
 <p>Normal script loading does not need a writable web directory. Use the table to check the affected storage.</p>

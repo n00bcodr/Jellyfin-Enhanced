@@ -2393,48 +2393,42 @@
 
 
 <h1 id="compatibility">Compatibility<a class="headerlink" href="#compatibility" title="Permanent link">&para;</a></h1>
-<p>JE supports Jellyfin Server 12.x and 10.11.x with separate builds. You'll get the web features in clients that load your server's web interface. Native apps can use some server features too.</p>
+<p>JE supports Jellyfin Server 12.x. You'll get the web features in clients that load your server's web interface. Native apps can use some server features too.</p>
 <h2 id="jellyfin-versions">Jellyfin versions<a class="headerlink" href="#jellyfin-versions" title="Permanent link">&para;</a></h2>
-<p>Install the build that matches your Jellyfin server, then restart Jellyfin (see <a href="../../installation/installation/">installation</a>). Both builds support the seven JE pages, tags and automatic requests.</p>
+<p>Install JE from the plugin catalog, then restart Jellyfin (see <a href="../../installation/installation/">installation</a>). The release file is <code>Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip</code> (.NET 10).</p>
+<p>Jellyfin 12's Modern Layout adds a <strong>Jellyfin Enhanced</strong> entry to the avatar menu but has <a href="#modern-and-legacy-layouts">navigation limits</a>.</p>
+<div class="admonition note">
+<p class="admonition-title">Older Jellyfin servers</p>
 <table>
 <thead>
 <tr>
 <th>Server</th>
+<th>Last JE release</th>
 <th>Build file</th>
-<th>Runtime</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Jellyfin 12.x</td>
-<td><code>Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip</code></td>
-<td>.NET 10</td>
+<td>Jellyfin 10.11.x</td>
+<td>12.19</td>
+<td><code>Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip</code></td>
 </tr>
 <tr>
-<td>Jellyfin 10.11.x</td>
-<td><code>Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip</code></td>
-<td>.NET 9</td>
+<td>Jellyfin 10.10</td>
+<td>10.11.1.0</td>
+<td>See the release assets</td>
 </tr>
 </tbody>
 </table>
-<p>Two differences you will notice: Jellyfin 12's Modern Layout adds a <strong>Jellyfin Enhanced</strong> entry to the avatar menu but has <a href="#modern-and-legacy-layouts">navigation limits</a>, and Jellyfin 10.11 supports native Home tabs without those limits.</p>
-<div class="admonition note">
-<p class="admonition-title">Older Jellyfin servers</p>
-<p>Jellyfin 10.10 needs the historical plugin line, frozen at 10.11.1.0.</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">Wrong build installed</p>
-<p>If <strong>Wrong plugin build for this Jellyfin version</strong> appears on the admin page, reinstall the matching build and restart. See <a href="../../installation/troubleshooting/">troubleshooting</a>.</p>
+<p>These releases get no new features or fixes. The catalog keeps offering them to those servers.</p>
 </div>
 <details class="info">
 <summary>Build and API details</summary>
-<p>Script loading and branding use built-in request-time middleware on both versions. The conditional server code adapts Activity library access and item statistics. Jellyfin 12 uses access-scoping and batch APIs; 10.11 uses compatible access queries and individual user-data reads. These differences don't reserve the seven JE pages, tags, or automatic requests for Jellyfin 12.</p>
-<p>The startup log reports a wrong build as <code>BUILD/HOST MISMATCH</code>. The authenticated, administrator-only <code>/JellyfinEnhanced/host-compat</code> diagnostic identifies the expected artifact on Jellyfin 12.x and 10.11.x; on Jellyfin 13 and newer there is none. There is no setting to turn off this check.</p>
+<p>Script loading and branding use built-in request-time middleware. The authenticated, administrator-only <code>/JellyfinEnhanced/host-compat</code> diagnostic reports whether the server is supported and whether the plugin file changed after Jellyfin loaded it.</p>
 </details>
 <h2 id="support-policy">Support policy<a class="headerlink" href="#support-policy" title="Permanent link">&para;</a></h2>
-<p>Jellyfin 12.x is JE's primary target. New features and fixes are built and tested there first.</p>
-<p>The Jellyfin 10.11.x build keeps compiling and shipping with each release, on a best-effort basis, without 10.11-only features or fixes. Jellyfin 10.11 runs on .NET 9, which Microsoft stops supporting after November 10, 2026. The 10.11 build keeps loading after that date, but on a runtime that no longer gets security updates. If you're on 10.11, plan your move to Jellyfin 12.</p>
-<p>Jellyfin 13 isn't supported yet. It's expected to change server interfaces JE is built against, and Jellyfin still loads older plugin builds, so features could fail or return the wrong items without an error. On Jellyfin 13, the admin page shows <strong>This Jellyfin version is not supported yet</strong> and the startup log reports <code>BUILD/HOST MISMATCH</code>. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support. See <a href="../../installation/troubleshooting/#wrong-plugin-build">troubleshooting</a>.</p>
+<p>New features and fixes are built and tested for Jellyfin 12.x. If you're on 10.11, plan your move to Jellyfin 12: 10.11 runs on .NET 9, which no longer gets security updates from Microsoft after November 10, 2026.</p>
+<p>Jellyfin 13 isn't supported yet. It's expected to change server interfaces JE is built against, and Jellyfin still loads older plugin builds, so features could fail or return the wrong items without an error. On Jellyfin 13, the admin page shows <strong>This Jellyfin version is not supported yet</strong> and the startup log reports <code>UNSUPPORTED JELLYFIN VERSION</code>. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support. See <a href="../../installation/troubleshooting/#unsupported-jellyfin-version">troubleshooting</a>.</p>
 <h2 id="clients-and-playback">Clients and playback<a class="headerlink" href="#clients-and-playback" title="Permanent link">&para;</a></h2>
 <p>For the panel, tags, and browser playback tools, open the web interface served by your Jellyfin server. Check the table below if you prefer an app or a separate player.</p>
 <table>
@@ -2517,7 +2511,7 @@
 <p>These effects don't guarantee that every native screen uses a filtered endpoint. The <a href="../../enhanced/tags/">tag guide</a>, <a href="../../enhanced/enhanced-features/#content-management">Hidden Content guide</a>, <a href="../../spoiler-guard/spoiler-guard-features/">Spoiler Guard guide</a>, and <a href="../../seerr/seerr-features/">Seerr guide</a> describe the switches and limits.</p>
 </details>
 <h2 id="modern-and-legacy-layouts">Modern and Legacy layouts<a class="headerlink" href="#modern-and-legacy-layouts" title="Permanent link">&para;</a></h2>
-<p>Your layout changes where you'll find JE's settings and pages. Native Home tabs work on Jellyfin 12's Modern and Legacy layouts, and on 10.11.</p>
+<p>Your layout changes where you'll find JE's settings and pages. Native Home tabs work on Jellyfin 12's Modern and Legacy layouts.</p>
 <table>
 <thead>
 <tr>
