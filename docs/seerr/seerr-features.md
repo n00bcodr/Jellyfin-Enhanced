@@ -41,7 +41,7 @@ Seerr adds movies and series you can request alongside Jellyfin's own search res
   <figcaption>The demonstration stops before submission.</figcaption>
 </figure>
 
-To show only Seerr results, double-click or double-tap the active Seerr icon. With the active icon focused, you can also press ++enter++ or ++space++ to toggle this mode. You need a linked account.
+Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to the Jellyfin logo. With the icon focused, ++enter++ or ++space++ does the same. A new search returns to mixed results. You need a linked account.
 
 To narrow results by year, search for `Title (YYYY)`, including the closing parenthesis.
 
@@ -687,7 +687,8 @@ The Seerr search icon shows whether your connection and account link are working
 
 | Icon | State | Meaning |
 | :---: | --- | --- |
-| <img alt="Active Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #000);" /> | Active | Connected and linked. Tooltip: **Seerr is active** followed by **Double-click to show only Seerr results**, or **Double-click to show all results** in Seerr-only mode. |
+| <img alt="Active Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #000);" /> | Active | Connected and linked. Tooltip: **Seerr is active** followed by **Double-click to show only Seerr results**. In Seerr-only mode: **Showing Seerr results only**, **Double-click to show only library results**. |
+| <img alt="Library results only" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/jellyfin.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #3b82f6);" /> | Library only | Seerr results are hidden. Tooltip: **Showing library results only**, **Double-click to show all results**. |
 | <img alt="Seerr user not found" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:hue-rotate(125deg) brightness(100%);" /> | Unlinked | Hue-shifted icon; tooltip **User not found on Seerr**. Check import/linkage and **Blocked Users**. |
 | <img alt="Inactive Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:grayscale(1);opacity:.8;" /> | Inactive | Grayscale icon; tooltip **Seerr is not connected.** Check integration and server connectivity. |
 

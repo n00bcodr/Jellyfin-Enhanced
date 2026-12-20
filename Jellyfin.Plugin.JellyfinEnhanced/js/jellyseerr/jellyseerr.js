@@ -62,7 +62,8 @@
         let debounceTimeout = null;
         let isJellyseerrActive = false;
         let jellyseerrUserFound = false;
-        let isJellyseerrOnlyMode = false;
+        /** @type {'all'|'seerr'|'library'} Which results the search page shows. */
+        let searchMode = 'all';
         let hiddenSections = [];
         let jellyseerrOriginalPosition = null;
 
@@ -118,15 +119,16 @@
         } = JE.jellyseerrUI;
 
         /**
-         * Toggles between showing all search results vs only Seerr results.
+         * Cycles the search page through mixed, Seerr-only and library-only results.
          */
-        function toggleJellyseerrOnlyMode() {
-            isJellyseerrOnlyMode = !isJellyseerrOnlyMode;
+        function cycleSearchMode() {
+            const previousMode = searchMode;
+            searchMode = { all: 'seerr', seerr: 'library', library: 'all' }[previousMode];
 
             const searchPage = document.querySelector('#searchPage');
             if (!searchPage) return;
 
-            if (isJellyseerrOnlyMode) {
+            if (searchMode === 'seerr') {
                 const allSections = searchPage.querySelectorAll('.verticalSection:not(.jellyseerr-section)');
                 hiddenSections = Array.from(allSections);
                 allSections.forEach(section => section.classList.add('section-hidden'));
@@ -142,31 +144,46 @@
                     }
                 }
                 searchPage.querySelectorAll('.noItemsMessage').forEach(el => el.classList.add('section-hidden'));
-
-                JE.toast(JE.t('jellyseerr_toast_filter_on'), 3000);
-
-            } else {
+            } else if (previousMode === 'seerr') {
                 hiddenSections.forEach(section => section.classList.remove('section-hidden'));
                 const jellyseerrSection = searchPage.querySelector('.jellyseerr-section');
                 if (jellyseerrSection && jellyseerrOriginalPosition?.parentNode) {
                     jellyseerrOriginalPosition.parentNode.insertBefore(jellyseerrSection, jellyseerrOriginalPosition);
-                    jellyseerrOriginalPosition.remove();
-                    jellyseerrOriginalPosition = null;
                 }
+                jellyseerrOriginalPosition?.remove();
+                jellyseerrOriginalPosition = null;
                 searchPage.querySelectorAll('.noItemsMessage').forEach(el => el.classList.remove('section-hidden'));
-
                 hiddenSections = [];
-                JE.toast(JE.t('jellyseerr_toast_filter_off'), 3000);
             }
+            // A class on the page, so a row rendered or rebuilt later stays hidden too.
+            searchPage.classList.toggle('je-search-library', searchMode === 'library');
 
-            const jellyseerrSection = searchPage.querySelector('.jellyseerr-section');
-            if (jellyseerrSection) {
-                const titleElement = jellyseerrSection.querySelector('.sectionTitle');
-                if (titleElement) {
-                    titleElement.textContent = isJellyseerrOnlyMode ? JE.t('jellyseerr_results_title') : JE.t('jellyseerr_discover_title');
-                }
+            JE.toast(JE.t({
+                all: 'jellyseerr_toast_filter_off',
+                seerr: 'jellyseerr_toast_filter_on',
+                library: 'jellyseerr_toast_filter_library'
+            }[searchMode]), 3000);
+
+            const titleElement = searchPage.querySelector('.jellyseerr-section .sectionTitle');
+            if (titleElement) {
+                // Only the text node: the heading also holds the refresh button.
+                titleElement.firstChild.textContent = searchMode === 'seerr' ? JE.t('jellyseerr_results_title') : JE.t('jellyseerr_discover_title');
             }
-            updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, isJellyseerrOnlyMode, toggleJellyseerrOnlyMode);
+            updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, searchMode, cycleSearchMode);
+        }
+
+        /**
+         * Returns to mixed results, e.g. for a new query or after leaving search.
+         */
+        function resetSearchMode() {
+            if (searchMode === 'all') return;
+            searchMode = 'all';
+            hiddenSections = [];
+            jellyseerrOriginalPosition?.remove();
+            jellyseerrOriginalPosition = null;
+            document.querySelectorAll('#searchPage .section-hidden').forEach(el => el.classList.remove('section-hidden'));
+            document.querySelectorAll('.je-search-library').forEach(el => el.classList.remove('je-search-library'));
+            updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, searchMode, cycleSearchMode);
         }
 
         /**
@@ -552,7 +569,7 @@
             // later pages still contain results. Without a row, setup exits
             // before it can fetch those pages.
             if (results.length > 0 || searchHasMore) {
-                renderJellyseerrResults(results, query, isJellyseerrOnlyMode, isJellyseerrActive, jellyseerrUserFound);
+                renderJellyseerrResults(results, query, searchMode === 'seerr', isJellyseerrActive, jellyseerrUserFound);
             }
 
             if (results.length > 0) {
@@ -859,12 +876,7 @@
                             return;
                         }
 
-                        if (isJellyseerrOnlyMode) {
-                            isJellyseerrOnlyMode = false;
-                            hiddenSections = [];
-                            jellyseerrOriginalPosition = null;
-                            updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, false, toggleJellyseerrOnlyMode);
-                        }
+                        resetSearchMode();
                         lastProcessedQuery = latestQuery;
                         resetSearchPagination();
                         clearInjectedSearchResults();
@@ -875,7 +887,7 @@
                     dropPendingRender();
                     forgetCollections();
                     lastProcessedQuery = null;
-                    isJellyseerrOnlyMode = false;
+                    resetSearchMode();
                     resetSearchPagination();
                     clearInjectedSearchResults();
                 }
@@ -888,7 +900,7 @@
              * duplicate attachment, and adds a permanent 'input' event handler.
              */
             function tryAttachSearchListener() {
-                updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, isJellyseerrOnlyMode, toggleJellyseerrOnlyMode);
+                updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, searchMode, cycleSearchMode);
 
                 const searchInput = document.querySelector('#searchPage #searchTextInput');
                 if (searchInput && !searchInput.dataset.jellyseerrListener) {
@@ -925,7 +937,7 @@
                     dropPendingRender();
                     forgetCollections();
                     lastProcessedQuery = null;
-                    isJellyseerrOnlyMode = false;
+                    resetSearchMode();
                     resetSearchPagination();
                     clearInjectedSearchResults();
                     return;

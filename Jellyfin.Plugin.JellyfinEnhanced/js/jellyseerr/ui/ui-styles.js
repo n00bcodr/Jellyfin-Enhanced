@@ -24,7 +24,9 @@
             /* Hides the native (React-owned) no-results message while the plugin
                shows its own replacement — the native element must never be
                mutated directly or React's reconciler crashes (NotFoundError). */
-            .jellyseerr-native-message-hidden { display: none !important; }
+            #searchPage:not(.je-search-library) .jellyseerr-native-message-hidden { display: none !important; }
+            /* Library-only search: drop the Seerr row and give the native message back */
+            .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }
             #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }
             .inputContainer { position: relative !important; }
             .jellyseerr-icon { width: 30px; height: 50px; filter: drop-shadow(2px 2px 6px #000); }

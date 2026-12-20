@@ -75,10 +75,10 @@
      * Updates the Seerr icon in the search field based on current state.
      * @param {boolean} isJellyseerrActive - If the server is reachable.
      * @param {boolean} jellyseerrUserFound - If the current user is linked.
-     * @param {boolean} isJellyseerrOnlyMode - If the results are filtered.
-     * @param {function} onToggleFilter - The function to call to toggle the filter.
+     * @param {'all'|'seerr'|'library'} searchMode - Which results are shown.
+     * @param {function} onToggleFilter - The function to call to move to the next mode.
      */
-    ui.updateJellyseerrIcon = function(isJellyseerrActive, jellyseerrUserFound, isJellyseerrOnlyMode, onToggleFilter) {
+    ui.updateJellyseerrIcon = function(isJellyseerrActive, jellyseerrUserFound, searchMode, onToggleFilter) {
         const anchor = document.querySelector('.searchFields .inputContainer') ||
                        document.querySelector('#searchPage .searchFields') ||
                        document.querySelector('#searchPage');
@@ -89,8 +89,6 @@
             icon = document.createElement('img');
             icon.id = 'jellyseerr-search-icon';
             icon.className = 'jellyseerr-icon';
-            icon.src = JE.cdn.selfhst('svg/seerr.svg');
-            icon.alt = 'Seerr';
 
             let tapCount = 0;
             let tapTimer = null;
@@ -123,11 +121,20 @@
             anchor.appendChild(icon);
         }
 
+        const libraryOnly = searchMode === 'library';
+        const source = JE.cdn.selfhst(libraryOnly ? 'svg/jellyfin.svg' : 'svg/seerr.svg');
+        if (icon.getAttribute('src') !== source) icon.src = source;
+        icon.alt = libraryOnly ? 'Jellyfin' : 'Seerr';
+
         icon.classList.remove('is-active', 'is-disabled', 'is-no-user', 'is-filter-active');
         if (isJellyseerrActive && jellyseerrUserFound) {
-            icon.title = JE.t(isJellyseerrOnlyMode ? 'jellyseerr_icon_active_filter_tooltip' : 'jellyseerr_icon_active_tooltip');
+            icon.title = JE.t({
+                all: 'jellyseerr_icon_active_tooltip',
+                seerr: 'jellyseerr_icon_seerr_only_tooltip',
+                library: 'jellyseerr_icon_library_only_tooltip'
+            }[searchMode]);
             icon.classList.add('is-active');
-            if (isJellyseerrOnlyMode) icon.classList.add('is-filter-active');
+            if (searchMode !== 'all') icon.classList.add('is-filter-active');
         } else if (isJellyseerrActive && !jellyseerrUserFound) {
             icon.title = JE.t('jellyseerr_icon_no_user_tooltip');
             icon.classList.add('is-no-user');
