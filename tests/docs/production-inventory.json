@@ -1927,6 +1927,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-qr.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-catalog.js",
       "category": "js"
     },
@@ -10168,6 +10172,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "ContentWarningsExpanded",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "NativePosterDateLocale",
       "type": "string?",
       "initializer": null,
@@ -11413,6 +11425,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
     },
     {
+      "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js"
+    },
+    {
       "literal": "bookmark.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
     },
@@ -11622,10 +11638,10 @@
     }
   ],
   "counts": {
-    "files": 570,
+    "files": 571,
     "routes": 244,
-    "configuration_properties": 815,
-    "storage_references": 92,
+    "configuration_properties": 816,
+    "storage_references": 93,
     "scheduled_tasks": 17,
     "locales": 33
   }

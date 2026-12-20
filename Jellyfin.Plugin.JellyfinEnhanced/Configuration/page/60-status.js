@@ -246,7 +246,7 @@
                     if (u && u.RemainingMonth == null && !_jeUsage.dddMeasured) { _jeUsage.dddMeasured = true; return read(true); }
                     return u;
                 }).then(function(u) {
-                    done({ remaining: u && u.RemainingMonth != null ? u.RemainingMonth : null, limit: u && u.LimitMonth ? u.LimitMonth : 5000 });
+                    done({ remaining: u && u.RemainingMonth != null ? u.RemainingMonth : null, limit: u && u.LimitMonth ? u.LimitMonth : 1000 });
                 }).catch(function() { done({ error: 'Could not read DoesTheDogDie usage' }); });
             }
         }

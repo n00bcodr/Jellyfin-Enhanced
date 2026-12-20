@@ -901,7 +901,7 @@ Choose a Jellyfish color variant from the **Theme** row in Jellyfin user prefere
 **How to use:**
 
 1. After an administrator enables the selector, open Jellyfin user preferences.
-2. Select a variant. Selection fades and reloads the page. **Default** removes the variant override.
+2. Select a variant. Selection fades and reloads the page. **Default** removes the variant override. Your own **Custom CSS code** is kept: the selector only adds, replaces or removes its `@import` line.
 3. To enable **Daily**, click the shuffle button titled **Random daily theme**.
 
 | Setting | Default | What it does |

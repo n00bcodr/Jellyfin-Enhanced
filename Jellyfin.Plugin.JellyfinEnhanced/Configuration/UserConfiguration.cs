@@ -195,6 +195,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool RemoveContinueWatchingEnabled { get; set; }
         public string LastOpenedTab { get; set; } = string.Empty;
         public bool ReviewsExpandedByDefault { get; set; }
+        /// <summary>Whether the user last left the content warnings section (DoesTheDogDie) open; it starts closed.</summary>
+        public bool ContentWarningsExpanded { get; set; }
         /// <summary>Last web date context, captured only when saving personal preferences; null uses JE language/server timezone.</summary>
         private string? _nativePosterDateLocale;
         private string? _nativePosterTimeZone;

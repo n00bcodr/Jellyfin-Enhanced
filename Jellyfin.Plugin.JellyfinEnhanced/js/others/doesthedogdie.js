@@ -116,7 +116,14 @@
             const rest = hasPicks ? present.filter((t) => !picked.has(t.Id)) : [];
 
             const section = el('details', `detailSection ${SECTION_CLASS}`);
-            section.open = true;
+            // Starts closed, as a warning's name can give away the plot; the user's last choice is kept.
+            section.open = JE.currentSettings?.contentWarningsExpanded === true;
+            section.addEventListener('toggle', () => {
+                if (!section.isConnected || !JE.currentSettings) return;
+                if (!!JE.currentSettings.contentWarningsExpanded === section.open) return;
+                JE.currentSettings.contentWarningsExpanded = section.open;
+                JE.saveUserSettings?.('settings.json', JE.currentSettings);
+            });
 
             const summary = el('summary', 'sectionTitle', JE.t('ddd_title'));
             const gear = el('i', 'material-icons je-ddd-gear', 'settings');

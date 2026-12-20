@@ -218,6 +218,8 @@ Choose a color palette from Jellyfin's user-preferences menu. Install the Jellyf
 
     The 16 choices are **Default**, **Aurora**, **Banana**, **Coal**, **Coral**, **Forest**, **Grass**, **Jellyblue**, **Jellyflix**, **Jellypurple**, **Lavender**, **Midnight**, **Mint**, **Ocean**, **Peach**, and **Watermelon**.
 
+    The palette is one `@import` line in this browser's **Custom CSS code** (Jellyfin user preferences, **Display**). The selector adds, replaces or removes only that line, so your own CSS stays.
+
     Selections use user-prefixed browser storage rather than JE's server-stored personal settings. Daily selection uses a UTC date and is evaluated during initialization; an already-open page does not necessarily switch at midnight. This selector changes native Jellyfish colors and is not a KefinTweaks theme selector.
 
 ### Active Streams Widget
@@ -454,13 +456,16 @@ Show community-voted content warnings, such as "a dog dies", gore or flashing li
 2. Open admin [**Display** → **Content Warnings (DoesTheDogDie)**](../open-in-jellyfin.md?tab=display&card=content-warnings-doesthedogdie) and turn on **Show Content Warnings**.
 3. Paste the key into **DoesTheDogDie API Key**, click **Apply**, and reload the web client.
 4. Open a movie or series that DoesTheDogDie knows about. A **Content Warnings** section appears above Reviews.
-5. Click the gear icon on the section to choose your own triggers.
+5. Click the **Content Warnings** title to open the section.
+6. Click the gear icon on the section to choose your own triggers.
 
 ![Content Warnings (DoesTheDogDie) settings in the admin Display tab, with the master switch and API key field](../images/other/content-warnings-admin.webp)
 
 Every option and default is in [Other settings → Content Warnings](other-settings.md#content-warnings).
 
 ### Reading the section
+
+The section starts closed, because a warning's name can give away part of the plot, and it remembers whether you last left it open or closed. Spoiler Guard does not hide it.
 
 Each chip is one trigger with the share of votes that say it happens in the title and the total number of votes, for example `A dog dies 91% · 1,509`. Hover a chip to see the yes/no split.
 
@@ -488,7 +493,7 @@ After you have picked triggers:
 
 ### Request budget
 
-DoesTheDogDie's free tier allows 5,000 requests a month for the whole server and is for non-commercial use only. JE keeps requests low:
+DoesTheDogDie's free tier allows 1,000 requests a month for the whole server and is for non-commercial use only. Some keys have a higher allowance; the DoesTheDogDie card on the Overview tab shows what yours reports. JE keeps requests low:
 
 - One shared cache serves every user, and your personal trigger filter is applied in the browser, so it costs nothing.
 - A title that has not been opened before costs two requests. After that it costs none: results are kept for 30 days, and a title DoesTheDogDie does not know is remembered for 14 days.
