@@ -25,6 +25,8 @@
                shows its own replacement — the native element must never be
                mutated directly or React's reconciler crashes (NotFoundError). */
             #searchPage:not(.je-search-library) .jellyseerr-native-message-hidden { display: none !important; }
+            /* Seerr-only search: drop Jellyfin's rows and messages */
+            .je-search-seerr .verticalSection:not(.jellyseerr-section), .je-search-seerr .noItemsMessage { display: none !important; }
             /* Library-only search: drop the Seerr row and give the native message back */
             .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }
             #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }
@@ -298,7 +300,6 @@
             .jellyseerr-hover-popover .eta { margin-left: auto; font-size: .75rem; color: #cbd5e1; opacity: .9; white-space: nowrap; }
             /* UTILITY CLASSES */
             @keyframes jellyseerr-spin { to { transform: rotate(360deg) } }
-            .section-hidden { display: none !important; }
         `;
         document.head.appendChild(style);
     };

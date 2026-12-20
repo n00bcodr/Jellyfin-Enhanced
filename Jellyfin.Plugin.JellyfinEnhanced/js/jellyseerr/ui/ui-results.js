@@ -269,15 +269,20 @@
          * scripts (KefinTweaks) keep a permanent .noItemsMessage on the page
          * and only hide it while there are results, so its presence alone
          * doesn't mean Jellyfin found nothing. Messages hidden by this plugin
-         * (jellyseerr-native-message-hidden, or section-hidden from the
-         * Seerr-only filter) still count unless their owner hid them inline.
+         * (jellyseerr-native-message-hidden, or the Seerr-only filter) still
+         * count unless their owner hid them.
          * @param {HTMLElement} el
          * @returns {boolean}
          */
         function isNoResultsMessageShown(el) {
             if (el.style.display === 'none') return false;
-            if (el.classList.contains('jellyseerr-native-message-hidden') || el.classList.contains('section-hidden')) return true;
-            return getComputedStyle(el).display !== 'none';
+            if (el.classList.contains('jellyseerr-native-message-hidden')) return true;
+            // Look past the Seerr-only class to see what the page itself shows.
+            const filtered = searchPage.classList.contains('je-search-seerr');
+            if (filtered) searchPage.classList.remove('je-search-seerr');
+            const shown = getComputedStyle(el).display !== 'none';
+            if (filtered) searchPage.classList.add('je-search-seerr');
+            return shown;
         }
 
         /**
