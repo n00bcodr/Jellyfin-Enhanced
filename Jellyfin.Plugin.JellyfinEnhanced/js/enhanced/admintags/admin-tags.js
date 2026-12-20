@@ -83,6 +83,7 @@
         'sections/custom.js',
         'sections/rules.js',
         'sections/colours.js',
+        'sections/quality-images.js',
         'sections/badges.js',
         'sections/server.js',
         'sections/portable.js',
@@ -95,14 +96,14 @@
      */
     const SECTION_SCOPES = {
         'layout-look': 'new', 'layout-groups': 'new', 'layout-shapes': 'new', rules: 'new', 'badges-families': 'new',
-        colours: 'all', 'badges-windows': 'all', 'badges-tmdb': 'all', 'badges-leaving': 'all',
+        colours: 'all', 'quality-images': 'all', 'badges-windows': 'all', 'badges-tmdb': 'all', 'badges-leaving': 'all',
         'item-looks': 'all', 'server-cache': 'all', 'server-native': 'all', 'server-presets': 'all',
     };
 
     /** The icon in each card's header (the configuration page's cards carry one). */
     const SECTION_ICONS = {
         'layout-look': 'view_quilt', 'layout-groups': 'reorder', 'layout-shapes': 'crop_portrait', 'layout-display': 'tune',
-        'rules': 'rule', 'rules-locks': 'lock', 'item-looks': 'movie', 'colours': 'palette',
+        'rules': 'rule', 'rules-locks': 'lock', 'item-looks': 'movie', 'colours': 'palette', 'quality-images': 'image',
         'badges-families': 'new_releases', 'badges-windows': 'schedule', 'badges-tmdb': 'img:selfhst/svg/tmdb.svg', 'badges-leaving': 'event_busy',
         'server-cache': 'storage', 'server-native': 'devices', 'server-portable': 'import_export', 'server-presets': 'bookmarks',
     };

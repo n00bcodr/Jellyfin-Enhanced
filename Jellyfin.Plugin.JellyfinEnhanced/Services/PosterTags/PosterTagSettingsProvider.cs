@@ -27,6 +27,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
     //     built with and is stale once the current one differs. The current
     //     value comes from PosterTagUserCache, so a change applies within
     //     its ~30 s TTL;
+    //   - the quality tag images (#958): an upload or removal swaps
+    //     QualityTagImageStore.Current, so a snapshot built with another set is
+    //     stale (reference check);
     //   - a TTL as belt-and-braces for hand edits of the file.
     public sealed class PosterTagSettingsProvider : IDisposable
     {
@@ -34,7 +37,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
         private const int MaxEntries = 4096;
         private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(2);
 
-        private sealed record Snapshot(PosterTagSettings Settings, PluginConfiguration Config, string? AudioLanguagePreference, DateTime CreatedAt, long Generation);
+        private sealed record Snapshot(PosterTagSettings Settings, PluginConfiguration Config, QualityTagImageSet Images, string? AudioLanguagePreference, DateTime CreatedAt, long Generation);
 
         private readonly UserConfigurationManager _userConfig;
         private readonly PosterTagUserCache _users;
@@ -59,9 +62,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
             var now = DateTime.UtcNow;
             var generation = Interlocked.Read(ref _generation);
             var audioPreference = _users.Get(userId)?.AudioLanguagePreference;
+            var images = QualityTagImageStore.Current;
             if (_cache.TryGetValue(userId, out var hit)
                 && hit.Generation == generation
                 && ReferenceEquals(hit.Config, config)
+                && ReferenceEquals(hit.Images, images)
                 && string.Equals(hit.AudioLanguagePreference, audioPreference, StringComparison.Ordinal)
                 && now - hit.CreatedAt < Ttl)
             {
@@ -73,7 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
             var text = _userConfig.TryReadUserConfigurationText(userId.ToString("N"), SettingsFileName);
             var settings = PosterTagSettings.FromSettingsJson(text, config, audioPreference);
             if (_cache.Count >= MaxEntries) _cache.Clear();
-            _cache[userId] = new Snapshot(settings, config, audioPreference, now, generation);
+            _cache[userId] = new Snapshot(settings, config, images, audioPreference, now, generation);
             return settings;
         }
 

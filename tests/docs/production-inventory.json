@@ -235,6 +235,10 @@
       "category": "Controllers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+      "category": "Controllers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
       "category": "Controllers"
     },
@@ -839,6 +843,10 @@
       "category": "Services"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/QualityTagImages.cs",
+      "category": "Services"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagAssets.cs",
       "category": "Services"
     },
@@ -1400,6 +1408,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/portable.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/quality-images.js",
       "category": "js"
     },
     {
@@ -4432,6 +4444,45 @@
       "following_attributes": [
         "Authorize",
         "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/quality-tag-images",
+      "method": "List",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+      "following_attributes": [
+        "Authorize(Policy = Policies.RequiresElevation)",
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
+      "method": "Upload",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+      "following_attributes": [
+        "Authorize(Policy = Policies.RequiresElevation)",
+        "RequestSizeLimit(QualityTagImageStore.MaxFileBytes + (64 * 1024))",
+        "RequestFormLimits(MultipartBodyLengthLimit = QualityTagImageStore.MaxFileBytes + (64 * 1024))"
+      ]
+    },
+    {
+      "verb": "DELETE",
+      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
+      "method": "Remove",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+      "following_attributes": [
+        "Authorize(Policy = Policies.RequiresElevation)"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/quality-tag-image/{slug}",
+      "method": "Image",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+      "following_attributes": [
+        "AllowAnonymous"
       ]
     },
     {
@@ -11638,8 +11689,8 @@
     }
   ],
   "counts": {
-    "files": 571,
-    "routes": 244,
+    "files": 574,
+    "routes": 248,
     "configuration_properties": 816,
     "storage_references": 93,
     "scheduled_tasks": 17,

@@ -202,7 +202,8 @@ Jellyfin.Plugin.JellyfinEnhanced/
 │   └── whats-new-seed.json
 ├── Controllers/
 │   ├── JellyfinEnhancedController.cs  # Most plugin endpoints
-│   └── CatchUpController.cs           # Catch Up event recording and admin reads
+│   ├── CatchUpController.cs           # Catch Up event recording and admin reads
+│   └── QualityTagImagesController.cs  # Quality tag image upload, removal (admin) and serving
 ├── PluginPages/                      # Seven embedded page wrappers
 ├── Helpers/
 │   └── Jellyseerr/                   # Seerr HTTP, permissions, imports, parental rules
@@ -673,6 +674,7 @@ Per-user setting in the Enhanced panel:
 | `CompositeImageCache.cs` | Byte-bounded memory LRU and disk cache under Jellyfin's cache path, in-flight coalescing and bounded render concurrency. |
 | `TagStyles.cs` | The versioned Tag Styles document (preset, group and label overrides): strict save validation, version 1 reading, per-chip resolution and the web model; plus the shipped colour catalog. |
 | `TagStylePalettes.cs` | Group, label and preset ids, the preset palettes and built-in colours shared by web CSS, the config page and native drawing, and the WCAG contrast check. |
+| `QualityTagImages.cs`, `Controllers/QualityTagImagesController.cs` | Quality tag images (#958): `QualityTagImageStore` keeps one PNG per quality catalog label in `quality_tag_images/` beside `custom_branding/`, named by a slug from the server's allowlist; uploads must decode as PNG or WebP within the size limits and are re-encoded to PNG. Its immutable `QualityTagImageSet` feeds `PosterTagSettings.QualityImages` (digest key `quality.images`, so a replacement changes every variant token; `PosterTagSettingsProvider` drops snapshots built with an older set), `QualityTag.Image` (slug@version) in the resolver, the `QualityImage` tile kind in the planner and renderer, and the public configuration's `QualityTagImages`, which `JE.core.tagImages` and `applyQualityImages` in `core/tag-layout.js` use on the web. Upload and removal are administrator-only (`quality-tag-images/{slug}`); `quality-tag-image/{slug}?v=` serves the file to any `<img>`. The admin slots are `js/enhanced/admintags/sections/quality-images.js`, grouped by `QualityTagRules.CategoryOfLabel`. On the web an image chip keeps the text chip's box (vertical writing mode plus `aspect-ratio`, the image as its border-box background), so its height always matches; natively the image fills the planned chip box. |
 | `PosterColour.cs` | The Poster preset's colours: an artwork's dominant colour (downscaled histogram) normalised for legible text, its worst-case contrast, and the example colours; the renderer samples each poster with it. |
 | `Resolution/` | `AgeRatingRules.cs`, `GenreIcons.cs`, `JsText.cs`, `LanguageFlagRules.cs`, `LanguageNames.cs`, `LogoRules.cs` (logo validation and name-chip text), `QualityTagRules.cs` (including source/edition categories, order and low-quality gate), `RatingRules.cs`, `StatusRules.cs`, `ResolutionData.g.cs`. |
 | `Rendering/` | `PosterTagAssets.cs`, `PosterTagCss.cs`, `PosterTagImageScaler.cs`, `PosterTagPlan.cs`, `PosterTagRenderer.cs`, `PosterTagText.cs`, `PosterTagTileCache.cs`: embedded assets, layout, scaling, text shaping, drawing and reusable tile caching. |

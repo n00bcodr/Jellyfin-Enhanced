@@ -4,7 +4,7 @@ Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal sett
 
 To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.
 
-This reference covers the 244 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
+This reference covers the 248 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
 
 Paths in endpoint tables are relative to `/JellyfinEnhanced/`. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.
 
@@ -1218,6 +1218,10 @@ Use these own/admin routes to retrieve data visible to the target account. Missi
 | GET | `tag-styles` | Authenticated | Effective web override set. |
 | GET | `tag-styles/catalog` | Authenticated | Shipped labels and palettes only; no administrator configuration. |
 | GET | `native-poster-tags/preview/{itemId}` | Administrator | JPEG diagnostic preview; query below. |
+| GET | `quality-tag-images` | Administrator | `{Labels:[{Label,Slug,Category,Rank,Version,Width,Height}],MaxFileBytes,MaxWidth,MaxHeight,MinSide}`: every quality tag label with its slug, its category (`resolution`, `dynamicRange`, `videoCodec`, `audioInfo`, `source`, `specialFormat`, `edition` or `other`) and its rank in that category's stacking order (null for editions); `Version`, `Width` and `Height` are null when it has no image. `no-store`. |
+| POST | `quality-tag-images/{slug}` | Administrator | Multipart form field `file`, at most 1 MB → `{Label,Slug,Version,Width,Height}`. The slug must be one the list returns (else `404`). Only PNG or WebP that decodes, at least 8 px a side, at most 1024 x 512 and 5:1, is accepted (else `400 {Error}`); it is stored re-encoded as PNG, replacing any earlier image for that tag; a re-encoded file over 1 MB is refused as well. |
+| DELETE | `quality-tag-images/{slug}` | Administrator | `204`; `404` for an unknown slug. |
+| GET | `quality-tag-image/{slug}` | Anonymous | Optional `v` (the version) → stored PNG with `nosniff` and a sandboxing `Content-Security-Policy`; cached for a year when `v` matches the stored version, otherwise `no-cache`; `404` when none. Anonymous because cards load it with a plain `<img>`. |
 
 `Changes.TagLookItemOverrides` also accepts `{Set:[itemLook,...], Remove:[itemId,...], Expected:{itemId:previousEntryOrNull,...}}`. Every affected id must occur once across Set/Remove and in Expected; null means no entry was present. The server checks all affected entries and merges the update into the latest list inside one configuration write lock. A target changed meanwhile causes `409` with the latest list; unrelated changes are kept. The item editor retries once after a fresh read. Editor, Rules-list remove and entry Undo send only affected entries, with at most 500 distinct affected IDs across Set and Remove. The Rules store captures this per-entry intent and its Expected stamps when the user acts, then rebases pending operations onto each save response; newly returned remote entries never become implicit removals. A canceled delta resolves locally without a PATCH only before a write starts or after a definitive rejection (a conflict, or a 4xx body naming the field); other fields in the same atomic patch still save. Network errors, 5xx responses and lost responses leave the write outcome unknown, so pending intent, including Undo, requires a successful acknowledging PATCH before the page reports saved. A validated empty mutation from an older client succeeds without writing configuration. An addition that would exceed the final-list cap of 500 without a corresponding removal is refused.
 
@@ -1596,6 +1600,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | `RatingTagsSources`, `TagHiddenAgeRatings` | Array of strings |
     | `TagHiddenValues` | Nullable object (shape as in `settings.json`) |
     | `TagTextOverrides` | Nullable string containing normalized override JSON |
+    | `QualityTagImages` | Object keyed by quality tag label → `{Slug,Version,Width,Height}`, or null when no image is uploaded |
     | `CustomTagRules` | Array of `{Id,Label,Icon}` in rule order (no tag or collection names, see above) |
     | `TagLayouts`, `TagGroupCaps`, `TagGroupScopes`, `TagShapeOverrides` | Nullable object (shapes as in `settings.json`) |
     | `TagGroupOrder` | Nullable array of group ids |
@@ -2124,7 +2129,7 @@ These are resource URLs, separate from Jellyfin web hash navigation or placement
 
 ## Full Endpoint Index
 
-The endpoint tables above enumerate all 244 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
+The endpoint tables above enumerate all 248 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
 
 For implementation details, [JellyfinEnhancedController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs) implements all indexed routes except `catchup/*`, which is in [CatchUpController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs). These upstream source links may advance beyond this versioned reference.
 

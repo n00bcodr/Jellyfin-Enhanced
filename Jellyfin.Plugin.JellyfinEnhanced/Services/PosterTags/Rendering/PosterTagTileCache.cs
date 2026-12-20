@@ -232,5 +232,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Rendering
         Overflow,
         Logo,
         Custom,
+        QualityImage,
     }
 }

@@ -1609,6 +1609,47 @@
                     background: rgba(106, 27, 154, 0.95) !important;
                     color: #ffffff !important;
                 }
+                /* Quality tag images (#958, core/tag-layout.js applyQualityImages): the picture is the badge.
+                   The chip keeps the padding, border and font size every layout, look and tag size gives a text
+                   chip, so it is exactly as tall as one: its text is a zero-width line (still read by screen
+                   readers) and the chip's inline axis runs down, so the inline aspect-ratio (the image's own, at
+                   most five times as wide as high like QualityTagImageStore.MaxAspect) turns that height into
+                   the width. The image is the chip's background over the whole border box, set inline. */
+                .${overlayClass}.je-quality-image-box {
+                    display: block;
+                    writing-mode: vertical-lr;
+                    box-sizing: border-box;
+                    min-width: 0;
+                }
+                .${overlayClass}.je-quality-image-box .je-quality-image { display: none; }
+                .${overlayClass}.je-quality-image-box .je-quality-image-text {
+                    display: block;
+                    writing-mode: horizontal-tb;
+                    width: 0;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    color: transparent;
+                }
+                /* Browsers without aspect-ratio: the image alone, close to a text chip's height. */
+                .${overlayClass}.je-quality-image-chip:not(.je-quality-image-box) {
+                    display: block;
+                    line-height: 0;
+                }
+                .${overlayClass}:not(.je-quality-image-box) .je-quality-image {
+                    display: block;
+                    height: calc(1.2em + 6px * var(--je-tag-scale, 1));
+                    width: auto;
+                    max-width: calc(5 * (1.2em + 6px * var(--je-tag-scale, 1)));
+                    object-fit: contain;
+                }
+                .${overlayClass}:not(.je-quality-image-box) .je-quality-image-text {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    overflow: hidden;
+                    clip-path: inset(50%);
+                    white-space: nowrap;
+                }
             `;
         },
         pipeline: {

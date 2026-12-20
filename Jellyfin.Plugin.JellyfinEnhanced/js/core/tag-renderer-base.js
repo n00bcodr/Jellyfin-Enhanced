@@ -1116,6 +1116,34 @@
         },
     };
 
+    // ── Quality tag images ──────────────────────────────────────────────
+    // The image an administrator uploaded for a quality tag (#958), drawn
+    // instead of the chip's text, from the public configuration's
+    // QualityTagImages ({"4K": {Slug, Version, Width, Height}}), keyed by the
+    // Tag Styles label that colours the chip. core/tag-layout.js applies it.
+    // Native posters draw the same files (Services/PosterTags/QualityTagImages.cs).
+    JE.core.tagImages = {
+        /**
+         * The image for quality chips of this Tag Styles label, or null to keep their text.
+         * @param {*} label
+         * @returns {{src: string, width: number, height: number}|null}
+         */
+        of(label) {
+            const map = JE.pluginConfig?.QualityTagImages;
+            if (!map || typeof map !== 'object' || label === null || label === undefined) return null;
+            const key = String(label);
+            const entry = Object.hasOwn(map, key) ? map[key] : null;
+            if (!entry || typeof entry.Slug !== 'string' || !/^[a-z0-9-]+$/.test(entry.Slug)) return null;
+            const width = Number(entry.Width) || 0;
+            const height = Number(entry.Height) || 0;
+            if (width <= 0 || height <= 0) return null;
+            const path = `JellyfinEnhanced/quality-tag-image/${entry.Slug}`;
+            const query = { v: String(entry.Version || '') };
+            const src = typeof ApiClient !== 'undefined' && ApiClient?.getUrl ? ApiClient.getUrl(path, query) : `/${path}?v=${encodeURIComponent(query.v)}`;
+            return { src, width, height };
+        },
+    };
+
     // ── Settings matrix ─────────────────────────────────────────────────
     // The common controls every tag group offers, per settings surface: the
     // admin Media Tags page, the personal Media Tags hub and the item editor.
