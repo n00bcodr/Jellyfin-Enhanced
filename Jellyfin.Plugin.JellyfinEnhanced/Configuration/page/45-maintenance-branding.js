@@ -162,7 +162,7 @@
             try {
                 const token = ApiClient.accessToken ? ApiClient.accessToken() : '';
                 const statusResponse = await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingStatus'), {
-                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"', 'X-MediaBrowser-Token': token }
+                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"' }
                 });
                 if (statusResponse.ok) {
                     brandingStatus = await statusResponse.json();
@@ -314,10 +314,7 @@
                     method: 'POST',
                     body: formData,
                     headers: {
-                        // Jellyfin 12 authenticates from the Authorization header; the
-                        // legacy X-MediaBrowser-Token is kept for 10.11 back-compat.
-                        'Authorization': 'MediaBrowser Token="' + token + '"',
-                        'X-MediaBrowser-Token': token
+                        'Authorization': 'MediaBrowser Token="' + token + '"'
                     }
                 });
 
@@ -351,9 +348,7 @@
             const token = ApiClient.accessToken ? ApiClient.accessToken() : '';
             try {
                 const response = await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingImage', { fileName: config.fileName, t: Date.now() }), {
-                    // Jellyfin 12 authenticates from the Authorization header; the
-                    // legacy X-MediaBrowser-Token is kept for 10.11 back-compat.
-                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"', 'X-MediaBrowser-Token': token }
+                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"' }
                 });
 
                 if (!response.ok) {
@@ -403,9 +398,7 @@
                 const response = await fetch(ApiClient.getUrl('/JellyfinEnhanced/DeleteBrandingImage'), {
                     method: 'POST',
                     body: formData,
-                    // Jellyfin 12 authenticates from the Authorization header; the
-                    // legacy X-MediaBrowser-Token is kept for 10.11 back-compat.
-                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"', 'X-MediaBrowser-Token': token }
+                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"' }
                 });
 
                 if (response.ok) {

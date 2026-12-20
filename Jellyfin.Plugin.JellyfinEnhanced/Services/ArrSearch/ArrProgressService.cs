@@ -107,9 +107,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         var view = Read(config, arrival, now);
         var series = LibrarySeriesResolver.FindSeries(item, library);
         var title = ArrItemResolver.ResolveWithSeries(item, series);
-#if JF12
         if (item is Movie movie && OwnedMoviePrimary(movie, Key(title), canSee) != null) return null;
-#endif
         // Jellyfin keeps a missing episode until a series refresh, even once its file is indexed as another item. Such a
         // page is gone, so the client asks the arrival route, which opens the playable twin. A twin the bridge is still
         // reading is not opened yet: the bridge removes the missing episode once it is ready.
@@ -164,11 +162,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
         {
             if (old is Movie movie)
             {
-#if JF12
                 return OwnedMoviePrimary(movie, key, canSee)?.Id.ToString("N");
-#else
-                return null;
-#endif
             }
 
             if (old != null || parentId == Guid.Empty) return null;
@@ -189,7 +183,6 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             && episode.ParentIndexNumber == season && episode.ContainsEpisodeNumber(number) && canSee(episode)));
     }
 
-#if JF12
     private Movie? OwnedMoviePrimary(Movie movie, string? key, Func<BaseItem, bool> canSee)
     {
         var owner = movie.PrimaryVersionId ?? movie.OwnerId;
@@ -197,7 +190,6 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
             && library.GetItemById(id) is Movie primary && IsPrimary(primary) && Playable(primary) && canSee(primary)
             && Key(ArrItemResolver.Resolve(primary, library)) == key ? primary : null;
     }
-#endif
 
     private void LogSkipped(Guid id, Exception? exception = null)
     {
@@ -412,11 +404,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
 
     private static bool IsPrimary(Video video)
     {
-#if JF12
         return (video.PrimaryVersionId ?? video.OwnerId) == Guid.Empty;
-#else
-        return string.IsNullOrEmpty(video.PrimaryVersionId);
-#endif
     }
 
     private (int Count, string Fingerprint) VersionFacts(BaseItem item)

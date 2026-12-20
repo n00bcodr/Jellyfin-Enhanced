@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["fast", "tooling", "backend", "frontend", "browser", "visual", "host", "poster", "mutation", "history", "all"], nargs="?", default="fast")
-    parser.add_argument("--target", choices=["jf10", "jf12", "all"], default="all")
     parser.add_argument("--project", choices=["chromium", "mobile-chromium", "firefox"], help="Run only this Playwright project (browser/visual suites), e.g. to shard CI")
     parser.add_argument("--artifacts", type=Path, default=ROOT / "artifacts" / "regression")
     args = parser.parse_args()
@@ -25,7 +24,6 @@ def main():
     artifacts.mkdir(parents=True, exist_ok=True)
     results = []
     (artifacts / "summary.json").write_text("[]\n")
-    targets = ["jf10", "jf12"] if args.target == "all" else [args.target]
 
     def execute(name, command):
         print("\nRunning " + name + ": " + " ".join(map(str, command)), flush=True)
@@ -85,28 +83,25 @@ def main():
         if suite == "tooling":
             execute("tooling", [sys.executable, "-m", "unittest", "discover", "-s", "tests/runner/tests", "-v"])
         elif suite == "backend":
-            for target in targets:
-                results_path = artifacts / "backend" / target
-                if results_path.exists():
-                    shutil.rmtree(results_path)
-                if execute("backend-" + target, ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:JellyfinTarget=" + target, "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build" / target, "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage"]):
-                    execute("coverage-" + target, [sys.executable, "tests/runner/coverage.py", results_path])
+            results_path = artifacts / "backend"
+            if results_path.exists():
+                shutil.rmtree(results_path)
+            if execute("backend", ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build", "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage"]):
+                execute("coverage", [sys.executable, "tests/runner/coverage.py", results_path])
         elif suite == "frontend":
             execute("frontend", ["npm", "run", "test:frontend:coverage"])
         elif suite in ["browser", "visual"]:
             execute(suite, ["npm", "run", "test:" + suite] + (["--", "--project", args.project] if args.project else []))
         elif suite == "host":
-            execute("host", [sys.executable, "tests/host/run.py", "--target", args.target, "--browser", "--artifacts", artifacts / "host"])
+            execute("host", [sys.executable, "tests/host/run.py", "--browser", "--artifacts", artifacts / "host"])
         elif suite == "poster":
             execute("poster", [sys.executable, "tests/runner/poster.py", "--artifacts", artifacts / "poster"])
         elif suite == "mutation":
-            for target in targets:
-                execute("mutation-" + target, [sys.executable, "tests/runner/mutations.py", "--target", target, "--artifacts", artifacts / "mutations" / target])
+            execute("mutation", [sys.executable, "tests/runner/mutations.py", "--artifacts", artifacts / "mutations"])
         elif suite == "history":
             for group in ("early", "middle", "recent"):
                 execute("history-" + group, [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/" + group + "-mutations.json", "--layer", "frontend", "--artifacts", artifacts / "history" / group])
-            for target in targets:
-                execute("history-backend-" + target, [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/backend-mutations.json", "--target", target, "--artifacts", artifacts / "history" / target])
+            execute("history-backend", [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/backend-mutations.json", "--artifacts", artifacts / "history" / "backend"])
     print("\n" + "\n".join(result["name"] + ": " + result["status"] for result in results))
     return 1 if any(result["status"] != "passed" for result in results) else 0
 

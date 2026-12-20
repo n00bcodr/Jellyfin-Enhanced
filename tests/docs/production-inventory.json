@@ -1,18 +1,10 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "extraction": "Lexical inventory only; entries do not imply behavioral coverage. Public property types/defaults and route attributes require semantic review.",
-  "build_targets": [
-    {
-      "selector": "jf12",
-      "framework": "net10.0",
-      "jellyfin_reference": "12.0.0"
-    },
-    {
-      "selector": "jf10",
-      "framework": "net9.0",
-      "jellyfin_reference": "10.11.0"
-    }
-  ],
+  "build_target": {
+    "framework": "net10.0",
+    "jellyfin_reference": "12.0.0"
+  },
   "files": [
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Assets/PosterTags/age-rating-colours.json",
@@ -276,10 +268,6 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Extensions/JellyfinDbContextExtensions.cs",
-      "category": "Extensions"
-    },
-    {
-      "path": "Jellyfin.Plugin.JellyfinEnhanced/Extensions/UserManagerExtensions.cs",
       "category": "Extensions"
     },
     {
@@ -2299,12 +2287,8 @@
       "category": "js"
     },
     {
-      "path": "Jellyfin.Plugin.JellyfinEnhanced/packages.jf10.lock.json",
-      "category": "packages.jf10.lock.json"
-    },
-    {
-      "path": "Jellyfin.Plugin.JellyfinEnhanced/packages.jf12.lock.json",
-      "category": "packages.jf12.lock.json"
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/packages.lock.json",
+      "category": "packages.lock.json"
     }
   ],
   "routes": [
@@ -11253,10 +11237,6 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/HiddenContentResponseFilter.cs"
     },
     {
-      "literal": "https://raw.githubusercontent.com/n00bcodr/jellyfin-plugins/main/manifest.json",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/HostCompatibilityService.cs"
-    },
-    {
       "literal": "leaving-soon.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonService.cs"
     },
@@ -11658,11 +11638,10 @@
     }
   ],
   "counts": {
-    "build_targets": 2,
-    "files": 573,
+    "files": 571,
     "routes": 244,
     "configuration_properties": 816,
-    "storage_references": 94,
+    "storage_references": 93,
     "scheduled_tasks": 17,
     "locales": 33
   }

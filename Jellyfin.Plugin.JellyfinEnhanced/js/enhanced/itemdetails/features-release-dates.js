@@ -47,7 +47,7 @@
 
     function tmdbGet(path) {
         const url = ApiClient.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-        return fetch(url, { headers: { "Authorization": `MediaBrowser Token="${ApiClient.accessToken()}"`, "X-Emby-Token": ApiClient.accessToken() } })
+        return fetch(url, { headers: { "Authorization": `MediaBrowser Token="${ApiClient.accessToken()}"` } })
             .then(r => r.ok ? r.json() : Promise.reject(`API Error: ${r.status}`))
             .catch(error => {
                 console.error(`🪼 Jellyfin Enhanced: Release Date: TMDB request failed for ${path}`, error);

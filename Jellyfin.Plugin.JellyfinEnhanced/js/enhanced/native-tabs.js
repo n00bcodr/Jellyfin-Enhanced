@@ -11,7 +11,7 @@
 // This is the exact mechanism the Custom Tabs plugin uses internally, just
 // run from JE's own already-injected script instead of a separate plugin.
 //
-// Works unmodified on Jellyfin 10.11 and on Jellyfin 12 in stable layout,
+// Works unmodified on Jellyfin 12 in stable layout,
 // where `.emby-tabs-slider` is part of the normal, visible header. On
 // Jellyfin 12's experimental layout the tab *button* itself is invisible
 // (it lives inside `.skinHeader`, which that layout hides, see

@@ -1391,7 +1391,6 @@ public sealed class ApiArrProgressTests : IDisposable
         Assert.Null(Open(deleted, originalParent, "movie:tmdb:42"));
     }
 
-#if JF12
     [Fact]
     public async Task OwnedVersionReturnsGoneAndArrivalMovesToTheVisiblePrimary()
     {
@@ -1422,7 +1421,6 @@ public sealed class ApiArrProgressTests : IDisposable
         using var standalone = await client.GetAsync(route);
         Assert.Equal(HttpStatusCode.OK, standalone.StatusCode);
     }
-#endif
 
     [Fact]
     public void OldXmlAndInstanceJsonLeaveProgressAndPickupOffUntilSearchIsEnabled()

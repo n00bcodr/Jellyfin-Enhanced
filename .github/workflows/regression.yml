@@ -45,35 +45,32 @@ jobs:
           fi
           { echo "code=$code"; echo "browser=$browser"; } >> "$GITHUB_OUTPUT"
 
-  backend-jf12:
+  backend:
     name: Backend (Jellyfin 12)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      TARGET: jf12
-    steps: &backend-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: |
-            9.0.x
             10.0.x
-      # Dependabot bumps package versions but cannot update the per-target lock files
-      # (packages.jf10/jf12.lock.json), so the locked restore below would stop with NU1004.
-      # Regenerate this target's lock files and fail with the fix instead.
+      # Dependabot bumps package versions but cannot update the lock files
+      # (packages.lock.json), so the locked restore below would stop with NU1004.
+      # Regenerate the lock files and fail with the fix instead.
       - name: Check NuGet lock files (Dependabot)
         if: github.event.pull_request.user.login == 'dependabot[bot]'
         shell: bash
         run: |
           set -euo pipefail
           for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
-            dotnet restore "$project" -p:JellyfinTarget="$TARGET" --force-evaluate
+            dotnet restore "$project" --force-evaluate
           done
           if ! git diff --quiet -- '*.lock.json'; then
             git --no-pager diff -- '*.lock.json'
-            echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate both targets' lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
+            echo "::error::The NuGet lock files are out of date after this dependency update. Regenerate them as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
             exit 1
           fi
       # The item-look HTTP tests drive the production page/store/transport in jsdom.
@@ -82,26 +79,16 @@ jobs:
           node-version: '22.14.0'
           cache: npm
       - run: npm ci
-      - run: python3 tests/run.py backend --target ${{ env.TARGET }}
+      - run: python3 tests/run.py backend
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: backend-${{ env.TARGET }}
+          name: backend
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
             artifacts/regression/backend/
           retention-days: 14
-
-  backend-jf10:
-    name: Backend (Jellyfin 10.11)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      TARGET: jf10
-    steps: *backend-steps
 
   frontend:
     name: Frontend
@@ -184,15 +171,13 @@ jobs:
     steps: *browser-steps
 
   # The built plugin installed in a real Jellyfin container.
-  server-jf12:
+  server:
     name: Real server (Jellyfin 12)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    env:
-      TARGET: jf12
-    steps: &server-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -203,26 +188,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: python3 tests/run.py host --target ${{ env.TARGET }}
+      - run: python3 tests/run.py host
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: host-${{ env.TARGET }}
+          name: host
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
             artifacts/regression/host/
           retention-days: 14
-
-  server-jf10:
-    name: Real server (Jellyfin 10.11)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      TARGET: jf10
-    steps: *server-steps
 
   # Server-drawn poster tags: web parity, image pipeline and bundled assets.
   poster:
@@ -240,7 +215,6 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: |
-            9.0.x
             10.0.x
       - &deep-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce

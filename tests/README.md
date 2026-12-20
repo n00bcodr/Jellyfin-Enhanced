@@ -5,7 +5,7 @@ All test code, fixtures, harnesses, runners, browser configuration and testing d
 ```text
 tests/
 ├── run.py                 # Entry point for every suite
-├── backend/               # One xUnit project for both Jellyfin targets
+├── backend/               # One xUnit project for the backend
 │   ├── Api/
 │   ├── Core/
 │   ├── Integrations/
@@ -37,7 +37,7 @@ tests/
 From the repository root, after [setup](docs/README.md#setup):
 
 ```sh
-python3 tests/run.py fast      # Tooling, both backend targets, frontend coverage
+python3 tests/run.py fast      # Tooling, backend, frontend coverage
 python3 tests/run.py all       # Also browsers, posters, real hosts and fault replays
 npm run test:frontend          # Frontend only
 npm run test:browser           # Browser only

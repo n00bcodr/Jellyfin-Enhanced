@@ -11,7 +11,7 @@ You can choose tags for your own account. If you administer the server, you can 
 
 **How to use — personal preferences:**
 
-1. Open the **Jellyfin Enhanced** panel from the user profile menu on Jellyfin 12 or the sidebar on 10.11. You can also press ++question++.
+1. Open the **Jellyfin Enhanced** panel from the user profile menu, or from the sidebar in the Legacy layout. You can also press ++question++.
 2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server.
 3. Refresh another open client to load changes you made elsewhere.
 

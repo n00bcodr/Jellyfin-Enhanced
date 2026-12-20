@@ -19,7 +19,7 @@ namespace JE.Tests;
 
 /// <summary>
 /// The Seerr parental gate reads a title's certification the way Jellyfin's TMDB providers fill an
-/// item's rating (the same in 10.11 and 12): the server's metadata country first, then the US one
+/// item's rating: the server's metadata country first, then the US one
 /// (TmdbMovieProvider), and for a series the first listed after that (TmdbSeriesProvider). It is
 /// scored in the server's country first, as Jellyfin scores the rating it stores. A title with none
 /// is unrated, allowed unless the user blocks unrated items of its kind.
@@ -238,24 +238,19 @@ public class SeerrParentalCertificationTests
     {
         using var lab = new Lab(blockUnrated: false);
         lab.Details["/api/v1/tv/607"] = Series(607, ("DE", null), ("US", "TV-MA"));
-        // No country entry, and the US entry, which is also the first listed, has no rating: on both versions the
-        // series is unrated (12 skips both picks, 10.11 stores no rating), and the GB "18" after it is never read.
+        // No country entry, and the US entry, which is also the first listed, has no rating: the
+        // series is unrated (both picks are skipped), and the GB "18" after it is never read.
         lab.Details["/api/v1/tv/608"] = Series(608, ("US", null), ("GB", "18"));
         Assert.False(Refused(await lab.Controller.GetTvShow(608)));
 
-#if JF12
         // Jellyfin 12 moves past an entry without a rating to the US one (TV-MA, 17).
         Assert.True(Refused(await lab.Controller.GetTvShow(607)));
-#else
-        // Jellyfin 10.11 takes the country's entry anyway, so the series is unrated there.
-        Assert.False(Refused(await lab.Controller.GetTvShow(607)));
-#endif
     }
 
     [Fact]
     public async Task ASubScoreLimitAppliesOnlyAtItsOwnScoreLikeJellyfin()
     {
-        // Jellyfin 10.11 and 12 compare (score, sub-score) in order, in BaseItem.IsParentalAllowed and in
+        // Jellyfin compares (score, sub-score) in order, in BaseItem.IsParentalAllowed and in
         // the library query: under a (12, 0) limit the library shows a title scored (10, 1) or (12, 0)
         // and hides one scored (12, 1) or (13, 0).
         using var lab = new Lab(blockUnrated: false);

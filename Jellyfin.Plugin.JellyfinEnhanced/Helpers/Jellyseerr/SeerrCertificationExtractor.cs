@@ -9,8 +9,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
     /// Extracts the content-rating certification from a Seerr movie/TV detail
     /// payload (<c>/api/v1/movie/{id}</c> or <c>/api/v1/tv/{id}</c>) or from TMDB's
     /// dedicated <c>/movie/{id}/release_dates</c> and <c>/tv/{id}/content_ratings</c>
-    /// responses, picked the way Jellyfin's TMDB providers fill an item's rating
-    /// (the same in Jellyfin 10.11 and 12): the requested country's certification,
+    /// responses, picked the way Jellyfin's TMDB providers fill an item's rating: the requested country's certification,
     /// else the US one, and for a series else the first listed. A title with none
     /// stays unrated, so the user's block-unrated policy applies as it does in the
     /// library. The ISO is returned alongside the certification.
@@ -127,19 +126,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr
             };
             foreach (var entry in candidates)
             {
-#if JF12
                 // Jellyfin 12 moves on from an entry that carries no rating at all.
                 if (ReadString(entry, "rating") == null)
                 {
                     continue;
                 }
-#else
-                // Jellyfin 10.11 takes the entry whatever its rating.
-                if (entry.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-#endif
                 var rating = ReadString(entry, "rating");
                 return string.IsNullOrWhiteSpace(rating)
                     ? default

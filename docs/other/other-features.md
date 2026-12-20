@@ -187,7 +187,7 @@ JE makes supported dashboard plugin-detail pages easier to scan by hiding repeat
 
 ??? note "Details"
 
-    This only changes presentation. It does not delete packages, reorder rows, change installation handlers, or install a version. It relies on Jellyfin 12-style MUI accordion markup; do not expect the same presentation on every 10.11 layout.
+    This only changes presentation. It does not delete packages, reorder rows, change installation handlers, or install a version. It relies on Jellyfin 12-style MUI accordion markup; do not expect the same presentation on every layout.
 
 ### Theme Selector
 

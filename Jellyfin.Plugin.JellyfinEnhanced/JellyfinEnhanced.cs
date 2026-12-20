@@ -49,13 +49,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             _logger.Info($"{PluginName} v{Version} initialized. Plugin logs will be written to: {_logger.CurrentLogFilePath}");
 
             var isStale = hostCompatibility.IsStale;
-            if (hostCompatibility.IsMismatch)
+            if (hostCompatibility.IsHostUnsupported)
             {
                 // Logged here, the earliest point at which a plugin service can be
                 // resolved (the service itself needs only the app host), so the line
                 // lands before any scheduled task runs. StartupService repeats it so
                 // the verdict also shows up in the startup-task log on every boot.
-                _logger.Error($"BUILD/HOST MISMATCH: {hostCompatibility.GetCompatibilityMessage(isStale, includeInstallAdvice: true)}");
+                _logger.Error($"UNSUPPORTED JELLYFIN VERSION: {hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
             }
             else if (isStale)
             {

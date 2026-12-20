@@ -16,7 +16,7 @@ namespace JE.Tests;
 
 /// <summary>
 /// Opt-in benchmark of the tag cache's disk snapshot (tag-cache.json): set JE_BENCH_TAG_CACHE=1 and run
-/// <c>dotnet test tests/backend -p:JellyfinTarget=jf12 --filter TagCacheSnapshotBenchmark --logger "console;verbosity=detailed"</c>.
+/// <c>dotnet test tests/backend --filter TagCacheSnapshotBenchmark --logger "console;verbosity=detailed"</c>.
 /// Without the variable it does nothing. Each case starts from a snapshot in the layout every build reads
 /// (the lists inside the entries), loads it, saves it in this build's layout, then reports that file's size
 /// and the median time and allocation of saving the loaded cache and of loading the file into a new service.

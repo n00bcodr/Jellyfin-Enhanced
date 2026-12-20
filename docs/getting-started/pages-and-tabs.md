@@ -4,7 +4,7 @@ JE adds seven pages for bookmarks, upcoming releases, requests, and more. Choose
 
 ## Choose a placement
 
-Native Home tabs need no companion plugin and work on Jellyfin 12 and 10.11.
+Native Home tabs need no companion plugin and work on Jellyfin 12.
 
 1. Open admin **Dashboard → Plugins → Jellyfin Enhanced →** [**Pages**](../open-in-jellyfin.md?tab=pages).
 2. Enable the feature and its **Add … as a native Home tab** option.

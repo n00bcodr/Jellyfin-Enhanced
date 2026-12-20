@@ -20,11 +20,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
         {
             serviceCollection.AddSingleton<StartupService>();
-            // Build-target vs host-version check; logged at startup and surfaced
-            // on the config page so a jf10 zip on a Jellyfin 12 host is not silent.
+            // Unsupported-server and replaced-file check; logged at startup and surfaced
+            // on the config page.
             serviceCollection.AddSingleton<HostCompatibilityService>();
 
-            // Request-time injection middlewares (Jellyfin 10.11 & 12):
+            // Request-time injection middlewares:
             //   - ScriptInjectionStartupFilter injects the client <script> into the
             //     web index.html;
             //   - BrandingAssetStartupFilter serves custom logo/banner/favicon images.
@@ -179,8 +179,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             serviceCollection.AddSingleton<SpoilerIdentityTagFilter>();
             serviceCollection.AddSingleton<SpoilerUserResolver>();
             // Users that exist, by id, for the image filter's GetUserData calls
-            // (identity only; cleared when a user is deleted). Jellyfin 12 only:
-            // on 10.11 every lookup reads the user manager.
+            // (identity only; cleared when a user is deleted).
             serviceCollection.AddSingleton<UserIdentityCache>();
             serviceCollection.AddSingleton<SpoilerBlurImageFilter>();
             // Per-(user, series) next-unwatched boundary for the advanced

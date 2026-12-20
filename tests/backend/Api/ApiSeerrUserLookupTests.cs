@@ -95,11 +95,7 @@ public class ApiSeerrUserLookupTests
 
         public void SetJellyfinUsers(params User[] all)
         {
-#if NET9_0
-            Users.SetupGet(x => x.Users).Returns(all);
-#else
             Users.Setup(x => x.GetUsers()).Returns(all);
-#endif
         }
 
         // A controller for one request, as ASP.NET creates one per request.

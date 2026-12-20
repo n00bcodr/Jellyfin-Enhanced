@@ -273,7 +273,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.EventHandlers
             List<Guid>? failedUsers = null;
             try
             {
-                foreach (var userId in _userManager.GetAllUsers().Select(u => u.Id))
+                foreach (var userId in _userManager.GetUsers().Select(u => u.Id))
                 {
                     if (!PruneOrphans(userId, removed)) (failedUsers ??= new List<Guid>()).Add(userId);
                 }

@@ -17,27 +17,13 @@ Check that Jellyfin has loaded the server plugin first. If it has, troubleshoot 
 
     Clearing browser caches cannot repair a server plugin that failed to load.
 
-### Wrong plugin build
+### Unsupported Jellyfin version
 
-Install the build that matches your Jellyfin version, then restart the server. See [Compatibility](../getting-started/compatibility.md) for version requirements.
-
-1. Back up your configuration.
-2. Replace the mismatched installation using the shared repository in the [Installation Guide](installation.md).
-3. Restart Jellyfin.
-
-!!! warning "Jellyfin 13 and newer"
-
-    Skip the steps above. The page shows **This Jellyfin version is not supported yet** instead and names no build to install, because no current JE build supports that version, so replacing the build and restarting won't help. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support.
+This release supports Jellyfin 12.x. On Jellyfin 13 and newer the administrator page shows **This Jellyfin version is not supported yet** and the startup log reports `UNSUPPORTED JELLYFIN VERSION`. Replacing the file or restarting won't help. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support.
 
 ??? info "How it works"
 
-    The administrator page can show **Wrong plugin build for this Jellyfin version**. The startup log reports `BUILD/HOST MISMATCH`. On Jellyfin 12.x and 10.11.x it also names the expected release asset: `Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip` for Jellyfin 12, or `Jellyfin.Plugin.JellyfinEnhanced_10.11.0.zip` for Jellyfin 10.11. On Jellyfin 13 and newer there is no expected asset.
-
-    These filenames identify the build target, not the JE release version.
-
-    For administrator diagnostics, authenticated `GET /JellyfinEnhanced/host-compat` reports the build target, host target, expected asset (on Jellyfin 12.x and 10.11.x only; on 13 and newer there is none), and manifest URL. It also checks administrator access; a signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the compatibility check.
-
-    The same JE version number on two ZIP files does not make their build targets interchangeable.
+    For administrator diagnostics, authenticated `GET /JellyfinEnhanced/host-compat` reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the check.
 
 ## Scripts Not Loading
 
@@ -106,9 +92,9 @@ Run **Jellyfin Enhanced Startup** manually after fixing an error that stopped JE
 Confirm Jellyfin restarted with the updated plugin, then check for an old page or script in your browser or proxy cache.
 
 1. Compare `/JellyfinEnhanced/version` with the version shown by the installed plugin. Confirm the server restarted after the update.
-2. Check [Wrong plugin build](#wrong-plugin-build) if you changed Jellyfin server lines.
+2. Check [Unsupported Jellyfin version](#unsupported-jellyfin-version) if you upgraded Jellyfin.
 3. Hard-refresh the browser, then compare the served script tag and script/bundle responses using [Scripts Not Loading](#scripts-not-loading). Check proxy caching if local access works but remote access does not.
-4. If the installed plugin files are still wrong, back up configuration/data, remove the affected JE installation through the plugin manager, and restart. Use the [Installation Guide](installation.md) to install the matching build again.
+4. If the installed plugin files are still wrong, back up configuration/data, remove the affected JE installation through the plugin manager, and restart. Use the [Installation Guide](installation.md) to install it again.
 
 ??? note "Details"
 
@@ -131,17 +117,15 @@ To recover from this failure:
 
     On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. If their names differ only in capitalization, JE can move the uppercase folder to a `.case-rename-…` name and then fail because the lowercase folder already exists. The old data stays in that `.case-rename-…` folder without a file merge. JE checks old ID-named folders again on later starts, but skips folders with the `.case-rename-…` suffix, so restarting does not recover that data automatically.
 
-## Wrong Plugin Build or Restart Required
+## Plugin Restart Required
 
-If the configuration page shows **Wrong plugin build for this Jellyfin version** or the logs contain `BUILD/HOST MISMATCH:`, the running plugin build targets a different Jellyfin version. If the warning names a zip to install, install it from the plugin repository, then stop and start the Jellyfin service or container.
-
-Both builds share the same plugin version number and installation path. Jellyfin's **Dashboard** → **Restart** restarts the server inside the same process and keeps the previous build loaded in memory, even after the correct file is installed. If the warning says the plugin file on disk was replaced after Jellyfin loaded it, or shows **Plugin restart required** (`STALE PLUGIN BUILD:` in the logs), start with a full process restart:
+If the configuration page shows **Plugin restart required** or the logs contain `STALE PLUGIN BUILD:`, the plugin file on disk was replaced after Jellyfin loaded it. Jellyfin's **Dashboard** → **Restart** restarts the server inside the same process and keeps the previous build loaded in memory. Do a full process restart:
 
 - Linux service: `sudo systemctl restart jellyfin`
 - Docker: `docker restart <container>`
 - Windows: stop and start the Jellyfin service
 
-Refresh the configuration page after Jellyfin starts again. If the wrong-build warning is still there, the file on disk is the wrong build too: install the zip it names, then restart the process again.
+Refresh the configuration page after Jellyfin starts again. If the warning is still there, reinstall the plugin from the catalog, then restart the process again.
 
 ## Permission Issues
 

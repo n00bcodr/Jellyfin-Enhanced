@@ -33,7 +33,6 @@ CASES = [
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--target', choices=['jf10', 'jf12'], default='jf12')
     parser.add_argument('--layer', choices=['all', 'backend', 'frontend'], default='all')
     parser.add_argument('--cases', type=Path, help='Local JSON case list, e.g. tests/history/backend-mutations.json')
     parser.add_argument('--artifacts', type=Path, default=ROOT/'artifacts/mutations')
@@ -80,8 +79,7 @@ def main():
             trx = artifacts/f"{case['name']}-{stage}.trx"
             trx.unlink(missing_ok=True)
             if case['layer'] == 'backend':
-                command = ['dotnet', 'test', 'tests/backend/JE.Tests.csproj', '-c', 'Release',
-                           '-p:JellyfinTarget='+args.target, '--filter', 'FullyQualifiedName~'+case['test'],
+                command = ['dotnet', 'test', 'tests/backend/JE.Tests.csproj', '-c', 'Release', '--filter', 'FullyQualifiedName~'+case['test'],
                            '--results-directory', str(artifacts), '--logger', 'trx;LogFileName='+trx.name]
             else:
                 command = ['node', '--test', '--test-reporter=tap', '--test-timeout=120000', '--test-name-pattern='+case['test'], case.get('test_file', 'tests/frontend/features/features-hidden.test.mjs')]
@@ -109,7 +107,7 @@ def main():
             return result
 
         for case in cases:
-            item = dict(name=case['name'], target=args.target if case['layer']=='backend' else 'node', source=case['file'], test=case['test'], status='failed', runs=[])
+            item = dict(name=case['name'], target='dotnet' if case['layer']=='backend' else 'node', source=case['file'], test=case['test'], status='failed', runs=[])
             for key in ('sources', 'evidence'):
                 if key in case:
                     item[key] = case[key]

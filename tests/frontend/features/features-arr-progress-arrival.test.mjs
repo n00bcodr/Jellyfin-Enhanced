@@ -395,7 +395,7 @@ test('a read that answers after the viewer left is dropped', async t => {
   assert.equal(h.A.state(), null);
 });
 
-test('Jellyfin\'s LibraryChanged message for the page\'s item or its parents reads it again (12.x subscribe and 10.11 message event)', async t => {
+test('Jellyfin\'s LibraryChanged message for the page\'s item or its parents reads it again', async t => {
   const handlers = [];
   const h = details(t, {
     body: () => episode(false),
@@ -413,12 +413,6 @@ test('Jellyfin\'s LibraryChanged message for the page\'s item or its parents rea
   handlers[0][1]({ MessageType: 'LibraryChanged', Data: { ItemsUpdated: [OLD] } });
   assert.ok(await h.until(() => h.server.count('item') === reads + 1), 'one read for messages close together');
 
-  const callbacks = {};
-  const old = details(t, { body: () => episode(false), apiClient: { _callbacks: callbacks } });
-  await old.D.update(false);
-  const before = old.server.count('item');
-  callbacks.message.forEach(fn => fn({}, { MessageType: 'LibraryChanged', Data: { ItemsRemoved: [OLD] } }));
-  assert.ok(await old.until(() => old.server.count('item') === before + 1));
 });
 
 test('an item-menu write for the page\'s item reads it again at once', async t => {

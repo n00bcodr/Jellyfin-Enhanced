@@ -1,13 +1,13 @@
 # Backend tests
 
-`JE.Tests.csproj` is the single xUnit project for both Jellyfin compatibility targets. Feature directories organize cases; the SDK automatically includes nested C# files, so adding a test does not require editing a file list.
+`JE.Tests.csproj` is the single xUnit project for the backend. Feature directories organize cases; the SDK automatically includes nested C# files, so adding a test does not require editing a file list.
 
 ```sh
 python3 tests/run.py backend
-dotnet test tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --filter FullyQualifiedName~Privacy
+dotnet test tests/backend/JE.Tests.csproj --filter FullyQualifiedName~Privacy
 ```
 
-Run from the repository root with the runtimes described in the [setup guide](../docs/README.md). Use distinct `--artifacts-path` values when building targets concurrently.
+Run from the repository root with the runtimes described in the [setup guide](../docs/README.md). Use distinct `--artifacts-path` values when building concurrently.
 
 `Api/` covers controller and request-pipeline contracts; `Core/` covers configuration, persistence and core services; `Integrations/` covers external providers using synthetic transports; `PosterTags/` covers native rendering and tag caches; `Privacy/` covers identity, policy and content isolation; `ScheduledTasks/` covers background jobs.
 
