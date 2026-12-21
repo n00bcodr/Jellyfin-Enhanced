@@ -54,6 +54,7 @@
   var itemTypeFetch = null;
   var FEATURES_SUPPORTED_TYPES = ["Episode", "Season", "Series", "Movie", "BoxSet", "Playlist"];
   var AUDIO_LANGUAGES_SUPPORTED_TYPES = ["Episode", "Season", "Series", "Movie"];
+  var BITRATE_SUPPORTED_TYPES = ["Episode", "Movie"];
   var HIDE_SUPPORTED_TYPES = ["Movie", "Series", "Episode", "Season"];
   function label(key, fallback) {
     const value = JE.t(key);
@@ -249,6 +250,7 @@
       const chips = features();
       if (settings?.showWatchProgress) chips.displayWatchProgress?.(itemId, container, selectedSourceId);
       if (settings?.showFileSizes) chips.displayItemSize?.(itemId, container, selectedSourceId);
+      if (settings?.showItemBitrate && BITRATE_SUPPORTED_TYPES.includes(itemType)) chips.displayItemBitrate?.(itemId, container, selectedSourceId);
       if (settings?.showAudioLanguages && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(itemType)) {
         chips.displayAudioLanguages?.(itemId, container, selectedSourceId);
       }

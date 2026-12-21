@@ -129,6 +129,10 @@
             document.querySelector("button.btnSubtitles")?.click();
           }
         }],
+        // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
+        ["AudioMenu", () => {
+          if (!document.querySelector(".actionSheet")) document.querySelector("button.btnAudio")?.click();
+        }],
         // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
         ["CycleSubtitleTracks", () => {
           if (!event.repeat) JE.cycleSubtitleTrack?.();
@@ -198,8 +202,14 @@
         event.stopImmediatePropagation();
         action[1]();
       }
-      if (shortcuts.JumpToPercentage !== "" && !event.altKey && !event.ctrlKey && !event.metaKey && /^[0-9]$/.test(key)) {
-        JE.jumpToPercentage?.(parseInt(key, 10) * 10);
+      const isDigit = /^[0-9]$/.test(key);
+      if ((isDigit || /^Digit[0-9]$/.test(event.code)) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (shortcuts.JumpToPercentage === "") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        } else if (isDigit) {
+          JE.jumpToPercentage?.(parseInt(key, 10) * 10);
+        }
       }
     }
     function setupDOMObserver() {
@@ -207,6 +217,7 @@
         if (JE.isVideoPage()) {
           JE.addOsdSettingsButton?.();
           JE.addSubtitleSyncButton?.();
+          JE.addPlayerButtons?.();
           JE.initializeAutoSkipObserver?.();
           JE.applySavedStylesWhenReady?.();
           const video = document.querySelector("video");

@@ -39,10 +39,37 @@ const PAGE_MARKUP = `
         </div>
       `;
 
-const mergeFeedResults = (perFeed: readonly SeerrResult[][], interleave: (a: SeerrResult[], b: SeerrResult[]) => SeerrResult[]): SeerrResult[] => {
+/** Whether the page puts two feeds into one order (a studio or network page with a sort set). */
+const isMerged = (st: CategoryState): boolean => !!st.sort && st.feeds.length > 1;
+/**
+ * Takes the next titles of sorted feeds in order, for as long as that order is known: a feed with nothing waiting but
+ * more pages to read may still come first, so the others wait for it. A failing feed holds nobody back (its titles then
+ * follow, out of order, once it answers again).
+ */
+function takeInOrder(feeds: readonly CategoryFeed[], sort: string): SeerrResult[] {
+    const taken: SeerrResult[] = [];
+    while (!feeds.some(feed => feed.buffer.length === 0 && feed.hasMore && !feed.failing)) {
+        const waiting = feeds.filter(feed => feed.buffer.length > 0);
+        const first = sortResults(waiting.map(feed => feed.buffer[0] as SeerrResult), sort)[0];
+        const owner = waiting.find(feed => feed.buffer[0] === first);
+        if (!owner) break;
+        taken.push(owner.buffer.shift() as SeerrResult);
+    }
+    return taken;
+}
+/**
+ * Merges the results of the feeds read (`perFeed`, in `feeds`' order) into one list: by the page's order when one is set
+ * (`active`: the feeds the type control shows), otherwise interleaved 1:1 when two feeds answered, as "More from" does.
+ */
+function mergeFeedResults(st: CategoryState, feeds: readonly CategoryFeed[], perFeed: readonly SeerrResult[][],
+    active: readonly CategoryFeed[], interleave: (a: SeerrResult[], b: SeerrResult[]) => SeerrResult[]): SeerrResult[] {
+    if (isMerged(st)) {
+        feeds.forEach((feed, index) => feed.buffer.push(...(perFeed[index] ?? [])));
+        return takeInOrder(active, st.sort);
+    }
     const [first = [], second] = perFeed;
     return second ? interleave(first, second) : first;
-};
+}
 const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
     const last = feed.totalPages ? Math.min(feed.totalPages, feed.page + ahead) : feed.page + ahead;
     const pages: number[] = [];
@@ -62,13 +89,16 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
     function newCategoryState(category: ResolvedCategory): CategoryState {
         const controller = new AbortController();
         bindToSession(JE, controller);
+        const sort = filter().getSortMode(SORT_MODULE) || '';
         return {
             activeScrollObserver: null, isLoading: false,
             // Whether the All | Movies | Series control governs this page.
-            filtered: false,
+            filtered: false, sort,
             // kind: the kind the filters are asked for (null: Trending takes none, its titles are kept here by what each says of itself).
             feeds: category.feeds.map(feed => ({
-                path: feed.path, mediaType: feed.mediaType ?? null, kind: feed.kind ?? null, page: 0, totalPages: 0, hasMore: true, seen: 0, failing: false
+                path: feed.path, mediaType: feed.mediaType ?? null, kind: feed.kind ?? null, sort,
+                serverSorted: !!part(P, 'sortQuery')(feed.path, feed.kind ?? null, sort), buffer: [],
+                page: 0, totalPages: 0, hasMore: true, seen: 0, failing: false
             })),
             controller, yieldStats: { fetched: 0, rendered: 0 }, shown: new Set()
         };
@@ -78,9 +108,9 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         st.controller?.abort();
         filter().cleanupScrollObserver(st);
     }
-    /** One page of a category feed, under the page's filters as the feed's kind takes them. */
+    /** One page of a category feed, in the page's order and under its filters as the feed's kind takes them. */
     const fetchPage = (st: CategoryState, feed: CategoryFeed, page: number): Promise<FeedPage> =>
-        part(P, 'feedPage')(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {});
+        part(P, 'feedPage')(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {}, feed.sort);
     /** The titles of a page the filters keep: Seerr filtered a feed that takes filters already; one that takes none (Trending) is filtered here. */
     const keepOnPage = (st: CategoryState, results: SeerrResult[]): SeerrResult[] =>
         st.feeds.every(feed => feed.kind) ? results : filter().keepByFilters(FILTER_MODULE, results);
@@ -117,7 +147,9 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         // preserving the upstream page counts. The scroll engine's empty-page valve decides when to stop.
         feed.hasMore = pageNumber < feed.totalPages;
         feed.seen += page.results.length;
-        return sortResults(page.results, filter().getSortMode(SORT_MODULE));
+        // Most feeds come sorted whole (sortQuery); Trending and a plain upcoming feed only page by page, here.
+        // (A sorted feed keeps its own order: the dates shown differ here and there from the ones sorted by.)
+        return feed.serverSorted ? page.results : sortResults(page.results, feed.sort);
     }
     const interleave = (a: SeerrResult[], b: SeerrResult[]) => filter().interleaveArrays(a, b);
     /** Appends a batch's cards and returns how many landed. */
@@ -142,6 +174,8 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         return filter().createFilterControl(FILTER_MODULE, (mode: FilterMode) => {
             writeAddress();
             filter().applyFilterVisibility(container, mode);
+            // Two feeds in one order: the types shown decide that order, so the list is built again.
+            if (isMerged(state().categoryState)) { reload(container); return; }
             noteIfNothing(state().categoryState, container);
             armScroll(container);
         });
@@ -195,6 +229,11 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
         const budget = hint?.pageBudget;
         const pageBudget = budget !== undefined && Number.isFinite(budget) ? Math.max(0, budget) : Infinity;
         let feeds = activeFeeds(st).filter(feed => feed.hasMore);
+        // Two feeds in one order: only the one the others are waiting for is read.
+        if (isMerged(st)) {
+            const wanted = feeds.filter(feed => feed.buffer.length === 0 || feed.failing);
+            if (wanted.length > 0) feeds = wanted;
+        }
         // With less budget than feeds, read fewer so the valve is reached exactly instead of this
         // load planning zero pages (which the engine takes as "no progress" without the button).
         if (pageBudget >= 1 && pageBudget < feeds.length) feeds = feeds.slice(0, pageBudget);
@@ -235,7 +274,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
                 perFeed.push(rows);
             }
             if (failures.length > 0 && committed === 0) throw failures[0];
-            const rendered = renderBatch(st, container, mergeFeedResults(perFeed, interleave));
+            const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave));
             const pagesFetched = plans.reduce((total, plan) => total + plan.pages.length, 0);
             const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
             const prefetch = rendered > 0 ? count : Math.min(count, Math.floor(remainingBudget / feeds.length));
@@ -276,7 +315,7 @@ const nextPages = (feed: CategoryFeed, ahead: number): number[] => {
             console.error(`${LOG_PREFIX} Failed to load category page 1; it will be retried`, outcome?.reason);
             return [];
         });
-        renderBatch(st, container, mergeFeedResults(perFeed, interleave));
+        renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave));
     }
     /** (Re-)installs the scroll engine for the current category state. */
     function armScroll(container: HTMLElement): void {

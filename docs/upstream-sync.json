@@ -4525,6 +4525,3998 @@
         "7666b50022b9272441cdcd94995034067c00c888"
       ],
       "notes": "Applied as is (git show 0b7039fc | git apply --3way, clean): the same four action pins in the three workflows upstream changed: github/codeql-action init, analyze and upload-sarif 4.39.5 (915412ff, in codeql.yml and scorecards.yml) and trufflesecurity/trufflehog 3.100.1 (4ef51f69, in security-scan.yml). The two workflows only the rewrite has, rewrite-validation.yml and validate-manifest.yml, use neither action, so nothing else changes; git grep finds none of the old pins left under .github."
+    },
+    {
+      "sha": "6234fbec6ad2575460e563876b7098bdecc38db7",
+      "date": "2026-11-30T21:53:46+05:30",
+      "subject": "Translations update from Hosted Weblate (#1114)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1114"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 4,
+        "insertions": 44,
+        "deletions": 44
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ca.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/fr.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/sv.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/tr.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "439ab3e9d8ffe188c7f242fe3d92a540c5627278"
+      ],
+      "notes": "Applied as is (git show 6234fbec | git apply --3way, clean): French, Swedish, Catalan and Turkish strings."
+    },
+    {
+      "sha": "15dd01d8b5a3e2c077d4ec28053b31ce006bc74f",
+      "date": "2026-12-01T18:40:20+05:30",
+      "subject": "fix(seerr): send a valid edit body when approving with options (#1122)",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1122"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 23,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "tests/backend/Api/ApiSeerrTests.cs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "reason": "Upstream's fix for the approve-with-options edit body that a66d70c5 introduced (Seerr's validator wants mediaType and refuses nulls). This tree has no approve-with-options yet: a66d70c5 is deferred because its port changes three existing contract lines. The finished port on branch sync/contract-a66d70c5 already sends mediaType and leaves the nulls out (its notes say so), so this commit adds nothing to it.",
+      "needs": "The maintainer's review of branch sync/contract-a66d70c5 (entry a66d70c5). When it lands, check that its edit body matches upstream's test here (mediaType, no null fields, tags as an empty array) and mark this entry ported or already-present."
+    },
+    {
+      "sha": "4208a848fcf007009e73fe3305295b860470f20b",
+      "date": "2026-12-01T18:40:21+05:30",
+      "subject": "fix(seerr): sort whole recommendation category feeds, not each page (#1119)",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1119"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 4,
+        "insertions": 116,
+        "deletions": 27
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-category.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-data.js",
+        "docs/seerr/seerr-features.md",
+        "tests/frontend/pages/pages-recommendations-filters.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "01a4fbda3903d584fd12276e1c1e14e528e0c728"
+      ],
+      "notes": "Re-implemented in client/src/features/seerr/recommendations (recommendations-data.ts: routedFilters, sortQuery and a sort argument to feedPage; recommendations-category.ts: each category state keeps the sort it was made with, a sorted feed reads sortBy pages and keeps Seerr's order, a studio or network page with a sort merges its two feeds through per-feed buffers, reads only the feed the other waits for, and rebuilds when All | Movies | Series changes). Upstream's test and docs line applied as is, except that the new test sets the sort through the module name 'recommendationsCategory' (as this tree's other category tests do): this tree does not publish SORT_MODULE on the page internals. Trending and a plain upcoming feed are still sorted page by page, as upstream."
+    },
+    {
+      "sha": "2c43ac440ae12913f0cfa479a8d95a5ba761a5fc",
+      "date": "2026-12-01T18:52:18+05:30",
+      "subject": "feat(leavingsoon): show how much storage leaving titles will free",
+      "class": "feature",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 6,
+        "insertions": 51,
+        "deletions": 15
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/frontend/features/features-leavingsoon-page.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "58bc64f0f88a81ff6fce3dcd93e42e895a5310ba"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js"
+      ],
+      "notes": "Backend in Features/MediaTags/JeMediaTagsController.LeavingSoon.cs (the list collects the visible items first, then marks a season or episode listed beside its series or season within, and a season without a removal-tool size is sized from its own episodes, found through its show), client in client/src/features/media-tags/leaving-soon/leaving-soon-page.ts (TB sizes, the heading's total beside the count, built as text as this tree's heading already is). Upstream's frontend test, en.json key and docs applied (two hunks by hand: the test file moved to tests/frontend/features/media-tags/, api.md's line differs). Upstream added no backend test; a new one in IntegrationReclaimerrRoutesTests drives the route with a series, its season and a lone season. This tree's Reclaimerr feed takes no season scope yet (upstream 253bdf78 adds it), so the test lists the seasons as series entries; the route reads only the item."
+    },
+    {
+      "sha": "c6cb1fda536d18a1d64fa80cef63cfd0a7301ae6",
+      "date": "2026-12-01T19:24:54+05:30",
+      "subject": "feat(autoskip): accept TheIntroDB as a segment provider (#1121)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1121"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 9,
+        "insertions": 26,
+        "deletions": 22
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "README.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/enhanced-settings.md",
+        "docs/faq-support/faq.md",
+        "docs/getting-started/compatibility.md",
+        "docs/getting-started/index.md"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "84fe26b310edc65607dfb22970b40773a916b025"
+      ],
+      "notes": "Re-implemented in client/src/admin/config (page/plugins.ts probes TheIntroDB beside Intro Skipper; page/dependencies.ts unlocks the five Auto-Skip toggles with either; page/overview-cards.ts lists TheIntroDB and warns only with neither; sections/playback.ts descriptions). en.json, README and docs applied as is. Upstream added no test; the new tests/frontend/admin/config/admin-config-segment-providers.test.mjs boots the generated page with TheIntroDB alone (unlocked) and with neither provider (locked, the hint names both)."
+    },
+    {
+      "sha": "b4476284fca6ba5a96fc675e43723bfadfadc119",
+      "date": "2026-12-01T21:34:01+05:30",
+      "subject": "Translations update from Hosted Weblate (#1124)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1124"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 64,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "0bb442c14906f83b99dffbef22cf5aa388570b96"
+      ],
+      "notes": "Applied as is (git show b4476284 | git apply --3way, clean): Weblate strings in all 32 locales."
+    },
+    {
+      "sha": "e550fe194d882d95895a6a1c73062f6a37673fdb",
+      "date": "2026-12-01T22:17:08+05:30",
+      "subject": "fix(dates): keep release dates on their day and follow the user's region",
+      "class": "fix",
+      "features": [
+        "downloads",
+        "calendar",
+        "details-providers",
+        "seerr",
+        "admin"
+      ],
+      "issues": [
+        "#574",
+        "#1115"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 16,
+        "insertions": 394,
+        "deletions": 63
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render-helpers.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/elsewhere/elsewhere.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/itemdetails/features-release-dates.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-seasons.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-request-modals.js",
+        "docs/advanced/api.md",
+        "docs/elsewhere/elsewhere-features.md",
+        "docs/elsewhere/elsewhere-settings.md",
+        "docs/seerr/seerr-features.md",
+        "tests/backend/Api/ApiSeerrTests.cs",
+        "tests/frontend/features/features-release-dates.test.mjs",
+        "tests/frontend/regressions/calendar-days-timezone.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c012386fda0548183142c69e77856b1cb1297587"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Backend: the Seerr streaming-region read moves out of JeSeerrController.Users.cs into Shared/Seerr/SeerrStreamingRegion.cs (upstream made it one method in its controller; here the Downloads requests list needs it too, and a stateless helper two features share belongs in Shared); the route keeps its answers and 499. Features/Downloads/JeDownloadsController.Requests.cs resolves the user's release region (Seerr region when followed, else their Elsewhere country, else DEFAULT_REGION), picks the digital date of that country, then US, then TMDB's order (region-keyed cache), and takes Sonarr's next air time per TVDB id (earliest across instances). Features/Calendar takes Radarr's whole first day. Client: calendar-page-data.ts keeps Radarr days on their own day inside the range, downloads render-helpers.ts reads bare TMDB days as local days, elsewhere.ts announces a changed country, release-dates.ts uses the user's country (Seerr's region read through the jellyseerrAPI peer facade) and drops shown dates on the event, request-modals.ts takes a date's own year; the admin text and docs as upstream. Already present here: More Info's dates and years were already read as calendar days (details/domain/dates.ts), so render-entry.ts and seasons-entry.ts are unchanged. Upstream's tests applied: the backend ones go to tests/backend/Features/Downloads/ApiDownloadsTests.cs (the requests route lives in Downloads; GuardedSeerr gets the user configuration manager as upstream's does); the calendar regression test hands in no state, since this tree's data module makes its own (it returns at once when one exists). The region listener in release-dates.ts lives for the signed-in user (re-armed on user change) so the leak guard accepts it; elsewhere.ts drops two alias lines to stay within its size ratchet."
+    },
+    {
+      "sha": "b886093c259a6933681fd55fdb4c99db1fbd3c3f",
+      "date": "2026-12-01T22:17:08+05:30",
+      "subject": "ci(translations): guard Weblate-owned locales and skip browser tests for them",
+      "class": "ci",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 4,
+        "insertions": 26,
+        "deletions": 4
+      },
+      "paths": [
+        ".github/workflows/regression.yml",
+        ".github/workflows/translation_validation.yml",
+        "CONTRIBUTING.md",
+        "docs/faq-support/contributing-translations.md"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "e4f2717100c23365353480f39226eb19b7691e1e"
+      ],
+      "notes": "Applied with git apply --3way. Two conflicts resolved by hand: regression.yml's browser-changes filter keeps this tree's client/, css/ and scripts/client paths and takes upstream's rule that of the locales only en.json counts; CONTRIBUTING.md takes upstream's Translation Checks row and keeps this tree's jf12-only NuGet lock file row. translation_validation.yml's Weblate guard and the translations docs page apply as is."
+    },
+    {
+      "sha": "eed536fb29fc191132dd0d85defa620b3a584704",
+      "date": "2026-12-01T23:14:52+05:30",
+      "subject": "fix(seerr): apply Sonarr anime defaults in TV request and approve modals (#1113)",
+      "class": "fix",
+      "features": [
+        "downloads",
+        "platform",
+        "seerr"
+      ],
+      "issues": [
+        "#1113"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 8,
+        "insertions": 455,
+        "deletions": 12
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/api.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/modal.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-season-modal.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/requests/seerr-anime-defaults.test.mjs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "reason": "Upstream's Sonarr anime defaults build on a66d70c5 (Approve with options, tags, Request As), which is deferred for a contract review. Half of this commit changes code that exists only in that port: the tag defaults (activeTags and activeAnimeTags read from each server's details), the preset tags and the Requests page's Approve with options dialog, which its test file seerr-anime-defaults.test.mjs also covers. The other half (the anime quality profile, root folder and notice when TMDB lists the anime keyword) edits populateAdvancedOptions, which branch sync/contract-a66d70c5 rewrites, so porting it here alone would force that branch to be redone.",
+      "needs": "The maintainer's review of branch sync/contract-a66d70c5 (entry a66d70c5). Once it lands, port this commit on top of it with upstream's seerr-anime-defaults.test.mjs, and add the en.json key jellyseerr_anime_series_notice that the other locales already carry (95ba301f)."
+    },
+    {
+      "sha": "fe683d8702aa7fbd0e0f94d1f56385ac236d153b",
+      "date": "2026-12-01T23:27:46+05:30",
+      "subject": "fix(leavingsoon): skip Maintainerr collections that delete nothing",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#1123"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 5,
+        "insertions": 72,
+        "deletions": 12
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/MaintainerrActions.cs",
+        "docs/enhanced/tags-status.md",
+        "tests/backend/Integrations/IntegrationMaintainerrActionsTests.cs",
+        "tests/backend/PosterTags/LeavingSoonTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "0dbe9d431a821058c97d27e07869e9290de09d20"
+      ],
+      "notes": "Ported by hand to Features/MediaTags/Services/LeavingSoonService.cs and MaintainerrActions.cs (the files moved). Deletes(collection) reads Maintainerr's arrAction (0, 1, 2 and 5 delete; an answer without it counts as deleting). ParseCollections skips the others, and so does this tree's PagedCollections, which picks the collections whose members are read page by page (upstream filters in its inline loop), so a collection that only unmonitors is not paged. MaintainerrCollection gains Deletes, Pick takes only manual collections that delete, and the no-collection reason says why. SnapshotSchema goes from 3 to 4 so saved snapshots are read again. Upstream's two tests apply unchanged to the moved test files and were recorded failing before the port, with the one line naming the new Deletes property commented out for that run. tags-status.md: upstream's two sentences merged into this tree's longer text."
+    },
+    {
+      "sha": "e89d80a62156d40ef401ea53567cd8c768ffc43b",
+      "date": "2026-12-01T23:45:58+05:30",
+      "subject": "ci(tests): skip backend and frontend tests on translation-only PRs",
+      "class": "ci",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 3,
+        "insertions": 24,
+        "deletions": 20
+      },
+      "paths": [
+        ".github/workflows/regression.yml",
+        "CONTRIBUTING.md",
+        "tests/docs/README.md"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "117db5e3851289823ec04f723608cab17644500f"
+      ],
+      "notes": "Applied with git apply --3way. Conflicts resolved by hand: regression.yml's renamed changes job (outputs code and browser) takes upstream's logic with this tree's client/, css/ and scripts/client paths in the browser filter and its comment; CONTRIBUTING.md and tests/docs/README.md take upstream's sentence on translation-only pull requests but keep this tree's single Jellyfin 12 target."
+    },
+    {
+      "sha": "95ba301f0a2070bbbcdbaf6e12547ed96d5b9804",
+      "date": "2026-12-02T00:00:17+05:30",
+      "subject": "Translations update from Hosted Weblate (#1125)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1125"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 64,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "2796c85aeafdc3705f4b73e1661831631653758a"
+      ],
+      "notes": "Applied as is (git show 95ba301f | git apply --3way, clean): the 32 locale files under Jellyfin.Plugin.JellyfinEnhanced/js/locales/ are byte-identical to upstream's at 95ba301f. It adds one key to each, jellyseerr_anime_series_notice, the anime notice of upstream's Sonarr anime defaults (eed536fb). That port is deferred here (it builds on the deferred a66d70c5), so this tree's en.json does not have the key yet and nothing reads it; it waits in these languages like the other keys of that port. No key changes or goes, and no key the server reads for poster tag captions changes."
+    },
+    {
+      "sha": "25ae51a193567596a3bccbdbec8a5c0c4da25e92",
+      "date": "2026-12-02T11:45:53+05:30",
+      "subject": "Update the Maintainerr link (#1126)",
+      "class": "docs",
+      "features": [],
+      "issues": [
+        "#1126"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 1,
+        "deletions": 1
+      },
+      "paths": [
+        "docs/enhanced/tags-status.md"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "392800e78fd005a950d4ae1e4f6d2c4b14d8cd37"
+      ],
+      "notes": "Applied as is (git apply --3way, clean): docs/enhanced/tags-status.md links Maintainerr's repository at its new home, Maintainerr/Maintainerr. No other file in this tree names the old address."
+    },
+    {
+      "sha": "d398a5aa36b7fcef1814d8506adff6b6556a90b1",
+      "date": "2026-12-02T12:07:56+05:30",
+      "subject": "fix(admin): stop the config page flagging unsaved changes on open",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 12,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c9424bfe59b6b999a94c55ae80285f8887121f05"
+      ],
+      "notes": "Ported by hand to client/src/admin/config/page/dirty.ts, where the page's unsaved-changes indicator lives in this tree; same logic as upstream: until a trusted input, change or key other than Tab, a difference from the saved snapshot re-baselines it instead of showing the badge, and the three listeners run in the capture phase. Upstream added no test; the new tests/frontend/admin/config/admin-config-dirty-on-open.test.mjs (a late fill announced by a script, a late fill the one-second poll finds, and a real click that still counts) failed on the old dirty.ts and passes now. The browser test that edits, sees the badge and saves passes in all three projects. As upstream, a row added or removed with a button before any other edit is taken into the snapshot by the poll (a click is not an edit); upstream's autosave (7d80e3b2) later replaces this indicator."
+    },
+    {
+      "sha": "d9a7fc72072a16c06c9424da6764d46b5776bb7f",
+      "date": "2026-12-02T12:07:56+05:30",
+      "subject": "fix(admin): space every Overview block in search mode, not only fieldsets",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 1,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "e53482b7a075cdf6fe12e8244edaa78d69e8feaf",
+        "608f20f0fe203876e27f680b94b5ee18ed6dbf8d"
+      ],
+      "notes": "Applied as is (git apply --3way, clean): the search-mode margin rule in Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css now spaces every block of a tab, not only fieldsets. This tree's search-mode rules match upstream's, so the result is the same: the Overview banner, the dependency banners and the tab headings get the cards' 20 px bottom margin. Upstream added no test; the new browser test in tests/browser/admin-config-rewrite.spec.cjs searches for 'service' and checks every shown block's bottom margin. It failed on the old stylesheet in all three projects and passes now. This tree's own test of the stylesheet (tests/frontend/admin/config/admin-config-sidebar-search.test.mjs, from an earlier port) pinned the old fieldset selector; a follow-up commit makes it expect the new rule."
+    },
+    {
+      "sha": "b3f4c2ba823e1a53c9ee7e0c4f43d0b8ff4eec6e",
+      "date": "2026-12-02T12:08:49+05:30",
+      "subject": "fix(leavingsoon): read the leaving facts once at start",
+      "class": "fix",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 40,
+        "deletions": 0
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonStartupRefresh.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "87a773981edfaaa674b3f160d7e707d0244e3382"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonStartupRefresh.cs"
+      ],
+      "notes": "Ported by hand: the new hosted service is Features/MediaTags/Services/LeavingSoonStartupRefresh.cs (folder = namespace), checking LeavingSoonSources.Configured (Shared/MediaTags, where this tree keeps it) and calling TagCacheService.RefreshLeavingAsync(force: false) 15 s after start, as upstream. It is registered in MediaTagsServiceRegistration.AddJeMediaTagsLateHostedServices right after LeavingSoonHomeSection, as upstream places it, which here is last of all, so every existing hosted service keeps its start order. One difference: the 15 s wait is an internal StartDelay property (default 15 s) so a test can start it at once. Upstream added no test; the new IntegrationMaintainerrActionsTests test (nothing read, a start reads the facts once; a second start while they are current asks Maintainerr nothing) failed against a stand-in that reads nothing at start and passes now. The registration is a contract addition: its two snapshot lines are in this branch's contract commit."
+    },
+    {
+      "sha": "5632fc5a184844d50453a456f65b4c20d925eefb",
+      "date": "2026-12-02T09:09:40Z",
+      "subject": "chore(tests): regenerate production inventory",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 5,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "87a773981edfaaa674b3f160d7e707d0244e3382"
+      ],
+      "with": "b3f4c2ba823e1a53c9ee7e0c4f43d0b8ff4eec6e",
+      "notes": "Upstream's bot regenerating its production inventory for b3f4c2ba (files 502 to 503). This tree's tests/docs/production-inventory.json is generated (je12 regen) in that entry's commit, with the same change: the new LeavingSoonStartupRefresh.cs at its file here (Features/MediaTags/Services/), files 571 to 572."
+    },
+    {
+      "sha": "8328c6d4baba9f1b3c8270f93539c5a289acf2b5",
+      "date": "2026-12-02T15:17:58+05:30",
+      "subject": "fix(leavingsoon): leave the track lists out of the Wholphin item list",
+      "class": "fix",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 3,
+        "insertions": 11,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "docs/advanced/api.md",
+        "docs/enhanced/enhanced-features.md"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs"
+      ],
+      "reason": "The port changes two existing contract lines, which an unattended sync may not land. To leave MediaSources and MediaStreams out for Wholphin, GET leaving-soon/items (GetLeavingSoonItems) reads the Jellyfin-Client claim from User, so its auth-helper-calls line goes from {User 1, UserHelper.GetCurrentUserId 1} to {User 2, UserHelper.GetCurrentUserId 1}, and its auth-reads-by-route line from {User 1, UserHelper.GetCurrentUserId 1} to {User 2, UserHelper.GetClaimValue 1, UserHelper.GetCurrentUserId 1}. No route, verb or authorization changes.",
+      "needs": "A maintainer's review of the last commit of branch sync/contract-8328c6d4, which holds the finished port (the controller change, upstream's docs and a new test, IntegrationMaintainerrActionsTests.The_item_list_leaves_the_track_lists_out_for_Wholphin_only, recorded failing before the port) and then those two changed snapshot lines. Accepted, that branch lands as it is and marks this entry ported."
+    },
+    {
+      "sha": "6f487184acdbf3fea1bdd8e91950e0cab6dfb318",
+      "date": "2026-12-02T20:04:04+05:30",
+      "subject": "fix(panel): keep typed keys inside the enhanced panel so they don't reach the player",
+      "class": "fix",
+      "features": [
+        "settings-panel"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 8,
+        "deletions": 0
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel.js"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "41e5715ac8dc466d4692673a2d11c67a52137f7e"
+      ],
+      "notes": "Ported by hand to client/src/features/settings-panel/ui-panel.ts, upstream's listener unchanged: a keydown on the panel element stops a one-character key (and Space) from bubbling to jellyfin-web's player handlers on document, except '?' outside a text field, which still reaches closeHelp; Escape, Tab, Enter and the arrows bubble as before. The panel's own keydown listeners (search, results, shortcut editor, resize grip) sit inside it and still run first. Upstream added no test; the new test in tests/frontend/features/settings-panel/settings-panel-rewrite.test.mjs (letters, Space and '?' typed in a search field reach no document handler and do not close the panel; navigation keys still do; '?' outside a field closes it) failed before the port and passes now."
+    },
+    {
+      "sha": "91b343a8b01bba1de79a2fa0448c8bb65fe2ca63",
+      "date": "2026-12-03T11:33:49+05:30",
+      "subject": "fix(player): find the playing subtitle track without a server session",
+      "class": "fix",
+      "features": [
+        "player"
+      ],
+      "issues": [
+        "#1061"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 3,
+        "insertions": 140,
+        "deletions": 6
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/subtitle-sync.js",
+        "tests/frontend/features/features-subtitle-sync.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "1168fdeb67adcfc7436e03132866c441304ad402"
+      ],
+      "notes": "Ported by hand to this tree's split player modules. readActiveSubtitleIndex (upstream's, reading the checked row of jellyfin-web's subtitle menu opened invisibly) is in client/src/features/player/native-track-menu.ts beside the menu helpers it uses, sharing their one-menu-at-a-time guard. getActiveMediaSourceId moved from frame-seek.ts to identity.ts so frame stepping and subtitle sync share it. Both go on the player slot (playback.ts, typed in host.ts). subtitle-sync/track.ts gains upstream's resolveFromPage and describeTrack: with no session of this page's own, the item comes from the page's URLs or the OSD favorite button and the track from that menu. Upstream's tests apply unchanged to tests/frontend/features/player/features-subtitle-sync.test.mjs; the two new ones failed before the port and all 57 pass now."
+    },
+    {
+      "sha": "e9f24edd0dfaa8636eae77e63292d4a803b88ddd",
+      "date": "2026-12-03T12:24:59+05:30",
+      "subject": "feat(player): add Picture-in-Picture and Jump to Last Position buttons (#1127)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "chrome",
+        "media-tags",
+        "platform",
+        "player",
+        "settings",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1127"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 27,
+        "insertions": 286,
+        "deletions": 13
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/per-user.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-settings.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "scripts/bundle-budgets.json",
+        "tests/browser/helpers/settings-surfaces.cjs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/bootstrap/ (7 files)",
+        "tests/frontend/features/features-playback.test.mjs",
+        "tests/frontend/features/features-tag-styles.test.mjs",
+        "tests/poster/parity/PosterTagParity/Program.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "16fdef7e23e42f0deb40d76dad1965209e1e523a"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Re-implemented in this tree. The buttons are upstream's code in a new module, client/src/features/player/player-buttons.ts (installed from playback.ts; frame-seek.ts, where jumpToLastPosition lives, is near its size cap), with one difference: the icon span is built with DOM calls rather than markup (escape guard). chrome/events.ts calls JE.addPlayerButtons on a video-page update and the settings panel calls it through a new addPlayerButtons peer when a toggle changes. PipButtonEnabled and JumpBackButtonEnabled are in PluginConfiguration, UserConfiguration, Transport/BootstrapConfig.cs, the platform bootstrap, the settings controller, Shared/Settings/SettingsDefaults.cs and the poster parity harness, with the contracts regenerated; the admin rows in client/src/admin/config/sections/playback.ts (per-user-props.ts and config-flag-groups.json regenerated), the What's New index (sections-entry.ts), the Overview cards and tests/fixtures/admin-config-baseline.json; the panel toggles in ui-panel-template.ts (colours through the panel's CSS custom properties, as the other new toggles) and ui-panel-settings.ts; settings/defaults.ts; en.json's seven strings; docs/advanced/api.md as upstream, and two rows in this tree's admin settings table (docs/enhanced/enhanced-settings.md). Upstream's test applies to tests/frontend/features/player/features-playback.test.mjs and failed before the port; the checkbox lists in the bootstrap, tag-style, settings-panel and browser helper tests gain the two ids as upstream's. Upstream's bundle ceiling change is its own; this tree's player group budget is raised, with measurements, in this branch's budget commit."
+    },
+    {
+      "sha": "4f5474ffc37693348beb15b330697b40fb1fc324",
+      "date": "2026-12-03T12:32:09+05:30",
+      "subject": "fix(header): ignore wrapped rows when fitting header actions (#1132)",
+      "class": "fix",
+      "features": [
+        "chrome"
+      ],
+      "issues": [
+        "#1132"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 20,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/header-actions.js",
+        "tests/frontend/bootstrap/bootstrap-header.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "504b5065ecd46764e03c1154f8f034b62a5cf545"
+      ],
+      "notes": "Same filter in client/src/features/chrome/header-actions.ts availableWidth; upstream test applied unchanged."
+    },
+    {
+      "sha": "5530abd79d83ec00c906cdedb9586b2d066a72ec",
+      "date": "2026-12-03T14:26:40+05:30",
+      "subject": "feat(shortcuts): add an unassigned Audio Menu player shortcut (#1129)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "chrome",
+        "platform",
+        "player",
+        "settings",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1129"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 9,
+        "insertions": 25,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-shortcut-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/frontend/features/features-playback.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "a25101a5f10a7b1c306229f0bb44715fd838eca7"
+      ],
+      "notes": "Key handler in client/src/features/chrome/events.ts, lists in admin/config/domain/shortcuts.ts and settings-panel/shortcut-rules.ts, startup backfill in JellyfinEnhanced.cs. Upstream test applied at tests/frontend/features/player/; new tests/backend/Core/CoreShortcutBackfillTests.cs covers the backfill."
+    },
+    {
+      "sha": "5421beaa5a7750cd79ed8b0dd399250776472c9d",
+      "date": "2026-12-03T19:15:26Z",
+      "subject": "feat(seerr): comment on, close and reopen issues from the report modal",
+      "class": "feature",
+      "features": [
+        "platform",
+        "seerr"
+      ],
+      "issues": [
+        "#1133"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 10,
+        "insertions": 465,
+        "deletions": 64
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/api.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/issue-reporter.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/seerr/seerr-features.md",
+        "docs/seerr/seerr-settings.md",
+        "tests/backend/Api/ApiSeerrTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-seerr-issue-reply.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "bf99dc935e09799145bc0db290cbbcb0a403b07f"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Routes in Features/Seerr/JeSeerrController.Issues.cs. canComment uses the Seerr user the proxy already resolved for the read (a callerResolved hook on ProxyJellyseerrRequest), so the issue detail route reads the caller once and its auth contract lines are unchanged; the two new routes are contract additions. Card and reply UI in client/src/features/seerr/details/issues/issue-thread.ts, API in seerr/core/api.ts. Upstream tests applied (frontend at tests/frontend/pages/pages-seerr-issue-reply.test.mjs)."
+    },
+    {
+      "sha": "19c0be3f0dbbe6c3bc048207fd4575cc1f5a8eee",
+      "date": "2026-12-03T19:50:29Z",
+      "subject": "test(backend): retry the temp folder delete in CoreFixture",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 17,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/backend/Support/CoreFixture.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "f0663fdede193328026acc7949d68271d2bb5cda"
+      ],
+      "notes": "Applied unchanged to tests/backend/Support/CoreFixture.cs."
+    },
+    {
+      "sha": "3212cbc1acac74c91e9ab69815660237d2cd6a28",
+      "date": "2026-12-03T19:57:07Z",
+      "subject": "test(branding): backdate the first icon before reading its version",
+      "class": "test",
+      "features": [
+        "chrome"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 3,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/backend/Api/ApiBrandingTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "999f504fbcf38acd538a6e1ddbb57aa5263c5bf5"
+      ],
+      "notes": "Applied at tests/backend/Features/Chrome/ApiBrandingTests.cs."
+    },
+    {
+      "sha": "0a4b7afcae5672ca3baf2d4b03476a3e55ff8dcb",
+      "date": "2026-12-03T20:14:50Z",
+      "subject": "chore(deps): update ws to 8.23.1",
+      "class": "deps",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 3,
+        "deletions": 3
+      },
+      "paths": [
+        "package-lock.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "29e05edd8a0e626c49e0f589fc60c21be04a11b2"
+      ],
+      "notes": "Same ws 8.22.0 to 8.23.1 entry in package-lock.json."
+    },
+    {
+      "sha": "f06d0da86e7cdb2e1894dcf71e54eccaf00b554f",
+      "date": "2026-12-04T10:18:27Z",
+      "subject": "fix(spoiler-guard): hide only descriptions, and allow clear episode thumbnails",
+      "class": "fix",
+      "features": [
+        "admin",
+        "settings",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1134"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 13,
+        "insertions": 129,
+        "deletions": 49
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerBlurImageFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerFieldStripFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerSeerrRedactor.cs",
+        "docs/advanced/config-flag-groups.json",
+        "docs/spoiler-guard/spoiler-guard-features.md",
+        "docs/spoiler-guard/spoiler-guard-settings.md",
+        "tests/backend/PosterTags/PosterBlurFilterTests.cs",
+        "tests/backend/Privacy/PrivacyFieldFilterTests.cs",
+        "tests/backend/Privacy/PrivacySeerrRedactionTests.cs",
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "6c281177ddecc4450712a2c97deef19ce036061a"
+      ],
+      "notes": "Filters in Features/SpoilerGuard/Services/SpoilerBlurImageFilter.cs and Shared/SpoilerGuard/SpoilerFieldStripFilter.cs, SpoilerSeerrRedactor.cs edited by hand; admin toggle in admin/config/sections/display.ts with load/save/dependencies; upstream tests applied at tests/backend/Features/SpoilerGuard/. No bootstrap field: the client does not read the setting."
+    },
+    {
+      "sha": "1785fb5edf38b97725fee137a46ab2bdfbae37f9",
+      "date": "2026-12-04T17:38:33+05:30",
+      "subject": "fix(shortcuts): make disabling Jump to % stop the number keys",
+      "class": "fix",
+      "features": [
+        "chrome",
+        "player"
+      ],
+      "issues": [
+        "#1131"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 5,
+        "insertions": 32,
+        "deletions": 27
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/frontend/features/features-osd-playback.test.mjs",
+        "tests/frontend/features/features-playback.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "e6c9c51f216c7e6ffc3f230050d7623d903ab357"
+      ],
+      "notes": "Key handling in client/src/features/chrome/events.ts; JE.jumpToPercentage in features/player/playback.ts only shows the message, and the OSD percent jump it used (osd-seek-history.ts jumpToPercent) is removed. Upstream tests adapted at tests/frontend/features/player/ (the rewrite test had no osd-playback load)."
+    },
+    {
+      "sha": "b18e5a1862d7366f5d150acc73f4b1d586906f6d",
+      "date": "2026-12-04T17:11:27Z",
+      "subject": "feat(mdblist): add rating scale options per source (#1120)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "details-providers",
+        "settings"
+      ],
+      "issues": [
+        "#1120"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 12,
+        "insertions": 103,
+        "deletions": 15
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/others/mdblist-ratings.js",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/advanced/project-structure.md",
+        "docs/other/other-settings.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/pages/pages-mdblist-ratings-scale.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "838b68c707fce01efe4ab92cab48cbc813845a7b"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Badges in client/src/features/details-providers/provider-domain.ts (mdblistScale), admin row dropdowns in admin/config/page/display-cards.ts; the setting reaches the client through the bootstrap payload (Transport/BootstrapConfig.cs, contracts regenerated) where upstream used its public config. Upstream frontend test applied; new admin tests for the dropdowns and the source option."
+    },
+    {
+      "sha": "1ea8f8c2f739636ee089a08cb164180c3b47b6c3",
+      "date": "2026-12-04T18:19:11Z",
+      "subject": "feat(mdblist): apply rating scales to poster tags (#1120)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags",
+        "settings"
+      ],
+      "issues": [
+        "#1120"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 13,
+        "insertions": 172,
+        "deletions": 6
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagSettings.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Resolution/RatingRules.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/rating-sources.js",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/other/other-settings.md",
+        "tests/backend/PosterTags/ScoreNumbersTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-rating-sources.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "e270be024af802637c0fcde18d4998fb537abdbc"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Scales class at Shared/MediaTags/PosterTags/MdblistPosterScales.cs (PosterTagSettings is in Shared, so it may not reach into Features), used by Features/MediaTags/PosterTags/Resolution/RatingRules.cs; client in features/media-tags/types/ratings/rating-sources.ts with the setting in the bootstrap payload. Digest token only when on, as upstream, so no ResolverVersion bump. Upstream tests applied."
+    },
+    {
+      "sha": "facd3bb1320c114e61c37f909326c7dcb5c4fadc",
+      "date": "2026-12-04T18:33:15Z",
+      "subject": "fix(admin): show analytics icons on Services tab card copies",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 17,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "tests/frontend/features/features-admin-config-schema.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "5368aff693a14e38faddb7a84e1f8c032260f6ff"
+      ],
+      "notes": "Match in client/src/admin/config/engine/index.ts applyAnalytics: a --mirror field is looked up by its original's property. Upstream test applied at tests/frontend/admin/config/."
+    },
+    {
+      "sha": "4892bb6f833ecbe134cadd65e2edb265327e4c6d",
+      "date": "2026-12-04T19:05:25Z",
+      "subject": "feat(tags): add a bitrate quality tag (#1108)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags",
+        "platform",
+        "settings",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1108"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 37,
+        "insertions": 199,
+        "deletions": 43
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/TagHiddenValues.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/per-user.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MediaTagsPageFields.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MediaTagsPortable.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheEntry.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagResolver.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagSettings.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagPlan.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagRenderer.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Resolution/QualityTagRules.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Resolution/TechnicalQualityRules.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SeriesQualityAggregation.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/TagCacheService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerTagDataStripper.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/quality.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-tag-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/qualitytags.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-cache-store.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-pipeline.js",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/advanced/css-customization.md",
+        "docs/enhanced/tags-quality.md",
+        "tests/backend/Api/ApiMediaTagsPortableTests.cs",
+        "tests/backend/PosterTags/TechnicalChipsTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/fixtures/admin-tags-page-fields.json",
+        "tests/frontend/bootstrap/bootstrap-media-tags-portable.test.mjs",
+        "tests/frontend/bootstrap/bootstrap-tag-group-editor.test.mjs",
+        "tests/frontend/features/features-admin-tags-page-groups.test.mjs",
+        "tests/frontend/features/features-quality-display.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "44e65def16fc0f626ed5353c7a4bf4e4a559deea"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Server hunks apply at their moved paths (Shared/MediaTags, Shared/MediaTags/PosterTags, Features/MediaTags/PosterTags/Rendering, Shared/SpoilerGuard, TagHiddenRules.cs for upstream's TagHiddenValues); the bootstrap, settings defaults and item-data sites are JePlatformController.Bootstrap.cs, JeSettingsController.cs, Shared/Settings/SettingsDefaults.cs and JeMediaTagsController.TagCache.cs. Tag-cache schema 53 and client naming version 27 as upstream. Client: the bitrate helpers and versionCount moved to types/quality/version-facts.ts and the panel's quality categories to settings/quality-cats.ts, so quality-rules.ts and ui-panel-tag-editor.ts shrink under their size baselines (lowered); a comment in TagCacheService.cs is rewrapped so the allow-listed file does not grow. Upstream tests applied (portable field count 90 to 92 here)."
+    },
+    {
+      "sha": "948f478f407ec1b09f2dec25ed428f4c35e86578",
+      "date": "2026-12-04T19:06:22Z",
+      "subject": "feat(details): show bitrate on movie and episode pages (#1108)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "details-providers",
+        "media-tags",
+        "platform",
+        "settings",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1108"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 26,
+        "insertions": 171,
+        "deletions": 15
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/per-user.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/itemdetails/features-details-media-info.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/itemdetails/features-details-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-settings.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/advanced/css-customization.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/bootstrap/ (7 files)",
+        "tests/frontend/features/features-media-info.test.mjs",
+        "tests/frontend/features/features-tag-styles.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "955b7c55810e708f7f5e8b235fcf8b96a872be99"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "Chip in client/src/features/details-providers/media-info.ts (displayItemBitrate; formatBitrate and BITRATE_MODES in media-info-domain.ts), reading the version through the details wire decoder, which now keeps a source's Bitrate and a stream's BitRate; the chip is built with DOM nodes, not markup. Dispatch in details-page.ts. Panel row in settings-panel/ui-panel-template.ts names the theme colours through the panel's --je-panel-box and --je-panel-toggle-accent properties (as the Subtitle Sync row), so the escape and CSS guards gain nothing; ui-panel-settings.ts removes switched-off chips from one table so the file keeps its size baseline. Server defaults in JePlatformController.Bootstrap.cs, JeSettingsController.cs and Shared/Settings/SettingsDefaults.cs. Upstream tests applied; the rewrite's settings-panel test and admin fixture list the new control."
+    },
+    {
+      "sha": "e7182591abd14c8beb9a6f440c06a9bc50752104",
+      "date": "2026-12-04T19:28:53Z",
+      "subject": "fix(seerr): enlarge issue type icons and space them from labels",
+      "class": "fix",
+      "features": [
+        "settings-panel"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 9,
+        "deletions": 0
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/ui-styles.js"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "322b1434eb3bfb681e0025b515d4d77abaa5c8de"
+      ],
+      "notes": "Upstream's rules added to client/src/features/settings-panel/ui-styles.ts (the injected global stylesheet). Upstream has no test; a new one in tests/frontend/bootstrap/bootstrap-header.test.mjs checks the gap, the SVG size and the important 20px icon rule (jsdom lets an inline style win over !important, so the rule's priority is read)."
+    },
+    {
+      "sha": "d329406c1e59f90a2a9b6a5ce672fd2a3774a743",
+      "date": "2026-12-04T19:40:43Z",
+      "subject": "fix(tests): add the bitrate toggle to the browser settings helper",
+      "class": "test",
+      "features": [],
+      "issues": [
+        "#1108"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 1,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/browser/helpers/settings-surfaces.cjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "22055ef4f3e019ea686ddc5ce457effc677b0a99"
+      ],
+      "notes": "Applied to tests/browser/helpers/settings-surfaces.cjs by hand (the rewrite's list differs in spacing); settings-matrix.spec.cjs recorded failing on the previous commit and passing after."
+    },
+    {
+      "sha": "1764418fd7e2b111df19ab182841224e082c19c2",
+      "date": "2026-12-05T09:07:29+05:30",
+      "subject": "perf: 30 feature-preserving performance improvements (#1116)",
+      "class": "performance",
+      "features": [
+        "activity",
+        "admin",
+        "bookmarks",
+        "calendar",
+        "catchup",
+        "chrome",
+        "details-providers",
+        "downloads",
+        "hidden-content",
+        "media-tags",
+        "platform",
+        "player",
+        "seerr",
+        "settings",
+        "settings-panel",
+        "shared",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1",
+        "#2",
+        "#4",
+        "#5",
+        "#6",
+        "#7",
+        "#8",
+        "#9",
+        "#10",
+        "#11",
+        "#12",
+        "#13",
+        "#15",
+        "#17",
+        "#18",
+        "#29",
+        "#1025",
+        "#1116"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 165,
+        "insertions": 25154,
+        "deletions": 1832
+      },
+      "paths": [
+        "CONTRIBUTING.md",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/EventHandlers/ContinueWatchingPlaybackEvents.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/EventHandlers/UserTopologyEvents.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrResponseCache.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/TagEpisodeSelector.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheEntry.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/TagCacheFacetPatch.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/BuildTagCacheTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ (11 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/NativePosterTagStamper.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/ImageBlurService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerBlurImageFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerFieldStripFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerSeerrRedactor.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerTagDataStripper.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerUserResolver.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/dom-observer.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/tag-layout.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/overview.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/catchup/catchup-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/helpers.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/native-tabs.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-page-state.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/itemdetails/features-details-media-info.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/subtitles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-settings.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/activity-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-base.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-filter-utils.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/item-details.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/jellyseerr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/seamless-scroll.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/ (7 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-custom-tab.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/status-tag-backdrop.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-cache-store.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-item-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-pipeline.js",
+        "docs/advanced/admin-media-tags.md",
+        "docs/advanced/api.md",
+        "docs/advanced/project-structure.md",
+        "docs/arr/troubleshooting-support.md",
+        "docs/enhanced/tags-server.md",
+        "docs/enhanced/tags.md",
+        "docs/installation/troubleshooting.md",
+        "docs/seerr/permission-audit.md",
+        "docs/seerr/seerr-settings.md",
+        "scripts/bundle-budgets.json",
+        "tests/backend/Api/ApiAssetTests.cs",
+        "tests/backend/Api/ApiBundleGroupTests.cs",
+        "tests/backend/Api/ApiMediaTagsPageTests.cs",
+        "tests/backend/Api/ApiSeerrResponseCacheTests.cs",
+        "tests/backend/Api/ApiSeerrTests.cs",
+        "tests/backend/Api/ApiSeerrUserLookupTests.cs",
+        "tests/backend/JE.Tests.csproj",
+        "tests/backend/PosterTags/ (10 files)",
+        "tests/backend/Privacy/ (11 files)",
+        "tests/browser/discovery-theme-tabs.spec.cjs",
+        "tests/browser/tag-viewport-order.spec.cjs",
+        "tests/docs/coverage-matrix.md",
+        "tests/docs/production-inventory.json",
+        "tests/fixtures/tag-cache-lean-wire.json",
+        "tests/frontend/README.md",
+        "tests/frontend/bootstrap/ (7 files)",
+        "tests/frontend/core/ (9 files)",
+        "tests/frontend/features/ (10 files)",
+        "tests/frontend/helpers/bundle-budget.mjs",
+        "tests/frontend/helpers/harness.mjs",
+        "tests/frontend/pages/pages-calendar.test.mjs",
+        "tests/frontend/pages/pages-discovery-address.test.mjs",
+        "tests/frontend/pages/pages-discovery-late-load.test.mjs",
+        "tests/frontend/pages/pages-discovery.test.mjs",
+        "tests/frontend/pages/pages-recommendations-filters.test.mjs",
+        "tests/frontend/pages/pages-standalone-entries.test.mjs",
+        "tests/frontend/regressions/perf-round2-discovery.test.mjs",
+        "tests/frontend/requests/request-more-check.test.mjs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/UserIdentityCache.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/UserLookupMemo.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-custom-tab.js"
+      ],
+      "reason": "Thirty performance changes in one commit (165 files, about 25,000 lines). It adds seven shipped modules to js/component-scripts.json (the calendar, requests, bookmarks, hidden-content, discovery, More Info and recommendations entry stand-ins) and reorganises js/component-groups.json (the seerr group split into seerr, seerr-more-info and seerr-discovery). AGENTS.md allows a new component-scripts entry only with the maintainer's approval, and the restructured client loads groups through JE.loader, so the split is a design decision, not a mechanical port. The server half (idle tag cache, lean wire, string sharing, response and identity caches) touches TagCacheService.cs, which is capped at its current size.",
+      "needs": "The maintainer's decision on the seven new entry modules (approve them in scripts/component-outputs-approved.json, or fold them into existing outputs) and on the seerr group split; then port it as separate commits per change, with the server parts first."
+    },
+    {
+      "sha": "2c7f5dcbd3a0fcabced80925395d8e8c3be4d0d9",
+      "date": "2026-12-05T10:41:12+05:30",
+      "subject": "Translations update from Hosted Weblate (#1130)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1130"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 876,
+        "deletions": 44
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "10318136e1a00c193148e84c18f56e04c5505be0"
+      ],
+      "notes": "Applied as is (git show 2c7f5dcb | git apply, clean): the 32 locale files are byte-identical to upstream's at 2c7f5dcb. Among its new keys, panel_media_tags_* (from 1764418f) and requests_approve*, jellyseerr_auto_approve_notice, jellyseerr_request_as and jellyseerr_tags_* (from a66d70c5) stay unused until those deferred commits land."
+    },
+    {
+      "sha": "ca32aa70a13e0cba491142a82a1707e88315e9d2",
+      "date": "2026-12-05T05:38:16Z",
+      "subject": "fix(posters): size native tags on wide images like posters; preview Thumb",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 9,
+        "insertions": 88,
+        "deletions": 26
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagComposer.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagCss.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagPlan.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagRenderer.cs",
+        "docs/advanced/api.md",
+        "docs/enhanced/tags-server.md",
+        "tests/backend/PosterTags/PosterTokenTests.cs",
+        "tests/backend/PosterTags/PosterWideImageSizeTests.cs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "reason": "Besides sizing native tags on wide images (Shared and Features PosterTags code, CompositionVersion 7), it adds an imageType query parameter to the existing preview action PreviewNativePosterTags. That changes the action's existing line in tests/backend/Architecture/route-auth.snapshot.json (its parameters gain imageType:Query), and this sync may only add contract lines.",
+      "needs": "A maintainer's review of a side branch sync/contract-ca32aa70 built from the landed main: the port (with upstream's PosterWideImageSizeTests and the PixelVersion assertions) and a contract commit that adds imageType:Query to the preview route's parameters in route-auth.snapshot.json. 4a44e223 is ported before it here, so the side branch bumps CompositionVersion to 8, which matches upstream after both."
+    },
+    {
+      "sha": "4c41f72419e33140ace95784360c3687c3f06e1c",
+      "date": "2026-12-05T05:38:16Z",
+      "subject": "fix(posters): keep series looks on episode and season Thumbs",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 44,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/NativePosterTagStamper.cs",
+        "tests/backend/PosterTags/NativeLookRulesTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "63a89b6a85209b890f89acd04666874cd1c52347"
+      ],
+      "notes": "The stamper hunk applies at Features/MediaTags/PosterTags/NativePosterTagStamper.cs. Upstream's test is added to tests/backend/Features/MediaTags/PosterTags/NativeLookRulesTests.cs (the rewrite's SpoilerIdentityService also takes the paths); its Thumb case was recorded failing first."
+    },
+    {
+      "sha": "103fbcb7203e859a4a7e5409abec40a9466c93b6",
+      "date": "2026-12-05T06:09:46Z",
+      "subject": "feat(leaving-soon): let an admin or API key read another user's items",
+      "class": "feature",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 3,
+        "insertions": 80,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "docs/advanced/api.md",
+        "tests/backend/Api/ApiLeavingSoonItemsTests.cs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs"
+      ],
+      "reason": "leaving-soon/items (GetLeavingSoonItems) gains a userId query parameter and resolves the target through UserHelper.GetUserId, which changes that route's existing lines in route-auth.snapshot.json (its parameters) and auth-reads-by-route.base.json (its auth reads). This sync may only add contract lines.",
+      "needs": "A maintainer's review of a side branch from the landed main that ports it together with 8328c6d4 (same action) and changes those two contract lines; port upstream's ApiLeavingSoonItemsTests cases with it."
+    },
+    {
+      "sha": "4a44e223e45467aac460935dff863d8016adc886",
+      "date": "2026-12-05T06:34:14Z",
+      "subject": "fix(posters): keep a wide flush top-centre tag on the edge beside badges",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 5,
+        "insertions": 36,
+        "deletions": 22
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagComposer.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagPlan.cs",
+        "docs/enhanced/tags-layouts.md",
+        "tests/backend/PosterTags/PosterEdgeSpacingTests.cs",
+        "tests/backend/PosterTags/PosterTokenTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "6784a06312c2a7141b8e1fd47d51498f4fabfcc7"
+      ],
+      "notes": "Planner hunk applies at Features/MediaTags/PosterTags/Rendering/PosterTagPlan.cs. CompositionVersion goes 6 to 7 here (upstream 7 to 8: its 7 is ca32aa70, deferred), so PosterTokenTests assert 9.7; ca32aa70's side branch takes 8, upstream's final value. Upstream's PosterEdgeSpacingTests applied and recorded failing first."
+    },
+    {
+      "sha": "2123b0e04ec4798e29918f5cd000289649385cf2",
+      "date": "2026-12-05T11:13:00Z",
+      "subject": "fix(calendar): support Shoko Server 6 calendar API (#1135)",
+      "class": "fix",
+      "features": [
+        "calendar"
+      ],
+      "issues": [
+        "#1135"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 163,
+        "deletions": 48
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "tests/backend/Integrations/IntegrationCalendarTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "09d4062b37ad788b114252b6cd6266a4c10ecbcb"
+      ],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "notes": "FetchShokoCalendar (Features/Calendar/JeCalendarController.cs) tries Shoko 6's AiringSchedule/Calendar first and falls back to Dashboard/CalendarEpisodes on HTTP 404; ArrInstanceClient.FetchAndMapAsync gains quietNotFound so the probe's 404 is not logged as an error. Upstream's tests ported to tests/backend/Features/Calendar/IntegrationCalendarTests.cs."
+    },
+    {
+      "sha": "29a07b0a631fbd01ed6a044be2751b4486d77e09",
+      "date": "2026-12-05T16:21:01Z",
+      "subject": "v5.2.0.0 - Jellyfin Tweaks (synced from jellyfin-plugins)",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 16,
+        "deletions": 0
+      },
+      "paths": [
+        "manifest.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "98b3d89a01db337412fd33aa2f0c754149eca800"
+      ],
+      "notes": "manifest.json is byte-identical to upstream's at 29a07b0a: the two catalog entries the plugin catalog sync added for Jellyfin Tweaks 5.2.0.0 (its Jellyfin 12 and Jellyfin 10.11 builds). Release data about another plugin, not code; applied as is."
+    },
+    {
+      "sha": "78dd4eaf8ec1aa56a498871d984d827907222312",
+      "date": "2026-12-05T21:55:49+05:30",
+      "subject": "feat(tags): add Dutch genre icons and TMDB combined TV genres (#1138)",
+      "class": "feature",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#1138"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 3,
+        "insertions": 27,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/genre-icons.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/genretags.js",
+        "tests/backend/PosterTags/GenreStyleTests.cs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c92d5b77dc154090bd8f0784740456cb410642c6"
+      ],
+      "notes": "js/tags/genre-icons.json applied as is (hand-written here too); the web table upstream edits by hand in genretags.js is generated here (client/src/features/media-tags/types/genre/genre-table.ts by scripts/generate_genre_labels.py) and comes out with the same entries. Upstream's GenreStyleTests count (155 to 170) applies at tests/backend/Features/MediaTags/PosterTags/GenreStyleTests.cs. Differences from upstream: (1) PosterTagSettings.ResolverVersion goes from 42 to 43, with the four tests that pin the number: the same settings and data now give another genre glyph and Tag Styles label for these names, so native posters stamped with the default glyph would otherwise keep it; upstream leaves the version alone (filed as a found bug). (2) Tests added: two cases in the shared tests/fixtures/genre-styles.json (the Dutch Animatie and TMDB's combined Sci-Fi & Fantasy), which the native, web and browser genre suites all read; both failed on the web and native sides before the port. No setting, route, authorization or registration changes; the tag-cache schema is unchanged."
+    },
+    {
+      "sha": "7bf2d933ea62b3e93758bf1d1f9341aaebe7fabe",
+      "date": "2026-12-05T16:32:22Z",
+      "subject": "fix(tests): stop tag cache idle tests racing the idle grace",
+      "class": "test",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 7,
+        "deletions": 2
+      },
+      "paths": [
+        "tests/backend/PosterTags/TagCacheIdleTests.cs"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "reason": "Changes only tests/backend/PosterTags/TagCacheIdleTests.cs, which upstream adds in 1764418f together with the tag cache's idle mode (Services/TagCacheIdle.cs, IdleGrace) that it tests. 1764418f is deferred, so neither the file nor IdleGrace exists in this tree and there is nothing to apply it to.",
+      "needs": "1764418f ported (its TagCacheIdle service and TagCacheIdleTests); then apply this test-only fix at the moved test path in the same run."
+    },
+    {
+      "sha": "66c5eacdfa60c08897abe38d7daf3dfd0df89227",
+      "date": "2026-12-05T16:56:15Z",
+      "subject": "fix(docs): repair the docs links broken by versioning",
+      "class": "fix",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [
+        "#1139"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 10,
+        "insertions": 90,
+        "deletions": 39
+      },
+      "paths": [
+        ".github/ISSUE_TEMPLATE/bug.md",
+        ".github/docs/root-404.html",
+        ".github/workflows/docs.yml",
+        "CONTRIBUTING.md",
+        "README.md",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-media-tags.js",
+        "docs/404.md",
+        "tests/frontend/bootstrap/bootstrap-media-tags-hub.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c5b1f56c5450042f1bbd591e7d3f60368cb7aebc"
+      ],
+      "notes": "Applied as is: .github/ISSUE_TEMPLATE/bug.md, the new .github/docs/root-404.html and its publishing step in .github/workflows/docs.yml (this tree's docs workflow is upstream's), and docs/404.md. README.md and CONTRIBUTING.md differ from upstream here, so their links are rewritten the same way (every published-docs link with a page path gains latest/; the bare site root stays, as upstream, since mike's default sends it to latest/): 35 in README.md, as upstream, and 3 in CONTRIBUTING.md. The three client links are in TypeScript here: the Community analytics note (client/src/admin/config/sections/admin.ts, built into Configuration/admin/sections.js) and the Media Tags user-guide link of the admin page and of the settings hub (client/src/features/media-tags/admin/admin-tags.ts, settings/ui-panel-media-tags.ts). Upstream's test hunk applies at tests/frontend/bootstrap/bootstrap-media-tags-hub.test.mjs, and its follow-up b79014b0 (the two docs-link tests this change breaks) is part of this rewrite commit; all three failed before the port. Not ported: the hunk to the Leaving soon home row note, which this tree does not have yet (upstream adds it in 8328c6d4, deferred); that port takes the latest/ link. No route, authorization or registration changes."
+    },
+    {
+      "sha": "b79014b087e4b2fa7fc3896d905d61d4b43b11bf",
+      "date": "2026-12-05T17:45:03Z",
+      "subject": "fix(tests): expect latest/ in the Media Tags docs links",
+      "class": "test",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#1139"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 2,
+        "insertions": 2,
+        "deletions": 2
+      },
+      "paths": [
+        "tests/frontend/features/features-media-tags-docs-links.test.mjs",
+        "tests/frontend/features/features-tag-translations.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "c5b1f56c5450042f1bbd591e7d3f60368cb7aebc"
+      ],
+      "with": "66c5eacdfa60c08897abe38d7daf3dfd0df89227",
+      "notes": "Upstream's follow-up to 66c5eacd: the Media Tags docs-link tests expect latest/. Its two hunks apply at tests/frontend/features/media-tags/features-media-tags-docs-links.test.mjs and features-tag-translations.test.mjs and are part of the rewrite commit of 66c5eacd, where the tests would otherwise fail (seen failing before that port). No difference from upstream."
+    },
+    {
+      "sha": "fb3f3cede0bf401f94b855a995beb635ef3932b1",
+      "date": "2026-12-06T05:51:27Z",
+      "subject": "v4.2.0.0 - JavaScript Injector (synced from jellyfin-plugins)",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 16,
+        "deletions": 0
+      },
+      "paths": [
+        "manifest.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "b2eff112bbf15c7e2fd122b2422fd4ec9004065c"
+      ],
+      "notes": "manifest.json is byte-identical to upstream's at fb3f3ced: the two catalog entries the plugin catalog sync added for JavaScript Injector 4.2.0.0 (its Jellyfin 12 and Jellyfin 10.11 builds). Release data about another plugin, not code; applied as is."
+    },
+    {
+      "sha": "05e8b3376ac6c4106b182405e19adf61cc95b703",
+      "date": "2026-12-06T15:46:21+05:30",
+      "subject": "feat(arr): Search, Interactive Search and Manage in the item menu; fix Downloads card escaping (#1137)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "downloads",
+        "platform",
+        "seerr",
+        "settings",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#939",
+        "#1137"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 89,
+        "insertions": 25391,
+        "deletions": 182
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/RemovalControllerBase.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/ArrUrlGuard.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/LibrarySeriesResolver.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrInstance.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrPathMapping.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrResolvedItem.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrSearchModels.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeHydration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeImportReadiness.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgePaths.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinBridge.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinLibraryAccess.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ (12 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerSeerrRedactor.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-cards.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-actions.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render-cards.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render-helpers.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/navigation.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/advanced/config-flag-groups.json",
+        "docs/advanced/project-structure.md",
+        "docs/arr/arr-features.md",
+        "docs/arr/arr-settings.md",
+        "docs/arr/troubleshooting-support.md",
+        "docs/getting-started/compatibility.md",
+        "docs/getting-started/settings-overview.md",
+        "scripts/bundle-budgets.json",
+        "scripts/generate_config_flag_groups.py",
+        "tests/backend/Api/ApiArrProgressTests.cs",
+        "tests/backend/Api/ApiArrSearchTests.cs",
+        "tests/backend/Api/ApiSeerrTests.cs",
+        "tests/backend/Core/CoreArrSearchMappingTests.cs",
+        "tests/backend/Integrations/IntegrationArrArrivalServiceTests.cs",
+        "tests/backend/Integrations/IntegrationArrBridgeTests.cs",
+        "tests/backend/Integrations/IntegrationArrSearchTests.cs",
+        "tests/backend/Integrations/IntegrationBridgeReadinessTests.cs",
+        "tests/backend/Support/FakeLibraryAccess.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/bootstrap/bootstrap-arr-progress-group.test.mjs",
+        "tests/frontend/features/ (10 files)",
+        "tests/frontend/helpers/arr-progress.mjs",
+        "tests/frontend/pages/pages-downloads.test.mjs",
+        "tests/frontend/requests/requests-download-card-escaping.test.mjs",
+        "tests/frontend/requests/requests-page-container.test.mjs",
+        "tests/inventory/generate.py"
+      ],
+      "status": "deferred",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrProgressController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ArrSearchController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/RemovalControllerBase.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/LibrarySeriesResolver.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrPathMapping.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrResolvedItem.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Model/Arr/ArrSearchModels.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeHydration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgeImportReadiness.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/BridgePaths.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinBridge.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinLibraryAccess.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ (12 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-cards.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-interactive.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-manage.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-menu.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json"
+      ],
+      "reason": "A new feature of about 25,000 lines in one commit (89 files): Search, Interactive Search and Manage in the item menu, arr progress and arrival tracking, and the Jellyfin library bridge. It adds eleven shipped modules to js/component-scripts.json (js/arr/search/* and js/arr/progress/*) and two groups to js/component-groups.json; AGENTS.md allows a new component-scripts entry only with the maintainer's approval in scripts/component-outputs-approved.json, or the modules must be folded into existing outputs, which is a design decision for the maintainer. It also adds two controllers' worth of routes (ArrSearchController, ArrProgressController) and service registrations, and changes the arr fetch helper and existing controller code. The Downloads card escaping fix it carries is already present here: client/src/features/downloads/render-cards.ts escapes the title, subtitle, poster URL, media id and status label on both card types (checked against upstream's hunks); the status-colour, Warning-state and tab-behaviour changes are not.",
+      "needs": "The maintainer's decision on the eleven new modules (approve them in scripts/component-outputs-approved.json, or fold them into existing outputs) and the two new groups; then port it in parts (server actions and their routes with a contract commit, then the client feature, then the Downloads status and tab changes)."
+    },
+    {
+      "sha": "5bc9adfa2339e9314bca2e7bfa15436c2e39ee78",
+      "date": "2026-12-06T18:47:26+05:30",
+      "subject": "Translations update from Hosted Weblate (#1143)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1143"
+      ],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 32,
+        "insertions": 3683,
+        "deletions": 35
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "36c3b1655ff484c7ec28ab56f6f589b59efe5bf0"
+      ],
+      "notes": "Applied as is (git show 5bc9adfa | git apply, clean): the 32 locale files under Jellyfin.Plugin.JellyfinEnhanced/js/locales/ are byte-identical to upstream's at 5bc9adfa. Most new keys (arr_search_*, arr_progress_* and the three downloads_status_* labels) are the strings of upstream's item-menu arr search (05e8b337), deferred here, so this tree's en.json does not have them yet and nothing reads them; they wait in these languages like the other keys of deferred ports. The only changed values are the four panel_media_tags_* strings in ca.json (from 1764418f, also deferred). No key goes, and no key the server reads for poster tag captions changes."
+    },
+    {
+      "sha": "eb7975c4cb816c6f1a57a4c5a858f7c3a655ffc2",
+      "date": "2026-12-06T19:07:36+05:30",
+      "subject": "fix(tests): fix the clock in the tag pipeline free-scan test",
+      "class": "test",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 5,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/frontend/core/core-tag-pipeline.test.mjs"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "d7aaa5d5dfff3c4893a151457b4487e24951a7ec"
+      ],
+      "notes": "Applied as is at the moved path tests/frontend/features/media-tags/core-tag-pipeline.test.mjs (git apply, clean): the free-scan test fixes performance.now() at 0, so the slices the scan sizes from measured card time stay zero-cost on a slow runner. The rewrite's scan (client/src/features/media-tags/pipeline/scan.ts) reads the same global clock; checked that the stub reaches it (a throwing stub fails the test). scripts/test-under-load.py --starve did not reproduce the original failure in 6 runs either way, so there is no failing record; the change only removes the dependence on real time. No difference from upstream."
+    },
+    {
+      "sha": "d069c38269ccfdc751f5f594bc53108e061ac363",
+      "date": "2026-12-06T15:40:52Z",
+      "subject": "v12.19.0.0",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": "12.19.0.0",
+      "size": {
+        "files": 1,
+        "insertions": 2,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "8023c37c4054ca00129367af4f003cb247255c98"
+      ],
+      "notes": "AssemblyVersion and FileVersion 12.19.0.0, as upstream main. docs/advanced/api.md names the same version (upstream's still says 12.14.0.0)."
+    },
+    {
+      "sha": "d28591a9854abb7723d4d057cb8331658689b90e",
+      "date": "2026-12-06T15:44:19Z",
+      "subject": "v12.19.0.0 - Jellyfin Enhanced (synced from jellyfin-plugins)",
+      "class": "release",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 16,
+        "deletions": 0
+      },
+      "paths": [
+        "manifest.json"
+      ],
+      "status": "ported",
+      "rewriteCommits": [
+        "8023c37c4054ca00129367af4f003cb247255c98"
+      ],
+      "with": "d069c38269ccfdc751f5f594bc53108e061ac363",
+      "notes": "manifest.json is byte-identical to upstream's at d28591a9: the two catalog entries the release workflow added for 12.19.0.0 (the Jellyfin 12 and the Jellyfin 10.11 build). They are release data about artifacts upstream published, not code; their changelog also lists upstream commits deferred here (15dd01d8, eed536fb, 8328c6d4, 1764418f, ca32aa70, 103fbcb7, 7bf2d933 and 05e8b337). The rewrite builds for Jellyfin 12 only, and nothing is built or published by this commit."
+    },
+    {
+      "sha": "fd63ab32b71b8515de50493ea2ca47cfd95a3b46",
+      "date": "2026-12-07T09:12:16Z",
+      "subject": "fix(player): do not open the audio or subtitle menu from a hidden button (#1129)",
+      "class": "fix",
+      "features": [
+        "chrome",
+        "platform",
+        "player"
+      ],
+      "issues": [
+        "#1129"
+      ],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 35,
+        "deletions": 10
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "tests/frontend/features/features-playback.test.mjs",
+        "tests/frontend/regressions/history-early-events.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "9b9bff212120d97b3f7b344bf89bf93cc6e6701e",
+      "date": "2026-12-07T09:12:16Z",
+      "subject": "fix(requests): count the orphan grace period from approval (#1144)",
+      "class": "fix",
+      "features": [],
+      "issues": [
+        "#1144"
+      ],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 21,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "04a56b8ff8240b0e59c07b944d1953d5af3e610b",
+      "date": "2026-12-07T09:12:16Z",
+      "subject": "feat(requests): keep a movie in cinemas on Coming Soon until its digital release (#1145)",
+      "class": "feature",
+      "features": [
+        "downloads"
+      ],
+      "issues": [
+        "#1145"
+      ],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 5,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render-helpers.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "44800bfff8b82e5cc7a6f3567866f0a3e4243aa9",
+      "date": "2026-12-07T09:12:16Z",
+      "subject": "fix(shortcuts): leave the Waiting state after a key is set and do not allow ? as a shortcut",
+      "class": "fix",
+      "features": [
+        "settings-panel"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 13,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-shortcut-editor.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "253bdf78dae18220243d3930c34bc98077077612",
+      "date": "2026-12-07T09:12:16Z",
+      "subject": "feat(reclaimerr): mark, keep, postpone and request removal for a single season, and choose which Sonarr copy to remove",
+      "class": "feature",
+      "features": [
+        "media-tags",
+        "platform"
+      ],
+      "issues": [
+        "#574"
+      ],
+      "release": null,
+      "size": {
+        "files": 7,
+        "insertions": 294,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/LeavingSoonService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrActions.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/maintainerr-item-menu.js",
+        "tests/backend/Integrations/IntegrationReclaimerrTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/LeavingSoonController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs"
+      ]
+    },
+    {
+      "sha": "f5d17040455643824a1cc503e272a021f8b0ae4c",
+      "date": "2026-12-07T09:14:24Z",
+      "subject": "chore(tests): regenerate production inventory",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 11,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "8b257e753f4e5ae8bd45f5d2ccb610d2bf8d6694",
+      "date": "2026-12-07T09:25:55Z",
+      "subject": "fix(seerr): keep the TV remote on the season list and let OK tick a season",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1147"
+      ],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 50,
+        "deletions": 15
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-season-modal.js",
+        "tests/frontend/requests/request-submission.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "96e2c91dacde3b98d5ffd1e3e46aea9310c0d791",
+      "date": "2026-12-07T09:57:14Z",
+      "subject": "docs(api): document the Reclaimerr copies route and the copy choice on mark",
+      "class": "docs",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 4,
+        "deletions": 3
+      },
+      "paths": [
+        "docs/advanced/api.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "994a86400af7a4ce564da0156030891eeeec2e7b",
+      "date": "2026-12-07T10:10:52Z",
+      "subject": "test: update the poster logo, variant flag and audio channel replay checks to match current code",
+      "class": "test",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 3,
+        "deletions": 3
+      },
+      "paths": [
+        "tests/history/recent-mutations.json",
+        "tests/inventory/test_poster_assets.py",
+        "tests/poster/pipeline/Program.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "efaf3d4699be3b313c6ec3bb732063f18e37221f",
+      "date": "2026-12-07T10:10:52Z",
+      "subject": "ci: run every test in one workflow with each browser, Jellyfin version and check as its own job",
+      "class": "ci",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 6,
+        "insertions": 239,
+        "deletions": 158
+      },
+      "paths": [
+        ".github/workflows/inventory-sync.yml",
+        ".github/workflows/regression.yml",
+        "CONTRIBUTING.md",
+        "docs/advanced/project-structure.md",
+        "tests/docs/README.md",
+        "tests/poster/parity/README.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "bdf04ae9af8f66c04b0a2b9960a9b005b19023ac",
+      "date": "2026-12-07T15:52:59+05:30",
+      "subject": "chore(ci)(deps): bump the github-actions group across 1 directory with 2 updates (#1148)",
+      "class": "deps",
+      "features": [],
+      "issues": [
+        "#1148"
+      ],
+      "release": null,
+      "size": {
+        "files": 9,
+        "insertions": 17,
+        "deletions": 17
+      },
+      "paths": [
+        ".github/workflows/ (9 files)"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "cd9e0001ca93446589e11ffb58fb83514a8cd718",
+      "date": "2026-12-07T10:26:34Z",
+      "subject": "fix(arr): count a .strm import as read and keep the download ring off an undrawn poster box",
+      "class": "fix",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 48,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinLibraryAccess.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js",
+        "tests/backend/Integrations/IntegrationBridgeReadinessTests.cs",
+        "tests/frontend/features/features-arr-progress-arrival.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Acquire/JellyfinLibraryAccess.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-details.js"
+      ]
+    },
+    {
+      "sha": "841a50c354c785932de6610d43080197db464445",
+      "date": "2026-12-08T07:22:00Z",
+      "subject": "fix(config): load the admin page's assets under the running build's cache key",
+      "class": "fix",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [
+        "#1150"
+      ],
+      "release": null,
+      "size": {
+        "files": 8,
+        "insertions": 141,
+        "deletions": 19
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "docs/advanced/api.md",
+        "tests/backend/Api/ApiRoutingTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-admin-config-media-tags-tab.test.mjs",
+        "tests/frontend/features/features-admin-config-schema.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "19846ef81830d29e83ede396d2b49916fdfabbf0",
+      "date": "2026-12-08T14:57:38+05:30",
+      "subject": "fix(recommendations): reach tiles and filters with a TV remote (#1140)",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1140"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 75,
+        "deletions": 9
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-render.js",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/pages/pages-recommendations-filters.test.mjs",
+        "tests/frontend/pages/pages-recommendations.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "1f77b54bcdc519304abeaf03a9ba8cf047b54e16",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "fix(config): keep only one live copy of the settings page",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 59,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "tests/frontend/features/features-admin-config-schema.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "ab096caf1d997a9baa9d954c19e09fbd6ecab81e",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "refactor(config): move the settings page script out of the page into page/*.js",
+      "class": "unclassified",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 43,
+        "insertions": 9670,
+        "deletions": 8273
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/ (17 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/WhatsNewService.cs",
+        "docs/advanced/admin-media-tags.md",
+        "docs/advanced/api.md",
+        "docs/advanced/project-structure.md",
+        "scripts/generate_config_flag_groups.py",
+        "scripts/material-symbols/subset.py",
+        "tests/backend/Api/ApiAssetTests.cs",
+        "tests/backend/Api/ApiMediaTagsPageTests.cs",
+        "tests/backend/Api/ApiRoutingTests.cs",
+        "tests/backend/Configuration/ConfigurationDefaultsFixtureTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/ (7 files)",
+        "tests/frontend/fixtures/config-page-edited-settings.json",
+        "tests/frontend/fixtures/plugin-configuration.json",
+        "tests/frontend/helpers/config-page.mjs",
+        "tests/host/run.py"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "89b776d1358e70c8ea46ec14c46f47dfb0fcbe3e",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "fix(config): stop saving the settings page from erasing or reversing choices",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 14,
+        "insertions": 331,
+        "deletions": 51
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/ (9 files)",
+        "tests/frontend/features/features-admin-config-round-trip.test.mjs",
+        "tests/frontend/features/features-admin-config-schema.test.mjs",
+        "tests/frontend/helpers/config-page.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "7d80e3b271ffd808bbae2e13ae0b84fc40a3bf92",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "feat(config): save settings as they are changed, with undo and a history panel",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 52,
+        "insertions": 1352,
+        "deletions": 601
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/autosave.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/ (11 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/PluginConfigurationPatch.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "docs/advanced/admin-media-tags.md",
+        "docs/advanced/api.md",
+        "docs/advanced/community-analytics-settings.md",
+        "docs/advanced/css-customization.md",
+        "docs/advanced/project-structure.md",
+        "docs/arr/arr-features.md",
+        "docs/arr/arr-settings.md",
+        "docs/arr/troubleshooting-support.md",
+        "docs/elsewhere/elsewhere-features.md",
+        "docs/elsewhere/elsewhere-settings.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/enhanced-settings.md",
+        "docs/enhanced/tags-groups.md",
+        "docs/enhanced/tags-quality.md",
+        "docs/enhanced/tags.md",
+        "docs/getting-started/compatibility.md",
+        "docs/getting-started/index.md",
+        "docs/getting-started/pages-and-tabs.md",
+        "docs/getting-started/settings-overview.md",
+        "docs/installation/troubleshooting.md",
+        "docs/other/other-features.md",
+        "docs/other/other-settings.md",
+        "docs/seerr/seerr-features.md",
+        "docs/seerr/seerr-settings.md",
+        "docs/spoiler-guard/spoiler-guard-settings.md",
+        "tests/backend/Api/ApiMediaTagsPageTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-admin-config-media-tags-isolation.test.mjs",
+        "tests/frontend/features/features-admin-config-media-tags-tab.test.mjs",
+        "tests/frontend/features/features-admin-config-round-trip.test.mjs",
+        "tests/frontend/features/features-arr-progress-settings.test.mjs",
+        "tests/frontend/helpers/config-page.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css"
+      ]
+    },
+    {
+      "sha": "36f894dc282eca497c5035ebd6dc5843d1387282",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "feat(config): shorten the settings page's text and make it easier to scan",
+      "class": "feature",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 14,
+        "insertions": 590,
+        "deletions": 503
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/autosave.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/00-shell.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/42-autosave.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/50-dependencies.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/55-overview.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/60-status.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/75-extras.js",
+        "docs/getting-started/settings-overview.md",
+        "tests/frontend/features/features-admin-config-appearance.test.mjs",
+        "tests/frontend/features/features-admin-config-autosave.test.mjs",
+        "tests/frontend/features/features-admin-config-round-trip.test.mjs",
+        "tests/frontend/helpers/config-page-filled.mjs",
+        "tests/frontend/helpers/config-page.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "6f85e0547c2f0e2090635b8c3d4a96797bc8bf5a",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "docs: refresh the admin settings screenshots",
+      "class": "docs",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 29,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "paths": [
+        "docs/images/admin/ (28 files)",
+        "docs/images/other/whats-new.webp"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "b216993ea21b1e847a9d0a5e3362f161e55687c4",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "fix(config): drop a condition that is always true in the Custom Tabs sync",
+      "class": "fix",
+      "features": [
+        "admin"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 1,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/20-connections-plugins.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "cc8c2837cefe5b52ecd24fff5b95d74a9ad991f5",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "test(tags): count the snap passes in the same turn that draws the cards",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 7,
+        "deletions": 2
+      },
+      "paths": [
+        "tests/browser/tag-whole-pixels.spec.cjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "31bcb18578a296846e1fd3bd05ddb91c2b5ce9df",
+      "date": "2026-12-08T22:25:23+05:30",
+      "subject": "test(config): split the settings page tests so each file finishes in time on CI",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 6,
+        "insertions": 297,
+        "deletions": 270
+      },
+      "paths": [
+        "tests/frontend/features/features-admin-config-apply.test.mjs",
+        "tests/frontend/features/features-admin-config-autosave.test.mjs",
+        "tests/frontend/features/features-admin-config-history.test.mjs",
+        "tests/frontend/features/features-admin-config-round-trip.test.mjs",
+        "tests/frontend/features/features-admin-config-selections.test.mjs",
+        "tests/frontend/helpers/config-page-autosave.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "83b32f50060bfd55d4a02f466ec15a36d19dfdbd",
+      "date": "2026-12-08T17:09:02Z",
+      "subject": "fix(requests): show 4K requests as available and shrink the download badge",
+      "class": "fix",
+      "features": [
+        "downloads",
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 27,
+        "deletions": 6
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-styles.js",
+        "tests/backend/Api/ApiSeerrTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "abc1bf350dbbb56b7020845e0507f5c31af1de1c",
+      "date": "2026-12-08T17:38:21Z",
+      "subject": "feat(arr): show why a waiting download waits on the artwork ring",
+      "class": "feature",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 12,
+        "insertions": 97,
+        "deletions": 25
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrArrivalService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrQueueSnapshot.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/arr/arr-features.md",
+        "tests/backend/Api/ApiArrProgressTests.cs",
+        "tests/backend/Integrations/IntegrationArrArrivalServiceTests.cs",
+        "tests/frontend/features/features-arr-progress-cards.test.mjs",
+        "tests/frontend/features/features-arr-progress-polling-docs.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrArrivalService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrQueueSnapshot.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-core.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/progress-styles.js"
+      ]
+    },
+    {
+      "sha": "19028cb3cd31a9348ba905b5a5fa415e3e2bbe12",
+      "date": "2026-12-08T18:12:34Z",
+      "subject": "test(tags): fix the clock in the first drawing slice test",
+      "class": "test",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 5,
+        "deletions": 1
+      },
+      "paths": [
+        "tests/frontend/core/core-tag-pipeline.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "135bd1cd284674e6ce48e8a4a7993f4f44cd9abb",
+      "date": "2026-12-09T12:58:55+05:30",
+      "subject": "fix(discovery): move along side-by-side Filters controls with a TV remote",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 62,
+        "deletions": 3
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-menu.js",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/features/features-discovery-filters.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "b11b2f158eebfd53bd8f52154d4e373352f9ddac",
+      "date": "2026-12-09T12:58:55+05:30",
+      "subject": "fix(discovery): open the TV keyboard only when OK is pressed on a Filters field",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 69,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-filter-panel.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-menu.js",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/features/features-discovery-filters.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "d6076e88179af21931a2f085cf8fea3e5c5f7ab1",
+      "date": "2026-12-09T12:58:55+05:30",
+      "subject": "fix(discovery): ignore a held OK in a Filters field, and let OK reopen the TV keyboard after it closes",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 30,
+        "deletions": 7
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-menu.js",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/features/features-discovery-filters.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "d1c2e104f75da18134dba4231231dc75296ffdbb",
+      "date": "2026-12-09T13:54:30+05:30",
+      "subject": "fix(tabs): keep a TV remote's Back inside the app on Home (#1141)",
+      "class": "fix",
+      "features": [
+        "catchup",
+        "chrome",
+        "hidden-content"
+      ],
+      "issues": [
+        "#1141"
+      ],
+      "release": null,
+      "size": {
+        "files": 6,
+        "insertions": 136,
+        "deletions": 27
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/catchup/catchup-activity.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/hiddencontent/hidden-content-dialogs.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/native-tabs.js",
+        "tests/docs/coverage-matrix.md",
+        "tests/frontend/bootstrap/bootstrap-native-tabs.test.mjs",
+        "tests/frontend/features/features-hidden-save.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "79b9f61198dbfb4b66edc54f0fff7d8cc35dce02",
+      "date": "2026-12-10T13:31:37Z",
+      "subject": "fix: write reviews.json atomically, translate the Bookmarks title, bound AniList lookups",
+      "class": "fix",
+      "features": [
+        "bookmarks",
+        "details-providers",
+        "platform",
+        "settings"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 10,
+        "insertions": 144,
+        "deletions": 20
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/AnilistReviewsService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/TmdbResponseCache.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/bookmarks/bookmarks-library-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "tests/backend/Integrations/IntegrationAnilistReviewsTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "197e9916d595ea554a71433e280a5839579e7b41",
+      "date": "2026-12-10T13:31:37Z",
+      "subject": "fix(security): keep the Seerr error text from non-admins on the requests page",
+      "class": "fix",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 8,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "tests/frontend/features/features-arr-search-manage.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "87c20b8c4bda6debfb1ef9e45624ff3044b0c853",
+      "date": "2026-12-10T15:26:00Z",
+      "subject": "fix(ui): clamp config page numbers, show load errors on Requests and Calendar, translate page labels",
+      "class": "fix",
+      "features": [
+        "admin",
+        "calendar",
+        "catchup",
+        "downloads",
+        "platform",
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 15,
+        "insertions": 238,
+        "deletions": 37
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/AutoSeasonRequestService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-render-views.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render-cards.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/catchup/catchup-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "tests/backend/ScheduledTasks/TaskAutoRequestTests.cs",
+        "tests/frontend/features/features-admin-config-number-aria.test.mjs",
+        "tests/frontend/pages/pages-calendar.test.mjs",
+        "tests/frontend/pages/pages-downloads.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "8859de47e0e3e02f3046c4333cd0b55c3a68e002",
+      "date": "2026-12-10T17:11:37Z",
+      "subject": "fix(ui): make the Try again button readable on Requests and Calendar",
+      "class": "fix",
+      "features": [
+        "calendar",
+        "downloads"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 2,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/calendar/calendar-page-render-views.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "deb535d65f48b123763c57c82ae58320d0c35551",
+      "date": "2026-12-10T23:43:20+05:30",
+      "subject": "Translations update from Hosted Weblate (#1149)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1149"
+      ],
+      "release": null,
+      "size": {
+        "files": 32,
+        "insertions": 5529,
+        "deletions": 5017
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "db385955bcf93bfc80521f4ee429bede4f0b4137",
+      "date": "2026-12-12T03:10:03Z",
+      "subject": "fix(tasks): stop scheduled tasks firing while their feature is off",
+      "class": "fix",
+      "features": [
+        "details-providers",
+        "media-tags",
+        "platform",
+        "seerr",
+        "spoiler-guard"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 18,
+        "insertions": 113,
+        "deletions": 15
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/ (15 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/StartupService.cs",
+        "tests/backend/ScheduledTasks/FeatureTaskTriggersTests.cs",
+        "tests/backend/ScheduledTasks/TaskVisibilityTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/FeatureTaskTriggers.cs"
+      ]
+    },
+    {
+      "sha": "3d8cadecca9dd19dd7ad2b6819a73a708aab4350",
+      "date": "2026-12-12T11:25:26Z",
+      "subject": "fix(tasks): keep a failed schedule restart from failing the config save",
+      "class": "fix",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 53,
+        "deletions": 11
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/FeatureTaskTriggers.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/StartupService.cs",
+        "docs/advanced/project-structure.md",
+        "tests/backend/ScheduledTasks/FeatureTaskTriggersTests.cs",
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/FeatureTaskTriggers.cs"
+      ]
+    },
+    {
+      "sha": "7c37f7e354e9d6cfde6d814e74fd872a6f7a3e6a",
+      "date": "2026-12-12T13:05:57Z",
+      "subject": "fix(spoiler-guard): keep stored metadata when a protected title is saved in the editor",
+      "class": "fix",
+      "features": [
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1156"
+      ],
+      "release": null,
+      "size": {
+        "files": 6,
+        "insertions": 1151,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerFieldStripFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerItemUpdateMerge.cs",
+        "docs/advanced/project-structure.md",
+        "docs/spoiler-guard/spoiler-guard-features.md",
+        "tests/backend/Privacy/PrivacySpoilerItemUpdateTests.cs",
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "c754f5f5586316bacff97d4acc35d534bd0f4909",
+      "date": "2026-12-12T23:58:00Z",
+      "subject": "fix(maintainerr): treat rules with Use rules off as manual collections",
+      "class": "fix",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#1157"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 153,
+        "deletions": 10
+      },
+      "paths": [
+        ".notes/resources.md",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/MaintainerrActions.cs",
+        "docs/enhanced/tags-status.md",
+        "tests/backend/Integrations/IntegrationMaintainerrActionsTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "9b4b9c2e35197f305e40c70c7b4063e790050e6a",
+      "date": "2026-12-13T07:04:48+05:30",
+      "subject": "feat(shortcuts): add a direct subtitle-off action (#1155)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "chrome",
+        "platform",
+        "player",
+        "settings",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1154",
+        "#1155"
+      ],
+      "release": null,
+      "size": {
+        "files": 11,
+        "insertions": 126,
+        "deletions": 26
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/15-unsaved-shortcuts.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-shortcut-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/frontend/bootstrap/bootstrap-shortcuts.test.mjs",
+        "tests/frontend/features/features-subtitle-off-shortcut.test.mjs",
+        "tests/frontend/fixtures/plugin-configuration.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "21b6666a2f897a191f19ef9e85f53c5344240bd0",
+      "date": "2026-12-13T07:10:13Z",
+      "subject": "fix(seerr): show title and backdrop in the 4K movie request modal",
+      "class": "fix",
+      "features": [
+        "admin",
+        "chrome",
+        "platform",
+        "player",
+        "seerr",
+        "settings",
+        "settings-panel"
+      ],
+      "issues": [
+        "#1158"
+      ],
+      "release": null,
+      "size": {
+        "files": 15,
+        "insertions": 150,
+        "deletions": 135
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/15-unsaved-shortcuts.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/events.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-shortcut-editor.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/settingspanel/ui-panel-template.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/jellyseerr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-buttons.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-popover.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/frontend/bootstrap/bootstrap-shortcuts.test.mjs",
+        "tests/frontend/features/features-subtitle-off-shortcut.test.mjs",
+        "tests/frontend/fixtures/plugin-configuration.json",
+        "tests/frontend/requests/seerr-4k-popup.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "616ed62119ec773f27638350393d9b8406cb707a",
+      "date": "2026-12-13T07:10:13Z",
+      "subject": "fix(seerr): harden the request flow",
+      "class": "fix",
+      "features": [
+        "downloads",
+        "platform",
+        "seerr",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1158"
+      ],
+      "release": null,
+      "size": {
+        "files": 24,
+        "insertions": 856,
+        "deletions": 214
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrHttpHelper.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/api.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/jellyseerr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/modal.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-actions-tv.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-actions.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-buttons.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-popover.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-quota.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-request-modals.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-results.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-season-modal.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/seerr/seerr-features.md",
+        "tests/backend/Api/ApiSeerrResponseCacheTests.cs",
+        "tests/backend/Integrations/IntegrationHttpTests.cs",
+        "tests/frontend/features/features-seerr-spoiler-guard.test.mjs",
+        "tests/frontend/requests/request-submission.test.mjs",
+        "tests/frontend/requests/seerr-4k-popup.test.mjs",
+        "tests/frontend/requests/seerr-request-fixes.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs"
+      ]
+    },
+    {
+      "sha": "e4835cd841cc93ce2becc5eed469d838d6ef77cf",
+      "date": "2026-12-13T07:49:54Z",
+      "subject": "fix(activity): hidden and disabled user settings only filter review entries",
+      "class": "fix",
+      "features": [
+        "activity",
+        "details-providers"
+      ],
+      "issues": [
+        "#1160"
+      ],
+      "release": null,
+      "size": {
+        "files": 3,
+        "insertions": 36,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ActivityFeedBuilder.cs",
+        "docs/enhanced/enhanced-settings.md",
+        "tests/backend/Privacy/ReviewActivityVisibilityTests.cs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "c358aca2f0630549924a06d30ebb7386031300b5",
+      "date": "2026-12-13T17:05:17+05:30",
+      "subject": "Translations update from Hosted Weblate (#1159)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1159"
+      ],
+      "release": null,
+      "size": {
+        "files": 32,
+        "insertions": 96,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "c930a60b75dbbef05dcd20efc4f1a30fa9de77df",
+      "date": "2026-12-13T16:23:38Z",
+      "subject": "feat(pages): polish Activity, Catch Up, Requests and Leaving Soon",
+      "class": "feature",
+      "features": [
+        "activity",
+        "catchup",
+        "downloads",
+        "platform",
+        "seerr"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 19,
+        "insertions": 595,
+        "deletions": 102
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-actions.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/page-chrome.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/catchup/catchup-deck.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/activity-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/recommendations/recommendations-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/project-structure.md",
+        "docs/getting-started/pages-and-tabs.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/pages/pages-activity.test.mjs",
+        "tests/frontend/pages/pages-standalone-entries.test.mjs",
+        "tests/frontend/requests/requests-page-container.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/page-chrome.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js"
+      ]
+    },
+    {
+      "sha": "40984c1e9766ab1301ffa0ddca305ee76186a2fa",
+      "date": "2026-12-13T16:23:38Z",
+      "subject": "feat(themer): recognise ten more theme families and notice skins applied after startup",
+      "class": "feature",
+      "features": [
+        "platform",
+        "shared"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 9,
+        "insertions": 548,
+        "deletions": 49
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/themer-themes.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/themer.js",
+        "docs/advanced/project-structure.md",
+        "scripts/bundle-budgets.json",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/core/core-themer.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/themer-themes.js"
+      ]
+    },
+    {
+      "sha": "57ed6fc0967303265d1b173d7f36c7f40e694858",
+      "date": "2026-12-14T18:16:38+07:00",
+      "subject": "chore(ci)(deps): bump the github-actions group with 3 updates (#1165)",
+      "class": "deps",
+      "features": [],
+      "issues": [
+        "#1165"
+      ],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 3,
+        "deletions": 3
+      },
+      "paths": [
+        ".github/workflows/codeql.yml",
+        ".github/workflows/scorecards.yml"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "257be104cf0b5729aaab8ca8bd93ccfdf4ed2a2f",
+      "date": "2026-12-14T18:18:20+07:00",
+      "subject": "Translations update from Hosted Weblate (#1162)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1162"
+      ],
+      "release": null,
+      "size": {
+        "files": 32,
+        "insertions": 256,
+        "deletions": 32
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "5106470763d6bf09f6bd8ad9942c28143961659e",
+      "date": "2026-12-14T12:00:54Z",
+      "subject": "fix(active-streams): label direct stream sessions instead of calling them direct play",
+      "class": "fix",
+      "features": [
+        "chrome"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 6,
+        "deletions": 1
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/active-streams.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "c917329b018b660444891b881a6d2c3bc479311d",
+      "date": "2026-12-14T13:06:23Z",
+      "subject": "feat(reclaimerr): file removal requests through the token on 0.6.25, show holds and recent removals",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags",
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 17,
+        "insertions": 1058,
+        "deletions": 32
+      },
+      "paths": [
+        ".notes/resources.md",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/jeAdmin.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrActions.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrApi.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrOverview.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/advanced/api.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/enhanced-settings.md",
+        "docs/enhanced/tags-status.md",
+        "tests/backend/Integrations/IntegrationReclaimerrTests.cs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-leavingsoon-overview.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ReclaimerrOverview.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/leavingsoon-page.js"
+      ]
+    },
+    {
+      "sha": "ef8b7a542e4f0f14cc49c50522d9fac5a144b3b7",
+      "date": "2026-12-14T13:50:49Z",
+      "subject": "fix(tests): follow the Seerr server filter and the skipped identical render",
+      "class": "test",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 11,
+        "deletions": 7
+      },
+      "paths": [
+        "tests/browser/flows.spec.cjs",
+        "tests/frontend/regressions/history-recent-regressions.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "38d4e04627975c46062372d9352871aae207546f",
+      "date": "2026-12-14T22:45:52+07:00",
+      "subject": "feat(seerr): exclude allowed tags that match configured patterns (#1164)",
+      "class": "feature",
+      "features": [
+        "admin",
+        "media-tags",
+        "platform",
+        "seerr",
+        "settings",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1163",
+        "#1164"
+      ],
+      "release": null,
+      "size": {
+        "files": 18,
+        "insertions": 303,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/42-autosave.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/ParentalTagDecision.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/PluginConfigurationPatch.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SeerrParentalFilter.cs",
+        "docs/advanced/config-flag-groups.json",
+        "docs/seerr/seerr-features.md",
+        "docs/seerr/seerr-settings.md",
+        "tests/backend/Api/ApiMediaTagsPageTests.cs",
+        "tests/backend/Api/ApiSeerrTests.cs",
+        "tests/backend/Privacy/PrivacyPolicyTests.cs",
+        "tests/backend/Privacy/SeerrParentalCertificationTests.cs",
+        "tests/docs/coverage-matrix.md",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-admin-config-apply.test.mjs",
+        "tests/frontend/fixtures/config-page-edited-settings.json",
+        "tests/frontend/fixtures/plugin-configuration.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "9bc9a8e4702240ea72ac421704f0ef9ec63066bd",
+      "date": "2026-12-14T23:01:35Z",
+      "subject": "fix(more-info): stack facts rows on TV layout and format dates in the UI language",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1166"
+      ],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 34,
+        "deletions": 5
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-styles.js"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "0e1be05ee11bce5c3c93a662489bfde28176ecb3",
+      "date": "2026-12-14T23:16:54Z",
+      "subject": "fix(compat): remove RegExp lookbehind so the client loads on Safari before 16.4",
+      "class": "fix",
+      "features": [
+        "admin",
+        "media-tags"
+      ],
+      "issues": [
+        "#1169"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 50,
+        "deletions": 6
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/42-autosave.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/media-language.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/qualitytags.js",
+        "tests/frontend/core-no-regexp-lookbehind.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "fe9a4bc3edc5a1816997c3f6dd1e6c05ceffe189",
+      "date": "2026-12-15T06:33:06+07:00",
+      "subject": "docs(compatibility): document Chromium 80+ requirement for webOS and older WebViews (#1168)",
+      "class": "docs",
+      "features": [],
+      "issues": [
+        "#1168"
+      ],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 4,
+        "deletions": 0
+      },
+      "paths": [
+        "docs/getting-started/compatibility.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "412f7c725a6d2b5f803d1e37200e976260636621",
+      "date": "2026-12-19T11:07:28+07:00",
+      "subject": "Feature/tv trailers qr links (#1171)",
+      "class": "unclassified",
+      "features": [
+        "platform",
+        "seerr",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1171"
+      ],
+      "release": null,
+      "size": {
+        "files": 15,
+        "insertions": 2494,
+        "deletions": 41
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-badges.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-init.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-render.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-qr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/seerr/seerr-features.md",
+        "tests/browser/tv-qr.spec.cjs",
+        "tests/browser/tv-trailer-controls.spec.cjs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-seerr-spoiler-guard.test.mjs",
+        "tests/frontend/pages/pages-tv-qr.test.mjs",
+        "tests/frontend/pages/pages-tv-trailer.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json"
+      ]
+    },
+    {
+      "sha": "63998f19e7f5cc9d1fcc3c8477d647cb3884dc3f",
+      "date": "2026-12-19T04:19:51Z",
+      "subject": "fix(ddd): state DoesTheDogDie's free tier as 1,000 requests a month",
+      "class": "fix",
+      "features": [
+        "admin",
+        "details-providers"
+      ],
+      "issues": [
+        "#1174"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 4,
+        "deletions": 4
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/admin/sections.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/60-status.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/DoesTheDogDieService.cs",
+        "docs/other/other-features.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "a68ae1626699fee6d6abce75efee526600e848e0",
+      "date": "2026-12-19T04:45:02Z",
+      "subject": "fix(theme-selector): keep the user's custom CSS when choosing a Jellyfish theme",
+      "class": "fix",
+      "features": [
+        "chrome"
+      ],
+      "issues": [
+        "#1173"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 133,
+        "deletions": 19
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/extras/theme-selector.js",
+        "docs/enhanced/enhanced-features.md",
+        "docs/other/other-features.md",
+        "tests/frontend/core/core-theme.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "9cb01809e5007963f50718521898038869f07d33",
+      "date": "2026-12-19T05:25:07Z",
+      "subject": "feat(ddd): start content warnings closed and remember the choice",
+      "class": "feature",
+      "features": [
+        "details-providers",
+        "settings"
+      ],
+      "issues": [
+        "#1175"
+      ],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 69,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/config.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/others/doesthedogdie.js",
+        "docs/other/other-features.md",
+        "tests/frontend/features/features-content-warnings.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "d9fdcc83f408efe1e2bbc99de6a8c547fba96a8a",
+      "date": "2026-12-19T05:38:27Z",
+      "subject": "chore(tests): regenerate production inventory",
+      "class": "test",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 14,
+        "deletions": 2
+      },
+      "paths": [
+        "tests/docs/production-inventory.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "6ac55d27b24e922bcf30042dcd64455316b514ea",
+      "date": "2026-12-19T08:53:28Z",
+      "subject": "feat(tags): edit card shape looks in the admin Media Tags defaults",
+      "class": "feature",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#1176"
+      ],
+      "release": null,
+      "size": {
+        "files": 5,
+        "insertions": 317,
+        "deletions": 48
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/layout.js",
+        "docs/enhanced/tags-layouts.md",
+        "docs/enhanced/tags.md",
+        "tests/frontend/features/features-admin-tags-page-overview-layout.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css"
+      ]
+    },
+    {
+      "sha": "7e106f04ae7bd031c11db3d1a72edfb1b5956d8d",
+      "date": "2026-12-20T09:27:56+07:00",
+      "subject": "Drop Jellyfin 10.11 support (#1170)",
+      "class": "unclassified",
+      "features": [
+        "activity",
+        "admin",
+        "chrome",
+        "details-providers",
+        "hidden-content",
+        "media-tags",
+        "platform",
+        "player",
+        "seerr",
+        "shared",
+        "spoiler-guard"
+      ],
+      "issues": [
+        "#1170"
+      ],
+      "release": null,
+      "size": {
+        "files": 137,
+        "insertions": 1136,
+        "deletions": 2517
+      },
+      "paths": [
+        ".github/ISSUE_TEMPLATE/bug.md",
+        ".github/workflows/regression.yml",
+        ".github/workflows/security-scan.yml",
+        ".github/workflows/validate-manifest.yml",
+        "CONTRIBUTING.md",
+        "README.md",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/20-connections-plugins.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/45-maintenance-branding.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/50-dependencies.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Configuration/page/55-overview.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/EventHandlers/ContinueWatchingPlaybackEvents.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Extensions/UserManagerExtensions.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/ParentalRatingDecision.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrCertificationExtractor.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj",
+        "Jellyfin.Plugin.JellyfinEnhanced/PluginServiceRegistrator.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.jf10.lock.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.jf12.lock.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.lock.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/AutoRequestRemovalTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/JellyfinToSeerrWatchlistSyncTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/JellyseerrUserImportTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/JellyseerrWatchlistSyncTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/ScheduledTasks/WatchlistRemovalSyncTask.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ (13 files)",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/Identity/RequestIdentityService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Resolution/QualityTagRules.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerAutoEnableArmer.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerBlurImageFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerFieldStripFilter.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerIdentityService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/SpoilerGuard/SpoilerNextUnwatchedService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/api-client.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/session.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/helpers.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/native-tabs.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/themer.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/itemdetails/features-release-dates.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/auto-skip.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/pausescreen.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/playback.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/subtitle-sync.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/player/subtitles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-entry.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/discovery/discovery-filter-utils.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/item-details.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/moreinfo/more-info-modal-data.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/tag-poster-colours.js",
+        "docs/advanced/api.md",
+        "docs/advanced/community-analytics.md",
+        "docs/advanced/css-customization.md",
+        "docs/advanced/project-structure.md",
+        "docs/enhanced/enhanced-features.md",
+        "docs/enhanced/tags.md",
+        "docs/faq-support/faq.md",
+        "docs/getting-started/compatibility.md",
+        "docs/getting-started/index.md",
+        "docs/getting-started/pages-and-tabs.md",
+        "docs/getting-started/settings-overview.md",
+        "docs/index.md",
+        "docs/installation/installation.md",
+        "docs/installation/troubleshooting.md",
+        "docs/other-projects/other-projects.md",
+        "docs/other/other-features.md",
+        "tests/README.md",
+        "tests/run.py",
+        "tests/backend/Api/ApiArrProgressTests.cs",
+        "tests/backend/Api/ApiMediaTagsPageTests.cs",
+        "tests/backend/Api/ApiSeerrUserLookupTests.cs",
+        "tests/backend/Core/CoreHostCompatibilityTests.cs",
+        "tests/backend/Core/CoreMaintenanceTests.cs",
+        "tests/backend/Integrations/IntegrationItemStatsTests.cs",
+        "tests/backend/Integrations/IntegrationReclaimerrTests.cs",
+        "tests/backend/JE.Tests.csproj",
+        "tests/backend/README.md",
+        "tests/backend/packages.jf10.lock.json",
+        "tests/backend/packages.jf12.lock.json",
+        "tests/backend/packages.lock.json",
+        "tests/backend/PosterTags/ (7 files)",
+        "tests/backend/Privacy/ (12 files)",
+        "tests/backend/Support/ApiPluginFixture.cs",
+        "tests/docs/README.md",
+        "tests/docs/coverage-matrix.md",
+        "tests/docs/history-audit.md",
+        "tests/docs/mutations.md",
+        "tests/docs/production-inventory.json",
+        "tests/docs/validation.md",
+        "tests/fixtures/native-overflow/README.md",
+        "tests/frontend/core/core.test.mjs",
+        "tests/frontend/features/features-admin-config-host-compat.test.mjs",
+        "tests/frontend/features/features-arr-progress-arrival.test.mjs",
+        "tests/frontend/regressions/history-middle.test.mjs",
+        "tests/host/README.md",
+        "tests/host/run.py",
+        "tests/inventory/generate.py",
+        "tests/poster/parity/PosterTagParity/PosterTagParity.csproj",
+        "tests/poster/pipeline/PosterTagsPipelineHarness.csproj",
+        "tests/poster/rendering/Directory.Build.props",
+        "tests/poster/rendering/PosterTagsHarness.csproj",
+        "tests/runner/clean.py",
+        "tests/runner/coverage.py",
+        "tests/runner/mutations.py"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/ReclaimerrController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/ArrSearch/ArrProgressService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/UserIdentityCache.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/UserLookupMemo.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/arr/progress/arrival.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.jf10.lock.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.jf12.lock.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/packages.lock.json"
+      ]
+    },
+    {
+      "sha": "8abc91324284801cbf84b7c25ebc0c1024129acd",
+      "date": "2026-12-20T13:03:14Z",
+      "subject": "feat(seerr): three-way search toggle with a library-only mode",
+      "class": "feature",
+      "features": [
+        "platform",
+        "seerr"
+      ],
+      "issues": [
+        "#1177"
+      ],
+      "release": null,
+      "size": {
+        "files": 6,
+        "insertions": 67,
+        "deletions": 42
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/CdnAssetService.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/jellyseerr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-results.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-styles.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json",
+        "docs/seerr/seerr-features.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "eeb0ae82806ed55f3b541dc83ccb555fe1385272",
+      "date": "2026-12-20T14:13:37Z",
+      "subject": "fix(seerr): keep late library rows hidden in Seerr-only search",
+      "class": "fix",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1177"
+      ],
+      "release": null,
+      "size": {
+        "files": 4,
+        "insertions": 90,
+        "deletions": 42
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/jellyseerr.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-results.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-styles.js",
+        "tests/frontend/features/features-seerr-search-modes.test.mjs"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "46160f06cba9ecb2b64ee0d3cfb7e44d6ac9b28c",
+      "date": "2026-12-20T15:32:48Z",
+      "subject": "feat(tags): custom images for quality tags on web and native posters (#958)",
+      "class": "feature",
+      "features": [
+        "media-tags"
+      ],
+      "issues": [
+        "#958"
+      ],
+      "release": null,
+      "size": {
+        "files": 30,
+        "insertions": 2101,
+        "deletions": 10
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagModel.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagResolver.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagSettings.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/PosterTagSettingsProvider.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/QualityTagImages.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagAssets.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagPlan.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagRenderer.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Rendering/PosterTagTileCache.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Services/PosterTags/Resolution/QualityTagRules.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/tag-layout.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/core/tag-renderer-base.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/quality-images.js",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/tags/qualitytags.js",
+        "docs/advanced/admin-media-tags.md",
+        "docs/advanced/api.md",
+        "docs/advanced/project-structure.md",
+        "docs/enhanced/tags-quality.md",
+        "docs/enhanced/tags-server.md",
+        "docs/images/tags/quality-tag-images.webp",
+        "tests/backend/PosterTags/QualityTagImageTests.cs",
+        "tests/browser/quality-tag-images.spec.cjs",
+        "tests/docs/production-inventory.json",
+        "tests/frontend/features/features-admin-tags-quality-images.test.mjs",
+        "tests/frontend/features/features-quality-tag-images.test.mjs",
+        "tests/frontend/fixtures/quality-tag-image-labels.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/Controllers/QualityTagImagesController.cs",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/sections/quality-images.js"
+      ]
+    },
+    {
+      "sha": "70a8e47dfd2dc1927e1cbdc1c4a277cc7fd6f0b9",
+      "date": "2026-12-20T17:00:32Z",
+      "subject": "fix(tags): Media Tags admin colours follow the theme accent",
+      "class": "fix",
+      "features": [],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 1,
+        "insertions": 24,
+        "deletions": 9
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css"
+      ],
+      "status": "pending",
+      "rewriteCommits": [],
+      "unmappedPaths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/enhanced/admintags/admin-tags.css"
+      ]
+    },
+    {
+      "sha": "9481d91825ed2a138d548af66c6c6c714afc7276",
+      "date": "2026-12-21T00:30:49Z",
+      "subject": "feat(seerr): library-only search icon uses the custom branding icon",
+      "class": "feature",
+      "features": [
+        "seerr"
+      ],
+      "issues": [
+        "#1177"
+      ],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 30,
+        "deletions": 2
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/jellyseerr/ui/ui-results.js",
+        "docs/seerr/seerr-features.md"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "312f09c3fb780c1996e9c15caa9780b3df2922f1",
+      "date": "2026-12-21T00:46:15Z",
+      "subject": "Translated using Weblate (Swedish)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [],
+      "release": null,
+      "size": {
+        "files": 2,
+        "insertions": 12,
+        "deletions": 12
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ca.json",
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/sv.json"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
+    },
+    {
+      "sha": "1991000f6029a70f87c0ce4b90ced17debc9cc38",
+      "date": "2026-12-21T08:39:19+07:00",
+      "subject": "Translations update from Hosted Weblate (#1178)",
+      "class": "translation",
+      "features": [
+        "platform"
+      ],
+      "issues": [
+        "#1178"
+      ],
+      "release": null,
+      "size": {
+        "files": 32,
+        "insertions": 1228,
+        "deletions": 204
+      },
+      "paths": [
+        "Jellyfin.Plugin.JellyfinEnhanced/js/locales/ (32 files)"
+      ],
+      "status": "pending",
+      "rewriteCommits": []
     }
   ]
 }

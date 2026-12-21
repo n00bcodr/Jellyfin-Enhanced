@@ -15,11 +15,21 @@ export interface RatingConfig {
     RatingTagsShowCritic?: unknown;
     RatingTagsMinScore?: unknown;
     RatingTagsColorByScore?: unknown;
+    MdblistRatingsScaleOnPosters?: unknown;
+    MdblistRatingsScale?: unknown;
+    MdblistRatingsSourceScales?: unknown;
+    MdblistRatingsShowPercentSymbol?: unknown;
+}
+/** The administrator's MDBList scales per poster source id; a missing id keeps its poster format. */
+export interface RatingScales {
+    max: Partial<Record<RatingSourceId, number>>;
+    percent: boolean;
 }
 export interface RatingPolicy {
     sources: RatingSourceId[];
     minimum: number;
     color: boolean;
+    scales?: RatingScales;
 }
 export interface RatingFact {
     id: RatingSourceId;
@@ -42,7 +52,37 @@ export function settings(user: RatingSettings = {}, admin: RatingConfig = {}): R
             : enabled(user.ratingTagsShowCritic, admin.RatingTagsShowCritic)),
         minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0,
         color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true,
+        ...(admin.MdblistRatingsScaleOnPosters === true ? { scales: posterScales(admin) } : {}),
     };
+}
+// Poster source id -> MDBList source key, as the item-details ratings row spells it (upstream 1ea8f8c2).
+const MDBLIST_KEYS: ReadonlyArray<readonly [RatingSourceId, string]> = [['imdb', 'imdb'], ['tmdb', 'tmdb'], ['rtCritic', 'tomatoes'], ['rtAudience', 'popcorn'],
+    ['metacritic', 'metacritic'], ['letterboxd', 'letterboxd'], ['trakt', 'trakt'], ['myAnimeList', 'myanimelist'], ['metacriticUser', 'metacriticuser'],
+    ['rogerEbert', 'rogerebert'], ['mdblist', 'master']];
+/**
+ * The administrator's MDBList scales (MdblistRatingsScaleOnPosters), resolved per poster source id. Community,
+ * critic and Roger Ebert without its own scale keep their poster format. Same rules as the details ratings row.
+ */
+function posterScales(admin: RatingConfig): RatingScales {
+    const own: Record<string, number> = {};
+    for (const pair of String(admin.MdblistRatingsSourceScales || '').split(',')) {
+        const [key = '', value = ''] = pair.split(':').map(part => part.trim().toLowerCase());
+        if (value === '100' || value === '10' || value === '5') own[key] = Number(value);
+    }
+    const scale = admin.MdblistRatingsScale;
+    const max: Partial<Record<RatingSourceId, number>> = {};
+    for (const [id, key] of MDBLIST_KEYS) {
+        const chosen = Object.prototype.hasOwnProperty.call(own, key) ? own[key] : undefined;
+        if (chosen) max[id] = chosen;
+        else if (id !== 'rogerEbert') max[id] = scale === 'source' ? maximum(id) : scale === '10' ? 10 : scale === '5' ? 5 : 100;
+    }
+    return { max, percent: admin.MdblistRatingsShowPercentSymbol === true };
+}
+/** A native-unit score written on the chosen scale: whole numbers out of 100, else one decimal. */
+function scaledText(id: RatingSourceId, value: number, max: number, percent: boolean): string {
+    // Rounded so 4.25 stays 4.25 after the trip through the source's native unit.
+    const normalized = Math.round(value * 100 / maximum(id) * 1e6) / 1e6;
+    return max === 100 ? Math.round(normalized) + (percent ? '%' : '') : (normalized * max / 100).toFixed(1);
 }
 export function maximum(id: RatingSourceId): number {
     return id === 'community' || id === 'imdb' || id === 'myAnimeList' || id === 'metacriticUser' ? 10 : id === 'letterboxd' ? 5 : id === 'rogerEbert' ? 4 : 100;
@@ -70,8 +110,9 @@ export function resolve(community: unknown, critic: unknown, ratings: unknown, c
         const score = value * 10 / maximum(id);
         if (score < conf.minimum)
             return [];
-        const text = id === 'community' && value === 0 ? '—' : localNumber(maximum(id) <= 10
-            ? value.toFixed(1) : Math.round(value) + (id === 'metacritic' ? '' : '%'));
+        const scaleMax = conf.scales?.max[id];
+        const text = id === 'community' && value === 0 ? '—' : localNumber(scaleMax ? scaledText(id, value, scaleMax, conf.scales?.percent === true)
+            : maximum(id) <= 10 ? value.toFixed(1) : Math.round(value) + (id === 'metacritic' ? '' : '%'));
         return [{ id, value, text, color: conf.color ? scoreColor(score) : null }];
     });
 }

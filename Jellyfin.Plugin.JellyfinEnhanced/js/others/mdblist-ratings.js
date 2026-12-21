@@ -193,19 +193,33 @@
   function configuredSources(raw) {
     return (raw || "").split(",").map((source) => source.trim().toLowerCase()).filter(Boolean);
   }
-  function mdblistScaleMax(raw) {
-    return raw === "10" ? 10 : raw === "5" ? 5 : 100;
+  var NATIVE_SCALES = { imdb: 10, metacriticuser: 10, myanimelist: 10, letterboxd: 5 };
+  function mdblistScale(scale, sourceScales) {
+    const perSource = {};
+    for (const pair of (sourceScales || "").split(",")) {
+      const [key = "", value = ""] = pair.split(":").map((part) => part.trim().toLowerCase());
+      if (key && (value === "100" || value === "10" || value === "5")) perSource[key] = Number(value);
+    }
+    return { scale, perSource };
   }
-  function mdblistBadges(entry, mediaType, title, sources, showPercent, scaleMax = 100) {
+  function scaleMaxFor(settings, sourceKey) {
+    const override = own(settings.perSource, sourceKey);
+    if (override) return override;
+    if (settings.scale === "source") return own(NATIVE_SCALES, sourceKey) ?? 100;
+    return settings.scale === "10" ? 10 : settings.scale === "5" ? 5 : 100;
+  }
+  function mdblistBadges(entry, mediaType, title, sources, showPercent, scale = { scale: void 0, perSource: {} }) {
     const order = sources.length ? sources : MDBLIST_DEFAULT_ORDER;
     const rank = (rating) => {
       const index = order.indexOf(rating.Source.toLowerCase());
       return index === -1 ? order.length : index;
     };
     return entry.Ratings.filter((rating) => rating.Score !== null || rating.Value !== null).filter((rating) => sources.length === 0 || sources.includes(rating.Source.toLowerCase())).sort((a, b) => rank(a) - rank(b)).map((rating) => {
-      const normalized = rating.Score;
-      const score = normalized ?? rating.Value ?? 0;
       const sourceKey = rating.Source.toLowerCase();
+      const override = own(scale.perSource, sourceKey);
+      const normalized = rating.Score ?? (override && sourceKey === "rogerebert" && rating.Value !== null ? rating.Value * 25 : null);
+      const score = normalized ?? rating.Value ?? 0;
+      const scaleMax = scaleMaxFor(scale, sourceKey);
       const label = own(MDBLIST_LABELS, sourceKey) || rating.Source;
       const freshState = normalized !== null ? normalized >= 60 ? 1 : 0 : rating.Fresh;
       const freshLogo = sourceKey === "tomatoes" && freshState !== null ? own(TOMATOES_STATUS_LOGOS, String(freshState)) : void 0;
@@ -290,7 +304,7 @@
         title,
         configuredSources(JE.pluginConfig?.MdblistRatingsSources),
         !!JE.pluginConfig?.MdblistRatingsShowPercentSymbol,
-        mdblistScaleMax(JE.pluginConfig?.MdblistRatingsScale)
+        mdblistScale(JE.pluginConfig?.MdblistRatingsScale, JE.pluginConfig?.MdblistRatingsSourceScales)
       );
       for (const badge of badges) {
         const votesText = badge.votes ? ` (${JE.t("mdblist_ratings_votes", { count: badge.votes })})` : "";

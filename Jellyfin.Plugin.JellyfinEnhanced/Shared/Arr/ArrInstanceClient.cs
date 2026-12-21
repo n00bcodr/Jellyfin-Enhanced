@@ -80,7 +80,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             TimeSpan timeout,
             string contextLabel,
             CancellationToken ct,
-            string authHeaderName = "X-Api-Key")
+            string authHeaderName = "X-Api-Key",
+            bool quietNotFound = false)
         {
             if (!await ArrUrlGuard.IsAllowedUrlAsync(instance.Url, _logger, ct).ConfigureAwait(false))
                 return (emptyResult, "URL rejected by SSRF guard");
@@ -115,7 +116,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.Error($"Upstream error fetching {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
+                    // quietNotFound: the caller probes for a newer route and falls back on 404.
+                    if (!quietNotFound || response.StatusCode != System.Net.HttpStatusCode.NotFound)
+                        _logger.Error($"Upstream error fetching {contextLabel} from {instance.Name}: HTTP {(int)response.StatusCode}");
                     return (emptyResult, $"HTTP {(int)response.StatusCode}");
                 }
 

@@ -3,6 +3,7 @@
 import { finite, isRecord, memberRecord, memberText, members, own, record, records, text, type JsonRecord } from '../../pipeline/dto';
 import { AUDIO_BASES, CATEGORIES, CATEGORY_BY_KEY, EDITION_PREFIX, TAG_TO_CATEGORY, aspectRatios, audioOrder, resolutionOrder, sourceOrder } from './quality-data';
 import type { MediaLanguage } from '../language/media-language';
+import { bitrateText, isSingleItemFact, versionCount } from './version-facts';
 
 export interface QualityHost {
     /** The personal value of a setting, else the administrator's PascalCase value. */
@@ -147,15 +148,6 @@ export function createQualityRules(host: QualityHost) {
         if (maxChannels >= 2) return '2.0';
 
         return null;
-    }
-
-    /**
-     * How many versions an item has: its listed sources with an id, else the distinct source ids of
-     * its streams (QualityTagRules.VersionCount).
-     * */
-    function versionCount(streams: Listed | null | undefined, sources: Listed | null | undefined): number {
-        const listed = new Set((sources || []).map(s => s?.Id).filter(Boolean));
-        return listed.size || new Set((streams || []).map(s => s?.SourceId).filter(Boolean)).size;
     }
 
     /** Technical labels from the representative item's runtime and first video stream. */
@@ -783,6 +775,8 @@ export function createQualityRules(host: QualityHost) {
         }
         if (itemData?.Edition) qualities.add(EDITION_PREFIX + String(itemData.Edition));
         if (!singleTrack && versions > 1) qualities.add(`versions:${versions}`);
+        const bitrate = singleTrack ? null : bitrateText((mediaSources?.find(s => s?.Id === versionId) || mediaSources?.find(s => s?.Id))?.Bitrate);
+        if (bitrate) qualities.add(`bitrate:${bitrate}`);
         if (!singleTrack && displayModeKey() !== '000') {
             const distinct: readonly unknown[] = itemData?.DistinctQualities ? members(itemData.DistinctQualities) : distinctQualities(videoStreams, audioStreams);
             for (const category of ['audio', 'videoCodec', 'dynamicRange']) {
@@ -885,7 +879,7 @@ export function createQualityRules(host: QualityHost) {
         // stored before schema 31 may still carry one).
         const qualities = (policy === 'latest' ? members(summary.LatestExtras)
             : representative.filter(label => !Object.values(categoryKeys).includes(categorize(label) ?? '')))
-            .map(memberText).filter(label => !label.startsWith('versions:'));
+            .map(memberText).filter(label => !isSingleItemFact(label));
         const preferred = host.preferredAudioLanguage();
         const match = host.language()?.matchesLanguage;
         const audioVariants = Object.entries(record(legacyFullAudio() ? summary.LegacyAudioByLanguage : summary.AudioByLanguage));

@@ -108,6 +108,20 @@ test.describe('admin configuration page', () => {
     await expect(banner).toBeHidden();
   });
 
+  // Upstream d9a7fc72: in search mode the tabs lose their grid gap, so every block of a tab is spaced by its margin,
+  // the Overview's banner and cards as well as the fieldsets.
+  test('search spaces every block it shows by the same margin, not only fieldsets', async ({ page }) => {
+    await open(page);
+    await settled(page);
+    await page.locator('#settingsSearchInput').fill('service');
+    await expect(page.locator('#JellyfinEnhancedForm')).toHaveClass(/je-search-mode/);
+    const shown = await page.locator('#JellyfinEnhancedForm.je-search-mode > .jellyfin-tab-content > *').evaluateAll(blocks => blocks
+      .filter(block => block.getClientRects().length > 0)
+      .map(block => ({ tag: block.tagName.toLowerCase(), cls: block.className, bottom: getComputedStyle(block).marginBottom })));
+    expect(shown.some(block => block.tag !== 'fieldset')).toBe(true);
+    for (const block of shown) expect(block, `${block.tag}.${block.cls}`).toMatchObject({ bottom: '20px' });
+  });
+
   test('search finds a setting on another tab and leaving search restores the page', async ({ page }) => {
     await open(page);
     await page.locator('#settingsSearchInput').fill('tmdb api key');

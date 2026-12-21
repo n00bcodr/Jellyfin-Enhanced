@@ -30,6 +30,8 @@ let itemTypeFetch: { itemId: string; current(): boolean } | null = null;
 const FEATURES_SUPPORTED_TYPES: readonly string[] = ['Episode', 'Season', 'Series', 'Movie', 'BoxSet', 'Playlist'];
 // Types that support audio languages (excludes BoxSet and Playlist)
 const AUDIO_LANGUAGES_SUPPORTED_TYPES: readonly string[] = ['Episode', 'Season', 'Series', 'Movie'];
+// Types with a file of their own to read a bitrate from
+const BITRATE_SUPPORTED_TYPES: readonly string[] = ['Episode', 'Movie'];
 // Types that support hiding
 const HIDE_SUPPORTED_TYPES: readonly string[] = ['Movie', 'Series', 'Episode', 'Season'];
 
@@ -265,6 +267,7 @@ function runItemDetails(settled: boolean): void {
         const chips = features();
         if (settings?.showWatchProgress) chips.displayWatchProgress?.(itemId, container, selectedSourceId);
         if (settings?.showFileSizes) chips.displayItemSize?.(itemId, container, selectedSourceId);
+        if (settings?.showItemBitrate && BITRATE_SUPPORTED_TYPES.includes(itemType)) chips.displayItemBitrate?.(itemId, container, selectedSourceId);
         if (settings?.showAudioLanguages && AUDIO_LANGUAGES_SUPPORTED_TYPES.includes(itemType)) {
             chips.displayAudioLanguages?.(itemId, container, selectedSourceId);
         }

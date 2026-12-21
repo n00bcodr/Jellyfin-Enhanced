@@ -122,24 +122,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                         var seen = new HashSet<string>(StringComparer.Ordinal);
                         var dedupedReversed = new List<Shortcut>(originalShortcuts.Count);
                         var emptyKeyNames = new HashSet<string>(StringComparer.Ordinal);
+                        var defaults = new PluginConfiguration().Shortcuts ?? new List<Shortcut>();
+                        // Actions that ship without a key: an empty key is their normal state, not damage.
+                        var unassigned = defaults.Where(d => string.IsNullOrEmpty(d.Key)).Select(d => d.Name).ToHashSet();
                         for (int i = originalShortcuts.Count - 1; i >= 0; i--)
                         {
                             var s = originalShortcuts[i];
                             var name = s?.Name ?? string.Empty;
                             if (string.IsNullOrEmpty(name)) continue;
-                            if (string.IsNullOrEmpty(s?.Key))
+                            if (s?.Key == null || (s.Key.Length == 0 && !unassigned.Contains(name)))
                             {
                                 emptyKeyNames.Add(name);
                                 continue;
                             }
-                            if (seen.Add(name)) dedupedReversed.Add(s!);
+                            if (seen.Add(name)) dedupedReversed.Add(s);
                         }
                         var deduped = new List<Shortcut>(dedupedReversed.Count);
                         for (int i = dedupedReversed.Count - 1; i >= 0; i--) deduped.Add(dedupedReversed[i]);
                         malformed = emptyKeyNames.Where(n => !seen.Contains(n)).ToList();
                         duplicatesDropped = originalShortcuts.Count - deduped.Count - malformed.Count;
 
-                        var defaults = new PluginConfiguration().Shortcuts ?? new List<Shortcut>();
                         missing = defaults.Where(d => !seen.Contains(d.Name ?? string.Empty)).ToList();
                         deduped.AddRange(missing);
 

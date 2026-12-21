@@ -75,6 +75,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             // The "Leaving soon" Home Screen Sections row (upstream 481a10ee): registered with HSS by reflection once it
             // has loaded; its state reaches the admin status through LeavingSoonService.
             serviceCollection.AddHostedService<LeavingSoonHomeSection>();
+            // Reads the Leaving soon facts once after start, so a dropped snapshot is not empty until the hourly task
+            // (upstream b3f4c2ba). Registered last of all, so every earlier hosted service keeps its place.
+            serviceCollection.AddHostedService<LeavingSoonStartupRefresh>();
             return serviceCollection;
         }
     }

@@ -22,6 +22,7 @@ type PresetType = 'style' | 'font-size' | 'font-family' | 'text-effect';
 
 /** Panel toggles of the poster tag groups the layout controller places. */
 const TAG_GROUP_TOGGLES = ['qualityTagsToggle', 'genreTagsToggle', 'languageTagsToggle', 'ratingTagsToggle', 'ageRatingTagsToggle', 'statusTagsToggle', 'awardsTagsToggle', 'logoTagsToggle', 'customTagsToggle'];
+const DETAIL_CHIP_TOGGLES: Readonly<Record<string, string>> = { showWatchProgressToggle: 'watchProgress', showFileSizesToggle: 'fileSize', showItemBitrateToggle: 'bitrate', showAudioLanguagesToggle: 'audioLanguage' }; // details-page chips, removed when switched off
 
 /** Whether any server tag-cache entry carries logos. */
 const anyEntryHasLogos = (entries: Iterable<unknown>): boolean => {
@@ -241,10 +242,8 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
                     toastMessage += ".<br> Refresh page to apply.";
                 }
                 JE.toast(toastMessage);
-                if (id === 'randomButtonToggle') JE.addRandomButton(); else if (id === 'subtitleSyncButtonEnabled') featureCtx.peer('addSubtitleSyncButton')?.();
-                if (id === 'showWatchProgressToggle' && !checked) document.querySelectorAll('.mediaInfoItem-watchProgress').forEach(el => el.remove());
-                if (id === 'showFileSizesToggle' && !checked) document.querySelectorAll('.mediaInfoItem-fileSize').forEach(el => el.remove());
-                if (id === 'showAudioLanguagesToggle' && !checked) document.querySelectorAll('.mediaInfoItem-audioLanguage').forEach(el => el.remove());
+                if (id === 'randomButtonToggle') JE.addRandomButton(); else if (id === 'subtitleSyncButtonEnabled') featureCtx.peer('addSubtitleSyncButton')?.(); else if (id === 'pipButtonEnabled' || id === 'jumpBackButtonEnabled') featureCtx.peer('addPlayerButtons')?.();
+                if (!checked && DETAIL_CHIP_TOGGLES[id]) document.querySelectorAll(`.mediaInfoItem-${DETAIL_CHIP_TOGGLES[id]}`).forEach(el => el.remove());
                 resetAutoCloseTimer();
             });
         };
@@ -272,6 +271,7 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         addSelectListener('watchProgressModeSelect', 'watchProgressMode');
         addSelectListener('watchProgressTimeFormatSelect', 'watchProgressTimeFormat');
         addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
+        addSettingToggleListener('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display');
         addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
         document.getElementById('nativePosterTagsToggle')?.addEventListener('change', (event) => {
@@ -571,7 +571,7 @@ export function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelConte
         wireCatKeyToggles(wireNestedList('statusTagsToggle', 'statusTagsSubWrap', 'statusTagsSubToggles', 'statusTagsSubToggleExpander'),
             'statusTagsEnabled', () => { const peerFn = featureCtx.peer('reinitializeStatusTags'); if (typeof peerFn === 'function') peerFn(); });
         addSettingToggleListener('disableCustomSubtitleStyles', 'disableCustomSubtitleStyles', 'feature_disable_custom_subtitle_styles', true);
-        for (const [id, feature] of [['longPress2xEnabled', 'feature_long_press_2x_speed'], ['subtitleSyncButtonEnabled', 'feature_subtitle_sync_button']] as const) addSettingToggleListener(id, id, feature);
+        for (const [id, feature] of [['longPress2xEnabled', 'feature_long_press_2x_speed'], ['subtitleSyncButtonEnabled', 'feature_subtitle_sync_button'], ['pipButtonEnabled', 'feature_pip_button'], ['jumpBackButtonEnabled', 'feature_jump_back_button']] as const) addSettingToggleListener(id, id, feature);
 
         // --- Dynamic subtitle-styling warnings ---
         // Both warnings only matter when JE's custom subtitle styling is actually

@@ -298,7 +298,47 @@ export function createTrackMenu(context: PlayerContext) {
     }
 
 
+    /**
+     * The stream index of the subtitle track playing, read from the checked row of jellyfin-web's own
+     * subtitle menu (opened without showing it and closed again). For when the server's session can't
+     * be matched to this page (some wrappers report under another device id). Upstream 91b343a8.
+     * @returns The index (-1 when subtitles are off), null when the menu can't be read.
+     */
+    async function readActiveSubtitleIndex(): Promise<number | null> {
+        if (!JE.isVideoPage?.() || pendingMenuOpen) return null;
+        const selector = 'button.btnSubtitles';
+        const title = osdButtonTitle(selector);
+        const style = document.createElement('style');
+        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
+        document.head.appendChild(style);
+        const opening = (async () => {
+            closeActionSheet();
+            const container = await openOsdMenu(selector, title);
+            if (!container) return null;
+            const checked = Array.from(container.querySelectorAll<HTMLElement>('.actionSheetMenuItem'))
+                .filter(item => /^-?\d+$/.test(item.getAttribute('data-id') || ''))
+                .find(item => {
+                    const check = item.querySelector<HTMLElement>('.listItemIcon.check');
+                    return check && getComputedStyle(check).visibility !== 'hidden';
+                });
+            closeActionSheet(container);
+            return checked ? Number(checked.getAttribute('data-id')) : null;
+        })();
+        const pending = opening.then(() => undefined, () => undefined);
+        pendingMenuOpen = pending;
+        try {
+            return await opening;
+        } catch (err) {
+            console.warn('🪼 Jellyfin Enhanced: reading the subtitle menu failed', err);
+            return null;
+        } finally {
+            if (pendingMenuOpen === pending) pendingMenuOpen = null;
+            // After the sheet's exit animation, or it would flash visible while closing.
+            setTimeout(() => style.remove(), 400);
+        }
+    }
+
 lifetime.onReset(() => { lastCycled.subtitle = lastCycled.audio = null; pendingMenuOpen = null; });
-return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet };
+return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
 }
 export type TrackMenu = ReturnType<typeof createTrackMenu>;

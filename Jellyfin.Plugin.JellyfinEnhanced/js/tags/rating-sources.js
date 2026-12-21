@@ -80,8 +80,41 @@
     return {
       sources: normalizeSources(user.ratingTagsSources) ?? ["critic", "community"].filter((id) => id === "community" ? enabled(user.ratingTagsShowCommunity, admin.RatingTagsShowCommunity) : enabled(user.ratingTagsShowCritic, admin.RatingTagsShowCritic)),
       minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0,
-      color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true
+      color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true,
+      ...admin.MdblistRatingsScaleOnPosters === true ? { scales: posterScales(admin) } : {}
     };
+  }
+  var MDBLIST_KEYS = [
+    ["imdb", "imdb"],
+    ["tmdb", "tmdb"],
+    ["rtCritic", "tomatoes"],
+    ["rtAudience", "popcorn"],
+    ["metacritic", "metacritic"],
+    ["letterboxd", "letterboxd"],
+    ["trakt", "trakt"],
+    ["myAnimeList", "myanimelist"],
+    ["metacriticUser", "metacriticuser"],
+    ["rogerEbert", "rogerebert"],
+    ["mdblist", "master"]
+  ];
+  function posterScales(admin) {
+    const own = {};
+    for (const pair of String(admin.MdblistRatingsSourceScales || "").split(",")) {
+      const [key = "", value = ""] = pair.split(":").map((part) => part.trim().toLowerCase());
+      if (value === "100" || value === "10" || value === "5") own[key] = Number(value);
+    }
+    const scale = admin.MdblistRatingsScale;
+    const max = {};
+    for (const [id, key] of MDBLIST_KEYS) {
+      const chosen = Object.prototype.hasOwnProperty.call(own, key) ? own[key] : void 0;
+      if (chosen) max[id] = chosen;
+      else if (id !== "rogerEbert") max[id] = scale === "source" ? maximum(id) : scale === "10" ? 10 : scale === "5" ? 5 : 100;
+    }
+    return { max, percent: admin.MdblistRatingsShowPercentSymbol === true };
+  }
+  function scaledText(id, value, max, percent) {
+    const normalized = Math.round(value * 100 / maximum(id) * 1e6) / 1e6;
+    return max === 100 ? Math.round(normalized) + (percent ? "%" : "") : (normalized * max / 100).toFixed(1);
   }
   function maximum(id) {
     return id === "community" || id === "imdb" || id === "myAnimeList" || id === "metacriticUser" ? 10 : id === "letterboxd" ? 5 : id === "rogerEbert" ? 4 : 100;
@@ -109,7 +142,8 @@
       const score = value * 10 / maximum(id);
       if (score < conf.minimum)
         return [];
-      const text = id === "community" && value === 0 ? "—" : localNumber(maximum(id) <= 10 ? value.toFixed(1) : Math.round(value) + (id === "metacritic" ? "" : "%"));
+      const scaleMax = conf.scales?.max[id];
+      const text = id === "community" && value === 0 ? "—" : localNumber(scaleMax ? scaledText(id, value, scaleMax, conf.scales?.percent === true) : maximum(id) <= 10 ? value.toFixed(1) : Math.round(value) + (id === "metacritic" ? "" : "%"));
       return [{ id, value, text, color: conf.color ? scoreColor(score) : null }];
     });
   }

@@ -3,8 +3,8 @@ import type { SettingsBridge, SettingsDocument } from './host';
         'showEditionTag', 'editionTagOrder', 'showLowQualitySourceTag',
         'resolutionTagOrder', 'sourceTagOrder', 'dynamicRangeTagOrder', 'specialFormatTagOrder',
         'videoCodecTagOrder', 'audioInfoTagOrder', 'seriesQualityAggregation',
-        'showRuntimeTag', 'showAspectRatioTag', 'showFrameRateTag', 'showVersionsTag',
-        'runtimeTagOrder', 'aspectRatioTagOrder', 'frameRateTagOrder', 'versionsTagOrder',
+        'showRuntimeTag', 'showAspectRatioTag', 'showFrameRateTag', 'showVersionsTag', 'showBitrateTag',
+        'runtimeTagOrder', 'aspectRatioTagOrder', 'frameRateTagOrder', 'versionsTagOrder', 'bitrateTagOrder',
         'qualityAudioDisplayMode', 'qualityVideoCodecDisplayMode', 'qualityHdrDisplayMode', 'qualityMinimumResolution', 'qualityHideSdr'
     ];
     // Per loaded settings object: the value each INHERITED_KEYS field shows when

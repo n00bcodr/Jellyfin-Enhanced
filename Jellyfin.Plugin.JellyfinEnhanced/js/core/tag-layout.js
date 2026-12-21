@@ -2655,7 +2655,8 @@ ${scoped} {${original}}`;
     { key: "runtime", items: [], settingKey: "showRuntimeTag", pluginKey: "ShowRuntimeTag", orderUserKey: "runtimeTagOrder", orderPluginKey: "RuntimeTagOrder", defaultOrder: 8, fallback: false },
     { key: "aspectRatio", items: [], settingKey: "showAspectRatioTag", pluginKey: "ShowAspectRatioTag", orderUserKey: "aspectRatioTagOrder", orderPluginKey: "AspectRatioTagOrder", defaultOrder: 9, fallback: false },
     { key: "frameRate", items: [], settingKey: "showFrameRateTag", pluginKey: "ShowFrameRateTag", orderUserKey: "frameRateTagOrder", orderPluginKey: "FrameRateTagOrder", defaultOrder: 10, fallback: false },
-    { key: "versions", items: [], settingKey: "showVersionsTag", pluginKey: "ShowVersionsTag", orderUserKey: "versionsTagOrder", orderPluginKey: "VersionsTagOrder", defaultOrder: 11, fallback: false }
+    { key: "versions", items: [], settingKey: "showVersionsTag", pluginKey: "ShowVersionsTag", orderUserKey: "versionsTagOrder", orderPluginKey: "VersionsTagOrder", defaultOrder: 11, fallback: false },
+    { key: "bitrate", items: [], settingKey: "showBitrateTag", pluginKey: "ShowBitrateTag", orderUserKey: "bitrateTagOrder", orderPluginKey: "BitrateTagOrder", defaultOrder: 12, fallback: false }
   ];
   var TAG_TO_CATEGORY = /* @__PURE__ */ new Map();
   for (const cat of CATEGORIES) {

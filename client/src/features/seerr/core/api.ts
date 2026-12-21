@@ -468,6 +468,17 @@ export function installApi(host: SeerrCoreHost): void {
             }
         },
 
+        // Upstream 5421beaa: comment on, close or reopen an issue, then drop the cached issue reads so the next one shows it.
+        async replyToIssue(issueId, message) {
+            await post(`/issue/${segment(issueId)}/comment`, { message });
+            JE.requestManager?.clearCacheMatching?.('jellyseerr:/issue');
+        },
+
+        async setIssueStatus(issueId, status) {
+            await post(`/issue/${segment(issueId)}/status`, { status });
+            JE.requestManager?.clearCacheMatching?.('jellyseerr:/issue');
+        },
+
         async fetchAdvancedRequestData(mediaType) {
             const serverType = mediaType === 'movie' ? 'radarr' : 'sonarr';
             // A failed listing rejects: "no servers" would leave the callers' error toast unreachable.

@@ -132,10 +132,26 @@
           </div>
         </div>
       `;
-  var mergeFeedResults = (perFeed, interleave) => {
+  var isMerged = (st) => !!st.sort && st.feeds.length > 1;
+  function takeInOrder(feeds, sort) {
+    const taken = [];
+    while (!feeds.some((feed) => feed.buffer.length === 0 && feed.hasMore && !feed.failing)) {
+      const waiting = feeds.filter((feed) => feed.buffer.length > 0);
+      const first = sortResults(waiting.map((feed) => feed.buffer[0]), sort)[0];
+      const owner = waiting.find((feed) => feed.buffer[0] === first);
+      if (!owner) break;
+      taken.push(owner.buffer.shift());
+    }
+    return taken;
+  }
+  function mergeFeedResults(st, feeds, perFeed, active, interleave) {
+    if (isMerged(st)) {
+      feeds.forEach((feed, index) => feed.buffer.push(...perFeed[index] ?? []));
+      return takeInOrder(active, st.sort);
+    }
     const [first = [], second] = perFeed;
     return second ? interleave(first, second) : first;
-  };
+  }
   var nextPages = (feed, ahead) => {
     const last = feed.totalPages ? Math.min(feed.totalPages, feed.page + ahead) : feed.page + ahead;
     const pages = [];
@@ -151,16 +167,21 @@
     function newCategoryState(category) {
       const controller = new AbortController();
       bindToSession(JE, controller);
+      const sort = filter().getSortMode(SORT_MODULE) || "";
       return {
         activeScrollObserver: null,
         isLoading: false,
         // Whether the All | Movies | Series control governs this page.
         filtered: false,
+        sort,
         // kind: the kind the filters are asked for (null: Trending takes none, its titles are kept here by what each says of itself).
         feeds: category.feeds.map((feed) => ({
           path: feed.path,
           mediaType: feed.mediaType ?? null,
           kind: feed.kind ?? null,
+          sort,
+          serverSorted: !!part(P, "sortQuery")(feed.path, feed.kind ?? null, sort),
+          buffer: [],
           page: 0,
           totalPages: 0,
           hasMore: true,
@@ -176,7 +197,7 @@
       st.controller?.abort();
       filter().cleanupScrollObserver(st);
     }
-    const fetchPage = (st, feed, page) => part(P, "feedPage")(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {});
+    const fetchPage = (st, feed, page) => part(P, "feedPage")(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {}, feed.sort);
     const keepOnPage = (st, results) => st.feeds.every((feed) => feed.kind) ? results : filter().keepByFilters(FILTER_MODULE, results);
     function uncheckable(st) {
       if (st.feeds.every((feed) => feed.kind) || !JE.discoveryFilters?.checkableOnLoaded) return false;
@@ -203,7 +224,7 @@
       feed.totalPages = page.totalPages ? clampPages(page.totalPages) : feed.totalPages || 1;
       feed.hasMore = pageNumber < feed.totalPages;
       feed.seen += page.results.length;
-      return sortResults(page.results, filter().getSortMode(SORT_MODULE));
+      return feed.serverSorted ? page.results : sortResults(page.results, feed.sort);
     }
     const interleave = (a, b) => filter().interleaveArrays(a, b);
     function renderBatch(st, container, batch) {
@@ -222,6 +243,10 @@
       return filter().createFilterControl(FILTER_MODULE, (mode) => {
         writeAddress();
         filter().applyFilterVisibility(container, mode);
+        if (isMerged(state().categoryState)) {
+          reload(container);
+          return;
+        }
         noteIfNothing(state().categoryState, container);
         armScroll(container);
       });
@@ -263,6 +288,10 @@
       const budget = hint?.pageBudget;
       const pageBudget = budget !== void 0 && Number.isFinite(budget) ? Math.max(0, budget) : Infinity;
       let feeds = activeFeeds(st).filter((feed) => feed.hasMore);
+      if (isMerged(st)) {
+        const wanted = feeds.filter((feed) => feed.buffer.length === 0 || feed.failing);
+        if (wanted.length > 0) feeds = wanted;
+      }
       if (pageBudget >= 1 && pageBudget < feeds.length) feeds = feeds.slice(0, pageBudget);
       const cursors = feeds.map((feed) => ({
         feed,
@@ -297,7 +326,7 @@
           perFeed.push(rows);
         }
         if (failures.length > 0 && committed === 0) throw failures[0];
-        const rendered = renderBatch(st, container, mergeFeedResults(perFeed, interleave));
+        const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave));
         const pagesFetched = plans.reduce((total, plan) => total + plan.pages.length, 0);
         const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
         const prefetch = rendered > 0 ? count : Math.min(count, Math.floor(remainingBudget / feeds.length));
@@ -335,7 +364,7 @@
         console.error(`${LOG_PREFIX} Failed to load category page 1; it will be retried`, outcome?.reason);
         return [];
       });
-      renderBatch(st, container, mergeFeedResults(perFeed, interleave));
+      renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave));
     }
     function armScroll(container) {
       const st = state().categoryState;

@@ -28,7 +28,8 @@ Choose whether protected images are swapped for parent artwork or blurred.
 | **Blur intensity** | 40 | Strength from 5 to 100. Also sets the stock-card fallback blur. High values do not guarantee the image is unrecognizable. |
 | **Also hide the wide backdrop / fanart** | Off | Protects wide backdrops and fanart on eligible items. |
 | **Keep movie posters visible** | On | Leaves guarded movie posters and thumbnails visible in either mode. |
-| **Keep season posters visible** | Off | Leaves the season posters of guarded shows visible in either mode. Episode images, descriptions and ratings stay protected. While off, users can opt out. |
+| **Keep season posters visible** | Off | Leaves the season posters of guarded shows visible in either mode. Descriptions and ratings stay protected. While off, users can opt out. |
+| **Keep episode thumbnails visible** | Off | Leaves the Primary and Thumb images of unwatched episodes visible. Descriptions, titles, ratings, chapter images and seek previews follow their own settings. |
 | **Hide trickplay seek previews** | On | Protects scrubbing previews of protected unwatched episodes and movies. Sheets ending before saved progress are revealed, and users can opt out. |
 
 Clients need to refetch item metadata after a policy change.
@@ -71,6 +72,8 @@ Protection targets unwatched content. Series, collection and early-season artwor
     **Keep movie posters visible** still leaves movie chapter thumbnails and screenshots eligible (and Backdrop/Art when enabled). Movie chapters starting before saved progress are revealed. Episodes keep chapter-image protection until played. Whole trickplay sheets are revealed once their end is at or before saved progress. See [saved-progress rules](spoiler-guard-features.md#saved-progress-chapters-and-trickplay).
 
     While seek previews are unprotected, previews of protected items are served unchanged with `no-store`, so re-enabling protection takes effect on the next fetch.
+
+    **Keep episode thumbnails visible** exempts the Primary and Thumb images of every unwatched episode, and the episode stills in Seerr data. Chapter images, screenshots and trickplay stay eligible.
 
     Advanced mode can exempt the next episode's Primary/Thumb image. Metadata opt-outs do not disable image replacement, but opting out of advanced mode removes that exception.
 
@@ -234,7 +237,7 @@ Chapter names and thumbnail images have separate protection rules. You can keep 
 
 ??? note "Chapter and preview limits"
 
-    Turning off chapter-name hiding does not reveal protected chapter images. Effective title or description protection can also clear chapter image-path metadata.
+    Turning off chapter-name hiding does not reveal protected chapter images. Effective title replacement can also clear chapter image-path metadata.
 
     Movie chapters starting strictly before saved progress are revealed; the chapter exactly at the resume point stays protected. Episodes use played/unplayed chapter protection. Trickplay follows **Hide trickplay seek previews** and whole-sheet progress rules rather than the chapter-name switch.
 
@@ -244,13 +247,13 @@ You can replace episode titles, hide scores, and remove guest stars or the whole
 
 ??? note "Title, score, and character-role limits"
 
-    Title replacement applies to supported routes/response shapes, including common lists and detail pages. Ordinary episode rewriting requires both season and episode numbers. User overrides, advanced reveals, missing numbering, and unsupported surfaces can alter results. Search hints remain stricter: enabled description hiding can replace a hint's name even when title replacement is off.
+    Title replacement applies to supported routes/response shapes, including common lists and detail pages. Ordinary episode rewriting requires both season and episode numbers. User overrides, advanced reveals, missing numbering, and unsupported surfaces can alter results.
 
     JE community/critic score overlays are suppressed on guarded series and season cards and unwatched episode cards without falling back to the series score. Played episodes keep their scores. Category metadata reveals do not relax card score overlays. Ordinary DTO genres and official age ratings remain; JE age badges can retain series classification.
 
     The quality overlays controlled by **Hide tags** are derived from stream metadata. Tagline hiding empties eligible tagline arrays.
 
-    Cast filtering does not by itself clear surviving character roles. Roles are cleared when effective title replacement or the item's applicable description hiding applies, even if cast filtering is off or personally opted out.
+    Cast filtering does not by itself clear surviving character roles. Roles are cleared when effective title replacement applies, even if cast filtering is off or personally opted out. Hiding descriptions alone leaves them.
 
 ### Reviews
 
@@ -270,11 +273,11 @@ Users can opt out with **Reviews** in their personal settings.
 
 ### Auxiliary metadata
 
-Title and description protection can also remove text from links, paths, and other metadata that might contain spoilers. This can affect clients or tools that require raw paths.
+Title replacement can also remove text from links, paths, track names, and other metadata that might contain the title. Hiding descriptions alone changes only the description. This can affect clients or tools that require raw paths.
 
-??? note "Fields affected by title and description protection"
+??? note "Fields affected by title replacement"
 
-    Effective title replacement or applicable description hiding can replace the filesystem path with a neutral one (so Download keeps working), clear episode-title/sort fields, custom rating, remote trailers, external links, stream titles/comments, attachment filenames/comments, surviving character roles, and protected chapter image paths.
+    Effective title replacement can replace the filesystem path with a neutral one (so Download keeps working), clear episode-title/sort fields, custom rating, remote trailers, external links, stream titles/comments, attachment filenames/comments, surviving character roles, and protected chapter image paths.
 
     Cast and chapter-name opt-outs do not independently restore those fields. Indexed subtitle delivery URLs remain available; raw external subtitle URLs can be cleared. Movie media-source version names are retained. External links are cleared only from seasons, episodes, and extras: series and movies keep theirs because their titles are never replaced, and Seerr, \*arr, Letterboxd, and Elsewhere rely on them.
 
@@ -331,7 +334,7 @@ Changes save immediately. Only admin-enabled categories appear; **Advanced per-c
 | **Episode descriptions** | Inherit | Uncheck to permit eligible episode, movie, season, and extra descriptions. |
 | **Episode titles** | Inherit | Uncheck to disable episode/eligible season title replacement. Description-driven search fallback can still hide a hint name. |
 | **Chapter names** | Inherit | Uncheck to retain names. Images and auxiliary image-path clearing remain separate. |
-| **Cast list** | Inherit | Uncheck to stop cast-list filtering; title/description protection can still clear roles. |
+| **Cast list** | Inherit | Uncheck to stop cast-list filtering; title replacement can still clear roles. |
 | **Ratings** | Inherit | Uncheck to permit community/critic scores and their overlays. |
 | **Air date** | Inherit | Uncheck to retain eligible premiere dates. |
 | **Taglines** | Inherit | Uncheck to retain eligible taglines. |
@@ -470,6 +473,7 @@ JE logs Spoiler Guard activity so you can investigate automatic protection or st
     | **Also hide the wide backdrop / fanart** | `SpoilerBlurArtwork` |
     | **Keep movie posters visible** | `SpoilerKeepMoviePosters` |
     | **Keep season posters visible** | `SpoilerKeepSeasonPosters` |
+    | **Keep episode thumbnails visible** | `SpoilerKeepEpisodeThumbnails` |
     | **Hide trickplay seek previews** | `SpoilerBlurTrickplay` |
     | **Auto-enable Spoiler Guard on first play of a new show** | `SpoilerAutoEnableOnFirstPlay` |
     | **Auto-enable Spoiler Guard on Seerr request** | `SpoilerAutoEnableOnSeerrRequest` |

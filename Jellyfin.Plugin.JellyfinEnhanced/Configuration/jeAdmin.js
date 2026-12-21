@@ -745,7 +745,10 @@
     function applyAnalytics() {
       if (!analyticsProps) return;
       const reported = analyticsProps;
-      allFields(sections).filter((field) => field.id && reported.has(propOf(field))).forEach((field) => {
+      const fields = allFields(sections);
+      const byId = new Map(fields.map((field) => [field.id, field]));
+      const original = (field) => (field.id?.endsWith(MIRROR) ? byId.get(field.id.slice(0, -MIRROR.length)) : void 0) ?? field;
+      fields.filter((field) => field.id && reported.has(propOf(original(field)))).forEach((field) => {
         const control = document.getElementById(field.id);
         const label = control && (control.closest("label") ?? document.querySelector('label[for="' + field.id + '"]'));
         if (label && !label.querySelector(".jea-analytics")) label.insertAdjacentHTML("beforeend", ANALYTICS_BADGE);

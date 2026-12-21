@@ -50,7 +50,8 @@
     { key: "runtime", items: [], settingKey: "showRuntimeTag", pluginKey: "ShowRuntimeTag", orderUserKey: "runtimeTagOrder", orderPluginKey: "RuntimeTagOrder", defaultOrder: 8, fallback: false },
     { key: "aspectRatio", items: [], settingKey: "showAspectRatioTag", pluginKey: "ShowAspectRatioTag", orderUserKey: "aspectRatioTagOrder", orderPluginKey: "AspectRatioTagOrder", defaultOrder: 9, fallback: false },
     { key: "frameRate", items: [], settingKey: "showFrameRateTag", pluginKey: "ShowFrameRateTag", orderUserKey: "frameRateTagOrder", orderPluginKey: "FrameRateTagOrder", defaultOrder: 10, fallback: false },
-    { key: "versions", items: [], settingKey: "showVersionsTag", pluginKey: "ShowVersionsTag", orderUserKey: "versionsTagOrder", orderPluginKey: "VersionsTagOrder", defaultOrder: 11, fallback: false }
+    { key: "versions", items: [], settingKey: "showVersionsTag", pluginKey: "ShowVersionsTag", orderUserKey: "versionsTagOrder", orderPluginKey: "VersionsTagOrder", defaultOrder: 11, fallback: false },
+    { key: "bitrate", items: [], settingKey: "showBitrateTag", pluginKey: "ShowBitrateTag", orderUserKey: "bitrateTagOrder", orderPluginKey: "BitrateTagOrder", defaultOrder: 12, fallback: false }
   ];
   var TAG_TO_CATEGORY = /* @__PURE__ */ new Map();
   for (const cat of CATEGORIES) {
@@ -218,6 +219,18 @@
             `;
   }
 
+  // client/src/features/media-tags/types/quality/version-facts.ts
+  function versionCount(streams, sources) {
+    const listed2 = new Set((sources || []).map((s) => s?.Id).filter(Boolean));
+    return listed2.size || new Set((streams || []).map((s) => s?.SourceId).filter(Boolean)).size;
+  }
+  function bitrateText(bitsPerSecond) {
+    const value = Number(bitsPerSecond);
+    if (!Number.isFinite(value) || value < 1e3) return null;
+    return value >= 1e6 ? `${(value / 1e6).toFixed(1)} Mbps` : `${Math.round(value / 1e3)} kbps`;
+  }
+  var isSingleItemFact = (label) => label.startsWith("versions:") || label.startsWith("bitrate:");
+
   // client/src/features/media-tags/types/quality/quality-rules.ts
   function listed(value) {
     return value ? export7(value).map((member) => member === null || member === void 0 ? null : export10(member)) : null;
@@ -310,10 +323,6 @@
       if (maxChannels >= 6) return "5.1";
       if (maxChannels >= 2) return "2.0";
       return null;
-    }
-    function versionCount(streams, sources) {
-      const listed2 = new Set((sources || []).map((s) => s?.Id).filter(Boolean));
-      return listed2.size || new Set((streams || []).map((s) => s?.SourceId).filter(Boolean)).size;
     }
     function technicalLabels(ticks, video) {
       const labels = [];
@@ -760,6 +769,8 @@
       }
       if (itemData?.Edition) qualities.add(EDITION_PREFIX + String(itemData.Edition));
       if (!singleTrack && versions > 1) qualities.add(`versions:${versions}`);
+      const bitrate = singleTrack ? null : bitrateText((mediaSources?.find((s) => s?.Id === versionId) || mediaSources?.find((s) => s?.Id))?.Bitrate);
+      if (bitrate) qualities.add(`bitrate:${bitrate}`);
       if (!singleTrack && displayModeKey() !== "000") {
         const distinct = itemData?.DistinctQualities ? export7(itemData.DistinctQualities) : distinctQualities(videoStreams, audioStreams);
         for (const category of ["audio", "videoCodec", "dynamicRange"]) {
@@ -824,7 +835,7 @@
       const summary = entry.QualitySummary;
       if (entry.Type !== "Series" && entry.Type !== "Season" || !export4(summary) || policy === "representative") return representative;
       const categoryKeys = { resolution: "resolution", source: "source", dynamicRange: "dynamicRange", videoCodec: "videoCodec", audioInfo: "audio" };
-      const qualities = (policy === "latest" ? export7(summary.LatestExtras) : representative.filter((label) => !Object.values(categoryKeys).includes(categorize(label) ?? ""))).map(export6).filter((label) => !label.startsWith("versions:"));
+      const qualities = (policy === "latest" ? export7(summary.LatestExtras) : representative.filter((label) => !Object.values(categoryKeys).includes(categorize(label) ?? ""))).map(export6).filter((label) => !isSingleItemFact(label));
       const preferred = host.preferredAudioLanguage();
       const match = host.language()?.matchesLanguage;
       const audioVariants = Object.entries(export10(legacyFullAudio() ? summary.LegacyAudioByLanguage : summary.AudioByLanguage));
@@ -875,7 +886,7 @@
   }
 
   // client/src/features/media-tags/types/quality/qualitytags.ts
-  var CACHE_NAMING_VERSION = 26;
+  var CACHE_NAMING_VERSION = 27;
   function createQualityTags(JE) {
     const rules = createQualityRules({
       setting: (key) => JE.currentSettings?.[key] ?? JE.pluginConfig?.[key.charAt(0).toUpperCase() + key.slice(1)],
@@ -1030,7 +1041,7 @@
       const normalizedLabel = normalizeQualityLabel(label);
       const badge = document.createElement("div");
       const category = categorize(label);
-      const technical = category !== null && ["runtime", "aspectRatio", "frameRate", "versions"].includes(category);
+      const technical = category !== null && ["runtime", "aspectRatio", "frameRate", "versions", "bitrate"].includes(category);
       const edition = label.startsWith(EDITION_PREFIX);
       const displayLabel = edition || technical ? label.slice(label.indexOf(":") + 1) : label;
       badge.textContent = edition ? editionLabel(displayLabel) : category === "versions" ? versionsText(displayLabel) : category === "runtime" ? runtimeText(displayLabel, false) : displayLabel;
@@ -1194,7 +1205,7 @@
           const srcId = selectedSourceFor(itemId);
           if (item.Type === "Series" || item.Type === "Season") {
             if (extras.firstEpisode) {
-              qualities = getEnhancedQuality(extras.firstEpisode.MediaStreams, extras.firstEpisode.MediaSources, extras.firstEpisode).filter((label) => !label.startsWith("versions:"));
+              qualities = getEnhancedQuality(extras.firstEpisode.MediaStreams, extras.firstEpisode.MediaSources, extras.firstEpisode).filter((label) => !isSingleItemFact(label));
             }
           } else {
             qualities = getEnhancedQuality(item.MediaStreams, item.MediaSources, item, false, srcId);
@@ -1248,7 +1259,7 @@
           const audioLang = audioPreferenceKey();
           const srcId = selectedSourceFor(itemId);
           const sd = export10(entry.StreamData);
-          const representative = getEnhancedQuality(sd.Streams, sd.Sources, { Name: sd.ItemName, Path: sd.ItemPath, RunTimeTicks: sd.RunTimeTicks, Source: entry.Source, Edition: entry.Edition, DistinctQualities: sd.DistinctQualities }, false, srcId).filter((label) => !(entry.Type === "Series" || entry.Type === "Season") || !label.startsWith("versions:"));
+          const representative = getEnhancedQuality(sd.Streams, sd.Sources, { Name: sd.ItemName, Path: sd.ItemPath, RunTimeTicks: sd.RunTimeTicks, Source: entry.Source, Edition: entry.Edition, DistinctQualities: sd.DistinctQualities }, false, srcId).filter((label) => !(entry.Type === "Series" || entry.Type === "Season") || !isSingleItemFact(label));
           const qualities = aggregateQualities(entry, representative);
           serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: CACHE_NAMING_VERSION, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
           if (qualities.length > 0) insertOverlay(ctx, el, qualities);

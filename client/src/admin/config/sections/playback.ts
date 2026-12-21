@@ -14,6 +14,10 @@ define({
               desc: 'Enter the browser\'s Picture-in-Picture mode when switching tabs (browser support required).' },
             { id: 'longPress2xEnabled', prop: 'LongPress2xEnabled', type: 'toggle', perUser: true, label: 'Long press/hold for 2x speed β',
               desc: 'Long-press anywhere on the player to temporarily play at 2x speed; release to return to normal speed. Beta, touch devices only.' },
+            { id: 'pipButtonEnabled', prop: 'PipButtonEnabled', type: 'toggle', perUser: true, label: 'Show Picture-in-Picture Button in the Player',
+              desc: 'Adds a Picture-in-Picture button to the player controls on touch devices where the player has none (browser support required).' },
+            { id: 'jumpBackButtonEnabled', prop: 'JumpBackButtonEnabled', type: 'toggle', perUser: true, label: 'Show Jump to Last Position Button in the Player',
+              desc: 'Adds a button to the player controls that returns to the position before the last seek. Touch devices only.' },
             { id: 'showPlaybackRatingBadge', prop: 'ShowPlaybackRatingBadge', type: 'toggle', label: 'Show Age Rating When Playback Starts',
               desc: 'Briefly shows the age rating in a corner of the player when a video starts, followed by a line of any content-advisory tags (such as violence or strong language) and a line of its genres.' },
             { id: 'pauseScreenEnabled', prop: 'PauseScreenEnabled', type: 'toggle', perUser: true, label: 'Enable Custom Pause Screen',
@@ -24,15 +28,15 @@ define({
         title: 'Auto-Skip', icon: 'skip_next',
         items: [
             { id: 'autoSkipIntro', prop: 'AutoSkipIntro', type: 'toggle', perUser: true, label: 'Auto-skip Intro',
-              desc: 'Automatically skip detected intros. Requires the Intro Skipper plugin.' },
+              desc: 'Automatically skip detected intros. Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipOutro', prop: 'AutoSkipOutro', type: 'toggle', perUser: true, label: 'Auto-skip Outro',
-              desc: 'Automatically skip detected outros (end credits). Requires the Intro Skipper plugin.' },
+              desc: 'Automatically skip detected outros (end credits). Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipRecap', prop: 'AutoSkipRecap', type: 'toggle', perUser: true, label: 'Auto-skip Recap',
-              desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper.' },
+              desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipPreview', prop: 'AutoSkipPreview', type: 'toggle', perUser: true, label: 'Auto-skip Preview',
-              desc: 'Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper.' },
+              desc: 'Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper or TheIntroDB.' },
             { id: 'autoSkipCommercial', prop: 'AutoSkipCommercial', type: 'toggle', perUser: true, label: 'Auto-skip Commercial',
-              desc: 'Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper.' }
+              desc: 'Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper or TheIntroDB.' }
         ]
     },
     'pb-subtitles': {

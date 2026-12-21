@@ -141,6 +141,26 @@
       }
     },
     {
+      "genre": "Animatie",
+      "label": "animation",
+      "icon": "animation",
+      "drawn": {
+        "background": "rgba(30, 136, 229, 1)",
+        "border": "rgba(144, 202, 249, 1)",
+        "text": "rgba(255, 255, 255, 1)"
+      }
+    },
+    {
+      "genre": "Sci-Fi & Fantasy",
+      "label": "science fiction",
+      "icon": "science",
+      "drawn": {
+        "background": "rgba(10, 10, 10, 0.8)",
+        "border": "rgba(255, 255, 255, 0.6)",
+        "text": "rgba(224, 224, 224, 1)"
+      }
+    },
+    {
       "genre": "Unknown Genre",
       "label": "other",
       "icon": "theaters",

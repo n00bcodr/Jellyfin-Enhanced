@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 {
@@ -47,19 +48,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
         [HttpGet("jellyseerr/issue/{id}")]
         [Authorize]
-        public Task<IActionResult> GetJellyseerrIssueById(int id)
+        public async Task<IActionResult> GetJellyseerrIssueById(int id)
         {
             // V8-style guard. Seerr returns 500 for /issue/0 or /issue/-1.
             if (id <= 0)
             {
-                return Task.FromResult<IActionResult>(BadRequest(new
+                return BadRequest(new
                 {
                     error = true,
                     code = "invalid_issue_id",
                     message = "Issue id must be positive."
-                }));
+                });
             }
-            return ProxyJellyseerrRequest($"/api/v1/issue/{id}", HttpMethod.Get);
+            // The caller's linked Seerr account, as the proxy resolved it for this read.
+            JellyseerrUser? caller = null;
+            var result = await ProxyJellyseerrRequest($"/api/v1/issue/{id}", HttpMethod.Get, callerResolved: user => caller = user);
+            if (result is ContentResult { Content: { } json } content) content.Content = MarkWhetherCallerCanComment(json, caller);
+            return result;
+        }
+
+        // Adds canComment to an issue by Seerr's own rule for comments and status changes (upstream 5421beaa), for the
+        // Seerr account the change would be sent as, so the page offers those only where Seerr will accept them.
+        internal static string MarkWhetherCallerCanComment(string json, JellyseerrUser? user)
+        {
+            try
+            {
+                // System.Text.Json nodes keep every other value (timestamps included) as Seerr wrote it.
+                if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject issue) return json;
+                bool Has(JellyseerrPermission permission) => user != null && JellyseerrPermissionHelper.HasAnyPermission(user.Permissions, permission);
+                issue["canComment"] = Has(JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_ISSUES)
+                    || (Has(JellyseerrPermission.CREATE_ISSUES) && issue["createdBy"] is System.Text.Json.Nodes.JsonObject reporter
+                        && reporter["id"] is System.Text.Json.Nodes.JsonValue reporterId && reporterId.TryGetValue(out int id) && id == user!.Id);
+                return issue.ToJsonString();
+            }
+            catch (JsonException)
+            {
+                return json;
+            }
         }
 
         [HttpPost("jellyseerr/issue")]
@@ -67,6 +92,57 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         public async Task<IActionResult> ReportJellyseerrIssue([FromBody] JsonElement issueBody)
         {
             return await ProxyJellyseerrRequest("/api/v1/issue", HttpMethod.Post, issueBody.ToString());
+        }
+
+        [HttpPost("jellyseerr/issue/{id}/comment")]
+        [Authorize]
+        public async Task<IActionResult> ReplyToJellyseerrIssue(int id, [FromBody] JsonElement commentBody)
+        {
+            var message = commentBody.ValueKind == JsonValueKind.Object
+                && commentBody.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String
+                ? text.GetString()?.Trim() : null;
+            if (id <= 0 || string.IsNullOrEmpty(message))
+            {
+                return BadRequest(new { error = true, code = "invalid_issue_comment", message = "A positive issue id and a message are required." });
+            }
+
+            return await ChangeJellyseerrIssue(id, "comment", JsonSerializer.Serialize(new { message }));
+        }
+
+        [HttpPost("jellyseerr/issue/{id}/status")]
+        [Authorize]
+        public async Task<IActionResult> SetJellyseerrIssueStatus(int id, [FromBody] JsonElement statusBody)
+        {
+            // Closing and reopening is for administrators, although Seerr would also let the reporter.
+            if (!IsAdminUser()) return Forbid();
+
+            var status = statusBody.ValueKind == JsonValueKind.Object
+                && statusBody.TryGetProperty("status", out var text) && text.ValueKind == JsonValueKind.String
+                ? text.GetString() : null;
+            // The value becomes part of the Seerr path, so only the two Seerr knows are accepted.
+            if (id <= 0 || (status != "open" && status != "resolved"))
+            {
+                return BadRequest(new { error = true, code = "invalid_issue_status", message = "A positive issue id and a status of open or resolved are required." });
+            }
+
+            return await ChangeJellyseerrIssue(id, status, null);
+        }
+
+        private async Task<IActionResult> ChangeJellyseerrIssue(int id, string action, string? content)
+        {
+            // Only an issue the caller may read can be changed: this applies the viewing permission and the parental limit.
+            var issue = await GetJellyseerrIssueById(id);
+            if (issue is not ContentResult) return issue;
+
+            // Seerr has the last word on who may (the reporter, or anyone who manages issues). Its reply carries the
+            // whole issue, which has not passed the filters a read does, so only success goes back.
+            var posted = await ProxyJellyseerrRequest($"/api/v1/issue/{id}/{action}", HttpMethod.Post, content);
+            if (posted is ContentResult) return Ok(new { success = true });
+            // Seerr answers 401 to someone who may not change this issue. The read above just worked, so neither
+            // the plugin's key nor the caller's sign-in is at fault.
+            return posted is ObjectResult { StatusCode: 401 }
+                ? StatusCode(403, Shared.Seerr.SeerrProxyErrorResponse.Create("no_issue_permission", "You do not have permission to change this issue in Seerr.", Shared.Seerr.SeerrRequestOutcome.Rejected))
+                : posted;
         }
     }
 }

@@ -1,6 +1,6 @@
 import { playerHost } from './host';
 import { createPlayerLifetime } from './lifetime';
-import { getCurrentVideoItemId } from './identity';
+import { getActiveMediaSourceId, getCurrentVideoItemId } from './identity';
 import { installFrameSeek } from './frame-seek';
 import { installSegmentControls } from './segment-controls';
 import { createTrackMenu } from './native-track-menu';
@@ -8,6 +8,7 @@ import { installTrackControls } from './track-controls';
 import { installAspect } from './normal-aspect';
 import { installPlaybackInfo } from './playback-info';
 import { installLongPress } from './long-press';
+import { installPlayerButtons } from './player-buttons';
 import { installOsdSeekHistory, type SeekHistory } from './osd-seek-history';
 import { createOsdSettingsMenu } from './osd-settings-menu';
 import { osdPlayback } from '../shared/osd-playback';
@@ -90,21 +91,12 @@ const _tFallbackWarned = new Set<string>();
     };
 
     /**
-     * Jumps to a specific percentage of the video's duration.
-     * @param {number} percentage The percentage to jump to (0-100).
+     * Shows the message for a number-key jump. jellyfin-web's player does the seek itself
+     * (since 10.6), so seeking here would seek twice (upstream #1131). Disabling is handled in
+     * chrome/events.ts.
+     * @param {number} percentage The percentage jellyfin-web jumps to (0-100).
      */
     JE.jumpToPercentage = (percentage) => {
-        const video = getVideo();
-        if (!video) {
-            // A player without a <video> (mpv in Jellyfin Desktop): jellyfin-web's position slider.
-            osdSeek.jumpToPercent(percentage);
-            return;
-        }
-        if (!video.duration) {
-            JE.toast(JE.t('toast_no_video_found'));
-            return;
-        }
-        video.currentTime = video.duration * (percentage / 100);
         JE.toast(JE.t('toast_jumped_to', { percent: percentage }));
     };
 
@@ -122,6 +114,10 @@ const tracks = installTrackControls(context, menu.cycleTrackMenu);
 installAspect(context, osdMenu.cycleAspect);
 installPlaybackInfo(context, tracks.probeOwnSession, tracks.trackDisplayName, menu);
 installLongPress(context);
+installPlayerButtons(context);
 // Shared with the sibling player modules (auto-skip.ts, subtitle-sync/) so the video-element lookup, the
 // video-page item-id parse and the own-session probe live in exactly one place.
-ctx.own.player = Object.assign(ctx.own.player || {}, { getVideo, getCurrentVideoItemId, probeOwnSession: tracks.probeOwnSession });
+ctx.own.player = Object.assign(ctx.own.player || {}, {
+    getVideo, getCurrentVideoItemId, probeOwnSession: tracks.probeOwnSession,
+    readActiveSubtitleIndex: menu.readActiveSubtitleIndex, getActiveMediaSourceId,
+});

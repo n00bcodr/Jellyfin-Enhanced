@@ -174,12 +174,35 @@ export function mdblistLink(sourceKey: string, ids: Readonly<Record<string, stri
 export function configuredSources(raw: string | undefined): string[] {
     return (raw || '').split(',').map(source => source.trim().toLowerCase()).filter(Boolean);
 }
-/** The admin's MdblistRatingsScale: "10" and "5" rescale MDBList's 0-100 Score; anything else keeps 0-100. */
-export function mdblistScaleMax(raw: string | undefined): number {
-    return raw === '10' ? 10 : raw === '5' ? 5 : 100;
+/**
+ * Scale each source's own site uses, for the "source" rating scale (upstream #1120). Applied to Score, not Value:
+ * MDBList's Value is not always on the site's scale (Letterboxd arrives out of 10, the site shows out of 5).
+ */
+const NATIVE_SCALES: Readonly<Record<string, number>> = { imdb: 10, metacriticuser: 10, myanimelist: 10, letterboxd: 5 };
+/** The admin's rating scale settings: MdblistRatingsScale and the per-source MdblistRatingsSourceScales. */
+export interface MdblistScale { readonly scale: string | undefined; readonly perSource: Readonly<Record<string, number>> }
+/** Reads the settings. Per-source overrides are "source:scale" pairs; unknown scales are ignored. */
+export function mdblistScale(scale: string | undefined, sourceScales: string | undefined): MdblistScale {
+    const perSource: Record<string, number> = {};
+    for (const pair of (sourceScales || '').split(',')) {
+        const [key = '', value = ''] = pair.split(':').map(part => part.trim().toLowerCase());
+        if (key && (value === '100' || value === '10' || value === '5')) perSource[key] = Number(value);
+    }
+    return { scale, perSource };
+}
+/**
+ * The scale a source's badge shows: its own override, else "10" / "5" for every source, "source" the site's own
+ * (unlisted sources stay 0-100), anything else 0-100.
+ */
+function scaleMaxFor(settings: MdblistScale, sourceKey: string): number {
+    const override = own(settings.perSource, sourceKey);
+    if (override) return override;
+    if (settings.scale === 'source') return own(NATIVE_SCALES, sourceKey) ?? 100;
+    return settings.scale === '10' ? 10 : settings.scale === '5' ? 5 : 100;
 }
 export interface MdblistBadge { label: string; logo: string | undefined; link: string | null; scoreText: string; score: number; votes: number | null }
-export function mdblistBadges(entry: MdblistEntry, mediaType: string, title: string | undefined, sources: readonly string[], showPercent: boolean, scaleMax = 100): MdblistBadge[] {
+export function mdblistBadges(entry: MdblistEntry, mediaType: string, title: string | undefined, sources: readonly string[], showPercent: boolean,
+    scale: MdblistScale = { scale: undefined, perSource: {} }): MdblistBadge[] {
     const order = sources.length ? sources : MDBLIST_DEFAULT_ORDER;
     const rank = (rating: MdblistRating) => {
         const index = order.indexOf(rating.Source.toLowerCase());
@@ -190,10 +213,13 @@ export function mdblistBadges(entry: MdblistEntry, mediaType: string, title: str
         .filter(rating => sources.length === 0 || sources.includes(rating.Source.toLowerCase()))
         .sort((a, b) => rank(a) - rank(b))
         .map(rating => {
-            // Score is MDBList's own 0-100 figure; "%" only fits a true Score.
-            const normalized = rating.Score;
-            const score = normalized ?? rating.Value ?? 0;
             const sourceKey = rating.Source.toLowerCase();
+            // Score is MDBList's own 0-100 figure; "%" only fits a true Score. rogerebert has no Score: its Value is
+            // out of 4, converted only when the admin picked a scale for it.
+            const override = own(scale.perSource, sourceKey);
+            const normalized = rating.Score ?? (override && sourceKey === 'rogerebert' && rating.Value !== null ? rating.Value * 25 : null);
+            const score = normalized ?? rating.Value ?? 0;
+            const scaleMax = scaleMaxFor(scale, sourceKey);
             const label = own(MDBLIST_LABELS, sourceKey) || rating.Source;
             // MDBList's fresh flag can contradict the score; RT rule: >= 60 is Fresh.
             const freshState = normalized !== null ? (normalized >= 60 ? 1 : 0) : rating.Fresh;

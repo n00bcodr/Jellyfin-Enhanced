@@ -315,6 +315,14 @@
         state.activeFilters.delete("Requests");
       }
     }
+    function onOwnDays(events, start, end) {
+      return events.flatMap((event) => {
+        if (event.source !== "Radarr") return [event];
+        const releaseDate2 = `${event.releaseDate.slice(0, 10)}T00:00:00`;
+        const day = new Date(releaseDate2);
+        return day >= start && day <= end ? [{ ...event, releaseDate: releaseDate2 }] : [];
+      });
+    }
     async function fetchCalendarEvents(startDate, endDate) {
       const current = lease(ctx, "events");
       try {
@@ -324,7 +332,7 @@
         });
         const data = calendarResponse(await JE.core.api.plugin(`/arr/calendar?${query.toString()}`));
         if (!current()) return null;
-        state.events = data.events;
+        state.events = onOwnDays(data.events, startDate, endDate);
         state.error = data.errors.length ? JE.t("calendar_sources_failed") : null;
         surfaceCalendarErrors(data.errors);
         return data;

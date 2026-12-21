@@ -31,6 +31,7 @@ export function createPlugins(m: PluginsDeps) {
         })();
 
         var hasIntroSkipper: boolean | null = null;
+        var hasTheIntroDb: boolean | null = null;
 
         var hasInPlayerEpisodePreview: boolean | null = null;
 
@@ -102,6 +103,7 @@ export function createPlugins(m: PluginsDeps) {
                 hasPluginPages        = probe('pluginPages',        ['Plugin Pages']);
                 hasCustomTabs         = probe('customTabs',         ['Custom Tabs']);
                 hasIntroSkipper       = probe('introSkipper',       ['Intro Skipper', 'SkipIntro']);
+                hasTheIntroDb         = probe('theIntroDb',         ['TheIntroDB']);
                 hasInPlayerEpisodePreview = probe('inPlayerEpisodePreview', ['In Player Episode Preview', 'In-Player Episode Preview', 'InPlayerEpisodePreview']);
 
                 var self = plugins.find(function(p) { return text(p.Name).toLowerCase() === 'jellyfin enhanced'; });
@@ -161,6 +163,7 @@ export function createPlugins(m: PluginsDeps) {
                 hasPluginPages = null;
                 hasCustomTabs = null;
                 hasIntroSkipper = null;
+                hasTheIntroDb = null;
                 hasInPlayerEpisodePreview = null;
                 hasFileTransformation = null;
                 hasKefinTweaks = null;
@@ -234,6 +237,8 @@ export function createPlugins(m: PluginsDeps) {
         set hasInPlayerEpisodePreview(value) { hasInPlayerEpisodePreview = value; },
         get hasIntroSkipper() { return hasIntroSkipper; },
         set hasIntroSkipper(value) { hasIntroSkipper = value; },
+        get hasTheIntroDb() { return hasTheIntroDb; },
+        set hasTheIntroDb(value) { hasTheIntroDb = value; },
         get hasKefinTweaks() { return hasKefinTweaks; },
         set hasKefinTweaks(value) { hasKefinTweaks = value; },
         get hasPluginPages() { return hasPluginPages; },

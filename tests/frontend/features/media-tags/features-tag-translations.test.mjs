@@ -17,7 +17,7 @@ test('every rendered admin tab shows its own name and description as plain Engli
     const panel = host.querySelector(`#jeTaPanel-${tab.id}`);
     assert.equal(panel.querySelector('h2').textContent, tab.nameKey);
     assert.ok(panel.querySelector(':scope > .je-ta-hint').textContent.startsWith(tab.descKey), `${tab.id} description`);
-    assert.match(panel.querySelector(':scope > .je-ta-hint .je-ta-docs').getAttribute('href'), /^https:\/\/n00bcodr\.github\.io\/Jellyfin-Enhanced\/enhanced\/tags\/#[a-z-]+$/);
+    assert.match(panel.querySelector(':scope > .je-ta-hint .je-ta-docs').getAttribute('href'), /^https:\/\/n00bcodr\.github\.io\/Jellyfin-Enhanced\/latest\/enhanced\/tags\/#[a-z-]+$/);
   }
 });
 

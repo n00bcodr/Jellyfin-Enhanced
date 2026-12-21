@@ -6,6 +6,7 @@ import { featureContext, type FeatureContext } from '../../host/context';
 export interface Subscription { unsubscribe(): void }
 export interface PlayerSettings {
     longPress2xEnabled?: boolean; autoSkipIntro?: boolean; autoSkipOutro?: boolean; subtitleSyncButtonEnabled?: boolean;
+    pipButtonEnabled?: boolean; jumpBackButtonEnabled?: boolean;
     autoSkipRecap?: boolean; autoSkipPreview?: boolean; autoSkipCommercial?: boolean;
     pauseScreenEnabled?: boolean; pauseScreenDelaySeconds?: number;
     disableCustomSubtitleStyles?: boolean; subtitleHorizontalPosition?: number; subtitleVerticalPosition?: number;
@@ -55,7 +56,12 @@ export interface PlayerBridge {
     IconName: { FAST_FORWARD: string; PLAY: string };
     isVideoPage(): boolean;
     internals: {
-        player?: { getVideo(): HTMLVideoElement | null; getCurrentVideoItemId(): string | null; probeOwnSession?(): Promise<PlayingSession | null> };
+        player?: {
+            getVideo(): HTMLVideoElement | null; getCurrentVideoItemId(): string | null; probeOwnSession?(): Promise<PlayingSession | null>;
+            /** The subtitle stream index jellyfin-web's own menu shows checked (-1: off; null: unreadable). */
+            readActiveSubtitleIndex?(): Promise<number | null>;
+            getActiveMediaSourceId?(video: HTMLVideoElement | null): string | null;
+        };
         nowPlaying: NowPlaying;
         autoSkip?: { TICKS_PER_SECOND: number; MIN_SEGMENT_TICKS: number; createAutoSkipEngine(deps: AutoSkipDependencies): SkipEngine; createSessionItemResolver(options: ResolverOptions): (video: HTMLVideoElement) => string | null; parseTranscodeOffsetTicksFromSrc(src: string): number; parseItemIdFromVideosSrc(src: string): string | null; segmentTypeEnabled(type: string | undefined): boolean };
         /** jellyfin-web's OSD read and driven for a player without a `<video>` (shared/osd-playback.ts). */
@@ -73,6 +79,8 @@ export interface PlayerBridge {
     /** Sets jellyfin-web's subtitle offset through its sync control; false when the player has none. */
     setSubtitleOffset(seconds: number): boolean;
     toggleSubtitleSync(): void; addSubtitleSyncButton(): void;
+    /** Adds or removes the optional Picture-in-Picture and Jump to Last Position buttons (player-buttons.ts). */
+    addPlayerButtons(): void;
     keyCombo?(event: KeyboardEvent): string;
     themer?: { getThemeVariables?(): { primaryAccent?: string } | undefined };
     handleLongPressDown(event: PressEvent): void; handleLongPressUp(event: PressEvent): void; handleLongPressCancel(): void; handleLongPressMove(event: PressEvent): void; handleLongPressClick(event: PressEvent): void;

@@ -10,6 +10,7 @@ import { defineAllSections } from './sections';
  *  { id: 'watchProgressDefaultMode', type: 'select' }
  *  { id: 'watchProgressTimeFormat', type: 'select' }
  *  { id: 'showFileSizes', type: 'toggle' }
+ *  { id: 'showItemBitrate', type: 'toggle' }
  *  { id: 'showAudioLanguages', type: 'toggle' }
  *  { id: 'removeContinueWatchingEnabled', type: 'toggle' }
  *  { id: 'useIcons', type: 'toggle' }
@@ -31,6 +32,7 @@ import { defineAllSections } from './sections';
  *  { id: 'spoilerBlurArtwork', type: 'toggle' }
  *  { id: 'spoilerKeepMoviePosters', type: 'toggle' }
  *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
+ *  { id: 'spoilerKeepEpisodeThumbnails', type: 'toggle' }
  *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
  *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
  *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
@@ -61,6 +63,7 @@ import { defineAllSections } from './sections';
  *  { id: 'mdblistRatingsShowOnItemDetails', type: 'toggle' }
  *  { id: 'mdblistRatingsShowPercentSymbol', type: 'toggle' }
  *  { id: 'mdblistRatingsScale', type: 'select' }
+ *  { id: 'mdblistRatingsScaleOnPosters', type: 'toggle' }
  *  { id: 'mdblistRatingsFetchEnabled', type: 'toggle' }
  *  { id: 'mdblistFetchReserve', type: 'number' }
  *  { id: 'mdblistRatingsAutoSyncEnabled', type: 'toggle' }
@@ -94,6 +97,8 @@ import { defineAllSections } from './sections';
  *  { id: 'autoResumeEnabled', type: 'toggle' }
  *  { id: 'autoPipEnabled', type: 'toggle' }
  *  { id: 'longPress2xEnabled', type: 'toggle' }
+ *  { id: 'pipButtonEnabled', type: 'toggle' }
+ *  { id: 'jumpBackButtonEnabled', type: 'toggle' }
  *  { id: 'showPlaybackRatingBadge', type: 'toggle' }
  *  { id: 'pauseScreenEnabled', type: 'toggle' }
  *  { id: 'autoSkipIntro', type: 'toggle' }

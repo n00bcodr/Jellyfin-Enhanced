@@ -96,6 +96,8 @@ export function createDisplayCards(m: DisplayCardsDeps) {
         // markup into a copy but would drop this list's ticks and arrow handling, so both lists are built here and
         // kept in step (syncMdblistSources). The card's list is the one Save reads.
         var MDBLIST_SOURCES_LIST_IDS = ['mdblistRatingsSourcesAdmin', 'mdblistRatingsSourcesAdmin--mirror'];
+        // Each row also has a scale dropdown, saved as MdblistRatingsSourceScales ("imdb:10,trakt:5"; upstream b18e5a18).
+        var MDBLIST_SCALE_OPTIONS = [['', 'Default'], ['100', '0-100'], ['10', '0-10'], ['5', '0-5']];
 
         // Builds the checkbox+logo+reorder row list from the saved
         // MdblistRatingsSources comma string; empty means every source is
@@ -120,6 +122,12 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             // to MDBLIST_SOURCES after they last saved) still shows, unchecked if
             // the admin has an explicit (non-empty) list, checked otherwise.
             knownKeys.forEach(function (k) { if (order.indexOf(k) === -1) order.push(k); });
+
+            var scales: Record<string, string> = {};
+            text(config.MdblistRatingsSourceScales).split(',').forEach(function (pair) {
+                var parts = pair.split(':');
+                if (parts.length === 2) scales[(parts[0] ?? '').trim().toLowerCase()] = (parts[1] ?? '').trim();
+            });
 
             container.innerHTML = '';
             order.forEach(function (key) {
@@ -149,6 +157,19 @@ export function createDisplayCards(m: DisplayCardsDeps) {
                 label.appendChild(span);
                 checkboxContainer.appendChild(label);
                 row.appendChild(checkboxContainer);
+
+                var scaleSelect = document.createElement('select');
+                scaleSelect.className = 'jea-input je-mdblist-source-scale';
+                scaleSelect.setAttribute('aria-label', meta.label + ' scale');
+                MDBLIST_SCALE_OPTIONS.forEach(function (o) {
+                    var option = document.createElement('option');
+                    option.value = o[0] ?? '';
+                    option.textContent = o[1] ?? '';
+                    scaleSelect.appendChild(option);
+                });
+                var savedScale = scales[key] ?? '';
+                scaleSelect.value = ['100', '10', '5'].indexOf(savedScale) !== -1 ? savedScale : '';
+                row.appendChild(scaleSelect);
 
                 var upBtn = document.createElement('button');
                 upBtn.type = 'button';
@@ -181,6 +202,9 @@ export function createDisplayCards(m: DisplayCardsDeps) {
                     const source = asInput(row.querySelector('.je-mdblist-source-toggle'));
                     const target = asInput(twin.querySelector('.je-mdblist-source-toggle'));
                     if (source && target) target.checked = source.checked;
+                    const sourceScale = row.querySelector<HTMLSelectElement>('.je-mdblist-source-scale');
+                    const targetScale = twin.querySelector<HTMLSelectElement>('.je-mdblist-source-scale');
+                    if (sourceScale && targetScale) targetScale.value = sourceScale.value;
                     to.appendChild(twin);
                 });
                 refreshQualityCatAdminArrows(to);
@@ -199,6 +223,16 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             }).map(function (row) { return row.dataset.sourceKey; }).join(',');
         }
 
+        // Rows left on "Default" are not saved, so they keep following Rating Scale.
+        function computeMdblistRatingsSourceScales() : string {
+            var container = asHtml(document.getElementById('mdblistRatingsSourcesAdmin'));
+            if (!container) return '';
+            return Array.from(container.querySelectorAll<HTMLElement>('.je-quality-cat-admin-row')).map(function (row) {
+                var scale = row.querySelector<HTMLSelectElement>('.je-mdblist-source-scale')?.value ?? '';
+                return scale ? row.dataset.sourceKey + ':' + scale : '';
+            }).filter(Boolean).join(',');
+        }
+
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
         // Wire up/down arrow clicks for the MDBList sources list (delegated,
@@ -211,7 +245,8 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             }).join(', ');
             document.addEventListener('change', function (e) {
                 var box = e.target;
-                if (!(box instanceof HTMLInputElement) || !box.classList.contains('je-mdblist-source-toggle')) return;
+                if (!(box instanceof HTMLInputElement && box.classList.contains('je-mdblist-source-toggle'))
+                    && !(box instanceof HTMLSelectElement && box.classList.contains('je-mdblist-source-scale'))) return;
                 var list = box.closest(lists);
                 if (list) syncMdblistSources(list);
             }, { signal: lifecycle.signal });
@@ -241,6 +276,7 @@ export function createDisplayCards(m: DisplayCardsDeps) {
         get _jeMediaTagsConfig() { return _jeMediaTagsConfig; },
         set _jeMediaTagsConfig(value) { _jeMediaTagsConfig = value; },
         computeMdblistRatingsSources,
+        computeMdblistRatingsSourceScales,
         renderMdblistSourcesAdmin,
         renderMediaTagsCard,
     };

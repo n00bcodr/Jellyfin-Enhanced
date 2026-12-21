@@ -35,6 +35,7 @@ export const CATEGORIES: readonly QualityCategory[] = [
     { key: 'aspectRatio', items: [], settingKey: 'showAspectRatioTag', pluginKey: 'ShowAspectRatioTag', orderUserKey: 'aspectRatioTagOrder', orderPluginKey: 'AspectRatioTagOrder', defaultOrder: 9, fallback: false },
     { key: 'frameRate', items: [], settingKey: 'showFrameRateTag', pluginKey: 'ShowFrameRateTag', orderUserKey: 'frameRateTagOrder', orderPluginKey: 'FrameRateTagOrder', defaultOrder: 10, fallback: false },
     { key: 'versions', items: [], settingKey: 'showVersionsTag', pluginKey: 'ShowVersionsTag', orderUserKey: 'versionsTagOrder', orderPluginKey: 'VersionsTagOrder', defaultOrder: 11, fallback: false },
+    { key: 'bitrate', items: [], settingKey: 'showBitrateTag', pluginKey: 'ShowBitrateTag', orderUserKey: 'bitrateTagOrder', orderPluginKey: 'BitrateTagOrder', defaultOrder: 12, fallback: false },
 ];
 
 export const TAG_TO_CATEGORY = new Map<string, string>();

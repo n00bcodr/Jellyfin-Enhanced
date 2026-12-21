@@ -87,8 +87,10 @@ export function createSave(m: SaveDeps) {
             config.MdblistCommunityRatingFallbackSource = needControl(document.querySelector('#mdblistCommunityRatingFallbackSource')).value;
             config.MdblistCriticRatingFallbackSource = needControl(document.querySelector('#mdblistCriticRatingFallbackSource')).value;
             config.MdblistRatingsSources = m.displayCards.computeMdblistRatingsSources();
+            config.MdblistRatingsSourceScales = m.displayCards.computeMdblistRatingsSourceScales();
             config.MdblistRatingsShowPercentSymbol = needInput(document.querySelector('#mdblistRatingsShowPercentSymbol')).checked;
             config.MdblistRatingsScale = needControl(document.querySelector('#mdblistRatingsScale')).value;
+            config.MdblistRatingsScaleOnPosters = needInput(document.querySelector('#mdblistRatingsScaleOnPosters')).checked;
             // validate scheme on save. Lines that don't parse as
             // http(s) are dropped with a warning so we never persist garbage
             // like "seerr.local" (no scheme) — which downstream string-concats
@@ -241,6 +243,7 @@ export function createSave(m: SaveDeps) {
                 'spoilerBlurStrictRefresh',
                 'spoilerKeepMoviePosters',
                 'spoilerKeepSeasonPosters',
+                'spoilerKeepEpisodeThumbnails',
                 'spoilerBlurTrickplay',
                 'spoilerAdvancedMode',
                 'spoilerNextEpisodeStripTitle', 'spoilerNextEpisodeStripOverview',

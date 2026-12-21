@@ -27,6 +27,7 @@ export const DEFAULT_SHORTCUTS: readonly ShortcutEntry[] = [
     { Name: "CycleAspectRatio", Key: "A", Label: "Cycle Aspect Ratio", Category: "Player" },
     { Name: "ShowPlaybackInfo", Key: "I", Label: "Show Playback Info", Category: "Player" },
     { Name: "SubtitleMenu", Key: "S", Label: "Subtitle Menu", Category: "Player" },
+    { Name: "AudioMenu", Key: "", Label: "Audio Menu", Category: "Player" },
     { Name: "CycleSubtitleTracks", Key: "C", Label: "Cycle Subtitle Tracks", Category: "Player" },
     { Name: "CycleAudioTracks", Key: "V", Label: "Cycle Audio Tracks", Category: "Player" },
     { Name: "IncreasePlaybackSpeed", Key: "+", Label: "Increase Playback Speed", Category: "Player" },

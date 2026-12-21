@@ -16,7 +16,7 @@
  */
 import type { Group } from '../layout/layout-rules';
 import { panelHost, registry, type PanelBridge, type PanelTagLayout, type Settings, type PluginConfig, type CustomTagRule } from './host';
-import type { QualityCat } from './ui-panel-tag-editor';
+import type { QualityCat } from './quality-cats';
 import { closestTarget, queryElement } from '../../shared/dom';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'pluginConfig' | 't' | 'getStatusDateContext' | 'awardsTags'

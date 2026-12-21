@@ -49,6 +49,7 @@
     "IEventConsumer<UserUpdatedEventArgs> | TagCacheAccessInvalidator | Scoped",
     "IHostedService | ContinueWatchingLibraryHook | Singleton",
     "IHostedService | LeavingSoonHomeSection | Singleton",
+    "IHostedService | LeavingSoonStartupRefresh | Singleton",
     "IHostedService | MaintenanceScheduleService | Singleton",
     "IHostedService | SpoilerLibraryAddAutoEnabler | Singleton",
     "IHostedService | SpoilerSeerrPendingPromoter | Singleton",
@@ -133,7 +134,7 @@
     "IEventConsumer<PlaybackStartEventArgs>": ["MaintenancePlaybackReminderConsumer","ContinueWatchingPlaybackConsumer","SpoilerAutoEnableOnFirstPlayConsumer"],
     "IEventConsumer<UserDeletedEventArgs>": ["UserDeletedIdentityInvalidator","ReviewAuthorCacheInvalidator","TagCacheAccessInvalidator"],
     "IEventConsumer<UserUpdatedEventArgs>": ["ReviewAuthorCacheInvalidator","TagCacheAccessInvalidator"],
-    "IHostedService": ["factory","MaintenanceScheduleService","ContinueWatchingLibraryHook","SpoilerSeerrPendingPromoter","SpoilerLibraryAddAutoEnabler","LeavingSoonHomeSection"],
+    "IHostedService": ["factory","MaintenanceScheduleService","ContinueWatchingLibraryHook","SpoilerSeerrPendingPromoter","SpoilerLibraryAddAutoEnabler","LeavingSoonHomeSection","LeavingSoonStartupRefresh"],
     "IHttpMessageHandlerBuilderFilter": ["LoggingHttpMessageHandlerBuilderFilter","MetricsFactoryHttpMessageHandlerFilter"],
     "IStartupFilter": ["ScriptInjectionStartupFilter","BrandingAssetStartupFilter"]
   },

@@ -55,6 +55,14 @@
             desc: "Display the file size of each item on item detail pages or collections pages."
           },
           {
+            id: "showItemBitrate",
+            prop: "ShowItemBitrate",
+            type: "toggle",
+            perUser: true,
+            label: "Show bitrate",
+            desc: "Display the video bitrate of movies and episodes on item detail pages. Click it to see the total bitrate of the file."
+          },
+          {
             id: "showAudioLanguages",
             prop: "ShowAudioLanguages",
             type: "toggle",
@@ -294,7 +302,8 @@
           },
           tog("spoilerBlurArtwork", "Also hide the wide backdrop / fanart", "By default the protection covers posters, episode thumbs, and screenshots, but leaves the wide cinematic backdrop / fanart on detail pages alone (it's usually atmosphere, not plot). Turn this on if you want backdrops hidden too for maximum protection."),
           tog("spoilerKeepMoviePosters", "Keep movie posters visible", "When on, a protected movie's poster still shows in full, but the scene thumbnails inside the movie's detail page (chapters, screenshots) stay hidden. Useful if you find movie posters are usually marketing art that doesn't give plot away, while the chapter scene-thumbs inside the movie do. Doesn't affect TV shows."),
-          tog("spoilerKeepSeasonPosters", "Keep season posters visible", "When on, season posters of a protected show are shown normally, even for seasons you have not started. Episode thumbnails, descriptions and ratings stay hidden. Off by default because later-season artwork can give plot away; while off, users can still choose to see them in their own settings."),
+          tog("spoilerKeepSeasonPosters", "Keep season posters visible", "When on, season posters of a protected show are shown normally, even for seasons you have not started. Descriptions and ratings stay hidden, and episode thumbnails have their own setting. Off by default because later-season artwork can give plot away; while off, users can still choose to see them in their own settings."),
+          tog("spoilerKeepEpisodeThumbnails", "Keep episode thumbnails visible", "When on, the thumbnails of unwatched episodes on a protected show are shown normally. Descriptions, titles and ratings still follow the settings below, and chapter images and seek previews stay protected."),
           tog("spoilerBlurTrickplay", "Hide trickplay seek previews", "Protects the scrubbing thumbnails the player shows while you seek through an unwatched protected episode or movie. Sheets that end before your saved progress are still shown. Turn this off to always show seek previews. Users can also turn it off for themselves in their Spoiler Guard settings."),
           tog("spoilerBlurStrictRefresh", "Strict refresh mode (full page reload after toggle)", "After a user flips Spoiler Guard on or off, card images update on the page instantly. By default, on-page text (description, episode titles, ratings) only refreshes when they navigate next. Turn this on to also reload the whole page after a toggle so the text updates straight away, at the cost of a brief page flash. Most users prefer it off for the smoother feel."),
           { type: "group", title: "Auto-enable", open: true, items: [
@@ -321,7 +330,7 @@
             tog("spoilerStripTaglines", "Hide taglines", 'Marketing taglines like "Everything changes tonight" basically advertise the twist. Recommended on.'),
             tog("spoilerStripRatings", "Hide ratings", 'Hides both the community and critic ratings on unwatched episodes. A standout score like "9.8/10" on a specific episode usually signals a major event. Recommended on.'),
             tog("spoilerStripPremiereDate", "Hide air date", `A long gap before a particular episode can give away "this one's the season finale" without even reading the title. Hides the date so the schedule itself stays a surprise.`),
-            tog("spoilerReplaceTitle", "Replace episode titles", 'Swaps episode names like "The Death of X" for "Season 2, Episode 6". Some clients show the title in navigation tooltips and breadcrumbs where the swap can look a bit clinical; turn off if your users prefer to keep the original titles visible.'),
+            tog("spoilerReplaceTitle", "Replace episode titles", 'Swaps episode names like "The Death of X" for "Season 2, Episode 6". Some clients show the title in navigation tooltips and breadcrumbs where the swap can look a bit clinical; While on, it also clears track names, file paths, trailers and similar fields that can contain the title. Turn off if your users prefer to keep the original titles visible.'),
             tog("spoilerStripCast", "Hide cast on unwatched episodes", 'An unexpected guest star, or a regular suddenly missing from the cast list, can give away the whole episode. Hides the cast on unwatched episodes; pick what counts as "cast" below.'),
             sel(
               "spoilerStripCastMode",
@@ -358,9 +367,10 @@
           { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="mdblistApiKey">MDBList API Key</label><div class="je-api-row"><input id="mdblistApiKey" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="mdblistStatusIndicator" class="material-icons"></span><button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div><div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div><div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank">mdblist.com</a>.</div></div>' },
           tog("mdblistRatingsShowOnItemDetails", "Show Ratings Row on Item Details", "Displays the MDBList ratings row on item-details pages."),
           tog("mdblistRatingsShowPercentSymbol", "Show % Symbol", `Appends "%" after each rating badge's number.`),
-          sel("mdblistRatingsScale", "Rating Scale", [["100", "0-100 (MDBList score)"], ["10", "0-10"], ["5", "0-5"]], "Scale of the numbers on the item-details ratings row. 0-10 and 0-5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100."),
+          sel("mdblistRatingsScale", "Rating Scale", [["100", "0-100 (MDBList score)"], ["10", "0-10"], ["5", "0-5"], ["source", "Each source's own scale"]], "Scale of the numbers on the item-details ratings row. Each source's own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100."),
+          tog("mdblistRatingsScaleOnPosters", "Use These Scales on Poster Tags", "Poster rating tags then write MDBList sources with the Rating Scale, row dropdowns and % setting. Community and critic ratings do not change. Off keeps the usual poster formats."),
           { type: "group", title: "Configure ratings shown", items: [
-            { type: "note", html: "Pick which ratings appear on the item-details row, and the order they're shown in. Use the " + arrow("up") + " / " + arrow("down") + " buttons to reorder. All checked by default." },
+            { type: "note", html: "Pick which ratings appear on the item-details row, and the order they're shown in. Use the " + arrow("up") + " / " + arrow("down") + " buttons to reorder. All checked by default. The dropdown on a row sets that source's scale; Default follows Rating Scale." },
             // Filled by renderMdblistSourcesAdmin (page/display-cards.ts); the Services tab copy gets its own list, kept in step there.
             { type: "custom", html: '<div id="mdblistRatingsSourcesAdmin"></div>' }
           ] },
@@ -452,7 +462,7 @@
             type: "toggle",
             default: false,
             label: "Use each user's Seerr streaming region",
-            desc: `Look up streaming providers in the Seerr "Streaming Region" of each user (their own Seerr setting, else Seerr's global one, else US as Seerr does) and ignore the Default Region and users' own Elsewhere country for providers. Needs the Seerr integration. If Seerr gives no region, the Default Region is used.`
+            desc: `Use each user's Seerr "Streaming Region" (their own Seerr setting, else Seerr's global one, else US as Seerr does) for streaming providers and release dates, ahead of the user's own Elsewhere country and the Default Region. Needs the Seerr integration. If Seerr cannot be read, the user's Elsewhere country or the Default Region is used.`
           },
           {
             id: "ElsewhereSeasonProviders",
@@ -668,6 +678,22 @@
             desc: "Long-press anywhere on the player to temporarily play at 2x speed; release to return to normal speed. Beta, touch devices only."
           },
           {
+            id: "pipButtonEnabled",
+            prop: "PipButtonEnabled",
+            type: "toggle",
+            perUser: true,
+            label: "Show Picture-in-Picture Button in the Player",
+            desc: "Adds a Picture-in-Picture button to the player controls on touch devices where the player has none (browser support required)."
+          },
+          {
+            id: "jumpBackButtonEnabled",
+            prop: "JumpBackButtonEnabled",
+            type: "toggle",
+            perUser: true,
+            label: "Show Jump to Last Position Button in the Player",
+            desc: "Adds a button to the player controls that returns to the position before the last seek. Touch devices only."
+          },
+          {
             id: "showPlaybackRatingBadge",
             prop: "ShowPlaybackRatingBadge",
             type: "toggle",
@@ -694,7 +720,7 @@
             type: "toggle",
             perUser: true,
             label: "Auto-skip Intro",
-            desc: "Automatically skip detected intros. Requires the Intro Skipper plugin."
+            desc: "Automatically skip detected intros. Requires a media segment provider such as Intro Skipper or TheIntroDB."
           },
           {
             id: "autoSkipOutro",
@@ -702,7 +728,7 @@
             type: "toggle",
             perUser: true,
             label: "Auto-skip Outro",
-            desc: "Automatically skip detected outros (end credits). Requires the Intro Skipper plugin."
+            desc: "Automatically skip detected outros (end credits). Requires a media segment provider such as Intro Skipper or TheIntroDB."
           },
           {
             id: "autoSkipRecap",
@@ -710,7 +736,7 @@
             type: "toggle",
             perUser: true,
             label: "Auto-skip Recap",
-            desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper.'
+            desc: 'Automatically skip detected recaps ("previously on"). Requires a media segment provider such as Intro Skipper or TheIntroDB.'
           },
           {
             id: "autoSkipPreview",
@@ -718,7 +744,7 @@
             type: "toggle",
             perUser: true,
             label: "Auto-skip Preview",
-            desc: "Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper."
+            desc: "Automatically skip detected previews of what comes next. Requires a media segment provider such as Intro Skipper or TheIntroDB."
           },
           {
             id: "autoSkipCommercial",
@@ -726,7 +752,7 @@
             type: "toggle",
             perUser: true,
             label: "Auto-skip Commercial",
-            desc: "Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper."
+            desc: "Automatically skip detected commercials. Requires a media segment provider such as Intro Skipper or TheIntroDB."
           }
         ]
       },
@@ -2505,7 +2531,7 @@
         icon: "insights",
         class: "je-fieldset-wide",
         items: [
-          { type: "note", html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/community-analytics/" target="_blank" rel="noopener">what each option collects and why</a>.' },
+          { type: "note", html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/" target="_blank" rel="noopener">what each option collects and why</a>.' },
           {
             id: "analyticsEnabled",
             type: "toggle",
@@ -2704,6 +2730,7 @@
    *  { id: 'watchProgressDefaultMode', type: 'select' }
    *  { id: 'watchProgressTimeFormat', type: 'select' }
    *  { id: 'showFileSizes', type: 'toggle' }
+   *  { id: 'showItemBitrate', type: 'toggle' }
    *  { id: 'showAudioLanguages', type: 'toggle' }
    *  { id: 'removeContinueWatchingEnabled', type: 'toggle' }
    *  { id: 'useIcons', type: 'toggle' }
@@ -2725,6 +2752,7 @@
    *  { id: 'spoilerBlurArtwork', type: 'toggle' }
    *  { id: 'spoilerKeepMoviePosters', type: 'toggle' }
    *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
+   *  { id: 'spoilerKeepEpisodeThumbnails', type: 'toggle' }
    *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
    *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
    *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
@@ -2755,6 +2783,7 @@
    *  { id: 'mdblistRatingsShowOnItemDetails', type: 'toggle' }
    *  { id: 'mdblistRatingsShowPercentSymbol', type: 'toggle' }
    *  { id: 'mdblistRatingsScale', type: 'select' }
+   *  { id: 'mdblistRatingsScaleOnPosters', type: 'toggle' }
    *  { id: 'mdblistRatingsFetchEnabled', type: 'toggle' }
    *  { id: 'mdblistFetchReserve', type: 'number' }
    *  { id: 'mdblistRatingsAutoSyncEnabled', type: 'toggle' }
@@ -2788,6 +2817,8 @@
    *  { id: 'autoResumeEnabled', type: 'toggle' }
    *  { id: 'autoPipEnabled', type: 'toggle' }
    *  { id: 'longPress2xEnabled', type: 'toggle' }
+   *  { id: 'pipButtonEnabled', type: 'toggle' }
+   *  { id: 'jumpBackButtonEnabled', type: 'toggle' }
    *  { id: 'showPlaybackRatingBadge', type: 'toggle' }
    *  { id: 'pauseScreenEnabled', type: 'toggle' }
    *  { id: 'autoSkipIntro', type: 'toggle' }

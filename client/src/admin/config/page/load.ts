@@ -115,7 +115,8 @@ export function createLoad(m: LoadDeps) {
                 needControl(document.querySelector('#mdblistCriticRatingFallbackSource')).value = shown(config.MdblistCriticRatingFallbackSource || '');
                 m.displayCards.renderMdblistSourcesAdmin(config);
                 needInput(document.querySelector('#mdblistRatingsShowPercentSymbol')).checked = !!config.MdblistRatingsShowPercentSymbol;
-                needControl(document.querySelector('#mdblistRatingsScale')).value = ['10', '5'].includes(shown(config.MdblistRatingsScale)) ? shown(config.MdblistRatingsScale) : '100';
+                needControl(document.querySelector('#mdblistRatingsScale')).value = ['10', '5', 'source'].includes(shown(config.MdblistRatingsScale)) ? shown(config.MdblistRatingsScale) : '100';
+                needInput(document.querySelector('#mdblistRatingsScaleOnPosters')).checked = !!config.MdblistRatingsScaleOnPosters;
                 if (config.MdblistApiKey) m.misc.checkMdblistStatus();
                 needControl(document.querySelector('#jellyseerrUrls')).value = shown(config.JellyseerrUrls);
                 needControl(document.querySelector('#JellyseerrApiKey')).value = shown(config.JellyseerrApiKey);
@@ -340,6 +341,7 @@ export function createLoad(m: LoadDeps) {
                     ['spoilerBlurStrictRefresh',    'SpoilerBlurStrictRefresh',    false],
                     ['spoilerKeepMoviePosters',     'SpoilerKeepMoviePosters',     true],
                     ['spoilerKeepSeasonPosters',    'SpoilerKeepSeasonPosters',    false],
+                    ['spoilerKeepEpisodeThumbnails', 'SpoilerKeepEpisodeThumbnails', false],
                     ['spoilerBlurTrickplay',        'SpoilerBlurTrickplay',        true],
                     // Advanced per-category reveals. The master switch is off
                     // for existing installs; the category masks keep the

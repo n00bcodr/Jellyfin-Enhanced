@@ -46,8 +46,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Resolut
                 var score = value * 10 / maximum;
                 if (score < settings.RatingTagsMinScore) continue;
                 // Exact zero is the legacy unrated sentinel, including negative zero.
-                var text = id == "community" && value.Equals(0d) ? Dash : maximum <= 10
-                    ? JsText.ToFixed(value, 1)
+                var text = id == "community" && value.Equals(0d) ? Dash
+                    : settings.RatingScales?.Format(id, value, maximum) is { } scaled ? scaled
+                    : maximum <= 10 ? JsText.ToFixed(value, 1)
                     : JsText.MathRound(value).ToString(CultureInfo.InvariantCulture) + (id == "metacritic" ? "" : "%");
                 if (!Enum.TryParse<PosterRatingSource>(id, true, out var source)) continue;
                 tags.Add(new RatingTag(source, ScoreNumbers.Localize(text, settings.StatusCulture), value >= FreshThreshold,

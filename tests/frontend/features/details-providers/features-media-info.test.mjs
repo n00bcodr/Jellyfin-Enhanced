@@ -132,3 +132,18 @@ test('a failed lookup is not cached as a result: the next visit asks again and s
  episodeDown=false;h.container.replaceChildren();h.api.displayAudioLanguages('show',h.container);await h.settle();
  assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['de']);
 });
+
+
+test('bitrate chip shows the selected version\'s video bitrate and cycles to total on click',async t=>{
+ const h=setup(t);h.JE.helpers={getItemCached:async()=>({MediaSources:[{Id:'a',Bitrate:2000000},{Id:'b',Bitrate:12345678,MediaStreams:[{Type:'Video',BitRate:11000000}]}]})};
+ await h.api.displayItemBitrate('item',h.container,'b');const chip=h.container.querySelector('.mediaInfoItem-bitrate');
+ assert.equal(chip.textContent,'videocam11.0 Mbps');assert.equal(chip.title,'bitrate_video_tooltip');
+ chip.click();assert.equal(chip.textContent,'speed12.3 Mbps');assert.equal(chip.title,'bitrate_total_tooltip');assert.equal(h.JE.currentSettings.itemBitrateMode,'total');
+ chip.click();assert.equal(chip.textContent,'videocam11.0 Mbps');assert.equal(h.saved.length,2);
+ await h.api.displayItemBitrate('item',h.container,'a');const only=h.container.querySelector('.mediaInfoItem-bitrate');
+ assert.equal(h.container.children.length,1);assert.equal(only.textContent,'speed2.0 Mbps');only.click();assert.equal(h.saved.length,2,'nothing to switch to');
+});
+test('bitrate chip stays hidden when Jellyfin knows no bitrate',async t=>{
+ const h=setup(t);h.JE.helpers={getItemCached:async()=>({MediaSources:[{Id:'a'}]})};
+ await h.api.displayItemBitrate('item',h.container,'a');assert.equal(h.container.querySelector('.mediaInfoItem-bitrate').style.display,'none');
+});

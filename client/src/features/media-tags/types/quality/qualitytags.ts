@@ -3,12 +3,13 @@ import { isRecord, own, record, stringList, type JsonRecord } from '../../pipeli
 import type { TagCtx, TagSpec } from '../../pipeline/contract';
 import { CATEGORY_BY_KEY, EDITIONS, EDITION_PREFIX, audioOrder, codecOrder, dynamicRangeOrder, qualityCss, resolutionOrder, specialFormatOrder } from './quality-data';
 import { createQualityRules } from './quality-rules';
+import { isSingleItemFact } from './version-facts';
 
 /** A computed set of labels and everything that could make it stale. */
 interface QualityRecord extends JsonRecord {
     qualities: string[];
 }
-const CACHE_NAMING_VERSION = 26;
+const CACHE_NAMING_VERSION = 27;
 // /js/tags/qualitytags.js
 // Jellyfin Quality Tags
 // This is a modified version of the Jellyfin Quality Tags script by by BobHasNoSoul. - https://github.com/BobHasNoSoul/Jellyfin-Qualitytags/
@@ -271,7 +272,7 @@ export function createQualityTags(JE: TagRuntimeBridge) {
         const normalizedLabel = normalizeQualityLabel(label);
         const badge = document.createElement('div');
         const category = categorize(label);
-        const technical = category !== null && ['runtime', 'aspectRatio', 'frameRate', 'versions'].includes(category);
+        const technical = category !== null && ['runtime', 'aspectRatio', 'frameRate', 'versions', 'bitrate'].includes(category);
         const edition = label.startsWith(EDITION_PREFIX);
         const displayLabel = edition || technical ? label.slice(label.indexOf(':') + 1) : label;
         badge.textContent = edition ? editionLabel(displayLabel) : category === 'versions' ? versionsText(displayLabel) : category === 'runtime' ? runtimeText(displayLabel, false) : displayLabel;
@@ -499,7 +500,7 @@ export function createQualityTags(JE: TagRuntimeBridge) {
                     if (extras.firstEpisode) {
                         // A version count would describe the first episode, not the series or season.
                         qualities = getEnhancedQuality(extras.firstEpisode.MediaStreams, extras.firstEpisode.MediaSources, extras.firstEpisode)
-                            .filter(label => !label.startsWith('versions:'));
+                            .filter(label => !isSingleItemFact(label));
                     }
                 } else {
                     qualities = getEnhancedQuality(item.MediaStreams, item.MediaSources, item, false, srcId);
@@ -546,7 +547,7 @@ export function createQualityTags(JE: TagRuntimeBridge) {
                 const sd = record(entry.StreamData);
                 const representative = getEnhancedQuality(sd.Streams, sd.Sources, { Name: sd.ItemName, Path: sd.ItemPath, RunTimeTicks: sd.RunTimeTicks, Source: entry.Source, Edition: entry.Edition, DistinctQualities: sd.DistinctQualities }, false, srcId)
                     // A version count would describe the representative episode, not the series or season.
-                    .filter(label => !(entry.Type === 'Series' || entry.Type === 'Season') || !label.startsWith('versions:'));
+                    .filter(label => !(entry.Type === 'Series' || entry.Type === 'Season') || !isSingleItemFact(label));
                 const qualities = aggregateQualities(entry, representative);
                 serverQualityCache.set(itemId, { audioLang, srcId, qualities, entry, namingVersion: CACHE_NAMING_VERSION, legacyAudio: legacyFullAudio(), displayModeKey: displayModeKey(), aggregationPolicy: aggregationPolicy(), aggregationCategories: aggregationCategoriesKey() });
                 if (qualities.length > 0) insertOverlay(ctx, el, qualities);

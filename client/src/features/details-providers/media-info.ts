@@ -1,11 +1,11 @@
-/** Details-page media-info chips: watch progress, file size and audio languages. */
+/** Details-page media-info chips: watch progress, file size, bitrate and audio languages. */
 import { api, bridge, currentUserId, detailsContext, serverId } from './host';
 import type { ChipSelection, DetailsFeatures, MediaInfoBridge, MediaLanguage, VisitHandle } from './host';
 import { lookupItem } from './page';
 import { decodeDetailsItem, field, isRecord, list, num, str } from './wire';
 import type { DetailsItem, MediaStream } from './wire';
-import { formatSize, nextWatchProgressMode, progressIconSvg, resolveWatchProgressMode, watchProgressText } from './media-info-domain';
-import type { ItemStats, WatchProgress } from './media-info-domain';
+import { BITRATE_MODES, formatBitrate, formatSize, nextWatchProgressMode, progressIconSvg, resolveWatchProgressMode, watchProgressText } from './media-info-domain';
+import type { BitrateMode, ItemStats, WatchProgress } from './media-info-domain';
 import { navigateRoute, tagListRoute } from './links';
 
 const JE = bridge<MediaInfoBridge>('Media info chips');
@@ -287,6 +287,72 @@ async function displayItemSize(itemId: string, container: HTMLElement, mediaSour
         }
     };
     void performFetch();
+}
+
+/**
+ * The selected version's bitrate on a movie or episode page: the video stream's, with the whole file's on click
+ * (upstream 948f478f). A value Jellyfin does not know is left out of the cycle; the choice is remembered.
+ */
+async function displayItemBitrate(itemId: string, container: HTMLElement, mediaSourceId: string | null = null): Promise<void> {
+    const sourceKey = mediaSourceId || '';
+    const existing = container.querySelector<HTMLElement>('.mediaInfoItem-bitrate');
+    if (existing) {
+        if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) return;
+        existing.remove();
+    }
+
+    const requestEpoch = epochNow();
+    const chip = document.createElement('div');
+    chip.className = 'mediaInfoItem mediaInfoItem-bitrate';
+    chip.dataset.itemId = itemId;
+    chip.dataset.sourceId = sourceKey;
+    chip.style.display = 'flex';
+    chip.style.alignItems = 'center';
+    // Inserted first, so later observer runs are deduplicated.
+    container.appendChild(chip);
+
+    let item: DetailsItem | null = null;
+    try {
+        item = decodeDetailsItem(await lookupItem(JE.helpers, itemId, true));
+    } catch (error) {
+        console.error('🪼 Jellyfin Enhanced: Error fetching bitrate for ID %s:', itemId, error);
+    }
+    await nextFrame();
+    if (!isEpochCurrent(requestEpoch)) return;
+
+    const sources = item?.MediaSources || [];
+    const source = sources.find(s => s.Id === mediaSourceId) || sources[0];
+    const values: Record<BitrateMode, string | null> = {
+        video: formatBitrate(source?.MediaStreams?.find(s => s.Type === 'Video')?.BitRate),
+        total: formatBitrate(source?.Bitrate),
+    };
+    const modes = (Object.keys(BITRATE_MODES) as BitrateMode[]).filter(mode => values[mode]);
+    if (!modes.length) {
+        chip.style.display = 'none';
+        return;
+    }
+
+    const render = (mode: BitrateMode) => {
+        const { icon, title } = BITRATE_MODES[mode];
+        chip.dataset.type = mode;
+        chip.title = JE.t(title);
+        const glyph = document.createElement('span');
+        glyph.className = 'material-icons';
+        glyph.style.cssText = 'font-size: inherit; margin-right: 0.3em;';
+        glyph.textContent = icon;
+        chip.replaceChildren(glyph, values[mode] ?? '');
+    };
+    const saved = modes.find(mode => mode === JE.currentSettings?.itemBitrateMode);
+    render(saved ?? modes[0] ?? 'video');
+    if (modes.length < 2) return;
+    chip.style.cursor = 'pointer';
+    chip.addEventListener('click', () => {
+        const next = modes[(modes.indexOf(chip.dataset.type as BitrateMode) + 1) % modes.length] ?? 'video';
+        render(next);
+        const settings = JE.currentSettings ??= {};
+        settings.itemBitrateMode = next;
+        if (typeof JE.saveUserSettings === 'function') JE.saveUserSettings('settings.json', settings);
+    });
 }
 
 // Flag resolution is shared with the Language Tags overlay (core media-language).
@@ -630,6 +696,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
 // Shared with the details-page dispatcher (features-details-page.js).
 internal.displayWatchProgress = displayWatchProgress;
 internal.displayItemSize = displayItemSize;
+internal.displayItemBitrate = displayItemBitrate;
 internal.displayAudioLanguages = displayAudioLanguages;
 internal.prefetchItemStats = prefetchItemStats;
 internal.discardItemStatsPrefetch = discardItemStatsPrefetch;

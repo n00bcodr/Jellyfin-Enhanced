@@ -94,7 +94,7 @@ const POSTER_SAMPLE_ART: Readonly<Record<ChipKind, readonly [number, number, num
 interface HubTab { id: string; nameKey: string; shortKey?: string; admin?: boolean; icon: string }
 
 /** The user guide section behind each tab (docs/enhanced/tags.md headings). */
-const DOCS_URL = 'https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/';
+const DOCS_URL = 'https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/';
 const DOCS_ANCHORS = { layout: 'layouts', groups: 'tag-groups-order-position-limits', badges: 'badges-and-priority', rules: 'rules-and-locked-items', colours: 'tag-styles-and-css', server: 'server-side-tag-cache' };
 
 /** The guide anchor of a tab, if it has one. */

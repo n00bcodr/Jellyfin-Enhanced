@@ -20,13 +20,13 @@
     },
     "coreMaxRawBytes": 295000,
     "allFeaturesOnMaxShareOfManifestRaw": 0.45,
-    "groupMaxRawBytes": 110000
+    "groupMaxRawBytes": 116000
   },
   "measured": {
     "manifest": {
       "modules": 183,
-      "rawBytes": 2735914,
-      "gzipBytes": 755386
+      "rawBytes": 2766859,
+      "gzipBytes": 765232
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -42,8 +42,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 980676,
-        "gzipBytes": 282663
+        "rawBytes": 988597,
+        "gzipBytes": 285311
       },
       "defaults": {
         "groups": [
@@ -52,8 +52,8 @@
           "bookmarks-library"
         ],
         "modules": 32,
-        "rawBytes": 389929,
-        "gzipBytes": 107318
+        "rawBytes": 396429,
+        "gzipBytes": 109258
       },
       "tagsOnly": {
         "groups": [
@@ -63,16 +63,16 @@
           "bookmarks-library"
         ],
         "modules": 52,
-        "rawBytes": 857303,
-        "gzipBytes": 243501
+        "rawBytes": 865065,
+        "gzipBytes": 246164
       }
     },
-    "coreRawBytes": 286119,
+    "coreRawBytes": 291388,
     "largestOtherGroup": {
       "id": "player",
-      "rawBytes": 106759
+      "rawBytes": 111990
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3584
+    "allFeaturesOnShareOfManifestRaw": 0.3573
   },
   "history": [
     {
@@ -153,6 +153,85 @@
         "groupMaxRawBytes": 110000
       },
       "reason": "First budget for this tree, by upstream's rule: today's measured values plus about 3% headroom (bytes rounded up to the next thousand, modules up to the next whole module); allFeaturesOn must stay at or below 45% of the manifest's raw bytes. The scenarios load the same groups and module counts as upstream's budget; the bytes differ because this tree serves minified twins and folds some of upstream's modules into others. Before the split every page downloaded and ran the whole manifest, 2,735,914 raw bytes / 183 modules (minified)."
+    },
+    {
+      "date": "2026-12-21",
+      "change": "upstream sync: ports of upstream 6234fbec to d28591a9 (12.19.0.0), branch sync/auto-20261221-1056",
+      "measured": {
+        "manifest": {
+          "modules": 183,
+          "rawBytes": 2766859,
+          "gzipBytes": 765232
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 988597,
+            "gzipBytes": 285311
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks",
+              "bookmarks-library"
+            ],
+            "modules": 32,
+            "rawBytes": 396429,
+            "gzipBytes": 109258
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks",
+              "bookmarks-library"
+            ],
+            "modules": 52,
+            "rawBytes": 865065,
+            "gzipBytes": 246164
+          }
+        },
+        "coreRawBytes": 291388,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 111990
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3573
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 1011000,
+            "maxGzipBytes": 292000
+          },
+          "defaults": {
+            "maxModules": 33,
+            "maxRawBytes": 402000,
+            "maxGzipBytes": 111000
+          },
+          "tagsOnly": {
+            "maxModules": 54,
+            "maxRawBytes": 884000,
+            "maxGzipBytes": 251000
+          }
+        },
+        "coreMaxRawBytes": 295000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 116000
+      },
+      "reason": "The player group went 1,990 bytes over the 110,000-byte per-group ceiling (111,990): upstream e9f24edd adds the optional Picture-in-Picture and Jump to Last Position buttons to the player, and upstream raised its own ceiling for them in the same commit (270,000 to 279,000 bytes on its unminified files). The ceiling is the new size plus about 3% headroom, rounded up to the next thousand, by this file's rule; every other limit is unchanged, and every scenario and core stay within theirs (measured with node scripts/bundle-budgets.mjs on 0e11c95b6)."
     }
   ]
 }

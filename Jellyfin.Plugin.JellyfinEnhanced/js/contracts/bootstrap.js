@@ -1508,6 +1508,9 @@
           "AwardsTagsPosition": {
             "type": "string"
           },
+          "BitrateTagOrder": {
+            "type": "integer"
+          },
           "BookmarksEnabled": {
             "type": "boolean"
           },
@@ -1845,6 +1848,9 @@
           "JellyseerrUseMoreInfoModal": {
             "type": "boolean"
           },
+          "JumpBackButtonEnabled": {
+            "type": "boolean"
+          },
           "LanguageTagsCountBadge": {
             "type": "string"
           },
@@ -1945,11 +1951,17 @@
           "MdblistRatingsScale": {
             "type": "string"
           },
+          "MdblistRatingsScaleOnPosters": {
+            "type": "boolean"
+          },
           "MdblistRatingsShowOnItemDetails": {
             "type": "boolean"
           },
           "MdblistRatingsShowPercentSymbol": {
             "type": "boolean"
+          },
+          "MdblistRatingsSourceScales": {
+            "type": "string"
           },
           "MdblistRatingsSources": {
             "type": "string"
@@ -1967,6 +1979,9 @@
             "type": "boolean"
           },
           "PeopleTagsEnabled": {
+            "type": "boolean"
+          },
+          "PipButtonEnabled": {
             "type": "boolean"
           },
           "PluginIconsEnabled": {
@@ -2116,6 +2131,9 @@
           "ShowAwards": {
             "type": "boolean"
           },
+          "ShowBitrateTag": {
+            "type": "boolean"
+          },
           "ShowCollectionsInSearch": {
             "type": "boolean"
           },
@@ -2135,6 +2153,9 @@
             "type": "boolean"
           },
           "ShowFrameRateTag": {
+            "type": "boolean"
+          },
+          "ShowItemBitrate": {
             "type": "boolean"
           },
           "ShowLetterboxdLinkAsText": {
@@ -2508,6 +2529,7 @@
           "AwardsTagsLetterboxd",
           "AwardsTagsOscar",
           "AwardsTagsPosition",
+          "BitrateTagOrder",
           "BookmarksEnabled",
           "BookmarksUseCustomTabs",
           "BookmarksUseNativeTab",
@@ -2617,6 +2639,7 @@
           "JellyseerrSingleSeasonRequestOnly",
           "JellyseerrUrlMappings",
           "JellyseerrUseMoreInfoModal",
+          "JumpBackButtonEnabled",
           "LanguageTagsCountBadge",
           "LanguageTagsEnabled",
           "LanguageTagsMergeRegions",
@@ -2648,14 +2671,17 @@
           "MdblistEnabled",
           "MdblistRatingsEnabled",
           "MdblistRatingsScale",
+          "MdblistRatingsScaleOnPosters",
           "MdblistRatingsShowOnItemDetails",
           "MdblistRatingsShowPercentSymbol",
+          "MdblistRatingsSourceScales",
           "MdblistRatingsSources",
           "MetadataIconsEnabled",
           "NativePosterTagsEnabled",
           "PauseScreenDelaySeconds",
           "PauseScreenEnabled",
           "PeopleTagsEnabled",
+          "PipButtonEnabled",
           "PluginIconsEnabled",
           "QualityAudioDisplayMode",
           "QualityHdrDisplayMode",
@@ -2703,6 +2729,7 @@
           "ShowAudioInfoTag",
           "ShowAudioLanguages",
           "ShowAwards",
+          "ShowBitrateTag",
           "ShowCollectionsInSearch",
           "ShowDownloadsInRequests",
           "ShowDynamicRangeTag",
@@ -2710,6 +2737,7 @@
           "ShowElsewhereOnJellyseerr",
           "ShowFileSizes",
           "ShowFrameRateTag",
+          "ShowItemBitrate",
           "ShowLetterboxdLinkAsText",
           "ShowLowQualitySourceTag",
           "ShowPlaybackRatingBadge",
@@ -3256,6 +3284,16 @@
           "AwardsTagsPosition": {
             "type": "string"
           },
+          "BitrateTagOrder": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "CalendarDefaultViewMode": {
             "type": "string"
           },
@@ -3317,6 +3355,12 @@
             "type": "string"
           },
           "IsAdmin": {
+            "type": "boolean"
+          },
+          "ItemBitrateMode": {
+            "type": "string"
+          },
+          "JumpBackButtonEnabled": {
             "type": "boolean"
           },
           "LanguageTagsCountBadge": {
@@ -3399,6 +3443,9 @@
             "type": "boolean"
           },
           "PeopleTagsEnabled": {
+            "type": "boolean"
+          },
+          "PipButtonEnabled": {
             "type": "boolean"
           },
           "QualityAudioDisplayMode": {
@@ -3591,6 +3638,16 @@
           "ShowAudioLanguages": {
             "type": "boolean"
           },
+          "ShowBitrateTag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ShowDynamicRangeTag": {
             "type": "boolean"
           },
@@ -3616,6 +3673,9 @@
                 "type": "null"
               }
             ]
+          },
+          "ShowItemBitrate": {
+            "type": "boolean"
           },
           "ShowLowQualitySourceTag": {
             "anyOf": [
@@ -3926,6 +3986,7 @@
           "AutoSkipRecap",
           "AwardsTagsEnabled",
           "AwardsTagsPosition",
+          "BitrateTagOrder",
           "CalendarDefaultViewMode",
           "CalendarDisplayMode",
           "CustomSubtitleBgColor",
@@ -3940,6 +4001,8 @@
           "GenreTagsEnabled",
           "GenreTagsPosition",
           "IsAdmin",
+          "ItemBitrateMode",
+          "JumpBackButtonEnabled",
           "LanguageTagsCountBadge",
           "LanguageTagsEnabled",
           "LanguageTagsPosition",
@@ -3957,6 +4020,7 @@
           "PauseScreenDelaySeconds",
           "PauseScreenEnabled",
           "PeopleTagsEnabled",
+          "PipButtonEnabled",
           "QualityAudioDisplayMode",
           "QualityHdrDisplayMode",
           "QualityHideSdr",
@@ -3996,10 +4060,12 @@
           "ShowAspectRatioTag",
           "ShowAudioInfoTag",
           "ShowAudioLanguages",
+          "ShowBitrateTag",
           "ShowDynamicRangeTag",
           "ShowEditionTag",
           "ShowFileSizes",
           "ShowFrameRateTag",
+          "ShowItemBitrate",
           "ShowLowQualitySourceTag",
           "ShowRatingInPlayer",
           "ShowResolutionTag",
@@ -4299,6 +4365,16 @@
           "AwardsTagsPosition": {
             "type": "string"
           },
+          "BitrateTagOrder": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "CalendarDefaultViewMode": {
             "type": "string"
           },
@@ -4358,6 +4434,12 @@
           },
           "GenreTagsPosition": {
             "type": "string"
+          },
+          "ItemBitrateMode": {
+            "type": "string"
+          },
+          "JumpBackButtonEnabled": {
+            "type": "boolean"
           },
           "LanguageTagsCountBadge": {
             "type": "string"
@@ -4439,6 +4521,9 @@
             "type": "boolean"
           },
           "PeopleTagsEnabled": {
+            "type": "boolean"
+          },
+          "PipButtonEnabled": {
             "type": "boolean"
           },
           "QualityAudioDisplayMode": {
@@ -4631,6 +4716,16 @@
           "ShowAudioLanguages": {
             "type": "boolean"
           },
+          "ShowBitrateTag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ShowDynamicRangeTag": {
             "type": "boolean"
           },
@@ -4656,6 +4751,9 @@
                 "type": "null"
               }
             ]
+          },
+          "ShowItemBitrate": {
+            "type": "boolean"
           },
           "ShowLowQualitySourceTag": {
             "anyOf": [
@@ -4966,6 +5064,7 @@
           "AutoSkipRecap",
           "AwardsTagsEnabled",
           "AwardsTagsPosition",
+          "BitrateTagOrder",
           "CalendarDefaultViewMode",
           "CalendarDisplayMode",
           "CustomSubtitleBgColor",
@@ -4979,6 +5078,8 @@
           "FrameRateTagOrder",
           "GenreTagsEnabled",
           "GenreTagsPosition",
+          "ItemBitrateMode",
+          "JumpBackButtonEnabled",
           "LanguageTagsCountBadge",
           "LanguageTagsEnabled",
           "LanguageTagsPosition",
@@ -4996,6 +5097,7 @@
           "PauseScreenDelaySeconds",
           "PauseScreenEnabled",
           "PeopleTagsEnabled",
+          "PipButtonEnabled",
           "QualityAudioDisplayMode",
           "QualityHdrDisplayMode",
           "QualityHideSdr",
@@ -5035,10 +5137,12 @@
           "ShowAspectRatioTag",
           "ShowAudioInfoTag",
           "ShowAudioLanguages",
+          "ShowBitrateTag",
           "ShowDynamicRangeTag",
           "ShowEditionTag",
           "ShowFileSizes",
           "ShowFrameRateTag",
+          "ShowItemBitrate",
           "ShowLowQualitySourceTag",
           "ShowRatingInPlayer",
           "ShowResolutionTag",

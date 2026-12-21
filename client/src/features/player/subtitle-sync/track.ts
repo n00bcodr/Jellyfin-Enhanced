@@ -127,10 +127,33 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
         if (!isCurrent(state)) return null;
         const itemId = session?.NowPlayingItem.Id;
         const hint = itemHint(state.video);
-        if (!session || !itemId || (hint && hint !== normalizeId(itemId))) return { error: 'session' };
+        // No session of this page's own (a wrapper may report under another device id), or one for
+        // another item: ask the page instead (upstream 91b343a8).
+        if (!session || !itemId || (hint && hint !== normalizeId(itemId))) return resolveFromPage(state, hint);
         const index = typeof session.PlayState.SubtitleStreamIndex === 'number' ? session.PlayState.SubtitleStreamIndex : -1;
         if (index < 0) return { error: 'none' };
-        const mediaSourceId = session.PlayState.MediaSourceId || itemId;
+        return describeTrack(state, itemId, session.PlayState.MediaSourceId || itemId, index, session);
+    }
+
+    /**
+     * Resolves the playing subtitle track without the server's session: the item comes from the page's
+     * URLs or the OSD's favorite button (an HLS source names no item), the track from the checked row of
+     * jellyfin-web's subtitle menu.
+     */
+    async function resolveFromPage(state: LookupState, hint: string | null): Promise<TrackAnswer | null> {
+        const itemId = hint || normalizeId(document.querySelector('.videoOsdBottom .btnUserRating[data-id]')?.getAttribute('data-id'));
+        const read = ctx.own.player?.readActiveSubtitleIndex;
+        if (!itemId || typeof read !== 'function') return { error: 'session' };
+        const index = await read();
+        if (!isCurrent(state)) return null;
+        if (index === null) return { error: 'session' };
+        if (index < 0) return { error: 'none' };
+        const mediaSourceId = ctx.own.player?.getActiveMediaSourceId?.(state.video) || itemId;
+        return describeTrack(state, itemId, mediaSourceId, index, null);
+    }
+
+    /** Describes a known track (its stream, for the label and the image check). */
+    async function describeTrack(state: LookupState, itemId: string, mediaSourceId: string, index: number, session: PlayingSession | null): Promise<TrackAnswer | null> {
         let stream: Stream | null = null;
         try {
             const userId = currentUserId();
@@ -144,7 +167,7 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
             console.warn('🪼 Jellyfin Enhanced: subtitle sync item lookup failed', err);
         }
         if (!isCurrent(state)) return null;
-        if (!stream) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
+        if (!stream && session) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
         if (stream && stream.IsTextSubtitleStream === false) return { error: 'image', stream };
         return { itemId, mediaSourceId, index, stream };
     }

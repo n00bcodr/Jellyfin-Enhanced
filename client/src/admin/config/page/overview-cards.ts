@@ -17,7 +17,8 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             { key: 'fileTransformation', name: 'File Transformation', icon: 'transform',       url: 'https://github.com/IAmParadox27/jellyfin-plugin-file-transformation', purpose: 'Required by Custom Tabs, Plugin Pages, and other plugins that modify the web client.', getFlag: function(){ return m.plugins.hasFileTransformation; } },
             { key: 'pluginPages',        name: 'Plugin Pages',        icon: 'view_list',       url: 'https://github.com/IAmParadox27/jellyfin-plugin-pages',               purpose: 'Sidebar pages for Bookmarks, Hidden Content, Requests, Calendar.',                   getFlag: function(){ return m.plugins.hasPluginPages; } },
             { key: 'customTabs',         name: 'Custom Tabs',         icon: 'tab',             url: 'https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs',         purpose: 'Home-page tab entries for Bookmarks, Hidden Content, Requests, Calendar.',          getFlag: function(){ return m.plugins.hasCustomTabs; } },
-            { key: 'introSkipper',       name: 'Intro Skipper',       icon: 'skip_next',       url: 'https://github.com/intro-skipper/intro-skipper',                      purpose: 'Source of timestamps for Auto-skip Intro / Auto-skip Outro.',                        getFlag: function(){ return m.plugins.hasIntroSkipper; } },
+            { key: 'introSkipper',       name: 'Intro Skipper',       icon: 'skip_next',       url: 'https://github.com/intro-skipper/intro-skipper',                      purpose: 'Source of timestamps for Auto-skip. Either this or TheIntroDB is enough.',           getFlag: function(){ return m.plugins.hasIntroSkipper; } },
+            { key: 'theIntroDb',         name: 'TheIntroDB',          icon: 'skip_next',       url: 'https://github.com/TheIntroDB/jellyfin-plugin',                      purpose: 'Source of timestamps for Auto-skip. Either this or Intro Skipper is enough.',         getFlag: function(){ return m.plugins.hasTheIntroDb; } },
             { key: 'inPlayerEpisodePreview', name: 'In-Player Episode Preview', icon: 'movie_filter', url: 'https://github.com/Namo2/InPlayerEpisodePreview',            purpose: 'Enables the in-player Episode Preview keyboard shortcut.',                           getFlag: function(){ return m.plugins.hasInPlayerEpisodePreview; } },
             { key: 'kefinTweaks',        name: 'KefinTweaks',         icon: 'bookmark_border', url: 'https://github.com/ranaldsgift/KefinTweaks',                          purpose: 'Renders the Watchlist UI in Jellyfin. Required to view watchlisted items from the Seerr Watchlist features. Installs as a web-mod (not a normal plugin), detected via its injected scripts.', getFlag: function(){ return m.plugins.hasKefinTweaks; } }
         ];
@@ -160,10 +161,12 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             feat('Age Rating on Playback Start', bool('showPlaybackRatingBadge'), 'playback', 'Enabled');
             feat('Long press for 2x speed', bool('longPress2xEnabled'), 'playback', 'Enabled (touch devices)');
             feat('Subtitle sync button', bool('subtitleSyncButtonEnabled'), 'playback', 'Enabled');
+            feat('Picture-in-Picture button', bool('pipButtonEnabled'), 'playback', 'Enabled');
+            feat('Jump to last position button', bool('jumpBackButtonEnabled'), 'playback', 'Enabled');
             var autoSkip = ['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'].some(function(t) { return bool('autoSkip' + t); });
-            var autoSkipWarn = autoSkip && m.plugins.hasIntroSkipper !== true;
+            var autoSkipWarn = autoSkip && m.plugins.hasIntroSkipper !== true && m.plugins.hasTheIntroDb !== true;
             feat('Auto-skip segments', autoSkip, 'playback',
-                autoSkipWarn ? 'Enabled but Intro Skipper plugin is missing' : 'Enabled',
+                autoSkipWarn ? 'Enabled but neither Intro Skipper nor TheIntroDB is installed' : 'Enabled',
                 autoSkipWarn);
             var tabSwitch = bool('autoPauseEnabled') || bool('autoResumeEnabled') || bool('autoPipEnabled');
             feat('Tab-switch actions', tabSwitch, 'playback', 'Auto-pause / resume / PiP');

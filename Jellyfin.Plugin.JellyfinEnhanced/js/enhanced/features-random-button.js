@@ -93,9 +93,10 @@
     if (!Array.isArray(value)) return void 0;
     return value.filter(isRecord).map((stream) => {
       const result = {};
-      const type = str(stream.Type), language = str(stream.Language);
+      const type = str(stream.Type), language = str(stream.Language), bitRate = num(stream.BitRate);
       if (type !== void 0) result.Type = type;
       if (language !== void 0) result.Language = language;
+      if (bitRate !== void 0) result.BitRate = bitRate;
       return result;
     });
   }
@@ -103,9 +104,10 @@
     if (!Array.isArray(value)) return void 0;
     return value.map((source) => {
       const result = {};
-      const id = str(field(source, "Id")), streams = decodeStreams(field(source, "MediaStreams"));
+      const id = str(field(source, "Id")), streams = decodeStreams(field(source, "MediaStreams")), bitrate = num(field(source, "Bitrate"));
       if (id !== void 0) result.Id = id;
       if (streams !== void 0) result.MediaStreams = streams;
+      if (bitrate !== void 0) result.Bitrate = bitrate;
       return result;
     });
   }

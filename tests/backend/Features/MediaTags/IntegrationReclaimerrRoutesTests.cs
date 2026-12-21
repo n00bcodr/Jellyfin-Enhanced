@@ -219,6 +219,37 @@ public sealed class IntegrationReclaimerrRoutesTests : IDisposable
         }
     }
 
+    // Upstream 2c43ac44: a season listed beside its series is marked `within` (the page's total counts it once), and a season
+    // with no size from the removal tool is sized from its own episodes' files, found through its show.
+    [Fact]
+    public async Task A_season_listed_beside_its_series_is_within_it_and_a_season_is_sized_from_its_own_episodes()
+    {
+        var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = show.Id };
+        var alone = new Season { Id = Guid.NewGuid(), Name = "Season 9", SeriesId = Guid.NewGuid() };
+        _items.AddRange(new BaseItem[] { show, season, alone });
+        var episodes = new List<BaseItem>
+        {
+            new Episode { Id = Guid.NewGuid(), SeasonId = season.Id, SeriesId = show.Id, Size = 1_000 },
+            new Episode { Id = Guid.NewGuid(), SeasonId = Guid.NewGuid(), SeriesId = show.Id, Size = 2_000 },
+        };
+        _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.AncestorIds.Length > 0))).Returns(episodes);
+        using var server = new Reclaimerr();
+        // (This tree's Reclaimerr feed takes no season scope yet, so the seasons come as series entries: the route reads the item.)
+        server.Routes[Feed] = (200, Page(Entry(1, show.Id, "series", null), Entry(2, season.Id, "series", null), Entry(3, alone.Id, "series", null)));
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            Assert.True(await leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            var (_, viewer, users) = People();
+            var items = Answer(await ControllerAs(viewer, false, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("items").EnumerateArray()
+                .ToDictionary(i => i.GetProperty("id").GetString()!, i => (Within: i.GetProperty("within").GetBoolean(), Size: i.GetProperty("size").ValueKind == JsonValueKind.Null ? (long?)null : i.GetProperty("size").GetInt64()));
+            Assert.Equal((false, (long?)3_000), items[show.Id.ToString("N")]);
+            Assert.Equal((true, (long?)1_000), items[season.Id.ToString("N")]);
+            Assert.Equal((false, (long?)null), items[alone.Id.ToString("N")]);
+        }
+    }
+
     // Upstream da3d9ee9: an administrator is told why the requests could not be read (Reclaimerr's own reason, or that it did not
     // answer in time), anyone else only that they could not; neither the reason, the grace period nor the list's source reaches
     // a user who is not an administrator, whose list does not ask Reclaimerr for the grace period at all.

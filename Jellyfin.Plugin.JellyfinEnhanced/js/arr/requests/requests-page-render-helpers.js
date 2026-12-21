@@ -195,9 +195,10 @@
       if (days < 30) return JE.t?.("requests_days_ago")?.replace("{days}", String(days)) || `${days}d ago`;
       return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
     }
+    const calendarDate = (value) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
     function formatFutureReleaseDate(dateStr) {
       if (!dateStr) return null;
-      const date = new Date(dateStr);
+      const date = calendarDate(dateStr);
       if (isNaN(date.getTime())) return null;
       const now = /* @__PURE__ */ new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -240,7 +241,7 @@
     function hasFutureReleaseDate(item) {
       const releaseDate = item.type === "tv" ? item.nextAirDate : item.digitalReleaseDate || item.theatricalReleaseDate;
       if (!releaseDate) return false;
-      const date = new Date(releaseDate);
+      const date = calendarDate(releaseDate);
       if (isNaN(date.getTime())) return false;
       const now = /* @__PURE__ */ new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());

@@ -1,5 +1,6 @@
 import { featureContext, type FeatureContext, type SaveOptions } from '../../host/context';
 import type { BootstrapArrInstance, BootstrapPrivateConfig, BootstrapPublicConfig, ElsewhereSettings } from '../../contracts/generated';
+import type { SeerrApiFacade } from '../seerr/public-api';
 
 /**
  * Host boundary for the details-page provider features. Each entry names the
@@ -138,7 +139,7 @@ export interface MediaLanguage {
     displayName(code: string): string;
 }
 export interface DisplaySettings {
-    showWatchProgress?: boolean; showFileSizes?: boolean; showAudioLanguages?: boolean;
+    showWatchProgress?: boolean; showFileSizes?: boolean; showItemBitrate?: boolean; itemBitrateMode?: string; showAudioLanguages?: boolean;
     peopleTagsEnabled?: boolean; watchProgressMode?: string; watchProgressTimeFormat?: string;
     reviewsExpandedByDefault?: boolean;
 }
@@ -148,6 +149,7 @@ export interface ChipSelection { watchProgress: boolean; fileSize: boolean }
 export interface DetailsFeatures {
     displayWatchProgress?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     displayItemSize?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
+    displayItemBitrate?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     displayAudioLanguages?(itemId: string, container: HTMLElement, mediaSourceId?: string | null): Promise<void>;
     prefetchItemStats?(itemId: string, mediaSourceId: string | null, chips: ChipSelection, visit: VisitHandle): void;
     discardItemStatsPrefetch?(visit: VisitHandle): void;
@@ -172,7 +174,9 @@ export interface MediaInfoBridge {
 export interface SpoilerStateProbe { hasAnyState?(): boolean }
 export interface ReleaseBridge {
     session?: DetailsSession;
-    pluginConfig?: Pub<'DEFAULT_REGION'>;
+    pluginConfig?: Pub<'DEFAULT_REGION' | 'ElsewhereUseSeerrRegion' | 'JellyseerrEnabled'>;
+    /** The user's saved Elsewhere choices (`Region`: their country). */
+    userConfig?: { elsewhere?: unknown };
     helpers?: ItemCacheHelper & { addCSS?(id: string, css: string): void };
     core?: { api?: { manager?: ConcurrencyManager } };
     t: Translate;
@@ -247,6 +251,8 @@ export interface DetailsPeers {
     invalidateUserReviewTagCache(tmdbKey: string): void;
     /** media-tags' people tags, for the details page's visits (step C4). */
     peopleTags: PeopleTagsInternals;
+    /** Seerr's API facade: the user's Seerr streaming region, for release dates. */
+    jellyseerrAPI: Pick<SeerrApiFacade, 'getStreamingRegion'>;
 }
 export type DetailsContext<Core extends object> = FeatureContext<DetailsOwn, DetailsPeers, Core>;
 /** The feature context around an entry's bridge slice. Its own facades stay on that bridge. */
@@ -269,7 +275,7 @@ export interface AwardsBridge {
     initializeAwardsScript?: () => void;
 }
 export interface MdblistBridge {
-    pluginConfig?: Pub<'MdblistRatingsEnabled' | 'MdblistRatingsShowOnItemDetails' | 'MdblistRatingsSources' | 'MdblistRatingsShowPercentSymbol' | 'MdblistRatingsScale'>;
+    pluginConfig?: Pub<'MdblistRatingsEnabled' | 'MdblistRatingsShowOnItemDetails' | 'MdblistRatingsSources' | 'MdblistRatingsShowPercentSymbol' | 'MdblistRatingsScale' | 'MdblistRatingsSourceScales'>;
     escapeHtml?(value: string): string;
     core: { api: PluginApi & { manager: CacheManager } };
     cdn: CdnUrls;

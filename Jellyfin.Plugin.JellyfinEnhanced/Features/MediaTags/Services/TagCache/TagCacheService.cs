@@ -339,8 +339,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // per-version quality facts and the series quality summaries.
         // v52 gives a BoxSet its newest member's added date (LatestEpisodeAdded / LatestEpisodeId) for "Just Added".
         // (It skips 11-51: development builds of the redesign wrote snapshots with those numbers.)
+        // v53 stores each version's total bitrate (TagMediaSource.Bitrate) for the Bitrate quality chip.
         // A schema mismatch discards the stale cache so it can be rebuilt.
-        internal const int CurrentCacheSchemaVersion = 52;
+        internal const int CurrentCacheSchemaVersion = 53;
 
         // Page size for hydrating library items during full builds and
         // reconciliation. Fetching the whole library with one GetItemList call
@@ -3313,11 +3314,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 namingTags = MediaNamingTags.Detect(item.Path, mediaSources, item.Name, item.OriginalTitle);
                 foreach (var source in mediaSources)
                 {
-                    // A source's Name is normally its file name without the
-                    // extension. qualitytags.js only ever reads Name and Path
-                    // into the same word-boundary regex signals, so a Name the
-                    // Path already contains is dropped; one that says more
-                    // (a version label) is kept.
+                    // A source's Name is normally its file name without the extension. qualitytags.js only ever
+                    // reads Name and Path into the same word-boundary regex signals, so a Name the Path already
+                    // contains is dropped; one that says more (a version label) is kept.
                     var sourceName = MediaNamingTags.FileName(source.Name);
                     if (!string.IsNullOrEmpty(source.Path)
                         && string.Equals(sourceName, Path.GetFileNameWithoutExtension(MediaNamingTags.FileName(source.Path)), StringComparison.Ordinal))
@@ -3335,6 +3334,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         Path = string.IsNullOrEmpty(source.Path) ? null : MediaNamingTags.FileName(source.Path),
                         Name = sourceName,
                         Is3D = source.Video3DFormat != null ? true : null,
+                        Bitrate = source.Bitrate,
                         Revision = MediaRevision(source),
                     });
 

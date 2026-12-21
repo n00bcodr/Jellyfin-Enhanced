@@ -34,6 +34,8 @@ public sealed class BootstrapPublicConfig
     public required bool AutoSkipCommercial { get; init; }
     public required bool LongPress2xEnabled { get; init; }
     public required bool SubtitleSyncButtonEnabled { get; init; }
+    public required bool PipButtonEnabled { get; init; }
+    public required bool JumpBackButtonEnabled { get; init; }
     public required bool RandomButtonEnabled { get; init; }
     public required bool RandomIncludeMovies { get; init; }
     public required bool RandomIncludeShows { get; init; }
@@ -43,6 +45,7 @@ public sealed class BootstrapPublicConfig
     public required string WatchProgressDefaultMode { get; init; }
     public required string WatchProgressTimeFormat { get; init; }
     public required bool ShowFileSizes { get; init; }
+    public required bool ShowItemBitrate { get; init; }
     public required bool RemoveContinueWatchingEnabled { get; init; }
     public required bool ShowAudioLanguages { get; init; }
     public required List<Shortcut> Shortcuts { get; init; }
@@ -62,6 +65,8 @@ public sealed class BootstrapPublicConfig
     public required string MdblistRatingsSources { get; init; }
     public required bool MdblistRatingsShowPercentSymbol { get; init; }
     public required string MdblistRatingsScale { get; init; }
+    public required string MdblistRatingsSourceScales { get; init; }
+    public required bool MdblistRatingsScaleOnPosters { get; init; }
     public required bool ShowReleaseDates { get; init; }
     public required bool ShowUserRatingOnPosters { get; init; }
     public required bool ShowUserRatingDash { get; init; }
@@ -78,11 +83,13 @@ public sealed class BootstrapPublicConfig
     public required bool ShowEditionTag { get; init; }
     public required bool ShowRuntimeTag { get; init; }
     public required bool ShowVersionsTag { get; init; }
+    public required bool ShowBitrateTag { get; init; }
     public required bool ShowAspectRatioTag { get; init; }
     public required bool ShowFrameRateTag { get; init; }
     public required int EditionTagOrder { get; init; }
     public required int RuntimeTagOrder { get; init; }
     public required int VersionsTagOrder { get; init; }
+    public required int BitrateTagOrder { get; init; }
     public required int AspectRatioTagOrder { get; init; }
     public required int FrameRateTagOrder { get; init; }
     public required bool ShowLowQualitySourceTag { get; init; }

@@ -1572,7 +1572,7 @@
     { id: "badges", icon: "new_releases", nameKey: "Status badges", shortKey: "Badges", descKey: "Which status badges new users start with, and how long a title counts as new.", lead: "card" },
     { id: "server", icon: "dns", nameKey: "Server", descKey: "The tag data the server keeps, and tags drawn into poster images for other apps.", lead: "card" }
   ];
-  var DOCS_URL = "https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/";
+  var DOCS_URL = "https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/";
   var DOCS_ANCHORS = { overview: "set-up-your-tags", layout: "layouts", groups: "tag-groups-order-position-limits", rules: "rules-and-locked-items", colours: "tag-styles-and-css", badges: "badges-and-priority", server: "server-side-tag-cache" };
   var SEEDED_KEYS = [
     "QualityTagsEnabled",
@@ -1588,6 +1588,8 @@
     "FrameRateTagOrder",
     "ShowVersionsTag",
     "VersionsTagOrder",
+    "ShowBitrateTag",
+    "BitrateTagOrder",
     "ShowLowQualitySourceTag",
     "ShowDynamicRangeTag",
     "ShowSpecialFormatTag",

@@ -182,7 +182,13 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         for (let element: HTMLElement | null = currentHeader; element && element !== currentRow; element = element.parentElement) path.unshift(element);
         let parent: HTMLElement = currentRow;
         for (const element of path) {
-            const siblings = [...parent.children].filter(child => child !== element && inFlow(child) && rendered(child));
+            // A sibling wrapped onto its own line (e.g. KefinTweaks breadcrumbs, upstream #1132) takes no width here.
+            const line = element.getBoundingClientRect();
+            const siblings = [...parent.children].filter(child => {
+                if (child === element || !inFlow(child) || !rendered(child)) return false;
+                const box = child.getBoundingClientRect();
+                return !(line.height > 0 && (box.top >= line.bottom || box.bottom <= line.top));
+            });
             available -= siblings.reduce((width, sibling) => width + occupiedWidth(sibling), 0);
             available -= number(getComputedStyle(parent).columnGap) * siblings.length;
             const css = getComputedStyle(element);

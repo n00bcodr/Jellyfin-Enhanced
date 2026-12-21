@@ -1,4 +1,4 @@
-/** Pure formatting for the details-page watch-progress / file-size chips. */
+/** Pure formatting for the details-page watch-progress / file-size / bitrate chips. */
 
 export interface WatchProgress { progress: number; totalPlaybackTicks: number; totalRuntimeTicks: number }
 export type WatchProgressMode = 'percentage' | 'time' | 'remaining';
@@ -12,6 +12,20 @@ export function formatSize(bytes: number): string {
     const formattedSize = parseFloat((bytes / Math.pow(k, i)).toFixed(2));
     return `${formattedSize} ${sizes[i]}`;
 }
+
+/** Total bitrate in Mbps with one decimal, or in kbps below 1 Mbps (as the Bitrate quality tag); null when unknown. */
+export function formatBitrate(bitsPerSecond: unknown): string | null {
+    const value = Number(bitsPerSecond);
+    if (!Number.isFinite(value) || value < 1000) return null;
+    return value >= 1000000 ? `${(value / 1000000).toFixed(1)} Mbps` : `${Math.round(value / 1000)} kbps`;
+}
+
+/** The bitrate chip's modes in click order: the video stream's, then the whole file's. */
+export const BITRATE_MODES = {
+    video: { icon: 'videocam', title: 'bitrate_video_tooltip' },
+    total: { icon: 'speed', title: 'bitrate_total_tooltip' },
+} as const;
+export type BitrateMode = keyof typeof BITRATE_MODES;
 
 /** Ticks (100 ns) as "1h 5m", or in the "long" format "1y 2mo" / "3d 4h". */
 export function timeString(ticks: number, format: string): string {

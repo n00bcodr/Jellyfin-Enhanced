@@ -15,8 +15,9 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             randomButtonEnabled: true,
             randomIncludeMovies: true, randomIncludeShows: true, randomUnwatchedOnly: false,
             randomScopeCurrentContainer: false, randomSourceId: '',
-            showWatchProgress: false, showFileSizes: false, showAudioLanguages: true, removeContinueWatchingEnabled: false,
+            showWatchProgress: false, showFileSizes: false, showItemBitrate: false, showAudioLanguages: true, removeContinueWatchingEnabled: false,
             watchProgressMode: 'percentage',
+            itemBitrateMode: 'video',
             watchProgressTimeFormat: 'hours',
             pauseScreenEnabled: true,
             pauseScreenDelaySeconds: 5,
@@ -25,7 +26,7 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             showResolutionTag: true, showSourceTag: true, showDynamicRangeTag: true, showSpecialFormatTag: true, showVideoCodecTag: true, showAudioInfoTag: true,
             // Source and edition preferences.
             showEditionTag: true, editionTagOrder: 7,
-            showRuntimeTag: false, runtimeTagOrder: 8, showAspectRatioTag: false, aspectRatioTagOrder: 9, showFrameRateTag: false, frameRateTagOrder: 10, showVersionsTag: false, versionsTagOrder: 11, showLowQualitySourceTag: false,
+            showRuntimeTag: false, runtimeTagOrder: 8, showAspectRatioTag: false, aspectRatioTagOrder: 9, showFrameRateTag: false, frameRateTagOrder: 10, showVersionsTag: false, versionsTagOrder: 11, showBitrateTag: false, bitrateTagOrder: 12, showLowQualitySourceTag: false,
             resolutionTagOrder: 1, sourceTagOrder: 2, dynamicRangeTagOrder: 3, specialFormatTagOrder: 4, videoCodecTagOrder: 5, audioInfoTagOrder: 6,
             qualityTagsPosition: 'top-left', genreTagsPosition: 'top-right', languageTagsPosition: 'bottom-left', ratingTagsPosition: 'bottom-right', ageRatingTagsPosition: 'bottom-right', logoTagsPosition: 'bottom-left', statusTagsPosition: 'top-right',
             ratingTagsOnMovies: true, ratingTagsOnSeries: true, ratingTagsOnSeasons: true, ratingTagsOnEpisodes: true, ratingTagsOnContinueWatching: true, ratingTagsOnNextUp: true, ratingTagsShowCommunity: true, ratingTagsShowCritic: true,
@@ -49,7 +50,7 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             displayLanguage: '',
             calendarDisplayMode: 'list',
             calendarDefaultViewMode: 'agenda',
-            disableAllShortcuts: false, longPress2xEnabled: false, subtitleSyncButtonEnabled: false, lastOpenedTab: 'shortcuts'
+            disableAllShortcuts: false, longPress2xEnabled: false, subtitleSyncButtonEnabled: false, pipButtonEnabled: false, jumpBackButtonEnabled: false, lastOpenedTab: 'shortcuts'
         };
 
         // Aliases mapping camelCase client settings keys to potential server plugin default keys

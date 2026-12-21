@@ -200,7 +200,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                 return new PosterTagPlan(imageWidth, imageHeight, css, bandGroups, bands);
             }
             Place(groups, css, cardHeight, layout.TopRightOffset, layout.EdgeInset);
-            PlaceCentres(groups, css, cardHeight, layout.EdgeInset, layout.TopRightOffset, layout.ProgressBarHeight);
+            PlaceCentres(groups, css, cardHeight, layout.EdgeInset, layout.ProgressBarHeight);
             if (IsExactlyZero(layout.EdgeInset)) ApplyFlushEdges(groups, css.CardWidth, cardHeight - Math.Clamp(layout.ProgressBarHeight, 0, cardHeight));
             return new PosterTagPlan(imageWidth, imageHeight, css, groups);
         }
@@ -511,7 +511,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
         /// stack between the occupied corner stacks. All dimensions are CSS px.
         /// Static images omit whole chips that have no room (there is no hover tooltip).
         /// </summary>
-        private void PlaceCentres(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, float inset, bool indicators, float progressHeight)
+        private void PlaceCentres(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, float inset, float progressHeight)
         {
             float gap = css.StackGap;
             // Snapshot intrinsic widths before placing either side, so paint order
@@ -534,13 +534,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                 if (progressHeight <= 0) bottom = inset;
                 if (IsExactlyZero(inset) && corner == PosterTagCorner.TopCenter)
                 {
-                    // The native indicator occupies the top-right corner. Try
-                    // the symmetric gap first, then move below it if needed.
-                    if (indicators) reserve = Math.Max(reserve, css.IndicatorOffset + gap);
+                    // A flush tab stays on the edge whatever badge the app draws in the
+                    // corner (the web's rides above it); only our own tags move it down.
                     var first = anchor.SelectMany(g => g.Items).FirstOrDefault();
                     if (first != null && first.Width > css.CardWidth - 2 * reserve)
                     {
-                        top = Math.Max(indicators ? css.IndicatorOffset + gap : 0, neighbours.Select(g => g.Y + g.Height + gap).DefaultIfEmpty(0).Max());
+                        top = neighbours.Select(g => g.Y + g.Height + gap).DefaultIfEmpty(0).Max();
                         reserve = 0;
                     }
                 }
@@ -732,7 +731,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             var layout = _text.Layout(label, css.QualityFontSize, smallCaps: true, letterSpacing: 0f);
             float width = PosterTagCss.LuCeil(layout.Width) + (2 * PosterTagCss.Lu(css.QualityPaddingH)) + 2f;
             float height = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
-            return new PlannedItem(PosterTagTileKind.Quality, tag, label, StyleKey(styles.ResolveQuality(tag.Category is "runtime" or "aspectRatio" or "frameRate" ? tag.Category : tag.Label)), width, height) { TextLayout = layout };
+            return new PlannedItem(PosterTagTileKind.Quality, tag, label, StyleKey(styles.ResolveQuality(tag.Category is "runtime" or "aspectRatio" or "frameRate" or "bitrate" ? tag.Category : tag.Label)), width, height) { TextLayout = layout };
         }
 
         private PlannedItem MeasureGenre(GenreTag tag, PosterTagCss css, TagStyleSet styles)

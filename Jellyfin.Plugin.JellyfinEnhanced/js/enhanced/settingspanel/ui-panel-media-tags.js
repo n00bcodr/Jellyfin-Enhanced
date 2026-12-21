@@ -255,7 +255,7 @@
   };
   var GENRE_SAMPLE = "drama";
   var POSTER_SAMPLE_ART = { quality: [178, 34, 34], status: [30, 60, 140], rating: [20, 120, 130], genre: [96, 40, 128] };
-  var DOCS_URL = "https://n00bcodr.github.io/Jellyfin-Enhanced/enhanced/tags/";
+  var DOCS_URL = "https://n00bcodr.github.io/Jellyfin-Enhanced/latest/enhanced/tags/";
   var DOCS_ANCHORS = { layout: "layouts", groups: "tag-groups-order-position-limits", badges: "badges-and-priority", rules: "rules-and-locked-items", colours: "tag-styles-and-css", server: "server-side-tag-cache" };
   var docsAnchor = (tab) => new Map(Object.entries(DOCS_ANCHORS)).get(tab);
   var EDGES = ["default", "tight", "flush"];

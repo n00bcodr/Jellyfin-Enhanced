@@ -121,6 +121,7 @@
     activeScrollObserver: null,
     isLoading: false,
     filtered: false,
+    sort: "",
     feeds: [],
     controller: null,
     yieldStats: { fetched: 0, rendered: 0 },
@@ -142,10 +143,19 @@
     };
     const fetchWithManagedRequest = (path, options) => filterOf(JE).fetchWithManagedRequest(path, "recommendations", options);
     const filters = () => filterOf(JE);
-    async function feedPage(path, kind, page, options) {
+    function routedFilters(path, kind) {
       const query = kind ? filters().feedQuery?.(FILTER_MODULE, kind) ?? "" : "";
-      const routed = kind && JE.discoveryFilters?.routeFeed ? JE.discoveryFilters.routeFeed(path, kind, filters().getFilters?.(FILTER_MODULE) ?? {}, query) : { query, keep: null };
-      const answer = decodeFeedPage(await fetchWithManagedRequest(feedRequest(path, page, routed.query, localDay()), options));
+      return kind && JE.discoveryFilters?.routeFeed ? JE.discoveryFilters.routeFeed(path, kind, filters().getFilters?.(FILTER_MODULE) ?? {}, query) : { query, keep: null };
+    }
+    function sortQuery(path, kind, sort) {
+      if (!sort || !kind || /\/upcoming$/.test(path) && !routedFilters(path, kind).query) return "";
+      const value = sort.replace("release_date", kind === "tv" ? "first_air_date" : "primary_release_date");
+      return `&sortBy=${encodeURIComponent(value)}`;
+    }
+    async function feedPage(path, kind, page, options, sort = "") {
+      const routed = routedFilters(path, kind);
+      const query = sortQuery(path, kind, sort) + routed.query;
+      const answer = decodeFeedPage(await fetchWithManagedRequest(feedRequest(path, page, query, localDay()), options));
       const keep = routed.keep;
       return keep ? { ...answer, results: answer.results.filter(keep) } : answer;
     }
@@ -231,6 +241,7 @@
     P.isTrendingPath = isTrendingPath;
     P.feedRequest = feedRequest;
     P.feedPage = feedPage;
+    P.sortQuery = sortQuery;
     P.keepLoaded = keepLoaded;
     P.isNarrowed = isNarrowed;
     P.filterSignature = filterSignature;

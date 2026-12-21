@@ -284,7 +284,7 @@
           statusClass = "pending";
           statusText = label("jellyseerr_btn_pending", "Pending");
         }
-        const year = movie.releaseDate ? new Date(movie.releaseDate).getFullYear() : NaN;
+        const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
         const poster = export20(movie.posterPath) ? `https://image.tmdb.org/t/p/w92${movie.posterPath}` : posterNotFound();
         return `
                 <div class="jellyseerr-collection-movie-row">

@@ -15,7 +15,7 @@ that the rewrite, or real-host validation of it, is complete. Baseline:
 | `tags/genretags.js` | `types/genre/genretags.ts`, `types/genre/genre-table.ts` |
 | `tags/languagetags.js` | `types/language/languagetags.ts` |
 | `tags/peopletags.js` | `types/people/peopletags.ts`, `types/people/people-model.ts`, `types/people/people-countries.ts` |
-| `tags/qualitytags.js` | `types/quality/qualitytags.ts`, `types/quality/quality-rules.ts`, `types/quality/quality-data.ts` |
+| `tags/qualitytags.js` | `types/quality/qualitytags.ts`, `types/quality/quality-rules.ts`, `types/quality/quality-data.ts`, `types/quality/version-facts.ts` |
 | `tags/ratingtags.js`, `tags/ageratingtags.js` | `types/ratings/ratingtags.ts`, `types/age-rating/ageratingtags.ts` |
 | `tags/awardstags.js` | `types/awards/awardstags.ts`, `types/awards/awards-data.ts` |
 | `tags/tag-direct-play.js` | `types/direct-play/tag-direct-play.ts`, `types/direct-play/device-profile.ts` |

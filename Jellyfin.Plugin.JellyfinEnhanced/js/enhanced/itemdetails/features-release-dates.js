@@ -152,13 +152,34 @@
     }
     releaseLookups.clear();
   }
-  window.addEventListener("je:spoiler-state-changed", () => {
+  function forgetReleaseDates() {
     guardRevision++;
     releaseDateCache.clear();
     dropUnclaimedLookups();
     document.querySelectorAll(".mediaInfoItem-releaseDate").forEach((chip) => chip.remove());
+  }
+  window.addEventListener("je:spoiler-state-changed", forgetReleaseDates);
+  var regionListener = null;
+  function listenForRegionChange() {
+    regionListener?.abort();
+    regionListener = new AbortController();
+    window.addEventListener("je:elsewhere-region-changed", forgetReleaseDates, { signal: regionListener.signal });
+  }
+  listenForRegionChange();
+  JE.session?.onUserChange("release-dates", () => {
+    resetReleaseOwner();
+    listenForRegionChange();
   });
-  JE.session?.onUserChange("release-dates", resetReleaseOwner);
+  var countryCode = (value) => {
+    const code = String(value ?? "").trim().toUpperCase();
+    return /^[A-Z]{2}$/.test(code) ? code : "";
+  };
+  async function releaseRegion() {
+    const config = JE.pluginConfig;
+    const seerr = config?.ElsewhereUseSeerrRegion && config.JellyseerrEnabled ? await export5(JE).peer("jellyseerrAPI")?.getStreamingRegion?.() : null;
+    const picked = JE.userConfig?.elsewhere;
+    return countryCode(seerr) || countryCode(picked?.Region) || countryCode(config?.DEFAULT_REGION) || "US";
+  }
   var TmdbFailure = class extends Error {
   };
   function tmdbGet(path) {
@@ -174,7 +195,7 @@
     if (!item) return [];
     if (mediaType === "Movie") {
       const tmdbId = item.ProviderIds.Tmdb;
-      return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${export2(tmdbId)}/release_dates`), JE.pluginConfig?.DEFAULT_REGION) : [];
+      return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${export2(tmdbId)}/release_dates`), await releaseRegion()) : [];
     }
     if (mediaType === "Series") {
       const tmdbId = item.ProviderIds.Tmdb;

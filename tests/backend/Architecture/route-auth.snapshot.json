@@ -84,6 +84,8 @@
   {"verb":"GET","route":"JellyfinEnhanced/jellyseerr/issue","requiresAuth":true,"auth":"","action":"GetJellyseerrIssues","apiBehavior":true,"parameters":["mediaId:Query","take:Query","skip:Query","filter:Query","sort:Query"]},
   {"verb":"POST","route":"JellyfinEnhanced/jellyseerr/issue","requiresAuth":true,"auth":"","action":"ReportJellyseerrIssue","apiBehavior":true,"parameters":["issueBody:Body"]},
   {"verb":"GET","route":"JellyfinEnhanced/jellyseerr/issue/{id}","requiresAuth":true,"auth":"","action":"GetJellyseerrIssueById","apiBehavior":true,"parameters":["id:Path"]},
+  {"verb":"POST","route":"JellyfinEnhanced/jellyseerr/issue/{id}/comment","requiresAuth":true,"auth":"","action":"ReplyToJellyseerrIssue","apiBehavior":true,"parameters":["id:Path","commentBody:Body"]},
+  {"verb":"POST","route":"JellyfinEnhanced/jellyseerr/issue/{id}/status","requiresAuth":true,"auth":"","action":"SetJellyseerrIssueStatus","apiBehavior":true,"parameters":["id:Path","statusBody:Body"]},
   {"verb":"GET","route":"JellyfinEnhanced/jellyseerr/movie-collections","requiresAuth":true,"auth":"","action":"GetMovieCollectionsBatch","apiBehavior":true,"parameters":["ids:Query"]},
   {"verb":"GET","route":"JellyfinEnhanced/jellyseerr/movie/{tmdbId}","requiresAuth":true,"auth":"","action":"GetMovie","apiBehavior":true,"parameters":["tmdbId:Path"]},
   {"verb":"GET","route":"JellyfinEnhanced/jellyseerr/movie/{tmdbId}/ratingscombined","requiresAuth":true,"auth":"","action":"GetMovieRatingsCombined","apiBehavior":true,"parameters":["tmdbId:Path"]},

@@ -206,6 +206,20 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
   }
 
   /**
+   * Radarr's release dates are calendar days stamped at midnight UTC. Read as instants they fall on the day before,
+   * west of UTC, so each keeps its day as local midnight, and days outside the range asked for are left out
+   * (upstream e550fe19). `start`: local midnight of the first day shown; `end`: the last moment of the last day.
+   */
+  function onOwnDays<E extends { source?: unknown; releaseDate: string }>(events: readonly E[], start: Date, end: Date): E[] {
+    return events.flatMap((event) => {
+      if (event.source !== 'Radarr') return [event];
+      const releaseDate = `${event.releaseDate.slice(0, 10)}T00:00:00`;
+      const day = new Date(releaseDate);
+      return day >= start && day <= end ? [{ ...event, releaseDate }] : [];
+    });
+  }
+
+  /**
    * Fetch calendar events from backend
    */
   async function fetchCalendarEvents(startDate: Date, endDate: Date) {
@@ -220,7 +234,7 @@ import type { CalendarEvent, CalendarState, InstanceError } from './types';
       });
       const data = calendarResponse(await JE.core.api.plugin(`/arr/calendar?${query.toString()}`));
       if (!current()) return null;
-      state.events = data.events;
+      state.events = onOwnDays(data.events, startDate, endDate);
       state.error = data.errors.length ? JE.t("calendar_sources_failed") : null;
       // Surface per-instance errors from the backend envelope so a misconfigured or
       // unreachable arr instance doesn't silently leave the calendar looking fine.

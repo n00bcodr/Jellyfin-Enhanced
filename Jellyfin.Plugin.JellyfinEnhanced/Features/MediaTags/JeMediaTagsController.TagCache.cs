@@ -888,6 +888,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                                 Path = Shared.MediaTags.MediaNamingTags.FileName(s.Path),
                                 Name = Shared.MediaTags.MediaNamingTags.FileName(s.Name),
                                 Is3D = s.Video3DFormat != null ? true : (bool?)null,
+                                Bitrate = s.Bitrate,
                                 Revision = Services.TagCacheService.MediaRevision(s),
                             };
                         })

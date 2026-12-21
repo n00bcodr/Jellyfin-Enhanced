@@ -67,6 +67,8 @@ export interface SeerrApiFacade {
     fetchRecommendedTvShows(id: number, options: { signal: AbortSignal }): Promise<unknown>;
     fetchIssuesForMedia(id: TmdbId, type: MediaType, query: IssueQuery): Promise<unknown>;
     fetchIssueById(id: unknown): Promise<unknown>;
+    replyToIssue(id: number, message: string): Promise<unknown>;
+    setIssueStatus(id: number, status: 'open' | 'resolved'): Promise<unknown>;
     reportIssue(id: TmdbId, type: MediaType, issueType: string, message: string, season: number, episode: number): Promise<unknown>;
     search?(query: string): Promise<unknown>;
     /** The user's Seerr streaming region once read (core contract `SeerrApiFacade.streamingRegion`). */
@@ -149,6 +151,7 @@ export interface HelpersFacade {
     getItemCached?(id: string, options?: ItemCacheOptions): Promise<unknown>;
     getExternalLinkIconSize?(): number;
     hydrateAvatarImages?(root: ParentNode): void;
+    isAdmin?(): boolean;
     createObserver?(id: string, callback: () => void, target: Node, config: MutationObserverInit): ObserverFacade;
     onBodyMutation?(id: string, callback: () => void): BodySubscription;
     throttle?(callback: () => void, wait: number): () => void;

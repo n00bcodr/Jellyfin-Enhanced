@@ -83,6 +83,8 @@ POST /JellyfinEnhanced/jellyseerr/import-users
 GET /JellyfinEnhanced/jellyseerr/issue
 POST /JellyfinEnhanced/jellyseerr/issue
 GET /JellyfinEnhanced/jellyseerr/issue/{id}
+POST /JellyfinEnhanced/jellyseerr/issue/{id}/comment
+POST /JellyfinEnhanced/jellyseerr/issue/{id}/status
 GET /JellyfinEnhanced/jellyseerr/movie-collections
 GET /JellyfinEnhanced/jellyseerr/movie/{tmdbId}
 GET /JellyfinEnhanced/jellyseerr/movie/{tmdbId}/ratingscombined

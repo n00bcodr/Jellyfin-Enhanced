@@ -48,10 +48,10 @@ Follow [Setup](#setup) to apply these server settings, then use the sections bel
 | --- | --- | --- |
 | **Enable Elsewhere** | On | Enables the detail-page provider panel with a configured TMDB key or, without one, the Seerr integration. |
 | **TMDB API Key** | Empty | Supplies the server-side key shared by TMDB-backed features. |
-| **Default Region** | `US` | Sets the automatic search country unless the viewer chooses a personal default. Empty falls back to `US`. |
+| **Default Region** | `US` | Sets the automatic search country and the release-date country unless the viewer chooses a personal default. Empty falls back to `US`. |
 | **Default Providers** | Empty | Shows all subscription providers when empty; otherwise permits only exact provider names. |
 | **Ignore Providers** | Empty | Hides matching provider names after **Default Providers** is applied. |
-| **Use each user's Seerr streaming region** | Off | Looks providers up in each user's Seerr **Streaming Region** (their own Seerr setting, else Seerr's global one, else US as Seerr does) instead of the Default Region or the user's own Elsewhere country; needs the Seerr integration. Falls back to the Default Region if Seerr gives none. Applies to the Elsewhere panel, Seerr poster logos, and the More Info modal's streaming row. |
+| **Use each user's Seerr streaming region** | Off | Uses each user's Seerr **Streaming Region** (their own Seerr setting, else Seerr's global one, else US as Seerr does) ahead of the user's own Elsewhere country and the Default Region; needs the Seerr integration. If Seerr cannot be read, the Elsewhere country or the Default Region applies. Applies to the Elsewhere panel, Seerr poster logos, the More Info modal's streaming row, and release dates on item details and the Requests page. |
 | **Per-season providers** | On | Enables automatic season lookup for default/aired-order series; users can opt out. |
 | **Custom Branding Message** | Empty | Replaces the unavailable heading when no filtered automatic providers or season groups remain. |
 | **Custom Branding Icon URL** | Empty | Adds an optional icon beside a nonempty custom message. |
@@ -170,7 +170,7 @@ Per-user settings:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Default Search Country** | Empty; inherits admin country | Sets your automatic country and the manual-search fallback country. |
+| **Default Search Country** | Empty; inherits admin country | Sets your automatic country, the manual-search fallback country, and your release-date country. |
 | **Search Other Countries (leave empty to use default)** | Empty list | Replaces the manual-search country list when nonempty. |
 | **Providers (leave empty to show all available)** | Empty list | Selects exact provider names for manual searches only. |
 | **Show providers per season (when seasons differ)** | On | Enables your automatic season lookup; shown only when the admin permits it. |
@@ -430,13 +430,13 @@ Show movie release dates and television air dates beside detail-page metadata. S
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Show Release/Air Date** | Off | Enables release/air-date chips with a configured key and resolvable date data. |
-| **Default Region** | `US` | Sets movie release-date country preference, followed by US and then other available regions. |
+| **Default Region** | `US` | Sets the movie release-date country for users who have not chosen their own, followed by US and then other available regions. |
 
 Dates use your locale's format and preserve the calendar day. Missing dates leave out the chip. This feature does not require **Enable Elsewhere**.
 
 ??? note "Country preference and child items"
 
-    Your personal **Default Search Country** does not affect movie release dates. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.
+    Movie release dates follow your Seerr **Streaming Region** when the admin turns on **Use each user's Seerr streaming region**, otherwise your **Default Search Country**, otherwise the **Default Region**. The Requests page's digital date follows the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.
 
 ## Integration with Seerr
 

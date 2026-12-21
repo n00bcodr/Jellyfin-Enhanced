@@ -366,7 +366,7 @@ Manage tab-switch playback, temporary speed boosts, and automatic segment skippi
   <figcaption>Holding the video temporarily increases playback to twice normal speed.</figcaption>
 </figure>
 
-For auto-skip, you need Jellyfin's stored media segments from a provider such as Intro Skipper.
+For auto-skip, you need Jellyfin's stored media segments from a provider such as Intro Skipper or TheIntroDB.
 
 ![Auto-Skip Settings and Intro-Skipper dependency notice](../images/enhanced/panel-auto-skip.webp)
 
@@ -755,6 +755,7 @@ See total file size and available audio languages in a title's detail informatio
 | Setting | Default | What it does |
 |---|---|---|
 | **Show file sizes** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences); **Show File Sizes** — personal **UI Settings** | Off | Shows total file size. |
+| **Show bitrate** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences); **Show Bitrate** — personal **UI Settings** | Off | Movies and episodes: the selected version's video bitrate; click to switch to the file's total bitrate. The choice is remembered. |
 | **Show available audio languages on item detail page** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences); **Show Audio Languages** — personal **Media Tags** | On | Shows detail-page audio-language chips. |
 
 ??? note "Supported items and audio-language links"

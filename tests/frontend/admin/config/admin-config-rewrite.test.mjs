@@ -1075,7 +1075,7 @@ test('the Seerr region switch is off by default, saved with the form, and announ
 test('the MDBList rating scale loads as stored, unknown values as 0-100, and is saved as chosen', async t => {
   const h = await loadedPage(t, { saved: { MdblistRatingsEnabled: true, MdblistRatingsScale: '5' } });
   const scale = h.document.getElementById('mdblistRatingsScale');
-  assert.deepEqual([...scale.options].map(o => o.value), ['100', '10', '5']);
+  assert.deepEqual([...scale.options].map(o => o.value), ['100', '10', '5', 'source']);
   assert.equal(scale.value, '5');
   scale.value = '10';
   h.submit();
@@ -1084,4 +1084,7 @@ test('the MDBList rating scale loads as stored, unknown values as 0-100, and is 
   assert.equal(h.calls.puts[0].MdblistRatingsScale, '10');
   const k = await loadedPage(t, { saved: { MdblistRatingsEnabled: true, MdblistRatingsScale: '7' } });
   assert.equal(k.document.getElementById('mdblistRatingsScale').value, '100');
+  // Upstream b18e5a18: each source's own scale.
+  const s = await loadedPage(t, { saved: { MdblistRatingsEnabled: true, MdblistRatingsScale: 'source' } });
+  assert.equal(s.document.getElementById('mdblistRatingsScale').value, 'source');
 });

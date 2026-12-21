@@ -687,6 +687,7 @@
   function formatSize(bytes) {
     if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
     const gb = bytes / 1073741824;
+    if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
     return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1048576)} MB`;
   }
   function tmdbPoster(path) {
@@ -969,7 +970,11 @@
       heading.textContent = t("leavingsoon_title");
       const count = document.createElement("span");
       count.className = "je-ls-count";
-      count.textContent = `${items.length} ${t(items.length === 1 ? "leavingsoon_item" : "leavingsoon_items")}`;
+      const total = formatSize(items.reduce((sum, item) => sum + (item.within ? 0 : item.size || 0), 0));
+      count.textContent = [
+        `${items.length} ${t(items.length === 1 ? "leavingsoon_item" : "leavingsoon_items")}`,
+        total ? t("leavingsoon_to_free", { size: total }) : ""
+      ].filter(Boolean).join(" · ");
       heading.appendChild(count);
       title.appendChild(heading);
       const spacer = document.createElement("span");

@@ -120,6 +120,15 @@
     const formattedSize = parseFloat((bytes / Math.pow(k, i)).toFixed(2));
     return `${formattedSize} ${sizes[i]}`;
   }
+  function formatBitrate(bitsPerSecond) {
+    const value = Number(bitsPerSecond);
+    if (!Number.isFinite(value) || value < 1e3) return null;
+    return value >= 1e6 ? `${(value / 1e6).toFixed(1)} Mbps` : `${Math.round(value / 1e3)} kbps`;
+  }
+  var BITRATE_MODES = {
+    video: { icon: "videocam", title: "bitrate_video_tooltip" },
+    total: { icon: "speed", title: "bitrate_total_tooltip" }
+  };
   function timeString(ticks, format) {
     const seconds = ticks / 1e7;
     const totalMinutes = Math.floor(seconds / 60);
@@ -418,6 +427,62 @@
       }
     };
     void performFetch();
+  }
+  async function displayItemBitrate(itemId, container, mediaSourceId = null) {
+    const sourceKey = mediaSourceId || "";
+    const existing = container.querySelector(".mediaInfoItem-bitrate");
+    if (existing) {
+      if (existing.dataset.itemId === itemId && existing.dataset.sourceId === sourceKey) return;
+      existing.remove();
+    }
+    const requestEpoch = epochNow();
+    const chip = document.createElement("div");
+    chip.className = "mediaInfoItem mediaInfoItem-bitrate";
+    chip.dataset.itemId = itemId;
+    chip.dataset.sourceId = sourceKey;
+    chip.style.display = "flex";
+    chip.style.alignItems = "center";
+    container.appendChild(chip);
+    let item = null;
+    try {
+      item = export12(await export8(JE.helpers, itemId, true));
+    } catch (error) {
+      console.error("🪼 Jellyfin Enhanced: Error fetching bitrate for ID %s:", itemId, error);
+    }
+    await nextFrame();
+    if (!isEpochCurrent(requestEpoch)) return;
+    const sources = item?.MediaSources || [];
+    const source = sources.find((s) => s.Id === mediaSourceId) || sources[0];
+    const values = {
+      video: formatBitrate(source?.MediaStreams?.find((s) => s.Type === "Video")?.BitRate),
+      total: formatBitrate(source?.Bitrate)
+    };
+    const modes = Object.keys(BITRATE_MODES).filter((mode) => values[mode]);
+    if (!modes.length) {
+      chip.style.display = "none";
+      return;
+    }
+    const render = (mode) => {
+      const { icon, title } = BITRATE_MODES[mode];
+      chip.dataset.type = mode;
+      chip.title = JE.t(title);
+      const glyph = document.createElement("span");
+      glyph.className = "material-icons";
+      glyph.style.cssText = "font-size: inherit; margin-right: 0.3em;";
+      glyph.textContent = icon;
+      chip.replaceChildren(glyph, values[mode] ?? "");
+    };
+    const saved = modes.find((mode) => mode === JE.currentSettings?.itemBitrateMode);
+    render(saved ?? modes[0] ?? "video");
+    if (modes.length < 2) return;
+    chip.style.cursor = "pointer";
+    chip.addEventListener("click", () => {
+      const next = modes[(modes.indexOf(chip.dataset.type) + 1) % modes.length] ?? "video";
+      render(next);
+      const settings = JE.currentSettings ?? (JE.currentSettings = {});
+      settings.itemBitrateMode = next;
+      if (typeof JE.saveUserSettings === "function") JE.saveUserSettings("settings.json", settings);
+    });
   }
   function mediaLanguage() {
     const language = JE.core?.mediaLanguage;
@@ -719,6 +784,7 @@
   }
   internal.displayWatchProgress = displayWatchProgress;
   internal.displayItemSize = displayItemSize;
+  internal.displayItemBitrate = displayItemBitrate;
   internal.displayAudioLanguages = displayAudioLanguages;
   internal.prefetchItemStats = prefetchItemStats;
   internal.discardItemStatsPrefetch = discardItemStatsPrefetch;

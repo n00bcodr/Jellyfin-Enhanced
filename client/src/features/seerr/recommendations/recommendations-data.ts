@@ -43,7 +43,7 @@ function feedRequest(path: string, page: number, filterQuery: string, today: str
 }
 
 const idleCategory = (): CategoryState => ({
-    activeScrollObserver: null, isLoading: false, filtered: false, feeds: [], controller: null,
+    activeScrollObserver: null, isLoading: false, filtered: false, sort: '', feeds: [], controller: null,
     yieldStats: { fetched: 0, rendered: 0 }, shown: new Set()
 });
 
@@ -61,14 +61,30 @@ const idleCategory = (): CategoryState => ({
         filterOf(JE).fetchWithManagedRequest(path, 'recommendations', options);
     const filters = () => filterOf(JE);
 
-    /** One page of a feed under the page's filters, asked as the feed's kind takes them (none: Trending). */
-    async function feedPage(path: string, kind: FeedKind | null | undefined, page: number, options?: ManagedFetchOptions): Promise<FeedPage> {
+    /** The page's filters as a feed's request takes them (kind none: Trending). */
+    function routedFilters(path: string, kind: FeedKind | null | undefined) {
         const query = kind ? (filters().feedQuery?.(FILTER_MODULE, kind) ?? '') : '';
         // (A genre's category names its genre itself: the other genres are asked, or kept, as routeFeed says.)
-        const routed = kind && JE.discoveryFilters?.routeFeed
+        return kind && JE.discoveryFilters?.routeFeed
             ? JE.discoveryFilters.routeFeed(path, kind, filters().getFilters?.(FILTER_MODULE) ?? {}, query)
             : { query, keep: null };
-        const answer = decodeFeedPage(await fetchWithManagedRequest(feedRequest(path, page, routed.query, localDay()), options));
+    }
+    /**
+     * The order a feed's request asks Seerr (or TMDB) for, so the whole feed comes sorted (`sort`: a value of the sort
+     * control, '' for the feed's own order). '' where none is taken: Trending, and an upcoming feed unless filters turn its
+     * request into a discover one. Otherwise a `&sortBy=` pair.
+     */
+    function sortQuery(path: string, kind: FeedKind | null | undefined, sort: string): string {
+        if (!sort || !kind || (/\/upcoming$/.test(path) && !routedFilters(path, kind).query)) return '';
+        const value = sort.replace('release_date', kind === 'tv' ? 'first_air_date' : 'primary_release_date');
+        return `&sortBy=${encodeURIComponent(value)}`;
+    }
+    /** One page of a feed under the page's filters, asked as the feed's kind takes them (none: Trending), in `sort`'s order. */
+    async function feedPage(path: string, kind: FeedKind | null | undefined, page: number, options?: ManagedFetchOptions,
+        sort = ''): Promise<FeedPage> {
+        const routed = routedFilters(path, kind);
+        const query = sortQuery(path, kind, sort) + routed.query;
+        const answer = decodeFeedPage(await fetchWithManagedRequest(feedRequest(path, page, query, localDay()), options));
         // (A narrowed copy of the answer: the request cache keeps Seerr's own.)
         const keep = routed.keep;
         return keep ? { ...answer, results: answer.results.filter(keep) } : answer;
@@ -176,6 +192,7 @@ const idleCategory = (): CategoryState => ({
     P.isTrendingPath = isTrendingPath;
     P.feedRequest = feedRequest;
     P.feedPage = feedPage;
+    P.sortQuery = sortQuery;
     P.keepLoaded = keepLoaded;
     P.isNarrowed = isNarrowed;
     P.filterSignature = filterSignature;

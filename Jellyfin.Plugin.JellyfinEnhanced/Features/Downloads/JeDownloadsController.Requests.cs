@@ -183,6 +183,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     // Enrich all requests in parallel for better performance
                     // Resolved here because the rows below are built in parallel.
                     var spoilerRows = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext);
+                    var releaseRegion = await ResolveReleaseRegionAsync(config, client, jellyfinUserId, jellyseerrUser.Id);
+                    var sonarrNextAiring = results.Any(r => r["type"]?.Value<string>() == "tv")
+                        ? await GetSonarrNextAiringAsync(config, requestAborted)
+                        : new Dictionary<int, DateTime>();
                     var enrichmentTasks = results.Select(async req =>
                     {
                         var media = req["media"] as JObject;
@@ -208,7 +212,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
                         if (tmdbId.HasValue && !string.IsNullOrEmpty(type))
                         {
-                            var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, jellyseerrUrl!, config.JellyseerrApiKey);
+                            var enrichedData = await EnrichWithTmdbData(client, tmdbId.Value, type, releaseRegion, jellyseerrUrl!, config.JellyseerrApiKey);
                             title = enrichedData.Title;
                             year = enrichedData.Year;
                             posterUrl = enrichedData.PosterUrl;
@@ -281,6 +285,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                         }
 
                         var tvdbId = media?["tvdbId"]?.Value<int?>();
+                        if (type == "tv" && tvdbId is int sonarrId && sonarrNextAiring.TryGetValue(sonarrId, out var airsAt))
+                        {
+                            nextAirDate = airsAt.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+                        }
+
                         var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr)
                             && await IsMissingFromArrAsync(type, tmdbId, tvdbId, requestAborted);
 
@@ -606,9 +615,92 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             return Ok(new { success = true });
         }
 
-        private async Task<(string? Title, int? Year, string? PosterUrl, string? DigitalReleaseDate, string? TheatricalReleaseDate, string? InitialAirDate, string? NextAirDate)> EnrichWithTmdbData(HttpClient client, int tmdbId, string type, string jellyseerrUrl, string apiKey)
+        /// <summary>
+        /// The country whose release dates the user sees, in the same order as their streaming providers (and
+        /// releaseRegion in the item details' release dates): their Seerr streaming region when the admin follows it,
+        /// else the country they picked in Elsewhere, else the admin's DEFAULT_REGION (upstream e550fe19).
+        /// </summary>
+        private async Task<string> ResolveReleaseRegionAsync(Configuration.PluginConfiguration config, HttpClient httpClient, string jellyfinUserId, int seerrUserId)
         {
-            var cacheKey = $"{(type == "movie" ? "movie" : "tv")}:{tmdbId}";
+            if (config.ElsewhereUseSeerrRegion && config.JellyseerrEnabled)
+            {
+                var (seerrRegion, _) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUserId, _logger, HttpContext.RequestAborted).ConfigureAwait(false);
+                if (seerrRegion != null)
+                {
+                    return seerrRegion;
+                }
+            }
+
+            var picked = _userConfigurationManager.GetUserConfiguration<Configuration.ElsewhereSettings>(jellyfinUserId, "elsewhere.json")
+                .Region?.Trim().ToUpperInvariant();
+            return Shared.Tmdb.WatchProvidersBatch.IsValidRegion(picked) ? picked! : Shared.Tmdb.WatchProvidersBatch.DefaultRegion(config.DEFAULT_REGION);
+        }
+
+        /// <summary>
+        /// When each series' next episode airs (UTC) by TVDB id, from the enabled Sonarr instances, the earliest where
+        /// several have it. TMDB gives only a calendar day, which for a US evening show is the day before the one it can be
+        /// watched on further east. A series Sonarr cannot answer for (not added, nothing monitored still to air, instance
+        /// down) is left out, so its TMDB date stays (upstream e550fe19).
+        /// </summary>
+        private async Task<Dictionary<int, DateTime>> GetSonarrNextAiringAsync(Configuration.PluginConfiguration config, CancellationToken ct)
+        {
+            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => _arrInstanceClient.FetchAndMapAsync<List<(int TvdbId, DateTime At)>>(
+                instance,
+                "/api/v3/series",
+                data =>
+                {
+                    var airing = new List<(int TvdbId, DateTime At)>();
+                    foreach (var series in (data as JArray) ?? new JArray())
+                    {
+                        var tvdbId = series["tvdbId"]?.Value<int?>();
+                        var next = series["nextAiring"]?.Value<DateTime?>();
+                        if (tvdbId > 0 && next != null) airing.Add((tvdbId.Value, next.Value.ToUniversalTime()));
+                    }
+
+                    return airing;
+                },
+                emptyResult: new List<(int TvdbId, DateTime At)>(),
+                timeout: TimeSpan.FromSeconds(5),
+                contextLabel: "Sonarr next air times",
+                ct: ct))).ConfigureAwait(false);
+
+            return answers.SelectMany(answer => answer.Result)
+                .GroupBy(series => series.TvdbId)
+                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
+        }
+
+        /// <summary>
+        /// The earliest digital (type 4) release date, as "yyyy-MM-dd", of the first country that has one:
+        /// <paramref name="region"/>, then US, then the others in TMDB's order. Same order as the item details page.
+        /// </summary>
+        private static string? PickDigitalReleaseDate(System.Text.Json.JsonElement results, string region)
+        {
+            int Rank(System.Text.Json.JsonElement country)
+            {
+                var iso = country.TryGetProperty("iso_3166_1", out var code) ? code.GetString() : null;
+                return iso == region ? 0 : iso == "US" ? 1 : 2;
+            }
+
+            // OrderBy is stable, so the other countries keep TMDB's order.
+            foreach (var country in results.EnumerateArray().OrderBy(Rank))
+            {
+                if (!country.TryGetProperty("release_dates", out var releaseDates)) continue;
+
+                var earliest = releaseDates.EnumerateArray()
+                    .Where(r => r.TryGetProperty("type", out var type) && type.GetInt32() == 4)
+                    .Select(r => r.TryGetProperty("release_date", out var date) ? date.GetString() : null)
+                    .Where(date => !string.IsNullOrEmpty(date))
+                    .Min(StringComparer.Ordinal);
+                if (earliest != null) return earliest.Length >= 10 ? earliest.Substring(0, 10) : earliest;
+            }
+
+            return null;
+        }
+
+        private async Task<(string? Title, int? Year, string? PosterUrl, string? DigitalReleaseDate, string? TheatricalReleaseDate, string? InitialAirDate, string? NextAirDate)> EnrichWithTmdbData(HttpClient client, int tmdbId, string type, string region, string jellyseerrUrl, string apiKey)
+        {
+            // A movie's digital date depends on the region, so the region is part of its key.
+            var cacheKey = type == "movie" ? $"movie:{tmdbId}:{region}" : $"tv:{tmdbId}";
             var cacheTtl = GetTmdbEnrichmentCacheTtl();
             var cacheEnabled = !(JellyfinEnhanced.Instance?.Configuration?.JellyseerrDisableCache ?? false);
 
@@ -663,30 +755,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
                         if (data.TryGetProperty("releases", out var releases) && releases.TryGetProperty("results", out var results))
                         {
-                            foreach (var regionRelease in results.EnumerateArray())
-                            {
-                                if (regionRelease.TryGetProperty("release_dates", out var releaseDates))
-                                {
-                                    foreach (var release in releaseDates.EnumerateArray())
-                                    {
-                                        if (release.TryGetProperty("type", out var typeProp))
-                                        {
-                                            var releaseType = typeProp.GetInt32();
-                                            if (releaseType == 4 && release.TryGetProperty("release_date", out var digitalDateProp))
-                                            {
-                                                var dateStr = digitalDateProp.GetString();
-                                                if (!string.IsNullOrEmpty(dateStr))
-                                                {
-                                                    if (digitalReleaseDate == null || string.Compare(dateStr, digitalReleaseDate, StringComparison.Ordinal) < 0)
-                                                    {
-                                                        digitalReleaseDate = dateStr.Length >= 10 ? dateStr.Substring(0, 10) : dateStr;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            digitalReleaseDate = PickDigitalReleaseDate(results, region);
                         }
                     }
                     else

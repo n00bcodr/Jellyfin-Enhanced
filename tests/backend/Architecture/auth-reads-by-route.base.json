@@ -185,6 +185,8 @@
     "POST JellyfinEnhanced/continue-watching/hide/{itemId}": {"User":1,"UserHelper.GetCurrentUserId":1},
     "POST JellyfinEnhanced/jellyseerr/import-users": {"IsAdminUser":1},
     "POST JellyfinEnhanced/jellyseerr/issue": {"IsAdminUser":5,"User":1,"UserHelper.GetCurrentUserId":1},
+    "POST JellyfinEnhanced/jellyseerr/issue/{id}/comment": {"IsAdminUser":5,"User":1,"UserHelper.GetCurrentUserId":1},
+    "POST JellyfinEnhanced/jellyseerr/issue/{id}/status": {"IsAdminUser":6,"User":1,"UserHelper.GetCurrentUserId":1},
     "POST JellyfinEnhanced/jellyseerr/request": {"IsAdminUser":5,"User":2,"UserHelper.GetCurrentUserId":2},
     "POST JellyfinEnhanced/jellyseerr/request/tv/{tmdbId}/seasons": {"IsAdminUser":5,"User":1,"UserHelper.GetCurrentUserId":1},
     "POST JellyfinEnhanced/jellyseerr/sync-watchlist": {"IsAdminUser":1},

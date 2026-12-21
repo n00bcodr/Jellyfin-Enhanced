@@ -1505,6 +1505,9 @@ export const bootstrapSchema = {
         "AwardsTagsPosition": {
           "type": "string"
         },
+        "BitrateTagOrder": {
+          "type": "integer"
+        },
         "BookmarksEnabled": {
           "type": "boolean"
         },
@@ -1842,6 +1845,9 @@ export const bootstrapSchema = {
         "JellyseerrUseMoreInfoModal": {
           "type": "boolean"
         },
+        "JumpBackButtonEnabled": {
+          "type": "boolean"
+        },
         "LanguageTagsCountBadge": {
           "type": "string"
         },
@@ -1942,11 +1948,17 @@ export const bootstrapSchema = {
         "MdblistRatingsScale": {
           "type": "string"
         },
+        "MdblistRatingsScaleOnPosters": {
+          "type": "boolean"
+        },
         "MdblistRatingsShowOnItemDetails": {
           "type": "boolean"
         },
         "MdblistRatingsShowPercentSymbol": {
           "type": "boolean"
+        },
+        "MdblistRatingsSourceScales": {
+          "type": "string"
         },
         "MdblistRatingsSources": {
           "type": "string"
@@ -1964,6 +1976,9 @@ export const bootstrapSchema = {
           "type": "boolean"
         },
         "PeopleTagsEnabled": {
+          "type": "boolean"
+        },
+        "PipButtonEnabled": {
           "type": "boolean"
         },
         "PluginIconsEnabled": {
@@ -2113,6 +2128,9 @@ export const bootstrapSchema = {
         "ShowAwards": {
           "type": "boolean"
         },
+        "ShowBitrateTag": {
+          "type": "boolean"
+        },
         "ShowCollectionsInSearch": {
           "type": "boolean"
         },
@@ -2132,6 +2150,9 @@ export const bootstrapSchema = {
           "type": "boolean"
         },
         "ShowFrameRateTag": {
+          "type": "boolean"
+        },
+        "ShowItemBitrate": {
           "type": "boolean"
         },
         "ShowLetterboxdLinkAsText": {
@@ -2505,6 +2526,7 @@ export const bootstrapSchema = {
         "AwardsTagsLetterboxd",
         "AwardsTagsOscar",
         "AwardsTagsPosition",
+        "BitrateTagOrder",
         "BookmarksEnabled",
         "BookmarksUseCustomTabs",
         "BookmarksUseNativeTab",
@@ -2614,6 +2636,7 @@ export const bootstrapSchema = {
         "JellyseerrSingleSeasonRequestOnly",
         "JellyseerrUrlMappings",
         "JellyseerrUseMoreInfoModal",
+        "JumpBackButtonEnabled",
         "LanguageTagsCountBadge",
         "LanguageTagsEnabled",
         "LanguageTagsMergeRegions",
@@ -2645,14 +2668,17 @@ export const bootstrapSchema = {
         "MdblistEnabled",
         "MdblistRatingsEnabled",
         "MdblistRatingsScale",
+        "MdblistRatingsScaleOnPosters",
         "MdblistRatingsShowOnItemDetails",
         "MdblistRatingsShowPercentSymbol",
+        "MdblistRatingsSourceScales",
         "MdblistRatingsSources",
         "MetadataIconsEnabled",
         "NativePosterTagsEnabled",
         "PauseScreenDelaySeconds",
         "PauseScreenEnabled",
         "PeopleTagsEnabled",
+        "PipButtonEnabled",
         "PluginIconsEnabled",
         "QualityAudioDisplayMode",
         "QualityHdrDisplayMode",
@@ -2700,6 +2726,7 @@ export const bootstrapSchema = {
         "ShowAudioInfoTag",
         "ShowAudioLanguages",
         "ShowAwards",
+        "ShowBitrateTag",
         "ShowCollectionsInSearch",
         "ShowDownloadsInRequests",
         "ShowDynamicRangeTag",
@@ -2707,6 +2734,7 @@ export const bootstrapSchema = {
         "ShowElsewhereOnJellyseerr",
         "ShowFileSizes",
         "ShowFrameRateTag",
+        "ShowItemBitrate",
         "ShowLetterboxdLinkAsText",
         "ShowLowQualitySourceTag",
         "ShowPlaybackRatingBadge",
@@ -3253,6 +3281,16 @@ export const bootstrapSchema = {
         "AwardsTagsPosition": {
           "type": "string"
         },
+        "BitrateTagOrder": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "CalendarDefaultViewMode": {
           "type": "string"
         },
@@ -3314,6 +3352,12 @@ export const bootstrapSchema = {
           "type": "string"
         },
         "IsAdmin": {
+          "type": "boolean"
+        },
+        "ItemBitrateMode": {
+          "type": "string"
+        },
+        "JumpBackButtonEnabled": {
           "type": "boolean"
         },
         "LanguageTagsCountBadge": {
@@ -3396,6 +3440,9 @@ export const bootstrapSchema = {
           "type": "boolean"
         },
         "PeopleTagsEnabled": {
+          "type": "boolean"
+        },
+        "PipButtonEnabled": {
           "type": "boolean"
         },
         "QualityAudioDisplayMode": {
@@ -3588,6 +3635,16 @@ export const bootstrapSchema = {
         "ShowAudioLanguages": {
           "type": "boolean"
         },
+        "ShowBitrateTag": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ShowDynamicRangeTag": {
           "type": "boolean"
         },
@@ -3613,6 +3670,9 @@ export const bootstrapSchema = {
               "type": "null"
             }
           ]
+        },
+        "ShowItemBitrate": {
+          "type": "boolean"
         },
         "ShowLowQualitySourceTag": {
           "anyOf": [
@@ -3923,6 +3983,7 @@ export const bootstrapSchema = {
         "AutoSkipRecap",
         "AwardsTagsEnabled",
         "AwardsTagsPosition",
+        "BitrateTagOrder",
         "CalendarDefaultViewMode",
         "CalendarDisplayMode",
         "CustomSubtitleBgColor",
@@ -3937,6 +3998,8 @@ export const bootstrapSchema = {
         "GenreTagsEnabled",
         "GenreTagsPosition",
         "IsAdmin",
+        "ItemBitrateMode",
+        "JumpBackButtonEnabled",
         "LanguageTagsCountBadge",
         "LanguageTagsEnabled",
         "LanguageTagsPosition",
@@ -3954,6 +4017,7 @@ export const bootstrapSchema = {
         "PauseScreenDelaySeconds",
         "PauseScreenEnabled",
         "PeopleTagsEnabled",
+        "PipButtonEnabled",
         "QualityAudioDisplayMode",
         "QualityHdrDisplayMode",
         "QualityHideSdr",
@@ -3993,10 +4057,12 @@ export const bootstrapSchema = {
         "ShowAspectRatioTag",
         "ShowAudioInfoTag",
         "ShowAudioLanguages",
+        "ShowBitrateTag",
         "ShowDynamicRangeTag",
         "ShowEditionTag",
         "ShowFileSizes",
         "ShowFrameRateTag",
+        "ShowItemBitrate",
         "ShowLowQualitySourceTag",
         "ShowRatingInPlayer",
         "ShowResolutionTag",
@@ -4296,6 +4362,16 @@ export const bootstrapSchema = {
         "AwardsTagsPosition": {
           "type": "string"
         },
+        "BitrateTagOrder": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "CalendarDefaultViewMode": {
           "type": "string"
         },
@@ -4355,6 +4431,12 @@ export const bootstrapSchema = {
         },
         "GenreTagsPosition": {
           "type": "string"
+        },
+        "ItemBitrateMode": {
+          "type": "string"
+        },
+        "JumpBackButtonEnabled": {
+          "type": "boolean"
         },
         "LanguageTagsCountBadge": {
           "type": "string"
@@ -4436,6 +4518,9 @@ export const bootstrapSchema = {
           "type": "boolean"
         },
         "PeopleTagsEnabled": {
+          "type": "boolean"
+        },
+        "PipButtonEnabled": {
           "type": "boolean"
         },
         "QualityAudioDisplayMode": {
@@ -4628,6 +4713,16 @@ export const bootstrapSchema = {
         "ShowAudioLanguages": {
           "type": "boolean"
         },
+        "ShowBitrateTag": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ShowDynamicRangeTag": {
           "type": "boolean"
         },
@@ -4653,6 +4748,9 @@ export const bootstrapSchema = {
               "type": "null"
             }
           ]
+        },
+        "ShowItemBitrate": {
+          "type": "boolean"
         },
         "ShowLowQualitySourceTag": {
           "anyOf": [
@@ -4963,6 +5061,7 @@ export const bootstrapSchema = {
         "AutoSkipRecap",
         "AwardsTagsEnabled",
         "AwardsTagsPosition",
+        "BitrateTagOrder",
         "CalendarDefaultViewMode",
         "CalendarDisplayMode",
         "CustomSubtitleBgColor",
@@ -4976,6 +5075,8 @@ export const bootstrapSchema = {
         "FrameRateTagOrder",
         "GenreTagsEnabled",
         "GenreTagsPosition",
+        "ItemBitrateMode",
+        "JumpBackButtonEnabled",
         "LanguageTagsCountBadge",
         "LanguageTagsEnabled",
         "LanguageTagsPosition",
@@ -4993,6 +5094,7 @@ export const bootstrapSchema = {
         "PauseScreenDelaySeconds",
         "PauseScreenEnabled",
         "PeopleTagsEnabled",
+        "PipButtonEnabled",
         "QualityAudioDisplayMode",
         "QualityHdrDisplayMode",
         "QualityHideSdr",
@@ -5032,10 +5134,12 @@ export const bootstrapSchema = {
         "ShowAspectRatioTag",
         "ShowAudioInfoTag",
         "ShowAudioLanguages",
+        "ShowBitrateTag",
         "ShowDynamicRangeTag",
         "ShowEditionTag",
         "ShowFileSizes",
         "ShowFrameRateTag",
+        "ShowItemBitrate",
         "ShowLowQualitySourceTag",
         "ShowRatingInPlayer",
         "ShowResolutionTag",

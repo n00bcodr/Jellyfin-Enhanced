@@ -256,7 +256,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
         }
 
-        private async Task<IActionResult> ProxyJellyseerrRequest(string apiPath, HttpMethod method, string? content = null)
+        /// <param name="callerResolved">Receives the caller's linked Seerr user once it is looked up, for an action that
+        /// shapes the reply by it (the issue detail's canComment) without resolving the caller a second time.</param>
+        private async Task<IActionResult> ProxyJellyseerrRequest(string apiPath, HttpMethod method, string? content = null, Action<JellyseerrUser?>? callerResolved = null)
         {
             // Propagate client disconnects (superseded search queries, page
             // navigations) to the upstream Seerr/TMDB call so we stop doing
@@ -292,6 +294,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // Previously made TWO calls (and TWO Seerr round-trips when
             // JellyseerrDisableCache=true), doubling load on debugging admins.
             var seerrUser = await _seerrUserLookup.GetJellyseerrUser(jellyfinUserId);
+            callerResolved?.Invoke(seerrUser);
             var jellyseerrUserId = seerrUser?.Id.ToString();
             if (string.IsNullOrEmpty(jellyseerrUserId))
             {

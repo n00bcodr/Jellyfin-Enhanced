@@ -675,26 +675,26 @@
           const match = (tag.dataset.value ?? "").match(/\(([A-Z]{2})\)$/);
           if (match?.[1]) selectedRegions.push(match[1]);
         });
-        const regions = selectedRegions;
         const selectedServices = [];
         servicesContainer.querySelectorAll(".selected-tag").forEach((tag) => {
           selectedServices.push((tag.dataset.value ?? "").trim());
         });
-        const services = selectedServices;
         const seasonProviders = seasonCheckbox?.checked ?? userSeasonProviders;
         const elsewhereSettings = {
           // The user's own pick stays saved while Seerr's region is shown.
           ...source,
           Region: following ? export13(export5(source, "Region")) ?? "" : region,
-          Regions: regions,
-          Services: services,
+          Regions: selectedRegions,
+          Services: selectedServices,
           SeasonProviders: seasonProviders
         };
+        const regionChanged = (export13(export5(JE.userConfig.elsewhere, "Region")) ?? "") !== (elsewhereSettings.Region ?? "");
         try {
           await JE.saveUserSettings("elsewhere.json", elsewhereSettings, { throwOnError: true, isCurrent: current });
           if (!current()) return;
           JE.userConfig.elsewhere = elsewhereSettings;
           loadSettings();
+          if (regionChanged) window.dispatchEvent(new CustomEvent("je:elsewhere-region-changed"));
         } catch (_) {
           if (current() && modal.isConnected) {
             let error = content.querySelector(".je-elsewhere-save-error");

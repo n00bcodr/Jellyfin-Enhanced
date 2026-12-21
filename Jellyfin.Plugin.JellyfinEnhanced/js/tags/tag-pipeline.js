@@ -46,7 +46,7 @@
   var logPrefix = "🪼 Jellyfin Enhanced [TagPipeline]:";
   var MEMORY_SOFT_CAP = 2e4;
   function createPipelineState(JE) {
-    const STORED_ENTRY_SCHEMA = JE.tagCacheStore?.ENTRY_SCHEMA ?? 52;
+    const STORED_ENTRY_SCHEMA = JE.tagCacheStore?.ENTRY_SCHEMA ?? 53;
     let prefetchedStripRevision;
     try {
       prefetchedStripRevision = JE.takePrefetched?.("TagStripRevision");

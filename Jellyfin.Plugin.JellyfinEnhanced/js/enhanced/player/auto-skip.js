@@ -627,10 +627,23 @@
       if (!isCurrent(state)) return null;
       const itemId = session?.NowPlayingItem.Id;
       const hint = itemHint(state.video);
-      if (!session || !itemId || hint && hint !== normalizeId(itemId)) return { error: "session" };
+      if (!session || !itemId || hint && hint !== normalizeId(itemId)) return resolveFromPage(state, hint);
       const index = typeof session.PlayState.SubtitleStreamIndex === "number" ? session.PlayState.SubtitleStreamIndex : -1;
       if (index < 0) return { error: "none" };
-      const mediaSourceId = session.PlayState.MediaSourceId || itemId;
+      return describeTrack(state, itemId, session.PlayState.MediaSourceId || itemId, index, session);
+    }
+    async function resolveFromPage(state, hint) {
+      const itemId = hint || normalizeId(document.querySelector(".videoOsdBottom .btnUserRating[data-id]")?.getAttribute("data-id"));
+      const read = ctx2.own.player?.readActiveSubtitleIndex;
+      if (!itemId || typeof read !== "function") return { error: "session" };
+      const index = await read();
+      if (!isCurrent(state)) return null;
+      if (index === null) return { error: "session" };
+      if (index < 0) return { error: "none" };
+      const mediaSourceId = ctx2.own.player?.getActiveMediaSourceId?.(state.video) || itemId;
+      return describeTrack(state, itemId, mediaSourceId, index, null);
+    }
+    async function describeTrack(state, itemId, mediaSourceId, index, session) {
       let stream = null;
       try {
         const userId = currentUserId2();
@@ -642,7 +655,7 @@
         console.warn("🪼 Jellyfin Enhanced: subtitle sync item lookup failed", err);
       }
       if (!isCurrent(state)) return null;
-      if (!stream) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
+      if (!stream && session) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
       if (stream && stream.IsTextSubtitleStream === false) return { error: "image", stream };
       return { itemId, mediaSourceId, index, stream };
     }

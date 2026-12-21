@@ -660,6 +660,11 @@
         }
       };
       document.addEventListener("keydown", closeHelp);
+      help.addEventListener("keydown", (ev) => {
+        if (ev.key.length !== 1) return;
+        if (ev.key === "?" && !isEditableKeyboardTarget(ev.target)) return;
+        ev.stopPropagation();
+      });
       const closeButton = document.getElementById("closeSettingsPanel");
       if (!closeButton) throw new TypeError("Missing panel control #closeSettingsPanel");
       closeButton.addEventListener("click", closeHelp);

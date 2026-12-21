@@ -158,10 +158,10 @@ test('SETTINGS-PANEL-01: without the contract validator nothing unvalidated is a
 });
 
 const TOGGLES = ['autoPauseToggle', 'autoResumeToggle', 'autoPipToggle', 'autoSkipIntroToggle', 'autoSkipOutroToggle', 'autoSkipRecapToggle', 'autoSkipPreviewToggle', 'autoSkipCommercialToggle',
-  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle',
+  'randomButtonToggle', 'randomUnwatchedOnly', 'randomScopeCurrentContainer', 'showWatchProgressToggle', 'showFileSizesToggle', 'showItemBitrateToggle',
   'showAudioLanguagesToggle', 'removeContinueWatchingToggle', 'qualityTagsToggle', 'genreTagsToggle', 'pauseScreenToggle',
   'languageTagsToggle', 'ratingTagsToggle', 'ageRatingTagsToggle', 'statusTagsToggle', 'logoTagsToggle', 'customTagsToggle', 'peopleTagsToggle',
-  'tagsHideOnHoverToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'subtitleSyncButtonEnabled'];
+  'tagsHideOnHoverToggle', 'disableCustomSubtitleStyles', 'longPress2xEnabled', 'pipButtonEnabled', 'jumpBackButtonEnabled', 'subtitleSyncButtonEnabled'];
 
 /** The real Settings-tab wiring over the real save path, with document listener bookkeeping. */
 function settingsHarness(t, { settings = {}, html = '' } = {}) {
@@ -454,4 +454,28 @@ test('the shared panel registry keeps every member the admin page and item edito
   assert.deepEqual(plain(ui.tagPortable.parseDocument('[1]')), { error: 'not-object' });
   assert.deepEqual(plain(ui.tagPortable.parseDocument('{')), { error: 'not-json' });
   assert.equal(typeof h.JE.showEnhancedPanel, 'function');
+});
+
+// Upstream 6f487184 (#835): jellyfin-web's player listens for keys on document, so typing K, J, L or Space in the
+// panel's search paused and seeked the video. Typed characters stay inside the panel; Escape, Tab, Enter and the
+// arrows still bubble, and '?' outside a text field still reaches document, where it closes the panel.
+test('typed characters stay inside the panel while navigation keys and a bare ? still reach the page', async t => {
+  const h = panelHarness(t, { ajax: request => request.type === 'GET' ? h.snapshot('loaded-r1') : null });
+  const build = h.ui.buildPanelHtml;
+  h.ui.buildPanelHtml = () => build().replace('<h3 class="je-pane-title">UI</h3>', '<h3 class="je-pane-title">UI</h3><input id="je-test-search" type="search">');
+  await h.JE.showEnhancedPanel();
+  const reached = [];
+  h.document.addEventListener('keydown', ev => reached.push(ev.key));
+  const press = (target, key) => target.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const search = h.document.getElementById('je-test-search');
+  for (const key of ['k', 'J', 'l', ' ', '?', '1']) press(search, key);
+  assert.deepEqual(reached, [], 'typing in the search reaches no page handler');
+  assert.ok(h.panel(), "a typed '?' does not close the panel");
+  for (const key of ['ArrowDown', 'Enter', 'Tab']) press(search, key);
+  assert.deepEqual(reached, ['ArrowDown', 'Enter', 'Tab']);
+  const title = h.panel().querySelector('.je-pane-title');
+  press(title, 'k');
+  assert.deepEqual(reached, ['ArrowDown', 'Enter', 'Tab'], 'a letter outside a text field stays inside too');
+  press(title, '?');
+  assert.equal(h.panel(), null, "'?' outside a text field still closes the panel");
 });

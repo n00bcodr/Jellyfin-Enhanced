@@ -30,7 +30,7 @@ export interface EventsBridge {
     resetPlaybackSpeed?(): void; adjustPlaybackSpeed?(direction: 'increase' | 'decrease'): void;
     skipIntroOutro?(): void; frameStep?(direction: 'back' | 'forward'): void;
     adjustSubtitleOffset?(deltaSeconds: number): void;
-    toggleSubtitleSync?(): void; addSubtitleSyncButton?(): void;
+    toggleSubtitleSync?(): void; addSubtitleSyncButton?(): void; addPlayerButtons?(): void;
     jumpToLastPosition?(): void; jumpToPercentage?(percent: number): void;
     addOsdSettingsButton?(): void; initializeAutoSkipObserver?(): void; applySavedStylesWhenReady?(): void;
     attachSeekTracker?(video: HTMLVideoElement): void; stopAutoSkip?(): void;
@@ -120,6 +120,8 @@ export function createEvents(ctx: EventsContext) {
                     document.querySelector<HTMLElement>('button.btnSubtitles')?.click();
                 }
             }],
+            // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
+            ['AudioMenu', () => { if (!document.querySelector('.actionSheet')) document.querySelector<HTMLElement>('button.btnAudio')?.click(); }],
             // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
             ['CycleSubtitleTracks', () => { if (!event.repeat) JE.cycleSubtitleTrack?.(); }],
             ['CycleAudioTracks', () => { if (!event.repeat) JE.cycleAudioTrack?.(); }],
@@ -194,8 +196,16 @@ export function createEvents(ctx: EventsContext) {
             event.stopImmediatePropagation();
             action[1]();
         }
-        if (shortcuts.JumpToPercentage !== '' && !event.altKey && !event.ctrlKey && !event.metaKey && /^[0-9]$/.test(key)) {
-            JE.jumpToPercentage?.(parseInt(key, 10) * 10);
+        // jellyfin-web seeks on the number keys itself; Jellyfin 12 goes by the physical key (event.code), so a
+        // shifted or non-Latin digit row seeks too. Disabling the shortcut keeps the key from it (upstream #1131).
+        const isDigit = /^[0-9]$/.test(key);
+        if ((isDigit || /^Digit[0-9]$/.test(event.code)) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            if (shortcuts.JumpToPercentage === '') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            } else if (isDigit) {
+                JE.jumpToPercentage?.(parseInt(key, 10) * 10);
+            }
         }
     }
 
@@ -204,6 +214,7 @@ export function createEvents(ctx: EventsContext) {
             if (JE.isVideoPage()) {
                 JE.addOsdSettingsButton?.();
                 JE.addSubtitleSyncButton?.();
+                JE.addPlayerButtons?.();
                 JE.initializeAutoSkipObserver?.();
                 JE.applySavedStylesWhenReady?.();
                 // A player without a <video> (mpv in Jellyfin Desktop) is tracked through the OSD's position text.

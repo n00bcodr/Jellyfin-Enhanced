@@ -325,3 +325,30 @@ test('crowded MUI header includes native spacing when allocating inline actions'
   assert.equal(h.document.querySelector('[title="Appearance"]').classList.contains('je-header-overflowed'), false);
   assert.equal(h.document.querySelector('[href="#search"]').classList.contains('je-header-overflowed'), true);
 });
+
+test('a full-width item wrapped under the toolbar row takes no room from header actions', async t => {
+  const h = crowdedMuiHeader(t, 1000);
+  const crumbs = h.document.createElement('div'); crumbs.id = 'kefinTweaks-breadcrumbs-wrapper'; h.toolbar.appendChild(crumbs);
+  const rect = h.window.HTMLElement.prototype.getBoundingClientRect;
+  h.window.HTMLElement.prototype.getBoundingClientRect = function() {
+    return this === crumbs ? { left: 0, right: 1000, top: 40, bottom: 70, width: 1000, height: 30 } : rect.call(this);
+  };
+  h.resize(1000);
+  await h.flush(); await h.flush();
+  assert.equal(h.tray.querySelectorAll('.je-header-overflowed').length, 0);
+  assert.equal(h.document.querySelectorAll('.je-launcher-action').length, 0);
+});
+
+test('issue type icons are 20px and spaced from their labels (upstream e7182591)', t => {
+  const h = createHarness({ html: '<label class="jellyseerr-radio-option" id="option"><svg id="svg"></svg><span id="icon" class="material-icons" style="font-size: 1em">bug_report</span>Video</label>',
+    JE: { cdn: { font: name => `/JellyfinEnhanced/fonts/${name}` } } });
+  t.after(() => h.close()); h.load('enhanced/ui-styles.js'); h.JE.injectGlobalStyles();
+  const style = id => h.window.getComputedStyle(h.document.getElementById(id));
+  assert.equal(style('option').gap, '8px');
+  assert.equal(style('svg').width, '20px');
+  assert.equal(style('svg').height, '20px');
+  // jsdom lets an inline style win over !important, so the rule itself is checked: 20px, important.
+  const rule = [...h.document.getElementById('jellyfin-enhanced-styles').sheet.cssRules].find(r => r.selectorText === '.jellyseerr-radio-option > .material-icons');
+  assert.equal(rule?.style.getPropertyValue('font-size'), '20px');
+  assert.equal(rule?.style.getPropertyPriority('font-size'), 'important', 'beats the icon helper\'s inline 1em');
+});

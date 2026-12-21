@@ -11,7 +11,7 @@ const entry = {
   ],
 };
 
-async function badges(t, config) {
+async function badges(t, config, ratings = entry.Ratings) {
   let hook;
   const h = createHarness({
     html: '<div id="itemDetailPage"><div class="mediaInfoItem mediaInfoOfficialRating">PG</div><div class="itemExternalLinks"></div></div>',
@@ -23,7 +23,7 @@ async function badges(t, config) {
       t: key => key,
       cdn: { url: (_source, path) => `https://cdn.test/${path}` },
       helpers: { onViewPage: fn => { hook = fn; return () => {}; } },
-      core: { api: { plugin: async () => entry, manager: { clearCacheMatching() {} } } },
+      core: { api: { plugin: async () => ({ Found: true, Ratings: ratings }), manager: { clearCacheMatching() {} } } },
     },
   });
   t.after(() => h.close());
@@ -43,4 +43,16 @@ test('details ratings keep the 0-100 score by default and for unknown scales', a
 test('details ratings rescale MDBList scores to 0-10 and 0-5 with one decimal and no % symbol', async t => {
   assert.deepEqual(await badges(t, { MdblistRatingsScale: '10', MdblistRatingsShowPercentSymbol: true }), ['8.5', '6.4', '3.5']);
   assert.deepEqual(await badges(t, { MdblistRatingsScale: '5' }), ['4.3', '3.2', '3.5']);
+});
+
+test('each source can show on its own scale, with % only on 0-100 sources', async t => {
+  const ratings = ['imdb', 'letterboxd', 'tomatoes', 'metacriticuser'].map(Source => ({ Source, Score: 76, Value: 7.6 }));
+  const config = { MdblistRatingsScale: 'source', MdblistRatingsShowPercentSymbol: true, MdblistRatingsSources: 'imdb,letterboxd,tomatoes,metacriticuser' };
+  assert.deepEqual(await badges(t, config, ratings), ['7.6', '3.8', '76%', '7.6']);
+});
+
+test('a per-source scale overrides the rating scale, including Roger Ebert out of 4', async t => {
+  const ratings = [{ Source: 'imdb', Score: 76 }, { Source: 'trakt', Score: 76 }, { Source: 'rogerebert', Value: 3.5 }];
+  const config = { MdblistRatingsScale: '10', MdblistRatingsShowPercentSymbol: true, MdblistRatingsSources: 'imdb,trakt,rogerebert', MdblistRatingsSourceScales: 'trakt:100,rogerebert:5,imdb:7' };
+  assert.deepEqual(await badges(t, config, ratings), ['7.6', '76%', '4.4']);
 });

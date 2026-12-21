@@ -18,7 +18,7 @@ under `client/src/features/settings-panel/`. Output paths, file names and the se
 | `…/ui-panel-template.js` | `ui-panel-template.ts` |
 | `…/ui-panel-shortcut-editor.js` | `ui-panel-shortcut-editor.ts` |
 | `…/ui-panel-settings.js` | `ui-panel-settings.ts` |
-| `…/ui-panel-tag-editor.js` | `ui-panel-tag-editor.ts` |
+| `…/ui-panel-tag-editor.js` | `ui-panel-tag-editor.ts`, `quality-cats.ts` (its quality categories) |
 | `…/ui-panel-hidden-content.js` | `ui-panel-hidden-content.ts` |
 | `…/ui-panel-language.js` | `ui-panel-language.ts` |
 | `…/ui-panel-tag-looks.js` | `ui-panel-tag-looks.ts` |

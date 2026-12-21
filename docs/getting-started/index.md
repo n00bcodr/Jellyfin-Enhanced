@@ -12,7 +12,7 @@ Get Jellyfin Enhanced running, choose a few settings, and try it in your browser
 
     JE normally adds its scripts while the server serves the web page. Normal script loading and custom branding don't require File Transformation or a writable web directory.
 
-    Plugin Pages adds page navigation through its own integration; Custom Tabs embeds JE pages on Home. Install their prerequisites if you choose either integration. JE's native Home tabs need no companion plugin. Intro Skipper and In-Player Episode Preview support additional playback tools. See [compatibility](compatibility.md#companion-plugins).
+    Plugin Pages adds page navigation through its own integration; Custom Tabs embeds JE pages on Home. Install their prerequisites if you choose either integration. JE's native Home tabs need no companion plugin. Intro Skipper or TheIntroDB, and In-Player Episode Preview, support additional playback tools. See [compatibility](compatibility.md#companion-plugins).
 
 ## 2. Set up the server
 

@@ -130,6 +130,7 @@ export interface BootstrapPublicConfig {
   "AwardsTagsLetterboxd": boolean;
   "AwardsTagsOscar": boolean;
   "AwardsTagsPosition": string;
+  "BitrateTagOrder": number;
   "BookmarksEnabled": boolean;
   "BookmarksUseCustomTabs": boolean;
   "BookmarksUseNativeTab": boolean;
@@ -239,6 +240,7 @@ export interface BootstrapPublicConfig {
   "JellyseerrSingleSeasonRequestOnly": boolean;
   "JellyseerrUrlMappings": string;
   "JellyseerrUseMoreInfoModal": boolean;
+  "JumpBackButtonEnabled": boolean;
   "LanguageTagsCountBadge": string;
   "LanguageTagsEnabled": boolean;
   "LanguageTagsMergeRegions": boolean;
@@ -270,14 +272,17 @@ export interface BootstrapPublicConfig {
   "MdblistEnabled": boolean;
   "MdblistRatingsEnabled": boolean;
   "MdblistRatingsScale": string;
+  "MdblistRatingsScaleOnPosters": boolean;
   "MdblistRatingsShowOnItemDetails": boolean;
   "MdblistRatingsShowPercentSymbol": boolean;
+  "MdblistRatingsSourceScales": string;
   "MdblistRatingsSources": string;
   "MetadataIconsEnabled": boolean;
   "NativePosterTagsEnabled": boolean;
   "PauseScreenDelaySeconds": number;
   "PauseScreenEnabled": boolean;
   "PeopleTagsEnabled": boolean;
+  "PipButtonEnabled": boolean;
   "PluginIconsEnabled": boolean;
   "QualityAudioDisplayMode": string;
   "QualityHdrDisplayMode": string;
@@ -325,6 +330,7 @@ export interface BootstrapPublicConfig {
   "ShowAudioInfoTag": boolean;
   "ShowAudioLanguages": boolean;
   "ShowAwards": boolean;
+  "ShowBitrateTag": boolean;
   "ShowCollectionsInSearch": boolean;
   "ShowDownloadsInRequests": boolean;
   "ShowDynamicRangeTag": boolean;
@@ -332,6 +338,7 @@ export interface BootstrapPublicConfig {
   "ShowElsewhereOnJellyseerr": boolean;
   "ShowFileSizes": boolean;
   "ShowFrameRateTag": boolean;
+  "ShowItemBitrate": boolean;
   "ShowLetterboxdLinkAsText": boolean;
   "ShowLowQualitySourceTag": boolean;
   "ShowPlaybackRatingBadge": boolean;
@@ -443,6 +450,7 @@ export interface BootstrapSettings {
   "AutoSkipRecap": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsPosition": string;
+  "BitrateTagOrder": number | null;
   "CalendarDefaultViewMode": string;
   "CalendarDisplayMode": string;
   "CustomSubtitleBgColor": string;
@@ -457,6 +465,8 @@ export interface BootstrapSettings {
   "GenreTagsEnabled": boolean;
   "GenreTagsPosition": string;
   "IsAdmin": boolean;
+  "ItemBitrateMode": string;
+  "JumpBackButtonEnabled": boolean;
   "LanguageTagsCountBadge": string;
   "LanguageTagsEnabled": boolean;
   "LanguageTagsPosition": string;
@@ -474,6 +484,7 @@ export interface BootstrapSettings {
   "PauseScreenDelaySeconds": number;
   "PauseScreenEnabled": boolean;
   "PeopleTagsEnabled": boolean;
+  "PipButtonEnabled": boolean;
   "QualityAudioDisplayMode": string | null;
   "QualityHdrDisplayMode": string | null;
   "QualityHideSdr": boolean | null;
@@ -513,10 +524,12 @@ export interface BootstrapSettings {
   "ShowAspectRatioTag": boolean | null;
   "ShowAudioInfoTag": boolean;
   "ShowAudioLanguages": boolean;
+  "ShowBitrateTag": boolean | null;
   "ShowDynamicRangeTag": boolean;
   "ShowEditionTag": boolean | null;
   "ShowFileSizes": boolean;
   "ShowFrameRateTag": boolean | null;
+  "ShowItemBitrate": boolean;
   "ShowLowQualitySourceTag": boolean | null;
   "ShowRatingInPlayer": boolean;
   "ShowResolutionTag": boolean;
@@ -632,6 +645,7 @@ export interface JellyfinEnhancedUserSettings {
   "AutoSkipRecap": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsPosition": string;
+  "BitrateTagOrder": number | null;
   "CalendarDefaultViewMode": string;
   "CalendarDisplayMode": string;
   "CustomSubtitleBgColor": string;
@@ -645,6 +659,8 @@ export interface JellyfinEnhancedUserSettings {
   "FrameRateTagOrder": number | null;
   "GenreTagsEnabled": boolean;
   "GenreTagsPosition": string;
+  "ItemBitrateMode": string;
+  "JumpBackButtonEnabled": boolean;
   "LanguageTagsCountBadge": string;
   "LanguageTagsEnabled": boolean;
   "LanguageTagsPosition": string;
@@ -662,6 +678,7 @@ export interface JellyfinEnhancedUserSettings {
   "PauseScreenDelaySeconds": number;
   "PauseScreenEnabled": boolean;
   "PeopleTagsEnabled": boolean;
+  "PipButtonEnabled": boolean;
   "QualityAudioDisplayMode": string | null;
   "QualityHdrDisplayMode": string | null;
   "QualityHideSdr": boolean | null;
@@ -701,10 +718,12 @@ export interface JellyfinEnhancedUserSettings {
   "ShowAspectRatioTag": boolean | null;
   "ShowAudioInfoTag": boolean;
   "ShowAudioLanguages": boolean;
+  "ShowBitrateTag": boolean | null;
   "ShowDynamicRangeTag": boolean;
   "ShowEditionTag": boolean | null;
   "ShowFileSizes": boolean;
   "ShowFrameRateTag": boolean | null;
+  "ShowItemBitrate": boolean;
   "ShowLowQualitySourceTag": boolean | null;
   "ShowRatingInPlayer": boolean;
   "ShowResolutionTag": boolean;

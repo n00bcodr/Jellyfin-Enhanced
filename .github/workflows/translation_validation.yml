@@ -20,6 +20,25 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Weblate owns every locale but en.json: edits made here conflict with its pending commits.
+      - name: Block translation edits made outside Weblate
+        if: >-
+          github.head_ref != 'weblate-jellyfinenhanced-translations' ||
+          github.event.pull_request.head.repo.full_name != github.repository
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # --diff-filter=a leaves out added files, so a new language can still arrive by pull request.
+          edited=$(git diff --name-only --no-renames --diff-filter=a "origin/$BASE_REF...$GITHUB_SHA" -- \
+            'Jellyfin.Plugin.JellyfinEnhanced/js/locales/*.json' \
+            ':(exclude)Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json')
+          if [ -n "$edited" ]; then
+            echo "$edited" | while IFS= read -r file; do
+              echo "::error file=$file::Existing translations are edited on Weblate (https://hosted.weblate.org/projects/jellyfinenhanced/). Undo the change to this file; only en.json is edited by pull request."
+            done
+            exit 1
+          fi
+
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:

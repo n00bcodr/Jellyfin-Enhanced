@@ -182,6 +182,17 @@
       return null;
     }
   }
+  function getActiveMediaSourceId(video) {
+    try {
+      const src = video?.currentSrc || video?.src || "";
+      const q = src.indexOf("?");
+      if (q === -1) return null;
+      return new URLSearchParams(src.substring(q + 1)).get("MediaSourceId") || null;
+    } catch (err) {
+      console.warn("🪼 Jellyfin Enhanced: MediaSourceId parse failed", err);
+      return null;
+    }
+  }
   function normalizeItemId(value) {
     const v = (value || "").replace(/-/g, "").toLowerCase();
     return v || null;
@@ -212,17 +223,6 @@
         if (Number.isFinite(n) && n >= 1 && n < 1e3) return n;
       }
       return null;
-    }
-    function getActiveMediaSourceId(video) {
-      try {
-        const src = video?.currentSrc || video?.src || "";
-        const q = src.indexOf("?");
-        if (q === -1) return null;
-        return new URLSearchParams(src.substring(q + 1)).get("MediaSourceId") || null;
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: frame-step MediaSourceId parse failed", err);
-        return null;
-      }
     }
     async function fetchFpsForItem(itemId, activeMediaSourceId) {
       if (!itemId || !ApiClient2) return null;
@@ -787,11 +787,41 @@
       });
       pendingMenuOpen = pending;
     }
+    async function readActiveSubtitleIndex() {
+      if (!JE2.isVideoPage?.() || pendingMenuOpen) return null;
+      const selector = "button.btnSubtitles";
+      const title = osdButtonTitle(selector);
+      const style = document.createElement("style");
+      style.textContent = ".dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }";
+      document.head.appendChild(style);
+      const opening = (async () => {
+        closeActionSheet();
+        const container = await openOsdMenu(selector, title);
+        if (!container) return null;
+        const checked = Array.from(container.querySelectorAll(".actionSheetMenuItem")).filter((item) => /^-?\d+$/.test(item.getAttribute("data-id") || "")).find((item) => {
+          const check = item.querySelector(".listItemIcon.check");
+          return check && getComputedStyle(check).visibility !== "hidden";
+        });
+        closeActionSheet(container);
+        return checked ? Number(checked.getAttribute("data-id")) : null;
+      })();
+      const pending = opening.then(() => void 0, () => void 0);
+      pendingMenuOpen = pending;
+      try {
+        return await opening;
+      } catch (err) {
+        console.warn("🪼 Jellyfin Enhanced: reading the subtitle menu failed", err);
+        return null;
+      } finally {
+        if (pendingMenuOpen === pending) pendingMenuOpen = null;
+        setTimeout(() => style.remove(), 400);
+      }
+    }
     lifetime2.onReset(() => {
       lastCycled.subtitle = lastCycled.audio = null;
       pendingMenuOpen = null;
     });
-    return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet };
+    return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
   }
 
   // client/src/features/player/track-controls.ts
@@ -1408,6 +1438,72 @@
     listen();
   }
 
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
+  }
+
+  // client/src/features/player/player-buttons.ts
+  function installPlayerButtons(context2) {
+    const { JE: JE2, getVideo: getVideo2, tWithFallback: tWithFallback2 } = context2;
+    const PLAYER_BUTTONS = [
+      {
+        id: "je-pip-button",
+        setting: "pipButtonEnabled",
+        icon: "picture_in_picture_alt",
+        label: () => tWithFallback2("player_pip_button", "Picture-in-Picture"),
+        available: () => {
+          const video = getVideo2();
+          return !!video && document.pictureInPictureEnabled && !video.disablePictureInPicture && !document.querySelector(".videoOsdBottom .btnPip:not(.hide)");
+        },
+        press: () => {
+          const request = document.pictureInPictureElement ? document.exitPictureInPicture() : getVideo2()?.requestPictureInPicture();
+          request?.catch((err) => console.error("🪼 Jellyfin Enhanced: PiP Error:", err));
+        }
+      },
+      {
+        id: "je-jump-back-button",
+        setting: "jumpBackButtonEnabled",
+        icon: "undo",
+        label: () => tWithFallback2("shortcut_JumpToLastPosition", "Jump to Last Position"),
+        available: () => true,
+        press: () => JE2.jumpToLastPosition()
+      }
+    ];
+    JE2.addPlayerButtons = () => {
+      const settingsButton = document.querySelector(".videoOsdBottom .btnVideoOsdSettings");
+      const touch = window.matchMedia?.("(pointer: coarse)").matches === true;
+      for (const spec of PLAYER_BUTTONS) {
+        const existing = document.getElementById(spec.id);
+        if (!touch || JE2.currentSettings?.[spec.setting] !== true || !spec.available()) {
+          existing?.remove();
+          continue;
+        }
+        if (!settingsButton || existing?.parentElement === settingsButton.parentElement) continue;
+        existing?.remove();
+        const label = spec.label();
+        const button = createCustomElement("button", "paper-icon-button-light");
+        button.id = spec.id;
+        button.type = "button";
+        button.classList.add("autoSize", "paper-icon-button-light");
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        const icon = document.createElement("span");
+        icon.className = `xlargePaperIconButton material-icons ${spec.icon}`;
+        icon.setAttribute("aria-hidden", "true");
+        button.appendChild(icon);
+        button.addEventListener("click", (e) => {
+          e.stopPropagation();
+          spec.press();
+        });
+        settingsButton.insertAdjacentElement("beforebegin", button);
+      }
+    };
+  }
+
   // client/src/features/player/osd-seek-history.ts
   var OSD_SEEK_RATE_ALLOWANCE = 4;
   var OSD_ITEM_END_SECONDS = 30;
@@ -1635,10 +1731,6 @@
       const secs = Math.floor(targetTime % 60).toString().padStart(2, "0");
       JE2.toast(tWithFallback2("toast_jumped_back", "{{icon:rewind}} Jumped back to {time}", { time: `${mins}:${secs}` }));
     }
-    function jumpToPercent(percentage) {
-      if (osdPlayback.seekToPercent(percentage)) JE2.toast(JE2.t("toast_jumped_to", { percent: Number(percentage) }));
-      else JE2.toast(playerUnsupportedText(context2));
-    }
     lifetime2.onReset(() => {
       JE2.stopWatchingOsdPosition();
       historyItem = null;
@@ -1646,7 +1738,7 @@
       ownJump = false;
       rate = 1;
     });
-    return { jumpToLast, jumpToPercent, noteRate };
+    return { jumpToLast, noteRate };
   }
 
   // client/src/features/player/osd-settings-menu.ts
@@ -1834,16 +1926,6 @@
     JE.toast(JE.t("toast_speed_normal"));
   };
   JE.jumpToPercentage = (percentage) => {
-    const video = getVideo();
-    if (!video) {
-      osdSeek.jumpToPercent(percentage);
-      return;
-    }
-    if (!video.duration) {
-      JE.toast(JE.t("toast_no_video_found"));
-      return;
-    }
-    video.currentTime = video.duration * (percentage / 100);
     JE.toast(JE.t("toast_jumped_to", { percent: percentage }));
   };
   var context = { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback };
@@ -1858,7 +1940,14 @@
   installAspect(context, osdMenu.cycleAspect);
   installPlaybackInfo(context, tracks.probeOwnSession, tracks.trackDisplayName, menu);
   installLongPress(context);
-  ctx.own.player = Object.assign(ctx.own.player || {}, { getVideo, getCurrentVideoItemId, probeOwnSession: tracks.probeOwnSession });
+  installPlayerButtons(context);
+  ctx.own.player = Object.assign(ctx.own.player || {}, {
+    getVideo,
+    getCurrentVideoItemId,
+    probeOwnSession: tracks.probeOwnSession,
+    readActiveSubtitleIndex: menu.readActiveSubtitleIndex,
+    getActiveMediaSourceId
+  });
 })();
 })();
 //# sourceMappingURL=playback.js.map

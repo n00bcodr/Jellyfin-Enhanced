@@ -29,7 +29,7 @@
     const COLOUR_STORE = "posterColours";
     const DIRECT_PLAY_STORE = "directPlay";
     const KEY_SEP = "|";
-    const ENTRY_SCHEMA = 52;
+    const ENTRY_SCHEMA = 53;
     const BUDGET_MIN_PUTS = 16;
     const BUDGET_CHECK_EVERY = 4;
     let dbPromise = null;

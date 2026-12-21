@@ -29,5 +29,21 @@ public sealed class CoreFixture : IDisposable
         File.WriteAllText(path, text);
         return path;
     }
-    public void Dispose() => Directory.Delete(Root, true);
+    public void Dispose()
+    {
+        // Background work from the code under test can still write a log line while the folder is being
+        // deleted, which fails the delete with "Directory not empty", so try again a few times.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(Root, true);
+                return;
+            }
+            catch (IOException) when (attempt < 5)
+            {
+                Thread.Sleep(50 * attempt);
+            }
+        }
+    }
 }

@@ -46,8 +46,8 @@ export function providerId(value: unknown): string | undefined {
 }
 
 export interface ProviderIds { Tmdb?: string; Imdb?: string; Tvdb?: string; AniList?: string; Anilist?: string }
-export interface MediaStream { Type?: string; Language?: string }
-export interface MediaSource { Id?: string; MediaStreams?: MediaStream[] }
+export interface MediaStream { Type?: string; Language?: string; BitRate?: number }
+export interface MediaSource { Id?: string; MediaStreams?: MediaStream[]; Bitrate?: number }
 export interface DetailsItem {
     Id?: string; Type?: string; Name?: string; SeriesId?: string; SeriesName?: string;
     IndexNumber?: number; ParentIndexNumber?: number; PremiereDate?: string; DisplayOrder?: string;
@@ -72,9 +72,10 @@ function decodeStreams(value: unknown): MediaStream[] | undefined {
     if (!Array.isArray(value)) return undefined;
     return value.filter(isRecord).map(stream => {
         const result: MediaStream = {};
-        const type = str(stream.Type), language = str(stream.Language);
+        const type = str(stream.Type), language = str(stream.Language), bitRate = num(stream.BitRate);
         if (type !== undefined) result.Type = type;
         if (language !== undefined) result.Language = language;
+        if (bitRate !== undefined) result.BitRate = bitRate;
         return result;
     });
 }
@@ -83,9 +84,10 @@ function decodeSources(value: unknown): MediaSource[] | undefined {
     // Entries are kept positionally: the details page counts versions.
     return value.map(source => {
         const result: MediaSource = {};
-        const id = str(field(source, 'Id')), streams = decodeStreams(field(source, 'MediaStreams'));
+        const id = str(field(source, 'Id')), streams = decodeStreams(field(source, 'MediaStreams')), bitrate = num(field(source, 'Bitrate'));
         if (id !== undefined) result.Id = id;
         if (streams !== undefined) result.MediaStreams = streams;
+        if (bitrate !== undefined) result.Bitrate = bitrate;
         return result;
     });
 }

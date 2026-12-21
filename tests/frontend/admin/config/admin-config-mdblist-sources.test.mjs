@@ -78,3 +78,19 @@ test('MDBList ratings list: "Configure ratings shown" is a group like its neighb
     assert.equal(list(id).closest('.je-details-section'), null, id);
   }
 });
+
+// Upstream b18e5a18 (#1120): each row has a scale dropdown, saved as MdblistRatingsSourceScales; Default is not saved.
+test('MDBList ratings list: each row loads its saved scale, a change on the Services tab reaches the card, and Save writes the overrides', async t => {
+  const { h, row } = await boot(t, { ...SAVED, MdblistRatingsSourceScales: 'imdb:10,trakt:7' });
+  const scale = (id, key) => row(id, key).querySelector('.je-mdblist-source-scale');
+  assert.deepEqual([...scale(MAIN, 'imdb').options].map(o => o.value), ['', '100', '10', '5']);
+  assert.deepEqual([scale(MAIN, 'imdb').value, scale(COPY, 'imdb').value, scale(MAIN, 'trakt').value], ['10', '10', ''], 'an unknown scale reads as Default');
+  scale(COPY, 'tmdb').value = '5';
+  scale(COPY, 'tmdb').dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  await settle(h.window);
+  assert.equal(scale(MAIN, 'tmdb').value, '5');
+  h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(h.window, 120);
+  assert.equal(h.calls.puts.length, 1, 'one save');
+  assert.equal(h.calls.puts[0].MdblistRatingsSourceScales, 'imdb:10,tmdb:5');
+});

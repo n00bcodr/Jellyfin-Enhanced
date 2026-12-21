@@ -335,12 +335,6 @@ export function installOsdSeekHistory(context: PlayerContext, history: SeekHisto
         JE.toast(tWithFallback('toast_jumped_back', '{{icon:rewind}} Jumped back to {time}', { time: `${mins}:${secs}` }));
     }
 
-    /** Jump to % of the item, through jellyfin-web's position slider. */
-    function jumpToPercent(percentage: number): void {
-        if (osd.seekToPercent(percentage)) JE.toast(JE.t('toast_jumped_to', { percent: Number(percentage) }));
-        else JE.toast(playerUnsupportedText(context));
-    }
-
     // Another account, or another page: nothing kept from the OSD applies any more.
     lifetime.onReset(() => {
         JE.stopWatchingOsdPosition();
@@ -350,6 +344,6 @@ export function installOsdSeekHistory(context: PlayerContext, history: SeekHisto
         rate = 1;
     });
 
-    return { jumpToLast, jumpToPercent, noteRate };
+    return { jumpToLast, noteRate };
 }
 export type OsdSeekHistory = ReturnType<typeof installOsdSeekHistory>;

@@ -1,7 +1,7 @@
 import { playerUnsupportedText, type PlayerContext, type TrackKind } from './context';
 import type { SeekHistory } from './osd-seek-history';
 import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
-import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import { getActiveMediaSourceId, normalizeItemId, parseItemIdFromVideosSrc } from './identity';
 /**
  * @param history The position Jump to Last Position returns to, shared with the OSD's history.
  * @param jumpToLastOsdPosition Jump to Last Position for a player without a `<video>` (osd-seek-history.ts).
@@ -28,18 +28,6 @@ export function installFrameSeek(context: PlayerContext, history: SeekHistory, j
             if (Number.isFinite(n) && n >= 1 && n < 1000) return n;
         }
         return null;
-    }
-
-    function getActiveMediaSourceId(video: HTMLVideoElement | null) {
-        try {
-            const src = video?.currentSrc || video?.src || '';
-            const q = src.indexOf('?');
-            if (q === -1) return null;
-            return new URLSearchParams(src.substring(q + 1)).get('MediaSourceId') || null;
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: frame-step MediaSourceId parse failed', err);
-            return null;
-        }
     }
 
     async function fetchFpsForItem(itemId: string, activeMediaSourceId: string | null) {

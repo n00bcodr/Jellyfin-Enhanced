@@ -54,14 +54,42 @@ function dropUnclaimedLookups(): void {
     }
     releaseLookups.clear();
 }
-window.addEventListener('je:spoiler-state-changed', () => {
+/** Drops every answer on screen, cached or in flight: a guard or the user's country changed. */
+function forgetReleaseDates(): void {
     guardRevision++;
     releaseDateCache.clear();
     dropUnclaimedLookups();
     document.querySelectorAll('.mediaInfoItem-releaseDate').forEach(chip => chip.remove());
-});
+}
+window.addEventListener('je:spoiler-state-changed', forgetReleaseDates);
+// A country the signed-in user picks in Elsewhere: listened for while that user is signed in.
+let regionListener: AbortController | null = null;
+function listenForRegionChange(): void {
+    regionListener?.abort();
+    regionListener = new AbortController();
+    window.addEventListener('je:elsewhere-region-changed', forgetReleaseDates, { signal: regionListener.signal });
+}
+listenForRegionChange();
 // Prefetches no chip has taken over are aborted with their visit's.
-JE.session?.onUserChange('release-dates', resetReleaseOwner);
+JE.session?.onUserChange('release-dates', () => { resetReleaseOwner(); listenForRegionChange(); });
+
+const countryCode = (value: unknown): string => {
+    const code = String(value ?? '').trim().toUpperCase();
+    return /^[A-Z]{2}$/.test(code) ? code : '';
+};
+/**
+ * The country whose release dates the user sees, in the same order as their streaming providers (the server's
+ * ResolveReleaseRegionAsync does this for the Requests page): their Seerr streaming region when the admin follows it,
+ * else their Elsewhere country, else the admin's Default Region, else US (upstream e550fe19).
+ */
+async function releaseRegion(): Promise<string> {
+    const config = JE.pluginConfig;
+    const seerr = config?.ElsewhereUseSeerrRegion && config.JellyseerrEnabled
+        ? await detailsContext(JE).peer('jellyseerrAPI')?.getStreamingRegion?.()
+        : null;
+    const picked = JE.userConfig?.elsewhere as { Region?: unknown } | undefined;
+    return countryCode(seerr) || countryCode(picked?.Region) || countryCode(config?.DEFAULT_REGION) || 'US';
+}
 
 /** A TMDB request that failed, already logged: unknown, so never kept as "no dates". */
 class TmdbFailure extends Error {}
@@ -83,7 +111,7 @@ async function resolveReleaseInfo(item: DetailsItem | null, userId: string | nul
     if (!item) return [];
     if (mediaType === 'Movie') {
         const tmdbId = item.ProviderIds.Tmdb;
-        return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${pathSegment(tmdbId)}/release_dates`), JE.pluginConfig?.DEFAULT_REGION) : [];
+        return tmdbId ? movieReleaseInfo(await tmdbGet(`/movie/${pathSegment(tmdbId)}/release_dates`), await releaseRegion()) : [];
     }
     if (mediaType === 'Series') {
         const tmdbId = item.ProviderIds.Tmdb;

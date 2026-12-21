@@ -20,7 +20,7 @@ Help make Jellyfin Enhanced accessible to more users by contributing translation
 
 - https://hosted.weblate.org/projects/jellyfinenhanced/
 
-See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced/faq-support/contributing-translations/) section for details.
+See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/faq-support/contributing-translations/) section for details.
 
 
 ## 🚀 Getting Started
@@ -30,7 +30,7 @@ This rewrite supports Jellyfin 12.x on .NET 10 only. `-p:JellyfinTarget=jf12` re
 
 ### Project Structure
 
-Before contributing, familiarize yourself with the project structure. See the [Project Structure](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/project-structure/) documentation page for a detailed breakdown of the codebase and what each file does.
+Before contributing, familiarize yourself with the project structure. See the [Project Structure](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/) documentation page for a detailed breakdown of the codebase and what each file does.
 
 Key directories (the [Where things live](#where-things-live) table below maps each feature to its folders):
 - `client/src/` - TypeScript source of every shipped browser script: `features/<feature>/` (one folder per feature), `admin/config/` (the configuration page), and the platform folders `bootstrap/`, `core/`, `host/`, `pages/` and `contracts/` (generated transport types)
@@ -45,7 +45,7 @@ Adding a client module:
 1. Write the TypeScript under `client/src/features/<feature>/` (or the platform folder that owns it), **following the naming already used in that folder**. A feature reaches another feature only through that feature's `public-api.ts` or its `FeatureContext` (`tests/frontend/architecture/` enforces this).
 2. To ship it as its own script, add a mapping to the owning manifest in `client/entries/` (output path under `js/` → source). Output directories must not contain hyphens: embedded-resource names are derived from the path, and a hyphen in a *directory* segment becomes an underscore, which makes the module unreachable at runtime. A module imported by an existing entry needs no mapping; it is bundled into that entry.
 3. A new output is registered in `js/component-scripts.json` **after** every module whose exports it reads at load time; scripts execute in manifest order. Entries starting with `//` are ordering notes and are skipped. The list is pinned: a module is added only when an upstream commit adds it and the maintainer approves it, recorded in `scripts/component-outputs-approved.json` (the upstream commit, the entry it follows, its manifest, and why); otherwise new code is bundled into an existing output. Never rename an existing output key or reorder existing entries: moving a source edits only the right-hand side of its manifest mapping.
-4. Choose the new output's group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and the loader (`client/src/bootstrap/loader/`, built into `plugin.js`) decides which to load (individual files in dev mode and as a fallback). See [Component groups](https://n00bcodr.github.io/Jellyfin-Enhanced/advanced/project-structure/#component-groups).
+4. Choose the new output's group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and the loader (`client/src/bootstrap/loader/`, built into `plugin.js`) decides which to load (individual files in dev mode and as a fallback). See [Component groups](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/#component-groups).
    - **An existing group** is the usual answer: add the path to the `modules` of the feature's group, in manifest order.
    - **`core`** (list it nowhere) only if every page needs it, or if code in `core` or in several groups calls it synchronously, as the settings resolution and the subtitle presets do. A module left out of every group by mistake loads on every page and makes every page slower.
    - **A new group** for a new page or a feature that only some pages or settings use. Give it an `id` (up to 40 lower-case letters, digits and hyphens, starting with a letter), a `note` saying what it holds and when it loads, and its `modules`. Add `after` with the earlier groups whose exports it reads while loading, or which must have run before it can work; loading it then loads those first. Place it after them in the file.
@@ -220,14 +220,14 @@ Two more guards come from Canopy's `leak-guard` and `ConfigControlCoverageTests`
 
 ## ✅ CI Checks
 
-Pull requests run automated backend regressions for the Jellyfin 12 target, JavaScript behavioral tests with coverage, and browser tests, alongside the static checks below. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
+Pull requests run automated backend regressions for the Jellyfin 12 target, JavaScript behavioral tests with coverage, and browser tests, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those three; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
 
 | Check | What it does | Reproduce locally |
 |---|---|---|
 | **CodeQL Advanced** | Static analysis for both the C# backend and the JS frontend, looking for common security/correctness bug patterns | Not practical to run locally; check the PR's "Files changed" annotations if it flags something |
 | **Dependency Review** | Flags newly-introduced dependencies with known vulnerabilities or incompatible licenses | Only relevant if your PR changes `.csproj` package references |
 | **Security Scan** | Scans the diff for accidentally-committed secrets (API keys, tokens, credentials) with TruffleHog | `git diff` your changes yourself before pushing if you're unsure |
-| **Translation Checks** | For any locale file you touched under `js/locales/`, verifies it has valid JSON and the same key set as `en.json` (no missing/extra keys) | Diff your changed locale file's keys against `js/locales/en.json` by hand, or just keep the two in sync as you edit |
+| **Translation Checks** | Fails a pull request that edits, renames or deletes a locale file other than `en.json`, unless Weblate opened it. Also verifies that changed non-English locale files have valid JSON and the same key set as `en.json` | Add new strings to `js/locales/en.json` only; change translations on [Weblate](https://hosted.weblate.org/projects/jellyfinenhanced/) |
 | **NuGet lock files** | The backend regression jobs restore in locked mode from lock files (`packages.jf12.lock.json`) beside the plugin and test projects, so a changed package reference fails with NU1004 until they are regenerated. Dependabot can't update these files, so its NuGet PRs fail a dedicated check with this fix | For the sole `JellyfinTarget` (`jf12`), run `dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj -p:JellyfinTarget=<target> --force-evaluate` and the same for `tests/backend/JE.Tests.csproj`, then commit the two lock files |
 | **Production inventory** | Part of the regression workflow: fails when `tests/docs/production-inventory.json` no longer matches the plugin. Ordinary edits and translation updates don't change it. It does change when you add, remove or rename a production file, locale, HTTP route (or its method), configuration property, scheduled task (any class implementing `IScheduledTask`) or storage literal; when a route's following attributes such as `[Authorize]` change; when a configuration property's type, default value or constructor assignment changes; or when a build target's `TargetFramework` or `JellyfinVersion` changes. On a pull request it only warns when the base branch is already stale and the PR adds no drift of its own; after a push to `main` the workflow commits the regenerated file itself | Run `python3 tests/inventory/generate.py` and commit the regenerated file (`--check` only verifies it) |
 

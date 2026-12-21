@@ -92,7 +92,8 @@ test('the stylesheet hides a hidden sidebar link, spaces the cards in search mod
   const css = readFileSync(join(config, 'jeAdmin.css'), 'utf8');
   // .jea-nav-leaf is display: block, which would show it despite the hidden attribute without this rule.
   assert.match(css, /\.jea-nav-leaf\[hidden\]\s*\{\s*display:\s*none;?\s*\}/);
-  assert.match(css, /#JellyfinEnhancedForm\.je-search-mode\s*>\s*\.jellyfin-tab-content\s*>\s*fieldset\s*\{\s*margin:\s*0 0 20px !important;?\s*\}/);
+  // Every block of a tab, not only fieldsets (upstream d9a7fc72): the Overview banner and the dependency banners too.
+  assert.match(css, /#JellyfinEnhancedForm\.je-search-mode\s*>\s*\.jellyfin-tab-content\s*>\s*\*\s*\{\s*margin:\s*0 0 20px !important;?\s*\}/);
   const phone = /@media \(max-width: 600px\)\s*\{([^}]*\}[^}]*\}[^}]*\})\s*\}/.exec(css.slice(css.indexOf('.je-new-badge .material-icons')));
   assert.ok(phone, 'a phone-width block after the badge rules');
   assert.match(phone[1], /\.jea-toggle\s*\{\s*flex-wrap:\s*wrap;\s*\}/);

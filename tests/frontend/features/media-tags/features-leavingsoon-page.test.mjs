@@ -71,6 +71,18 @@ test('the page lists what is leaving with a days-left chip and filters movies an
   assert.deepEqual(h.$$('.je-ls-name').map(e => e.textContent), ['Sherlock', 'Old Show']);
 });
 
+test('the header totals what will be freed, counting a season listed beside its series once', async t => {
+  const GB = 1073741824;
+  const data = list();
+  Object.assign(data.items[0], { size: 600 * GB });
+  Object.assign(data.items[1], { size: 500 * GB });
+  Object.assign(data.items[2], { size: 40 * GB, within: true });
+  const h = setup(t, data);
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  assert.equal(h.$('.je-ls-count').textContent, '3 leavingsoon_items · leavingsoon_to_free:1.07 TB');
+});
+
 test('one version of a movie leaving says so, and item names are text, never markup', async t => {
   const h = setup(t, list({ items: [{ id: A, name: '<img src=x onerror=alert(1)>', type: 'Movie', year: 2026, deleteAt: Date.now() + 3 * DAY, versionOnly: true }] }));
   h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));

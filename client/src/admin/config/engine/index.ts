@@ -6,7 +6,7 @@ import { MountLifecycle } from './lifecycle';
 import { initMasonry } from './masonry';
 import { wireMirrors, syncMirrors } from './mirrors';
 import { allFields, boundFields, esc, fieldsOf, isPerUser, propOf, sectionHtml, type RenderState } from './render';
-import type { FieldSpec, SectionSpec, ShowIf, UiValue } from './schema';
+import { MIRROR, type FieldSpec, type SectionSpec, type ShowIf, type UiValue } from './schema';
 import { mountShell, openCard, syncTree } from './shell';
 
 type ChangedField = { props: string[]; labels: string[] };
@@ -99,7 +99,12 @@ export function createEngine(): AdminEngine {
     function applyAnalytics(): void {
         if (!analyticsProps) return;
         const reported = analyticsProps;
-        allFields(sections).filter(field => field.id && reported.has(propOf(field))).forEach(field => {
+        // A linked copy has a suffixed id and no prop of its own, so it is matched by its original's property
+        // (upstream facd3bb1).
+        const fields = allFields(sections);
+        const byId = new Map(fields.map(field => [field.id, field]));
+        const original = (field: FieldSpec): FieldSpec => (field.id?.endsWith(MIRROR) ? byId.get(field.id.slice(0, -MIRROR.length)) : undefined) ?? field;
+        fields.filter(field => field.id && reported.has(propOf(original(field)))).forEach(field => {
             const control = document.getElementById(field.id);
             const label = control && (control.closest('label') ?? document.querySelector('label[for="' + field.id + '"]'));
             if (label && !label.querySelector('.jea-analytics')) label.insertAdjacentHTML('beforeend', ANALYTICS_BADGE);

@@ -1,7 +1,8 @@
 import { apiClient, bridge, escaper, identityLease, SEERR_LOG, translator, type MediaType, type SeerrDetailsBridge, type TmdbId } from '../../host-details';
 import { filled, idText, list, record, records, str, type JsonRecord } from '../domain/json';
-import { backdropSource, currentPosition, groupIssues, inferredSeasons, isResolved, isSeasonOrEpisode, isSpecial, issueDate, itemYear, matchFromImdbSearch, matchFromTitleSearch, personName, reportEpisodes, reportSeasons, seriesIdOf, tmdbIdFromExternalUrls, type ReportSeason } from './issue-model';
+import { backdropSource, currentPosition, groupIssues, inferredSeasons, isSeasonOrEpisode, isSpecial, itemYear, matchFromImdbSearch, matchFromTitleSearch, reportEpisodes, reportSeasons, seriesIdOf, tmdbIdFromExternalUrls, type ReportSeason } from './issue-model';
 import { detailButtonContent, INDICATOR_CSS, reportFormHtml, tvControlsHtml, type IssueType } from './report-markup';
+import { issueCardHtml, wireIssueThread } from './issue-thread';
 import { createCustomElement } from '../../../shared/dom';
 
 const JE = bridge();
@@ -95,40 +96,15 @@ function selectedNumber(modal: HTMLElement, selector: string): number {
     return parseInt(modal.querySelector<HTMLSelectElement>(selector)?.value ?? '', 10) || 0;
 }
 
-function issueCard(issue: JsonRecord, statusLabels: Readonly<Record<string, string>>): string {
-    const createdBy = escapeHtml(personName(issue.createdBy) || 'Someone');
-    const createdAt = issueDate(issue.createdAt);
-    // The first comment is the description of an issue with no message of its own.
-    const [first, ...rest] = records(issue.comments);
-    const comments = rest.map(comment => {
-        const who = escapeHtml(personName(comment.user));
-        const when = issueDate(comment.createdAt);
-        return `<div class="jellyseerr-issue-comment"><div class="jellyseerr-issue-comment-meta">${escapeHtml(when)}${who ? ` • ${who}` : ''}</div><div class="jellyseerr-issue-comment-body">${escapeHtml(str(comment.message) ?? '')}</div></div>`;
-    }).join('');
-    const message = escapeHtml(filled(issue.message) ?? filled(first?.message) ?? '(No description)');
-    const resolved = isResolved(issue.status);
-    const statusText = statusLabels[String(issue.status)] || (resolved ? 'Resolved' : 'Open');
-    const suffix = resolved ? 'resolved' : 'open';
-    const summary = `<span class="jellyseerr-pill pill-number-${suffix}">#${escapeHtml(idText(issue.id))}</span><span class="jellyseerr-pill pill-status-${suffix}">${escapeHtml(statusText)}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${escapeHtml(createdAt)}</span>` : ''}`;
-    return `
-                                    <div class="jellyseerr-issue-card">
-                                        <div class="jellyseerr-issue-summary">${summary}<span class="jellyseerr-issue-reporter"> — ${createdBy}</span></div>
-                                        <div class="jellyseerr-issue-message">${message}</div>
-                                        ${comments ? `<div class="jellyseerr-issue-comments">${comments}</div>` : ''}
-                                    </div>
-                                `;
-}
-
-function issueSections(issues: readonly JsonRecord[]): string {
+function issueSections(issues: readonly JsonRecord[], canSetStatus: boolean): string {
     const typeLabels: Readonly<Record<string, string>> = {
         1: t('jellyseerr_report_issue_type_video', 'Video'), 2: t('jellyseerr_report_issue_type_audio', 'Audio'),
         3: t('jellyseerr_report_issue_type_subtitles', 'Subtitles'), 4: t('jellyseerr_report_issue_type_other', 'Other'),
     };
-    const statusLabels = { 1: t('jellyseerr_issue_open', 'Open'), 2: t('jellyseerr_issue_resolved', 'Resolved') };
     return groupIssues(issues).map(group => `
                             <div class="jellyseerr-issue-section">
                                 <div class="jellyseerr-issue-section-title">${escapeHtml(typeLabels[group.key] ?? 'Other')}</div>
-                                ${group.issues.map(issue => issueCard(issue, statusLabels)).join('')}
+                                ${group.issues.map(issue => issueCardHtml(issue, canSetStatus)).join('')}
                             </div>
                         `).join('');
 }
@@ -139,6 +115,9 @@ async function loadExistingIssues(modal: HTMLElement, tmdbId: TmdbId, mediaType:
     const empty = (message: string) => {
         if (body) body.innerHTML = `<div class="jellyseerr-issues-empty">${escapeHtml(message)}</div>`;
     };
+    // Only administrators close and reopen issues (upstream 5421beaa).
+    const canSetStatus = !!JE.helpers?.isAdmin?.();
+    if (body) wireIssueThread(body, canSetStatus);
     try {
         const api = JE.jellyseerrAPI;
         const reply = await api?.fetchIssuesForMedia(tmdbId, mediaType, { take: 50, filter: 'all' });
@@ -156,7 +135,10 @@ async function loadExistingIssues(modal: HTMLElement, tmdbId: TmdbId, mediaType:
                 return issue;
             }
         }));
-        if (open() && body) body.innerHTML = issueSections(full);
+        if (open() && body) {
+            body.innerHTML = issueSections(full, canSetStatus);
+            JE.helpers?.hydrateAvatarImages?.(body);
+        }
     } catch (error) {
         console.error(`${logPrefix} Failed to load existing issues:`, error);
         if (open()) empty(t('jellyseerr_load_issues_error'));

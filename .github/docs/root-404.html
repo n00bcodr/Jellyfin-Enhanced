@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Page not found - Jellyfin Enhanced</title>
+  <script>
+    // Published by .github/workflows/docs.yml as the site-wide 404 page. The docs live under a
+    // version folder (latest/, dev/, 12.18/), so an address without one is sent to latest/.
+    // An address that already has one is really missing: it stays here, so nothing loops.
+    (function () {
+      var base = '/Jellyfin-Enhanced/';
+      var path = window.location.pathname;
+      if (path.indexOf(base) !== 0) return;
+      var rest = path.slice(base.length);
+      if (!rest || /^(latest|dev|\d+\.\d+)(\/|$)/.test(rest)) return;
+      window.location.replace(base + 'latest/' + rest + window.location.search + window.location.hash);
+    })();
+  </script>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Page not found</h1>
+  <p>This address does not match a documentation page. The page may have moved, or the link may contain a typo.</p>
+  <p>
+    <a href="/Jellyfin-Enhanced/latest/">Documentation home</a> ·
+    <a href="/Jellyfin-Enhanced/latest/faq-support/faq/">FAQ</a> ·
+    <a href="/Jellyfin-Enhanced/dev/">Unreleased docs</a>
+  </p>
+</body>
+</html>

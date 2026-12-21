@@ -53,6 +53,9 @@
       "sport": "sports_soccer",
       "game-show": "quiz",
       "reality-tv": "live_tv",
+      "action & adventure": "sports_martial_arts",
+      "sci-fi & fantasy": "science",
+      "war & politics": "military_tech",
       // French (fr)
       "aventure": "explore",
       "comédie": "mood",
@@ -189,7 +192,20 @@
       "триллер": "psychology",
       "военный": "military_tech",
       "вестерн": "landscape",
-      "реалити-шоу": "live_tv"
+      "реалити-шоу": "live_tv",
+      // Dutch (nl)
+      "actie": "sports_martial_arts",
+      "avontuur": "explore",
+      "animatie": "animation",
+      "misdaad": "local_police",
+      "documentaire": "article",
+      "fantasie": "auto_awesome",
+      "historisch": "history_edu",
+      "muziek": "music_note",
+      "romantiek": "favorite",
+      "sciencefiction": "science",
+      "oorlog": "military_tech",
+      "biografie": "menu_book"
     };
     const genreLabelOfIcon2 = {
       "sports_martial_arts": "action",

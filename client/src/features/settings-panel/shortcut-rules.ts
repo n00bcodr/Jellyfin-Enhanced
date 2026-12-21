@@ -3,7 +3,7 @@ import type { Shortcut } from './host';
 
 /** Actions that only fire on the video player page (see JE.keyListener). */
 export const PLAYER_ACTIONS: ReadonlySet<string> = new Set([
-    'BookmarkCurrentTime', 'CycleAspectRatio', 'ShowPlaybackInfo', 'SubtitleMenu',
+    'BookmarkCurrentTime', 'CycleAspectRatio', 'ShowPlaybackInfo', 'SubtitleMenu', 'AudioMenu',
     'CycleSubtitleTracks', 'CycleAudioTracks', 'ResetPlaybackSpeed', 'IncreasePlaybackSpeed',
     'DecreasePlaybackSpeed', 'OpenEpisodePreview', 'SkipIntroOutro', 'FrameStepBack',
     'FrameStepForward', 'DecreaseSubtitleOffset', 'IncreaseSubtitleOffset', 'JumpToLastPosition',
@@ -17,7 +17,7 @@ export const JELLYFIN_PLAYER_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** Player actions shown in the panel's Player column, in display order. */
-export const PLAYER_COLUMN = ['CycleAspectRatio', 'ShowPlaybackInfo', 'SubtitleMenu', 'CycleSubtitleTracks', 'CycleAudioTracks',
+export const PLAYER_COLUMN = ['CycleAspectRatio', 'ShowPlaybackInfo', 'SubtitleMenu', 'AudioMenu', 'CycleSubtitleTracks', 'CycleAudioTracks',
     'IncreasePlaybackSpeed', 'DecreasePlaybackSpeed', 'ResetPlaybackSpeed', 'BookmarkCurrentTime', 'OpenEpisodePreview',
     'SkipIntroOutro', 'FrameStepBack', 'FrameStepForward', 'DecreaseSubtitleOffset', 'IncreaseSubtitleOffset', 'SubtitleSync', 'JumpToLastPosition',
     'JumpToPercentage'] as const;

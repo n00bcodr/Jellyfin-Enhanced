@@ -558,6 +558,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                         Path = null,
                         Name = null,
                         Is3D = source.Is3D,
+                        Bitrate = source.Bitrate,
                         // Opaque, title-free: keyed direct-play answers stay valid across the strip.
                         Revision = source.Revision,
                     }).ToList(),

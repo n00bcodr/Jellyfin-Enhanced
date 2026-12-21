@@ -588,7 +588,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             private void PaintQuality(SKCanvas canvas, PosterTagPlan plan, PlannedItem item, SKRect local, float border, TileSpace space)
             {
                 var css = item.Css;
-                var (background, text) = item.Tag is QualityTag { Category: "runtime" or "aspectRatio" or "frameRate" }
+                var (background, text) = item.Tag is QualityTag { Category: "runtime" or "aspectRatio" or "frameRate" or "bitrate" }
                     ? (new SKColor(55, 71, 79, 242), SKColors.White)
                     : item.Tag is QualityTag { Category: "edition" }
                     ? (new SKColor(106, 27, 154, 242), SKColors.White)

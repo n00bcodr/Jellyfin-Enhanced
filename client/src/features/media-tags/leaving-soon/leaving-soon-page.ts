@@ -25,8 +25,10 @@ export interface LeavingItem {
     year?: number | null;
     deleteAt?: number | null;
     versionOnly?: boolean;
-    /** Bytes leaving frees (the movie's file, the series' episode files, or the one version leaving); absent when unknown. */
+    /** Bytes leaving frees (the movie's file, the series' or season's episode files, or the one version leaving); absent when unknown. */
     size?: number | null;
+    /** A season or episode listed beside its series or season: already in that one's size, so a total leaves it out. */
+    within?: boolean;
 }
 
 /** One deletion request of leaving-soon/list. */
@@ -165,6 +167,7 @@ function paintPopups(select: HTMLSelectElement, dateInput: HTMLInputElement | nu
 function formatSize(bytes: number | null | undefined): string {
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
     const gb = bytes / 1073741824;
+    if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
     return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1048576)} MB`;
 }
 
@@ -517,7 +520,10 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         heading.textContent = t('leavingsoon_title');
         const count = document.createElement('span');
         count.className = 'je-ls-count';
-        count.textContent = `${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`;
+        // Everything listed, whatever the filter shows, like the count beside it.
+        const total = formatSize(items.reduce((sum, item) => sum + (item.within ? 0 : item.size || 0), 0));
+        count.textContent = [`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`,
+            total ? t('leavingsoon_to_free', { size: total }) : ''].filter(Boolean).join(' · ');
         heading.appendChild(count);
         title.appendChild(heading);
         const spacer = document.createElement('span');

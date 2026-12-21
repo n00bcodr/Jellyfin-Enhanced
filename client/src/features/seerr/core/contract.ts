@@ -32,6 +32,8 @@ export interface SeerrApiFacade {
     clearUserStatusCache(): void;
     search(query: string, page?: number, options?: SearchOptions): Promise<SearchPage>;
     fetchMovieCollection(tmdbId: number | string, options?: { signal?: AbortSignal | null }): Promise<MovieCollection | null>;
+    replyToIssue(issueId: number | string, message: string): Promise<void>;
+    setIssueStatus(issueId: number | string, status: 'open' | 'resolved'): Promise<void>;
     addCollections(results: SeerrMediaItem[], options?: { signal?: AbortSignal | null }): Promise<SeerrMediaItem[]>;
     fetchTvShowDetails(tmdbId: number | string, options?: ReadOptions): Promise<SeerrDetails | null>;
     fetchSonarrLookup(tmdbId: number | string): Promise<SonarrCandidate[]>;

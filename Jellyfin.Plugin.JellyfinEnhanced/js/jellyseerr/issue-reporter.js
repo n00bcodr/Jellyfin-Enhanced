@@ -12,21 +12,21 @@
     if (!host.ApiClient) throw new Error("Jellyfin ApiClient unavailable");
     return host.ApiClient;
   }
-  function translator(JE2) {
+  function translator(JE3) {
     return (key, fallback = "", params) => {
-      const text = params ? JE2.t?.(key, params) : JE2.t?.(key);
+      const text = params ? JE3.t?.(key, params) : JE3.t?.(key);
       return text || fallback;
     };
   }
-  function escaper(JE2) {
+  function escaper(JE3) {
     return (value) => {
-      if (JE2.escapeHtml) return JE2.escapeHtml(value);
+      if (JE3.escapeHtml) return JE3.escapeHtml(value);
       return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     };
   }
-  function identityLease(JE2) {
-    const epoch = JE2.session?.getEpoch?.();
-    return () => epoch === void 0 || typeof JE2.session?.isCurrent !== "function" || JE2.session.isCurrent(epoch);
+  function identityLease(JE3) {
+    const epoch = JE3.session?.getEpoch?.();
+    return () => epoch === void 0 || typeof JE3.session?.isCurrent !== "function" || JE3.session.isCurrent(epoch);
   }
   var SEERR_LOG = "🪼 Jellyfin Enhanced:";
 
@@ -180,10 +180,19 @@
                 .pill-status-open { background: rgba(255, 200, 0, 0.18); color: #ffd666; }
                 .pill-number-resolved, .pill-status-resolved { background: rgba(0, 180, 60, 0.18); color: #8dffb0; }
                 .jellyseerr-issue-message { margin-top: 6px; color: #ddd; white-space: pre-wrap; }
-                .jellyseerr-issue-comments { margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px; display: grid; gap: 6px; }
-                .jellyseerr-issue-comment { padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); }
-                .jellyseerr-issue-comment-meta { font-size: 12px; color: #9aa; margin-bottom: 2px; }
-                .jellyseerr-issue-comment-body { color: #eaeaea; font-size: 14px; white-space: pre-wrap; }
+                .jellyseerr-issue-comments { margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 10px; display: grid; gap: 10px; }
+                .jellyseerr-issue-comment { display: flex; align-items: flex-start; gap: 12px; }
+                .jellyseerr-issue-avatar { position: relative; flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: rgba(148,163,184,0.3); color: #e2e8f0; font-weight: 700; }
+                .jellyseerr-issue-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+                .jellyseerr-issue-summary .jellyseerr-issue-avatar { width: 22px; height: 22px; font-size: 11px; }
+                .jellyseerr-issue-comment-main { flex: 1; min-width: 0; }
+                .jellyseerr-issue-comment-body { position: relative; padding: 10px 14px; border-radius: 6px; background: rgba(30,41,59,0.9); border: 1px solid rgba(148,163,184,0.4); color: #eaeaea; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+                .jellyseerr-issue-comment-body::before { content: ''; position: absolute; left: -6px; top: 12px; width: 10px; height: 10px; transform: rotate(45deg); background: rgb(30,41,59); border-left: 1px solid rgba(148,163,184,0.4); border-bottom: 1px solid rgba(148,163,184,0.4); }
+                .jellyseerr-issue-comment-meta { font-size: 12px; color: #9aa; margin-top: 4px; text-align: right; }
+                .jellyseerr-issue-reply { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+                .jellyseerr-issue-reply .jellyseerr-modal-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; }
+                .jellyseerr-issue-reply .jellyseerr-modal-button .material-icons { font-size: 18px; }
+                .jellyseerr-modal-button-danger { background: #b91c1c; color: #fff; border: 1px solid #ef4444; }
                 .jellyseerr-issues-empty { color: #9aa; padding: 8px 0; }
             </style>`;
   function reportFormHtml(types, labels) {
@@ -252,6 +261,143 @@
                     }
                 `;
 
+  // client/src/features/seerr/details/issues/issue-thread.ts
+  var JE = bridge();
+  var escapeHtml = escaper(JE);
+  var t = translator(JE);
+  var logPrefix = `${SEERR_LOG} Issue Reporter:`;
+  var userName = (user) => personName(user) || "Someone";
+  function avatarHtml(user) {
+    const avatar = str(record(user)?.avatar) ?? "";
+    const source = avatar.startsWith("/") ? `/JellyfinEnhanced/proxy/avatar?path=${encodeURIComponent(avatar)}` : avatar;
+    const image = source ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(source)}" alt="" style="display:none" onerror="this.style.display='none'">` : "";
+    return `<span class="jellyseerr-issue-avatar" aria-hidden="true">${escapeHtml(userName(user).charAt(0).toUpperCase())}${image}</span>`;
+  }
+  var UNITS = [["year", 31536e3], ["month", 2592e3], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  var relative = null;
+  function timeAgo(value, now = Date.now()) {
+    const seconds = (new Date(String(value ?? "")).getTime() - now) / 1e3;
+    if (!Number.isFinite(seconds)) return "";
+    const [unit, size] = UNITS.find(([, length]) => Math.abs(seconds) >= length) ?? ["second", 1];
+    relative ?? (relative = new Intl.RelativeTimeFormat(void 0, { numeric: "always" }));
+    return relative.format(Math.round(seconds / size), unit);
+  }
+  function commentHtml(comment) {
+    const [before = "", after = ""] = t("jellyseerr_issue_posted", "", { time: timeAgo(comment.createdAt), name: "%NAME%" }).split("%NAME%");
+    return `
+                    <div class="jellyseerr-issue-comment">
+                        ${avatarHtml(comment.user)}
+                        <div class="jellyseerr-issue-comment-main">
+                            <div class="jellyseerr-issue-comment-body">${escapeHtml(str(comment.message) ?? "")}</div>
+                            <div class="jellyseerr-issue-comment-meta" title="${escapeHtml(issueDate(comment.createdAt))}">${escapeHtml(before)}<strong>${escapeHtml(userName(comment.user))}</strong>${escapeHtml(after)}</div>
+                        </div>
+                    </div>`;
+  }
+  function statusButtonLabel(next, withComment) {
+    return t(next === "resolved" ? withComment ? "jellyseerr_issue_close_comment" : "jellyseerr_issue_close" : withComment ? "jellyseerr_issue_reopen_comment" : "jellyseerr_issue_reopen");
+  }
+  function buttonHtml(style, icon, label2, action) {
+    const data = action === "comment" ? "data-comment disabled" : `data-status="${action}"`;
+    return `<button type="button" class="jellyseerr-modal-button jellyseerr-modal-button-${style}" ${data}><span class="material-icons" aria-hidden="true">${icon}</span><span class="jellyseerr-issue-button-label">${escapeHtml(label2)}</span></button>`;
+  }
+  function issueCardHtml(issue, canSetStatus) {
+    const statusLabels = { 1: t("jellyseerr_issue_open", "Open"), 2: t("jellyseerr_issue_resolved", "Resolved") };
+    const createdAt = issueDate(issue.createdAt);
+    const [first, ...rest] = records(issue.comments);
+    const comments = rest.map(commentHtml).join("");
+    const message = escapeHtml(filled(issue.message) ?? filled(first?.message) ?? "(No description)");
+    const resolved = isResolved(issue.status);
+    const statusText = statusLabels[String(issue.status)] || (resolved ? "Resolved" : "Open");
+    const suffix = resolved ? "resolved" : "open";
+    const id = escapeHtml(idText(issue.id));
+    const summary = `<span class="jellyseerr-pill pill-number-${suffix}">#${id}</span><span class="jellyseerr-pill pill-status-${suffix}">${escapeHtml(statusText)}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${escapeHtml(createdAt)}</span>` : ""}`;
+    const statusButton = !canSetStatus ? "" : resolved ? buttonHtml("secondary", "refresh", statusButtonLabel("open", false), "open") : buttonHtml("danger", "check_circle_outline", statusButtonLabel("resolved", false), "resolved");
+    const placeholder = escapeHtml(t("jellyseerr_issue_add_comment"));
+    const reply = issue.canComment === true ? `
+                        <div class="jellyseerr-issue-reply">
+                            <textarea class="jellyseerr-issue-textarea" rows="3" placeholder="${placeholder}" aria-label="${placeholder} #${id}"></textarea>
+                            ${statusButton}
+                            ${buttonHtml("primary", "chat_bubble_outline", t("jellyseerr_issue_comment"), "comment")}
+                        </div>` : "";
+    return `
+                                    <div class="jellyseerr-issue-card" data-issue-id="${id}">
+                                        <div class="jellyseerr-issue-summary">${summary}${avatarHtml(issue.createdBy)}<span class="jellyseerr-issue-reporter">${escapeHtml(userName(issue.createdBy))}</span></div>
+                                        <div class="jellyseerr-issue-message">${message}</div>
+                                        ${comments ? `<div class="jellyseerr-issue-comments">${comments}</div>` : ""}
+                                        ${reply}
+                                    </div>
+                                `;
+  }
+  function syncReply(card) {
+    const hasText = !!card.querySelector("textarea")?.value.trim();
+    const comment = card.querySelector("[data-comment]");
+    if (comment) comment.disabled = !hasText;
+    const statusButton = card.querySelector("[data-status]");
+    const label2 = statusButton?.querySelector(".jellyseerr-issue-button-label");
+    if (label2) label2.textContent = statusButtonLabel(statusButton?.dataset.status, hasText);
+  }
+  async function changeIssue(button, canSetStatus) {
+    const card = button.closest(".jellyseerr-issue-card");
+    const input = card?.querySelector("textarea");
+    const api = JE.jellyseerrAPI;
+    if (!card || !input || !api) return;
+    const wanted = button.dataset.status;
+    const status = wanted === "open" || wanted === "resolved" ? wanted : null;
+    const message = input.value.trim();
+    if (!status && !message) return;
+    const issueId = Number(card.dataset.issueId);
+    card.querySelectorAll(".jellyseerr-issue-reply button").forEach((b) => {
+      b.disabled = true;
+    });
+    input.readOnly = true;
+    let changed = false;
+    try {
+      if (message) {
+        await api.replyToIssue(issueId, message);
+        changed = true;
+        input.value = "";
+      }
+      if (status) {
+        await api.setIssueStatus(issueId, status);
+        changed = true;
+      }
+    } catch (error) {
+      console.error(`${logPrefix} Failed to update issue ${issueId}:`, error);
+      JE.toast?.(t("jellyseerr_issue_update_error"), 4e3);
+    }
+    const issue = changed ? record(await api.fetchIssueById(issueId)) : null;
+    if (!issue) {
+      input.readOnly = false;
+      card.querySelectorAll("[data-status]").forEach((b) => {
+        b.disabled = false;
+      });
+      syncReply(card);
+      return;
+    }
+    const template = document.createElement("template");
+    template.innerHTML = issueCardHtml(issue, canSetStatus).trim();
+    const redrawn = template.content.firstElementChild;
+    if (!redrawn) return;
+    card.replaceWith(redrawn);
+    const redrawnInput = redrawn.querySelector("textarea");
+    if (redrawnInput) {
+      redrawnInput.value = input.value;
+      syncReply(redrawn);
+    }
+    JE.helpers?.hydrateAvatarImages?.(redrawn);
+  }
+  function wireIssueThread(body, canSetStatus) {
+    body.addEventListener("input", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const card = target?.closest(".jellyseerr-issue-reply") ? target.closest(".jellyseerr-issue-card") : null;
+      if (card) syncReply(card);
+    });
+    body.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest(".jellyseerr-issue-reply button") : null;
+      if (button) void changeIssue(button, canSetStatus);
+    });
+  }
+
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
     const create = document.createElement;
@@ -261,12 +407,12 @@
   }
 
   // client/src/features/seerr/details/issues/issue-reporter-entry.ts
-  var JE = bridge();
-  var logPrefix = `${SEERR_LOG} Issue Reporter:`;
-  var escapeHtml = escaper(JE);
-  var t = translator(JE);
-  var label = (key, fallback = "") => escapeHtml(t(key, fallback));
-  var toast = (message, duration) => JE.toast?.(message, duration);
+  var JE2 = bridge();
+  var logPrefix2 = `${SEERR_LOG} Issue Reporter:`;
+  var escapeHtml2 = escaper(JE2);
+  var t2 = translator(JE2);
+  var label = (key, fallback = "") => escapeHtml2(t2(key, fallback));
+  var toast = (message, duration) => JE2.toast?.(message, duration);
   var BUTTON_CONTAINERS = [".detailButtons", ".itemActionsBottom", '[class*="ActionButtons"]', ".mainDetailButtons", ".detailButtonsContainer", '[class*="primaryActions"]', ".topBarSecondaryMenus + *"];
   var UNAVAILABLE_REASONS = {
     "no-tmdb": { aria: "TMDB ID not found", title: "TMDB ID not found for this item", toast: "TMDB ID not found for this item" },
@@ -275,13 +421,13 @@
     "no-permissions": { aria: "Not enough permissions", title: "Not enough permissions to report", toast: "You do not have permissions to report issues" }
   };
   var openReports = /* @__PURE__ */ new Set();
-  JE.session?.onUserChange?.("issue-reporter", () => {
+  JE2.session?.onUserChange?.("issue-reporter", () => {
     for (const close of [...openReports]) close();
   });
   function issueTypes() {
     const icon = (name) => {
-      const key = JE.IconName?.[name];
-      return key ? JE.icon?.(key) ?? "" : "";
+      const key = JE2.IconName?.[name];
+      return key ? JE2.icon?.(key) ?? "" : "";
     };
     return [
       { value: "1", label: label("jellyseerr_report_issue_type_video"), icon: icon("VIDEO") },
@@ -291,7 +437,7 @@
     ];
   }
   function fetchItem(id, userId) {
-    return JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : apiClient().getItem(userId, id);
+    return JE2.helpers?.getItemCached ? JE2.helpers.getItemCached(id, { userId }) : apiClient().getItem(userId, id);
   }
   async function getTmdbSourceItem(item) {
     if (!item || !isSeasonOrEpisode(item)) return item;
@@ -301,7 +447,7 @@
     try {
       return record(await fetchItem(seriesId, userId));
     } catch (error) {
-      console.debug(`${logPrefix} Could not load series ${seriesId} for ${str(item.Name)}:`, error);
+      console.debug(`${logPrefix2} Could not load series ${seriesId} for ${str(item.Name)}:`, error);
       return null;
     }
   }
@@ -317,7 +463,7 @@
       if (!hasTmdb) return active ? "no-tmdb" : "no-both";
       return active ? "available" : "no-jellyseerr";
     } catch (error) {
-      console.debug(`${logPrefix} Error checking reporting availability:`, error);
+      console.debug(`${logPrefix2} Error checking reporting availability:`, error);
       return "available";
     }
   }
@@ -333,55 +479,34 @@
   function selectedNumber(modal, selector) {
     return parseInt(modal.querySelector(selector)?.value ?? "", 10) || 0;
   }
-  function issueCard(issue, statusLabels) {
-    const createdBy = escapeHtml(personName(issue.createdBy) || "Someone");
-    const createdAt = issueDate(issue.createdAt);
-    const [first, ...rest] = records(issue.comments);
-    const comments = rest.map((comment) => {
-      const who = escapeHtml(personName(comment.user));
-      const when = issueDate(comment.createdAt);
-      return `<div class="jellyseerr-issue-comment"><div class="jellyseerr-issue-comment-meta">${escapeHtml(when)}${who ? ` • ${who}` : ""}</div><div class="jellyseerr-issue-comment-body">${escapeHtml(str(comment.message) ?? "")}</div></div>`;
-    }).join("");
-    const message = escapeHtml(filled(issue.message) ?? filled(first?.message) ?? "(No description)");
-    const resolved = isResolved(issue.status);
-    const statusText = statusLabels[String(issue.status)] || (resolved ? "Resolved" : "Open");
-    const suffix = resolved ? "resolved" : "open";
-    const summary = `<span class="jellyseerr-pill pill-number-${suffix}">#${escapeHtml(idText(issue.id))}</span><span class="jellyseerr-pill pill-status-${suffix}">${escapeHtml(statusText)}</span>${createdAt ? ` <span class="jellyseerr-issue-date">${escapeHtml(createdAt)}</span>` : ""}`;
-    return `
-                                    <div class="jellyseerr-issue-card">
-                                        <div class="jellyseerr-issue-summary">${summary}<span class="jellyseerr-issue-reporter"> — ${createdBy}</span></div>
-                                        <div class="jellyseerr-issue-message">${message}</div>
-                                        ${comments ? `<div class="jellyseerr-issue-comments">${comments}</div>` : ""}
-                                    </div>
-                                `;
-  }
-  function issueSections(issues) {
+  function issueSections(issues, canSetStatus) {
     const typeLabels = {
-      1: t("jellyseerr_report_issue_type_video", "Video"),
-      2: t("jellyseerr_report_issue_type_audio", "Audio"),
-      3: t("jellyseerr_report_issue_type_subtitles", "Subtitles"),
-      4: t("jellyseerr_report_issue_type_other", "Other")
+      1: t2("jellyseerr_report_issue_type_video", "Video"),
+      2: t2("jellyseerr_report_issue_type_audio", "Audio"),
+      3: t2("jellyseerr_report_issue_type_subtitles", "Subtitles"),
+      4: t2("jellyseerr_report_issue_type_other", "Other")
     };
-    const statusLabels = { 1: t("jellyseerr_issue_open", "Open"), 2: t("jellyseerr_issue_resolved", "Resolved") };
     return groupIssues(issues).map((group) => `
                             <div class="jellyseerr-issue-section">
-                                <div class="jellyseerr-issue-section-title">${escapeHtml(typeLabels[group.key] ?? "Other")}</div>
-                                ${group.issues.map((issue) => issueCard(issue, statusLabels)).join("")}
+                                <div class="jellyseerr-issue-section-title">${escapeHtml2(typeLabels[group.key] ?? "Other")}</div>
+                                ${group.issues.map((issue) => issueCardHtml(issue, canSetStatus)).join("")}
                             </div>
                         `).join("");
   }
   async function loadExistingIssues(modal, tmdbId, mediaType, open) {
     const body = modal.querySelector("#jellyseerr-issues-body");
     const empty = (message) => {
-      if (body) body.innerHTML = `<div class="jellyseerr-issues-empty">${escapeHtml(message)}</div>`;
+      if (body) body.innerHTML = `<div class="jellyseerr-issues-empty">${escapeHtml2(message)}</div>`;
     };
+    const canSetStatus = !!JE2.helpers?.isAdmin?.();
+    if (body) wireIssueThread(body, canSetStatus);
     try {
-      const api = JE.jellyseerrAPI;
+      const api = JE2.jellyseerrAPI;
       const reply = await api?.fetchIssuesForMedia(tmdbId, mediaType, { take: 50, filter: "all" });
       if (!open()) return;
       const issues = records(record(reply)?.results);
       if (!issues.length) {
-        empty(t("jellyseerr_no_issues_yet"));
+        empty(t2("jellyseerr_no_issues_yet"));
         return;
       }
       const full = await Promise.all(issues.map(async (issue) => {
@@ -391,10 +516,13 @@
           return issue;
         }
       }));
-      if (open() && body) body.innerHTML = issueSections(full);
+      if (open() && body) {
+        body.innerHTML = issueSections(full, canSetStatus);
+        JE2.helpers?.hydrateAvatarImages?.(body);
+      }
     } catch (error) {
-      console.error(`${logPrefix} Failed to load existing issues:`, error);
-      if (open()) empty(t("jellyseerr_load_issues_error"));
+      console.error(`${logPrefix2} Failed to load existing issues:`, error);
+      if (open()) empty(t2("jellyseerr_load_issues_error"));
     }
   }
   async function serverSeasons(item, open) {
@@ -413,7 +541,7 @@
       try {
         season.episodes = reportEpisodes(await query(season.id, "Episode", "IndexNumber,Name"));
       } catch (error) {
-        console.debug(`${logPrefix} Failed to fetch episodes for season ${season.seasonNumber}:`, error);
+        console.debug(`${logPrefix2} Failed to fetch episodes for season ${season.seasonNumber}:`, error);
       }
     }
     return seasons;
@@ -431,12 +559,12 @@
     try {
       seasons = await serverSeasons(item, open);
     } catch (error) {
-      console.debug(`${logPrefix} Error fetching seasons/episodes from Jellyfin:`, error);
+      console.debug(`${logPrefix2} Error fetching seasons/episodes from Jellyfin:`, error);
     }
     if (!open()) return;
     if (seasons.length === 0) seasons = inferredSeasons(item);
-    const allEpisodes = [{ value: 0, label: t("jellyseerr_select_all_episodes", "All episodes") }];
-    const allSeasons = { value: 0, label: t("jellyseerr_select_all_seasons", "All seasons") };
+    const allEpisodes = [{ value: 0, label: t2("jellyseerr_select_all_episodes", "All episodes") }];
+    const allSeasons = { value: 0, label: t2("jellyseerr_select_all_seasons", "All seasons") };
     if (seasons.length === 0) {
       setOptions(seasonSelect, [allSeasons]);
       setOptions(episodeSelect, allEpisodes);
@@ -444,7 +572,7 @@
     }
     setOptions(seasonSelect, [
       ...seasons.length > 1 ? [allSeasons] : [],
-      ...seasons.map((season) => ({ value: season.seasonNumber, label: `${t("jellyseerr_report_issue_season", "Season")} ${season.seasonNumber}` }))
+      ...seasons.map((season) => ({ value: season.seasonNumber, label: `${t2("jellyseerr_report_issue_season", "Season")} ${season.seasonNumber}` }))
     ]);
     seasonSelect.disabled = false;
     const showAllEpisodes = () => {
@@ -459,7 +587,7 @@
       }
       setOptions(episodeSelect, [...allEpisodes, ...season.episodes.map((episode) => ({
         value: episode.episodeNumber,
-        label: `${t("jellyseerr_report_issue_episode", "Episode")} ${episode.episodeNumber}${episode.title ? ` — ${episode.title}` : ""}`
+        label: `${t2("jellyseerr_report_issue_episode", "Episode")} ${episode.episodeNumber}${episode.title ? ` — ${episode.title}` : ""}`
       }))]);
       episodeSelect.disabled = false;
     };
@@ -495,16 +623,16 @@
     const failure = record(error);
     const status = failure?.status;
     const text = (filled(failure?.message) ?? String(error ?? "")).toLowerCase();
-    if (status === 403) toast(t("jellyseerr_err_no_issue_permission"), 4e3);
+    if (status === 403) toast(t2("jellyseerr_err_no_issue_permission"), 4e3);
     else if (text.includes("jellyseerr") || text.includes("unavailable") || status === 503 || status === 0) toast("Jellyseerr is not available", 4e3);
-    else toast(t("jellyseerr_report_issue_error"), 4e3);
+    else toast(t2("jellyseerr_report_issue_error"), 4e3);
   }
   function showReportModal(tmdbId, itemName, mediaType, backdropUrl = null, rawItem = null) {
-    const modalApi = JE.jellyseerrModal;
-    const api = JE.jellyseerrAPI;
+    const modalApi = JE2.jellyseerrModal;
+    const api = JE2.jellyseerrAPI;
     if (!modalApi || !api) return;
     const item = record(rawItem);
-    const sameAccount = identityLease(JE);
+    const sameAccount = identityLease(JE2);
     let closed = false;
     const open = () => !closed && sameAccount();
     const leave = () => {
@@ -513,7 +641,7 @@
       handle.close?.();
     };
     const handle = modalApi.create({
-      title: t("jellyseerr_report_issue_title"),
+      title: t2("jellyseerr_report_issue_title"),
       subtitle: itemName,
       bodyHtml: reportFormHtml(issueTypes(), {
         type: label("jellyseerr_report_issue_type_label"),
@@ -523,7 +651,7 @@
         loading: label("jellyseerr_loading_issues")
       }),
       backdropUrl,
-      buttonText: t("jellyseerr_report_issue_submit"),
+      buttonText: t2("jellyseerr_report_issue_submit"),
       onClose() {
         closed = true;
         openReports.delete(leave);
@@ -540,20 +668,20 @@
         }
         try {
           button.disabled = true;
-          button.textContent = t("jellyseerr_report_issue_submitting");
+          button.textContent = t2("jellyseerr_report_issue_submitting");
           const result = await api.reportIssue(tmdbId, mediaType, issueType, message, season, episode);
           if (!sameAccount()) return;
           if (!result) throw new Error("No response from API");
-          toast(t("jellyseerr_report_issue_success"), 3e3);
-          console.log(`${logPrefix} Issue successfully reported for ${itemName}`);
+          toast(t2("jellyseerr_report_issue_success"), 3e3);
+          console.log(`${logPrefix2} Issue successfully reported for ${itemName}`);
           closeModal();
         } catch (error) {
           if (!sameAccount()) return;
-          console.error(`${logPrefix} Error reporting issue:`, error);
+          console.error(`${logPrefix2} Error reporting issue:`, error);
           reportFailed(error);
           if (closed) return;
           button.disabled = false;
-          button.textContent = t("jellyseerr_report_issue_submit");
+          button.textContent = t2("jellyseerr_report_issue_submit");
         }
       }
     });
@@ -563,20 +691,20 @@
     if (mediaType === "tv") {
       const submit = handle.modalElement.querySelector(".jellyseerr-modal-button-primary");
       if (submit) submit.disabled = true;
-      buildTvControls(handle.modalElement, item, open).catch((error) => console.debug(`${logPrefix} Error building tv controls:`, error)).finally(() => {
+      buildTvControls(handle.modalElement, item, open).catch((error) => console.debug(`${logPrefix2} Error building tv controls:`, error)).finally(() => {
         if (submit) submit.disabled = false;
       });
     }
   }
   function createReportButton(container, tmdbId, itemName, mediaType, backdropUrl = null, item = null) {
     if (!container) {
-      console.warn(`${logPrefix} Container not found for report button`);
+      console.warn(`${logPrefix2} Container not found for report button`);
       return null;
     }
     const button = createCustomElement("button", "emby-button");
     button.className = "button-flat detailButton emby-button jellyseerr-report-issue-icon";
     button.type = "button";
-    const title = t("jellyseerr_report_issue_button");
+    const title = t2("jellyseerr_report_issue_button");
     button.setAttribute("aria-label", title);
     button.title = title;
     button.innerHTML = detailButtonContent("", " warning");
@@ -593,8 +721,8 @@
     const button = createCustomElement("button", "emby-button");
     button.className = "button-flat detailButton emby-button jellyseerr-report-unavailable-icon";
     button.type = "button";
-    button.setAttribute("aria-label", known?.aria ?? t("jellyseerr_report_unavailable_button"));
-    button.title = known?.title ?? t("jellyseerr_report_unavailable_button");
+    button.setAttribute("aria-label", known?.aria ?? t2("jellyseerr_report_unavailable_button"));
+    button.title = known?.title ?? t2("jellyseerr_report_unavailable_button");
     button.setAttribute("aria-disabled", "true");
     button.style.opacity = "0.5";
     button.style.cursor = "not-allowed";
@@ -602,7 +730,7 @@
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      toast(known?.toast ?? t("jellyseerr_report_unavailable_toast"), 4e3);
+      toast(known?.toast ?? t2("jellyseerr_report_unavailable_toast"), 4e3);
     });
     return button;
   }
@@ -610,42 +738,42 @@
     try {
       const item = record(rawItem);
       if (!item) return null;
-      console.debug(`${logPrefix} Attempting fallback TMDB lookup for ${itemName}`);
+      console.debug(`${logPrefix2} Attempting fallback TMDB lookup for ${itemName}`);
       const fromLinks = tmdbIdFromExternalUrls(item.ExternalUrls);
       if (fromLinks) return fromLinks;
-      const search = JE.jellyseerrAPI?.search;
+      const search = JE2.jellyseerrAPI?.search;
       if (typeof search !== "function") return null;
       try {
         const imdbId = filled(record(item.ProviderIds)?.Imdb);
         if (imdbId) {
-          console.debug(`${logPrefix} Trying Jellyseerr search by IMDB ID: ${imdbId}`);
-          const match2 = matchFromImdbSearch(records(record(await search.call(JE.jellyseerrAPI, imdbId))?.results), mediaType);
+          console.debug(`${logPrefix2} Trying Jellyseerr search by IMDB ID: ${imdbId}`);
+          const match2 = matchFromImdbSearch(records(record(await search.call(JE2.jellyseerrAPI, imdbId))?.results), mediaType);
           if (match2) {
-            console.log(`${logPrefix} Found TMDB ID via Jellyseerr search (IMDB): ${match2}`);
+            console.log(`${logPrefix2} Found TMDB ID via Jellyseerr search (IMDB): ${match2}`);
             return match2;
           }
         }
         const year = itemYear(item);
         const name = str(item.Name) ?? "";
         const query = `${name}${year ? ` ${year}` : ""}`;
-        console.debug(`${logPrefix} Trying Jellyseerr search by title: "${query}"`);
-        const match = matchFromTitleSearch(records(record(await search.call(JE.jellyseerrAPI, query))?.results), mediaType, name, year);
-        if (match) console.log(`${logPrefix} Found TMDB ID via Jellyseerr search (title): ${match}`);
+        console.debug(`${logPrefix2} Trying Jellyseerr search by title: "${query}"`);
+        const match = matchFromTitleSearch(records(record(await search.call(JE2.jellyseerrAPI, query))?.results), mediaType, name, year);
+        if (match) console.log(`${logPrefix2} Found TMDB ID via Jellyseerr search (title): ${match}`);
         return match;
       } catch (error) {
-        console.debug(`${logPrefix} Jellyseerr search fallback failed:`, error);
+        console.debug(`${logPrefix2} Jellyseerr search fallback failed:`, error);
         return null;
       }
     } catch (error) {
-      console.debug(`${logPrefix} Fallback lookup failed:`, error);
+      console.debug(`${logPrefix2} Fallback lookup failed:`, error);
       return null;
     }
   }
   async function applyIssueIndicator(button, tmdbId, mediaType) {
-    if (!JE.pluginConfig?.JellyseerrShowIssueIndicator) return;
-    const sameAccount = identityLease(JE);
+    if (!JE2.pluginConfig?.JellyseerrShowIssueIndicator) return;
+    const sameAccount = identityLease(JE2);
     try {
-      const reply = await JE.jellyseerrAPI?.fetchIssuesForMedia(tmdbId, mediaType, { take: 50, filter: "open" });
+      const reply = await JE2.jellyseerrAPI?.fetchIssuesForMedia(tmdbId, mediaType, { take: 50, filter: "open" });
       if (!button.isConnected || !sameAccount()) return;
       const count = list(record(reply)?.results).length;
       if (count === 0) return;
@@ -660,11 +788,11 @@
       badge.className = "jellyseerr-issue-count-badge";
       badge.textContent = count > 9 ? "9+" : String(count);
       button.appendChild(badge);
-      const tooltip = `${count} ${t("jellyseerr_issue_open", "Open")} ${t("jellyseerr_existing_issues", "Issues")} - ${t("jellyseerr_report_issue_button", "Report issue")}`;
+      const tooltip = `${count} ${t2("jellyseerr_issue_open", "Open")} ${t2("jellyseerr_existing_issues", "Issues")} - ${t2("jellyseerr_report_issue_button", "Report issue")}`;
       button.title = tooltip;
       button.setAttribute("aria-label", tooltip);
     } catch (error) {
-      console.debug(`${logPrefix} applyIssueIndicator failed:`, error);
+      console.debug(`${logPrefix2} applyIssueIndicator failed:`, error);
     }
   }
   function findButtonContainer(page) {
@@ -689,62 +817,62 @@
     return source ? apiClient().getUrl(`Items/${source.itemId}/Images/Backdrop`, { tag: source.tag, quality: 40 }) : null;
   }
   async function addButton(page, itemId, userId) {
-    const sameAccount = identityLease(JE);
+    const sameAccount = identityLease(JE2);
     const stillWanted = () => sameAccount() && page.isConnected && !page.classList.contains("hide") && itemIdFromHash() === itemId && !hasButton(page);
     const item = record(await fetchItem(itemId, userId));
     if (!item) {
-      console.debug(`${logPrefix} Could not fetch item data`);
+      console.debug(`${logPrefix2} Could not fetch item data`);
       return false;
     }
     if (!stillWanted()) return false;
     const isTvLike = item.Type === "Series" || item.Type === "Season" || item.Type === "Episode";
     if (!isTvLike && item.Type !== "Movie") {
-      console.debug(`${logPrefix} Skipping ${str(item.Name)}: unsupported item type (${str(item.Type)}) — not a Movie/Series/Season/Episode`);
+      console.debug(`${logPrefix2} Skipping ${str(item.Name)}: unsupported item type (${str(item.Type)}) — not a Movie/Series/Season/Episode`);
       return false;
     }
     if (isSpecial(item)) {
-      console.debug(`${logPrefix} Skipping ${str(item.Name)}: special (season 0)`);
+      console.debug(`${logPrefix2} Skipping ${str(item.Name)}: special (season 0)`);
       return false;
     }
     const mediaType = isTvLike ? "tv" : "movie";
     const availability = await checkReportingAvailability(item);
     if (!stillWanted()) return false;
     if (availability === "no-tmdb" || availability === "no-both") {
-      console.debug(`${logPrefix} Skipping ${str(item.Name)}: no TMDB ID available, nothing to report against`);
+      console.debug(`${logPrefix2} Skipping ${str(item.Name)}: no TMDB ID available, nothing to report against`);
       return false;
     }
     if (availability !== "available") {
-      console.debug(`${logPrefix} Reporting not available: ${availability}`);
+      console.debug(`${logPrefix2} Reporting not available: ${availability}`);
       const container2 = findButtonContainer(page);
       const unavailable = createUnavailableButton(container2, "", "", availability);
       if (!container2 || !unavailable) return false;
       placeButton(container2, unavailable);
-      console.log(`${logPrefix} Added unavailable report button (${availability})`);
+      console.log(`${logPrefix2} Added unavailable report button (${availability})`);
       return true;
     }
     const tmdbItem = await getTmdbSourceItem(item);
     if (!stillWanted()) return false;
     let tmdbId = tmdbOf(tmdbItem);
-    console.debug(`${logPrefix} Checking item: ${str(item.Name)} (type=${str(item.Type)}, mediaType=${mediaType}, TMDB: ${tmdbId})`);
+    console.debug(`${logPrefix2} Checking item: ${str(item.Name)} (type=${str(item.Type)}, mediaType=${mediaType}, TMDB: ${tmdbId})`);
     if (!tmdbId) {
       tmdbId = tmdbItem ? await issueReporter.getTmdbIdFallback(str(tmdbItem.Name) ?? "", mediaType, tmdbItem) : null;
       if (!tmdbId) {
-        console.debug(`${logPrefix} No TMDB ID could be resolved for ${str(item.Name)} (fallback also failed), skipping button`);
+        console.debug(`${logPrefix2} No TMDB ID could be resolved for ${str(item.Name)} (fallback also failed), skipping button`);
         return false;
       }
-      console.log(`${logPrefix} Found TMDB ID via fallback: ${tmdbId}`);
+      console.log(`${logPrefix2} Found TMDB ID via fallback: ${tmdbId}`);
       if (!stillWanted()) return false;
     }
     const container = findButtonContainer(page);
     if (!container) {
-      console.debug(`${logPrefix} Could not find button container for ${str(item.Name)}`);
+      console.debug(`${logPrefix2} Could not find button container for ${str(item.Name)}`);
       return false;
     }
     const name = str(item.Name) ?? "";
     const button = createReportButton(container, tmdbId, name, mediaType, backdropUrlOf(item), item);
     if (!button) return false;
     placeButton(container, button);
-    console.log(`${logPrefix} ✓ Report issue button added to ${name} (${mediaType}, TMDB: ${tmdbId})`);
+    console.log(`${logPrefix2} ✓ Report issue button added to ${name} (${mediaType}, TMDB: ${tmdbId})`);
     void applyIssueIndicator(button, tmdbId, mediaType);
     return true;
   }
@@ -752,23 +880,23 @@
   async function tryAddButton() {
     const page = document.querySelector("#itemDetailPage:not(.hide)");
     if (!page) return false;
-    if (!JE.pluginConfig?.JellyseerrEnabled || !JE.pluginConfig?.JellyseerrShowReportButton) {
-      console.debug(`${logPrefix} Jellyseerr integration or report button disabled, skipping`);
+    if (!JE2.pluginConfig?.JellyseerrEnabled || !JE2.pluginConfig?.JellyseerrShowReportButton) {
+      console.debug(`${logPrefix2} Jellyseerr integration or report button disabled, skipping`);
       return false;
     }
     if (hasButton(page)) {
-      console.debug(`${logPrefix} Report button already exists`);
+      console.debug(`${logPrefix2} Report button already exists`);
       return true;
     }
     try {
       const itemId = itemIdFromHash();
       if (!itemId) {
-        console.debug(`${logPrefix} No item ID in URL`);
+        console.debug(`${logPrefix2} No item ID in URL`);
         return false;
       }
       const userId = apiClient().getCurrentUserId();
       if (!userId) {
-        console.debug(`${logPrefix} No user ID found`);
+        console.debug(`${logPrefix2} No user ID found`);
         return false;
       }
       const active = running.get(page);
@@ -779,7 +907,7 @@
       running.set(page, { itemId, run });
       return await run;
     } catch (error) {
-      console.warn(`${logPrefix} Error adding button:`, error);
+      console.warn(`${logPrefix2} Error adding button:`, error);
       return false;
     }
   }
@@ -791,24 +919,24 @@
     void initialize();
   };
   async function initialize() {
-    if (!JE.pluginConfig?.JellyseerrEnabled || !JE.pluginConfig?.JellyseerrShowReportButton) {
-      console.debug(`${logPrefix} Jellyseerr integration or report-button feature disabled, skipping initialization`);
+    if (!JE2.pluginConfig?.JellyseerrEnabled || !JE2.pluginConfig?.JellyseerrShowReportButton) {
+      console.debug(`${logPrefix2} Jellyseerr integration or report-button feature disabled, skipping initialization`);
       return;
     }
     if (initialized) return;
-    JE.jellyseerrUI?.addMainStyles?.();
-    console.log(`${logPrefix} Initializing... (verifying Jellyseerr status)`);
+    JE2.jellyseerrUI?.addMainStyles?.();
+    console.log(`${logPrefix2} Initializing... (verifying Jellyseerr status)`);
     lastStatusCheck = Date.now();
     try {
       const client = apiClient();
-      const status = JE.takePrefetched?.("SeerrStatus") || await client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/jellyseerr/status"), dataType: "json" });
+      const status = JE2.takePrefetched?.("SeerrStatus") || await client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/jellyseerr/status"), dataType: "json" });
       if (!record(status)?.active) {
-        console.debug(`${logPrefix} Jellyseerr status check returned inactive, asking again on a later page view`);
+        console.debug(`${logPrefix2} Jellyseerr status check returned inactive, asking again on a later page view`);
         document.addEventListener("viewshow", retryOnView);
         return;
       }
     } catch (error) {
-      console.warn(`${logPrefix} Failed to verify Jellyseerr status, asking again on a later page view:`, error);
+      console.warn(`${logPrefix2} Failed to verify Jellyseerr status, asking again on a later page view:`, error);
       document.addEventListener("viewshow", retryOnView);
       return;
     }
@@ -822,7 +950,7 @@
     };
     document.addEventListener("viewshow", handleViewShow);
     setTimeout(handleViewShow, 500);
-    console.log(`${logPrefix} ✓ Initialized issue reporter with viewshow listener`);
+    console.log(`${logPrefix2} ✓ Initialized issue reporter with viewshow listener`);
   }
   var issueReporter = {
     checkReportingAvailability,
@@ -834,7 +962,7 @@
     tryAddButton,
     initialize
   };
-  JE.jellyseerrIssueReporter = issueReporter;
+  JE2.jellyseerrIssueReporter = issueReporter;
 })();
 })();
 //# sourceMappingURL=issue-reporter.js.map
