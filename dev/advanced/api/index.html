@@ -3121,7 +3121,7 @@
 <h1 id="jellyfin-enhanceds-api">Jellyfin Enhanced's API<a class="headerlink" href="#jellyfin-enhanceds-api" title="Permanent link">&para;</a></h1>
 <p>Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal settings, retrieve metadata, and work with integrations through HTTP(S) requests. Install and enable the plugin on your server first.</p>
 <p>To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.</p>
-<p>This reference covers the 244 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
+<p>This reference covers the 248 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
 <p>Paths in endpoint tables are relative to <code>/JellyfinEnhanced/</code>. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.</p>
 <details class="note">
 <summary>Which IDs to use</summary>
@@ -5719,6 +5719,30 @@ filter's shape, or not offered on that page.</p>
 <td>Administrator</td>
 <td>JPEG diagnostic preview; query below.</td>
 </tr>
+<tr>
+<td>GET</td>
+<td><code>quality-tag-images</code></td>
+<td>Administrator</td>
+<td><code>{Labels:[{Label,Slug,Category,Rank,Version,Width,Height}],MaxFileBytes,MaxWidth,MaxHeight,MinSide}</code>: every quality tag label with its slug, its category (<code>resolution</code>, <code>dynamicRange</code>, <code>videoCodec</code>, <code>audioInfo</code>, <code>source</code>, <code>specialFormat</code>, <code>edition</code> or <code>other</code>) and its rank in that category's stacking order (null for editions); <code>Version</code>, <code>Width</code> and <code>Height</code> are null when it has no image. <code>no-store</code>.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>quality-tag-images/{slug}</code></td>
+<td>Administrator</td>
+<td>Multipart form field <code>file</code>, at most 1 MB → <code>{Label,Slug,Version,Width,Height}</code>. The slug must be one the list returns (else <code>404</code>). Only PNG or WebP that decodes, at least 8 px a side, at most 1024 x 512 and 5:1, is accepted (else <code>400 {Error}</code>); it is stored re-encoded as PNG, replacing any earlier image for that tag; a re-encoded file over 1 MB is refused as well.</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>quality-tag-images/{slug}</code></td>
+<td>Administrator</td>
+<td><code>204</code>; <code>404</code> for an unknown slug.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>quality-tag-image/{slug}</code></td>
+<td>Anonymous</td>
+<td>Optional <code>v</code> (the version) → stored PNG with <code>nosniff</code> and a sandboxing <code>Content-Security-Policy</code>; cached for a year when <code>v</code> matches the stored version, otherwise <code>no-cache</code>; <code>404</code> when none. Anonymous because cards load it with a plain <code>&lt;img&gt;</code>.</td>
+</tr>
 </tbody>
 </table>
 <p><code>Changes.TagLookItemOverrides</code> also accepts <code>{Set:[itemLook,...], Remove:[itemId,...], Expected:{itemId:previousEntryOrNull,...}}</code>. Every affected id must occur once across Set/Remove and in Expected; null means no entry was present. The server checks all affected entries and merges the update into the latest list inside one configuration write lock. A target changed meanwhile causes <code>409</code> with the latest list; unrelated changes are kept. The item editor retries once after a fresh read. Editor, Rules-list remove and entry Undo send only affected entries, with at most 500 distinct affected IDs across Set and Remove. The Rules store captures this per-entry intent and its Expected stamps when the user acts, then rebases pending operations onto each save response; newly returned remote entries never become implicit removals. A canceled delta resolves locally without a PATCH only before a write starts or after a definitive rejection (a conflict, or a 4xx body naming the field); other fields in the same atomic patch still save. Network errors, 5xx responses and lost responses leave the write outcome unknown, so pending intent, including Undo, requires a successful acknowledging PATCH before the page reports saved. A validated empty mutation from an older client succeeds without writing configuration. An addition that would exceed the final-list cap of 500 without a corresponding removal is refused.</p>
@@ -6373,6 +6397,10 @@ filter's shape, or not offered on that page.</p>
 <tr>
 <td><code>TagTextOverrides</code></td>
 <td>Nullable string containing normalized override JSON</td>
+</tr>
+<tr>
+<td><code>QualityTagImages</code></td>
+<td>Object keyed by quality tag label → <code>{Slug,Version,Width,Height}</code>, or null when no image is uploaded</td>
 </tr>
 <tr>
 <td><code>CustomTagRules</code></td>
@@ -7299,7 +7327,7 @@ filter's shape, or not offered on that page.</p>
 <p>The authenticated HTML catch-all recognizes exact names <code>calendarPage</code>, <code>downloadsPage</code>, <code>bookmarksPage</code>, <code>hiddenContentPage</code>, <code>recommendationsPage</code>, <code>activityPage</code>, <code>catchUpPage</code>.</p>
 <p>These are resource URLs, separate from Jellyfin web hash navigation or placement in Plugin Pages/Custom Tabs. Unknown names/missing resources return <code>404</code>; absent plugin instance <code>400</code>. See <a href="../../getting-started/pages-and-tabs/">JE Pages &amp; Tabs</a> for placement options.</p>
 <h2 id="full-endpoint-index">Full Endpoint Index<a class="headerlink" href="#full-endpoint-index" title="Permanent link">&para;</a></h2>
-<p>The endpoint tables above enumerate all 244 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
+<p>The endpoint tables above enumerate all 248 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
 <p>For implementation details, <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs">JellyfinEnhancedController.cs</a> implements all indexed routes except <code>catchup/*</code>, which is in <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs">CatchUpController.cs</a>. These upstream source links may advance beyond this versioned reference.</p>
 <h3 id="awards-tag-settings-and-refresh">Awards tag settings and refresh<a class="headerlink" href="#awards-tag-settings-and-refresh" title="Permanent link">&para;</a></h3>
 <p>Admin <code>AwardsTagsEnabled</code> (false) gates enrichment and seeds the per-user <code>AwardsTagsEnabled</code> default. Both settings and <code>AwardsTagsPosition</code> (<code>top-left</code>) follow new-user and reset-all defaults. <code>TagGroupCaps.Awards</code> defaults to 2, supports 0–10 (0 means all), and <code>awards</code> is a valid group in layout profiles, priority order, shape profiles and locked looks.</p>
