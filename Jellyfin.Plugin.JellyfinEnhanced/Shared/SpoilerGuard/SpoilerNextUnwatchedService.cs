@@ -176,9 +176,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // single-item shape as TagCacheService.GetFirstEpisode.
                 // ParentIndexNumberNotEquals=0 excludes specials so a pile of
                 // unwatched specials can't pin the boundary to Season 0.
-                // Both target Jellyfin lines (10.11 / 12) expose
-                // ParentIndexNumberNotEquals and the (ItemSortBy, SortOrder)
-                // tuple OrderBy, so no per-TFM shim is needed here.
                 var query = new InternalItemsQuery(user)
                 {
                     ParentId = seriesId,

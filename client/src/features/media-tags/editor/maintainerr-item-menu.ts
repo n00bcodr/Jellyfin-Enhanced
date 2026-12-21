@@ -68,13 +68,16 @@ export interface MaintainerrItemState {
     AlreadyRequested?: 'mine' | 'other' | null;
 }
 
+/** A series' Sonarr copies (HD and UHD are one each), and the one this item is when that can be shown (Reclaimerr's copies route). */
+export interface CopyInfo { copies: { id: number; name: string }[]; guess: number | null }
+
 /** An action's opposite, run by the toast's Undo. */
 export interface UndoAction { path: string; body: Readonly<Record<string, unknown>>; doneKey: string }
 
 export interface MaintainerrMenu {
     inject(): Promise<void>;
     /** The day chooser: postpone (or, for Reclaimerr, change the date), or with mode 'mark' schedule a removal. */
-    postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode?: 'postpone' | 'mark', mediaSourceId?: string): void;
+    postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode?: 'postpone' | 'mark', mediaSourceId?: string, copyInfo?: CopyInfo | null): void;
     /** Run one action against the tool in use, then tell the user (with Undo when there is an opposite). */
     act(path: string, body: Readonly<Record<string, unknown>>, doneKey: string, undo: UndoAction | null): Promise<MaintainerrItemState | null>;
     ROWS: Readonly<{ mark: string; keep: string; postpone: string; request: string }>;
@@ -243,6 +246,13 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         return isRecord(value) ? value : null;
     }
 
+    /** A series' copies as Reclaimerr's copies route answers them ({copies:[{id,name,path}], guess}), or null. */
+    function copiesOf(value: unknown): CopyInfo | null {
+        if (!isRecord(value) || !Array.isArray(value.copies)) return null;
+        const copies = value.copies.flatMap((c: unknown) => isRecord(c) && typeof c.id === 'number' && typeof c.name === 'string' ? [{ id: c.id, name: c.name }] : []);
+        return { copies, guess: typeof value.guess === 'number' ? value.guess : null };
+    }
+
     /** Local calendar days from now to a delete time (a DST day is not 24 hours). */
     function daysLeft(deleteAt: number | null | undefined): number | null {
         if (typeof deleteAt !== 'number' || !Number.isFinite(deleteAt)) return null;
@@ -298,9 +308,10 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
     /**
      * The day chooser: a few day counts or a custom count; with Reclaimerr also an exact day, and with mode 'mark' it
      * schedules a removal (Reclaimerr: the same chooser, with a date). The tool's logo, the day it leaves now, and a
-     * preview of the day a choice sets; no footer (upstream fc9b58ea): the close button or Escape closes it.
+     * preview of the day a choice sets; no footer (upstream fc9b58ea): the close button or Escape closes it. A series or
+     * season kept in several Sonarr copies (`copyInfo`) also gets a choice of which copy a mark removes (upstream 253bdf78).
      */
-    function postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode: 'postpone' | 'mark' = 'postpone', mediaSourceId?: string): void {
+    function postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode: 'postpone' | 'mark' = 'postpone', mediaSourceId?: string, copyInfo: CopyInfo | null = null): void {
         document.getElementById('je-mt-dialog')?.remove();
         JE.core.ui?.injectCss?.('je-maintainerr-menu', CSS);
         const backdrop = document.createElement('div');
@@ -317,6 +328,7 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         const tool = exact ? 'reclaimerr' : 'maintainerr';
         dialog.innerHTML = '<div class="je-mt-head"><h2 id="je-mt-title" class="je-mt-title"><img class="je-mt-logo" alt="" width="34" height="34" /><span class="je-mt-titletext"></span></h2>'
             + '<button type="button" class="je-mt-x" aria-label="Close"><i class="material-icons" aria-hidden="true">close</i></button></div>'
+            + (mode === 'mark' && (copyInfo?.copies.length ?? 0) > 1 ? '<div class="je-mt-section"><label class="je-mt-copylabel"><span class="je-mt-copytext"></span><select class="je-mt-copy"></select></label></div>' : '')
             + '<div class="je-mt-current"><i class="material-icons" aria-hidden="true">event</i><div><p class="je-mt-hint"></p><div class="je-mt-when"></div></div></div>'
             + '<div class="je-mt-section"><div class="je-mt-quick"></div></div>'
             + `<div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-label"></span><input type="number" min="1" max="${MAX_DAYS}" step="1" inputmode="numeric" class="je-mt-input" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-apply"></button></div></div>`
@@ -343,6 +355,20 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
                 if (text) dialog.style.setProperty('--je-mt-on-accent', text);
             }
         } catch { /* default accent */ }
+        // Which Sonarr copy a series or season is removed from (HD and UHD are separate copies); the item's own is preselected when known.
+        const copySelect = dialog.querySelector<HTMLSelectElement>('.je-mt-copy');
+        if (copySelect && copyInfo) {
+            setText('.je-mt-copytext', JE.t('reclaimerr_copy_label'));
+            const add = (value: string, label: string): void => { const o = document.createElement('option'); o.value = value; o.textContent = label; copySelect.appendChild(o); };
+            if (copyInfo.guess == null) add('', JE.t('reclaimerr_copy_choose'));
+            for (const c of copyInfo.copies) add(String(c.id), c.name);
+            add('all', JE.t('reclaimerr_copy_all'));
+            copySelect.value = copyInfo.guess == null ? '' : String(copyInfo.guess);
+        }
+        /** What a mark sends for the chosen copy: nothing without a choice to make. */
+        const copyPart = (): Record<string, unknown> => (!copySelect ? {} : copySelect.value === 'all' ? { allCopies: true } : { copyIds: [Number(copySelect.value)] });
+        /** A mark needs a copy chosen when there is a choice. */
+        const copyMissing = (): boolean => { if (copySelect && copySelect.value === '') { copySelect.focus(); return true; } return false; };
         const quick = dialog.querySelector<HTMLElement>('.je-mt-quick');
         const input = dialog.querySelector<HTMLInputElement>('.je-mt-input');
         const shortDate = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -364,10 +390,11 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         const markUndo: UndoAction = { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' };
         const version = mediaSourceId ? { mediaSourceId } : {};
         const run = (count: number | null): void => {
+            if (mode === 'mark' && copyMissing()) return;
             close();
             if (mode === 'mark') {
                 const at = new Date(Date.now() + (count ?? 30) * DAY_MS).toISOString();
-                void act('mark', exact ? { itemId, date: at, ...version } : { itemId, ...version }, 'maintainerr_marked', markUndo);
+                void act('mark', exact ? { itemId, date: at, ...version, ...copyPart() } : { itemId, ...version }, 'maintainerr_marked', markUndo);
                 return;
             }
             void act('postpone', count === null ? { itemId } : { itemId, days: count }, count === null ? 'maintainerr_reset' : 'maintainerr_postponed', null);
@@ -375,8 +402,9 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         const runDate = (day: string): void => {
             const iso = dayToIso(day);
             if (!iso) return;
+            if (mode === 'mark' && copyMissing()) return;
             close();
-            if (mode === 'mark') void act('mark', { itemId, date: iso, ...version }, 'maintainerr_marked', markUndo);
+            if (mode === 'mark') void act('mark', { itemId, date: iso, ...version, ...copyPart() }, 'maintainerr_marked', markUndo);
             else void act('postpone', { itemId, date: iso }, 'maintainerr_postponed', null);
         };
         for (const count of QUICK_DAYS) {
@@ -477,12 +505,17 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         } else {
             const mark = buildRow(scroller, ROWS.mark, 'auto_delete', JE.t('maintainerr_mark'));
             mark.addEventListener('click', () => {
-                setTimeout(() => {
+                setTimeout(() => { void (async () => {
                     const version = pickedVersion(opener);
+                    // A series or season kept in several Sonarr copies (HD and UHD): the dialog asks which to remove.
+                    let copyInfo: CopyInfo | null = null;
+                    if (exact && (type === 'Series' || type === 'Season')) {
+                        try { copyInfo = copiesOf(await request('GET', `item/${itemId}/copies`)); } catch (err: unknown) { console.warn(LOG, 'could not read the copies:', err); }
+                    }
                     // Reclaimerr schedules for an exact day: choose it (30 days is only the default).
-                    if (exact) postpone(itemId, current, opener, 'mark', version.mediaSourceId);
+                    if (exact) postpone(itemId, current, opener, 'mark', version.mediaSourceId, copyInfo);
                     else void act('mark', { itemId, ...version }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
-                }, 0);
+                })(); }, 0);
             });
             rows.push(mark);
         }

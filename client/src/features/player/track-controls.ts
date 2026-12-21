@@ -2,6 +2,13 @@ import type { PlayerContext, TrackKind } from './context';
 import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
 import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
 type TrackPress = { item: Promise<string | null>; idless: boolean; video: HTMLVideoElement | null; src: string; current(): boolean };
+
+/** The toasts JE.openTrackMenu may show when the player offers no menu button. */
+const NO_TRACKS_TOASTS: Record<string, string | undefined> = {
+    toast_no_subtitles_found: 'toast_no_subtitles_found',
+    toast_no_audio_tracks_found: 'toast_no_audio_tracks_found',
+};
+
 export function installTrackControls(context: PlayerContext, cycleTrackMenu: (selector: string, empty: string, kind: TrackKind) => void) {
  const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
     // ── DOM-free track cycling (primary path) ────────────────────────────────
@@ -9,7 +16,7 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
     // Tracks are switched through the server's remote-control channel:
     // POST /Sessions/{id}/Command with SetAudioStreamIndex / SetSubtitleStreamIndex.
     // The web client routes both commands straight into its internal
-    // playbackManager (serverNotifications.js in both jellyfin-web 10.11 and 12,
+    // playbackManager (serverNotifications.js in jellyfin-web,
     // with Index -1 meaning "subtitles off"), so no action sheet ever opens.
     // The hardened OSD menu cycle above remains the fallback for an unmoved
     // surface when the session cannot be resolved or the command fails.
@@ -175,10 +182,8 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
         const type = kind === 'subtitle' ? 'Subtitle' : 'Audio';
         const streams = ((session.NowPlayingItem && session.NowPlayingItem.MediaStreams) || [])
             .filter((s): s is Stream & { Index: number } => s.Type === type && typeof s.Index === 'number');
-        if (streams.length === 0) {
-            JE.toast(JE.t(kind === 'subtitle' ? 'toast_no_subtitles_found' : 'toast_no_audio_tracks_found'));
-            return true;
-        }
+        // The session may list no streams while the player has some: the OSD menu decides then.
+        if (streams.length === 0) return false;
         // Subtitles cycle through Off (-1); audio has no Off state.
         const candidates = kind === 'subtitle'
             ? [-1].concat(streams.map(s => s.Index))
@@ -315,6 +320,31 @@ export function installTrackControls(context: PlayerContext, cycleTrackMenu: (se
      * Cycles through available audio tracks (server command; OSD menu fallback).
      */
     JE.cycleAudioTrack = () => cycleTrack('audio');
+
+    /**
+     * Opens the player's own subtitle or audio menu, also while the controls are hidden.
+     * @param selector The OSD button that owns the menu.
+     * @param missingKey Toast shown when the player offers no such button.
+     */
+    JE.openTrackMenu = (selector: string, missingKey: string) => {
+        // Own display only: a menu opened from a hidden button (no tracks) lands top left.
+        const button = [...document.querySelectorAll<HTMLElement>(selector)].find(el => getComputedStyle(el).display !== 'none');
+        if (!button) {
+            // The toast takes HTML: only the player's own "no tracks" keys are shown.
+            const key = NO_TRACKS_TOASTS[missingKey];
+            if (key) JE.toast(JE.t(key));
+            return;
+        }
+        // The sheet is placed beside its button, which has no place while the controls are
+        // hidden: they are unhidden until the sheet is up.
+        const osd = button.closest('.videoOsdBottom');
+        const hidden = ['hide', 'videoOsdBottom-hidden'].filter(name => osd?.classList.contains(name));
+        if (!osd || !hidden.length) return button.click();
+        osd.classList.remove(...hidden);
+        button.click();
+        void JE.core.dom.waitForElement('.actionSheet', { timeout: 3000, quiet: true })
+            .then(() => osd.classList.add(...hidden));
+    };
 
     let offsetPanel: Element | null = null;
     let offsetPanelTimer: number | null = null;

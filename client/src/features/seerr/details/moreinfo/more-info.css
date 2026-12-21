@@ -622,6 +622,27 @@
             text-overflow: ellipsis;
         }
 
+        .je-more-info-modal .je-phone {
+            box-sizing: border-box; padding: 2vh 2vw; max-width: 98vw; max-height: 98vh;
+            display: flex; flex-direction: column; align-items: center; overflow: auto;
+            border: 1px solid #42556a; border-radius: 1em; background: #101b26; color: white;
+            text-align: center; font-size: clamp(14px, 2.8vh, 30px); line-height: 1.3;
+        }
+        .je-phone strong { font-size: 1.28em; }
+        .je-phone small { color: #c4deef; font-size: .95em; }
+        .je-phone canvas { flex: none; margin: 1.5vh 0; image-rendering: pixelated; }
+        .je-phone button { margin-top: 1.4vh; padding: .38em 2em; background: #075685;
+            border: none; border-radius: .4em; color: white; font: inherit; cursor: pointer; }
+        .je-more-info-modal button[data-qr] { border: none; color: inherit; font: inherit; cursor: pointer; background: transparent; }
+        .je-more-info-modal button.je-more-info-fact { padding: 0; background: transparent; }
+        .je-phone button:focus, .je-more-info-modal button[data-qr]:focus {
+            outline: 3px solid white; outline-offset: 2px; opacity: 1;
+        }
+        .je-more-info-modal .je-clip-unavailable { max-width: 18em; flex-shrink: 0; }
+        .je-more-info-modal span.je-more-info-fact.imdb,
+        .je-more-info-modal span[title="IMDb Rating"] {
+            width: auto; height: auto; cursor: default; white-space: nowrap; padding: .3em;
+        }
         .je-more-info-modal .trailers-section {
             margin-bottom: 1rem;
         }
@@ -969,7 +990,7 @@
             flex-wrap: wrap;
         }
 
-        .je-more-info-media-facts-row a {
+        .je-more-info-media-facts-row a, .je-more-info-media-facts-row .je-more-info-fact {
             display: flex;
             align-items: center;
             justify-content: center;
@@ -999,7 +1020,7 @@
         .je-more-info-stat-row {
             display: grid;
             align-items: center;
-            grid-template-columns: auto 1fr;
+            grid-template-columns: fit-content(50%) minmax(0, 1fr);
             gap: 1rem;
             padding-bottom: .5rem;
             padding-top: .5rem;
@@ -1022,7 +1043,21 @@
             font-size: 1rem;
             line-height: 1.4;
             text-align: end;
-            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+
+        /* TV layout is scaled up and long labels (French, German) leave no room for the value, so stack them. */
+        html.layout-tv .je-more-info-stat-row {
+            grid-template-columns: minmax(0, 1fr);
+            gap: .25rem;
+        }
+
+        html.layout-tv .je-more-info-stat-value {
+            text-align: start;
+        }
+
+        html.layout-tv .je-more-info-providers-list {
+            justify-content: flex-start;
         }
 
         .je-more-info-providers-list {

@@ -70,11 +70,16 @@ function waitForEngine(page: HTMLElement, loading: Promise<AdminEngine> | undefi
     }).catch(error => showLoadFailure(page, content, error));
 }
 
-/** The page's main script: start now when the engine is there, otherwise as soon as it arrives. */
+/**
+ * The page's main script: start as soon as the startup script's engine is there. An engine already in memory may be
+ * from before a plugin update (#1150), so only the startup, which knows the running build's key, says it can be used;
+ * without a startup script one in memory starts at once.
+ */
 export function bootPage(): void {
     const page = document.querySelector('#JellyfinEnhancedPage');
     if (!(page instanceof HTMLElement)) return;
+    const loading = startup();
     const running = engine();
-    if (running && Object.keys(running.sections).length > 0) start(running, page, startup()?.pageShown === true);
-    else waitForEngine(page, startup()?.engine);
+    if (!loading && running && Object.keys(running.sections).length > 0) start(running, page, false);
+    else waitForEngine(page, loading?.engine);
 }

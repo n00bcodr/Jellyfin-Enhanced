@@ -16,6 +16,8 @@ Administrators configure the same defaults on the Media Tags admin tab under **G
 
 ![Resolution, codec and sound tags on movie posters, with quality-category controls](../images/tags/quality-tags.webp)
 
+Administrators can also show their own images instead of the text of quality tags: see [Quality tag images](tags-server.md#quality-tag-images).
+
 | Setting | Default | What it does |
 |---|---|---|
 | Admin: **Enable Quality Tags** / personal: **Quality** switch | Off | Enables the quality group |

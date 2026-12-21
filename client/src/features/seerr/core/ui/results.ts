@@ -1,5 +1,5 @@
 import type { SeerrCoreHost } from '../../host-core';
-import type { SeerrUiFacade } from '../contract';
+import type { SeerrSearchMode, SeerrUiFacade } from '../contract';
 import { isRecord, isString } from '../decode';
 import { analyzeSeasonStatuses } from '../display';
 import type { SeerrMediaItem } from '../types';
@@ -9,6 +9,9 @@ import { createCustomElement } from '../../../shared/dom';
 
 const PRIMARY_CARD_TYPES = ['movie', 'series'];
 const isTmdbId = (value: string): boolean => /^\d+$/.test(value);
+const MODE_TOOLTIPS: Record<SeerrSearchMode, string> = {
+    all: 'jellyseerr_icon_active_tooltip', seerr: 'jellyseerr_icon_seerr_only_tooltip', library: 'jellyseerr_icon_library_only_tooltip'
+};
 
 /** Search-page result rendering: the Seerr section, the header icon and in-place result updates. */
 export function installResults(host: SeerrCoreHost): void {
@@ -64,9 +67,37 @@ export function installResults(host: SeerrCoreHost): void {
         markCardRequested(String(tmdbId), mediaType, detail.is4k === true);
     });
 
+    // Library-only mode shows the admin's custom branding icon when one was uploaded, else the icon
+    // pack's Jellyfin logo. The branding routes need the auth header: loaded once, shown from a blob URL.
+    const BRANDING_ICON = 'icon-transparent.png';
+    const jellyfinLogo = () => JE.cdn?.selfhst?.('svg/jellyfin.svg') ?? '';
+    let libraryIconSrc: string | null = null;
+    let libraryIconLoading = false;
+    let libraryIconGeneration = 0;
+    const releaseLibraryIcon = (src: string | null) => { if (src?.startsWith('blob:')) URL.revokeObjectURL(src); };
+    // Another account may be on another server, with its own branding: load it again.
+    JE.session?.onUserChange('jellyseerr-library-icon', () => {
+        libraryIconGeneration++;
+        releaseLibraryIcon(libraryIconSrc);
+        libraryIconSrc = null;
+        libraryIconLoading = false;
+    });
+    async function loadLibraryIcon(): Promise<string> {
+        try {
+            const status = await JE.core?.api?.plugin('/BrandingStatus', { skipRetry: true });
+            const client = host.apiClient();
+            if (!isRecord(status) || status[BRANDING_ICON] !== true || !client) return jellyfinLogo();
+            const headers = { Authorization: `MediaBrowser Token="${String(client.accessToken?.() ?? '')}"` };
+            const image = await window.fetch(client.getUrl('/JellyfinEnhanced/BrandingImage', { fileName: BRANDING_ICON }), { headers });
+            return image.ok ? URL.createObjectURL(await image.blob()) : jellyfinLogo();
+        } catch {
+            return jellyfinLogo();
+        }
+    }
+
     // The icon's handlers read the latest state, so a later status (a new user) is honoured.
     let iconState: { active: boolean; userFound: boolean; onToggle: (() => void) | null } = { active: false, userFound: false, onToggle: null };
-    function updateJellyseerrIcon(isJellyseerrActive: boolean, jellyseerrUserFound: boolean, isJellyseerrOnlyMode: boolean, onToggleFilter: (() => void) | null): void {
+    function updateJellyseerrIcon(isJellyseerrActive: boolean, jellyseerrUserFound: boolean, searchMode: SeerrSearchMode, onToggleFilter: (() => void) | null): void {
         iconState = { active: isJellyseerrActive, userFound: jellyseerrUserFound, onToggle: onToggleFilter };
         const anchor = document.querySelector('.searchFields .inputContainer') || document.querySelector('#searchPage .searchFields') || document.querySelector('#searchPage');
         if (!anchor) return;
@@ -75,8 +106,6 @@ export function installResults(host: SeerrCoreHost): void {
             const img = document.createElement('img');
             img.id = 'jellyseerr-search-icon';
             img.className = 'jellyseerr-icon';
-            img.src = JE.cdn?.selfhst?.('svg/seerr.svg') ?? '';
-            img.alt = 'Seerr';
             let tapCount = 0;
             let tapTimer: number | null = null;
             const toggle = (): (() => void) | null => iconState.active && iconState.userFound ? iconState.onToggle : null;
@@ -103,11 +132,26 @@ export function installResults(host: SeerrCoreHost): void {
             anchor.appendChild(img);
             icon = img;
         }
+        // Loaded once the modes can be cycled, so library-only mode shows it straight away.
+        if (isJellyseerrActive && jellyseerrUserFound && !libraryIconLoading) {
+            libraryIconLoading = true;
+            const generation = libraryIconGeneration;
+            void loadLibraryIcon().then(src => {
+                if (generation !== libraryIconGeneration) { releaseLibraryIcon(src); return; }
+                libraryIconSrc = src;
+                const current = document.getElementById('jellyseerr-search-icon');
+                if (current?.getAttribute('alt') === 'Jellyfin') current.setAttribute('src', src);
+            });
+        }
+        const libraryOnly = searchMode === 'library';
+        const source = libraryOnly ? libraryIconSrc ?? jellyfinLogo() : JE.cdn?.selfhst?.('svg/seerr.svg') ?? '';
+        if (icon.getAttribute('src') !== source) icon.setAttribute('src', source);
+        icon.setAttribute('alt', libraryOnly ? 'Jellyfin' : 'Seerr');
         icon.classList.remove('is-active', 'is-disabled', 'is-no-user', 'is-filter-active');
         if (isJellyseerrActive && jellyseerrUserFound) {
-            icon.title = JE.t(isJellyseerrOnlyMode ? 'jellyseerr_icon_active_filter_tooltip' : 'jellyseerr_icon_active_tooltip');
+            icon.title = JE.t(MODE_TOOLTIPS[searchMode]);
             icon.classList.add('is-active');
-            if (isJellyseerrOnlyMode) icon.classList.add('is-filter-active');
+            if (searchMode !== 'all') icon.classList.add('is-filter-active');
         } else if (isJellyseerrActive && !jellyseerrUserFound) {
             icon.title = JE.t('jellyseerr_icon_no_user_tooltip');
             icon.classList.add('is-no-user');
@@ -214,8 +258,13 @@ export function installResults(host: SeerrCoreHost): void {
         // Other search scripts keep a permanent .noItemsMessage and hide it while there are results.
         const isNoResultsMessageShown = (el: HTMLElement): boolean => {
             if (el.style.display === 'none') return false;
-            if (el.classList.contains('jellyseerr-native-message-hidden') || el.classList.contains('section-hidden')) return true;
-            return getComputedStyle(el).display !== 'none';
+            if (el.classList.contains('jellyseerr-native-message-hidden')) return true;
+            // Look past the Seerr-only class to see what the page itself shows (the observer watches no attributes).
+            const filtered = searchPage.classList.contains('je-search-seerr');
+            if (filtered) searchPage.classList.remove('je-search-seerr');
+            const shown = getComputedStyle(el).display !== 'none';
+            if (filtered) searchPage.classList.add('je-search-seerr');
+            return shown;
         };
         function positionSection(): boolean {
             const noResultsMessage = [...searchPage.querySelectorAll<HTMLElement>('.noItemsMessage:not(.jellyseerr-no-results-message)')].find(isNoResultsMessageShown);

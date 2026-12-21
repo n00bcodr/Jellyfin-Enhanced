@@ -393,10 +393,10 @@ export function createQualityRules(host: QualityHost) {
         return { range: null, base: null, sdr: word('sdr') || coarse === 'sdr' };
     }
 
-    /** @returns A lowercased title with "h.264"/"vc-1"/"mpeg-2" spellings joined (QualityTagRules.CodecTitle). */
+    /** @returns A lowercased title with "h.264"/"vc-1"/"mpeg-2" spellings joined (QualityTagRules.CodecTitle); the character before is matched and kept, not looked behind (Safari before 16.4, upstream 0e1be05e). */
     function codecTitle(title: unknown): string {
-        return String(title || '').toLowerCase().replace(/(?<![a-z0-9])(h)[. ](26[456])(?![0-9])|(?<![a-z0-9])(vc|mpeg|vp)[-. ]([1-9])(?![a-z0-9])/g,
-            (_, h: string | undefined, hn: string, w: string, wn: string) => h ? h + hn : w + wn);
+        return String(title || '').toLowerCase().replace(/(^|[^a-z0-9])(?:(h)[. ](26[456])(?![0-9])|(vc|mpeg|vp)[-. ]([1-9])(?![a-z0-9]))/g,
+            (_, p: string, h: string | undefined, hn: string, w: string, wn: string) => p + (h ? h + hn : w + wn));
     }
 
     /**
@@ -425,8 +425,8 @@ export function createQualityRules(host: QualityHost) {
     }
 
     // A scene release group closing a file name after its codec, audio, resolution or source token
-    // (Shared/MediaTags/MediaNamingTags.cs TrailingGroup): its letters are a name, not a release word.
-    const RELEASE_GROUP = /(?<=(?:^|[. _\-[\](){}])(?:[xh]\.?26[45]|hevc|avc|av1|vp9|xvid|divx|mpeg2|aac|ac3|e?ac3|dts|ma|ddp?|flac|opus|atmos|truehd|\d\.\d|\d{3,4}p|web|webrip|web[. _\-[\]()]*dl|bluray|remux|hdtv|dvdrip|10bit|hdr|hdr10|dv|sdr))-[A-Za-z0-9]{2,}$/i;
+    // (Shared/MediaTags/MediaNamingTags.cs TrailingGroup): its letters are a name, not a release word. Group 1 is the token kept in front of it (no lookbehind, which Safari before 16.4 cannot parse; upstream 0e1be05e).
+    const RELEASE_GROUP = /((?:^|[. _\-[\](){}])(?:[xh]\.?26[45]|hevc|avc|av1|vp9|xvid|divx|mpeg2|aac|ac3|e?ac3|dts|ma|ddp?|flac|opus|atmos|truehd|\d\.\d|\d{3,4}p|web|webrip|web[. _\-[\]()]*dl|bluray|remux|hdtv|dvdrip|10bit|hdr|hdr10|dv|sdr))-[A-Za-z0-9]{2,}$/i;
 
     /** @returns A path without the release group closing its file name (MediaNamingTags.WithoutReleaseGroup). */
     function withoutReleaseGroup(path: string): string {
@@ -437,7 +437,7 @@ export function createQualityRules(host: QualityHost) {
         const dot = file.lastIndexOf('.');
         const extension = dot > 0 && file.length - dot >= 2 && file.length - dot <= 5 ? file.slice(dot) : '';
         const stem = extension ? file.slice(0, -extension.length) : file;
-        return bare.slice(0, slash + 1) + stem.replace(RELEASE_GROUP, '') + extension;
+        return bare.slice(0, slash + 1) + stem.replace(RELEASE_GROUP, '$1') + extension;
     }
 
     /** A known interlaced 1080, 576 or 480 frame is 1080i, 576i or 480i, never claimed progressive (QualityTagRules.DetectResolution). */

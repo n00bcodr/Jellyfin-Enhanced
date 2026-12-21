@@ -103,3 +103,38 @@ test('downloads issue media that failed to load is looked up again on the next l
   // A success is cached as before.
   await h.P.fetchIssues();assert.equal(lookups.length,2);
 });
+// Upstream 87c20b8c: a list that failed to load says so with Try again; a failed approve or decline is toasted; the
+// poll interval is held to the server's range.
+test('a failed downloads, requests or history load is flagged for the page and cleared by the next good load',async t=>{
+  let fail=true;const h=setup(t,{api:async path=>{if(fail)throw new Error('offline');return path==='/arr/queue'?{items:[]}:path.startsWith('/arr/requests')?{requests:[]}:{items:[],visible:true};}});
+  for(const source of ['downloads','requests','history'])h.expectConsoleError(`Requests Page: Failed to fetch ${source}:`);
+  await h.P.loadAllData();
+  assert.deepEqual([h.P.state.downloadsError,h.P.state.requestsError,h.P.state.historyError],[true,true,true]);
+  fail=false;await h.P.loadAllData();
+  assert.deepEqual([h.P.state.downloadsError,h.P.state.requestsError,h.P.state.historyError],[false,false,false]);
+});
+// (This tree acts only on a pending request it has loaded, which the caller may approve: each run loads one first.)
+test('a failed approve or decline tells the user',async t=>{
+  const notices=[];
+  for(const action of ['approve','decline']){
+    let loaded=false;
+    const h=setup(t,{api:async()=>{if(!loaded){loaded=true;return {requests:[{id:17,requestStatus:1}],canApproveRequests:true};}throw new Error('offline');}});h.JE.escapeHtml=text=>text;
+    await h.P.fetchRequests();
+    h.expectConsoleError(`Requests Page: Failed to ${action} request 17:`);
+    h.document.body.innerHTML='<button data-request-id="17"><span class="material-icons">check</span></button>';
+    await h.P.handleRequestAction(h.document.querySelector('button'),action);
+    notices.push(...h.notices);
+  }
+  assert.deepEqual(notices,['requests_approve_failed','requests_decline_failed']);
+});
+test('the poll interval is held to 5..300 seconds, with 30 for a missing or bad value',async t=>{
+  for(const [value,expected] of [[1,5],[9999,300],[45,45],[undefined,30],['x',30]]){
+    const delays=[];
+    // (This tree polls only while its page container is on screen.)
+    const h=setup(t,{html:'<div id="je-downloads-container"></div>',config:{DownloadsPagePollingEnabled:true,DownloadsPollIntervalSeconds:value},globals:{setInterval:(_fn,ms)=>{delays.push(ms);return 1;},clearInterval:()=>{}}});
+    h.JE.core.lifecycle={register:()=>({track:x=>x,untrack:()=>{}})};
+    h.load('arr/requests/requests-page-init.js');
+    h.P.state.pageVisible=true;h.JE.downloadsPage.startPolling();
+    assert.deepEqual(delays,[expected*1000],String(value));
+  }
+});

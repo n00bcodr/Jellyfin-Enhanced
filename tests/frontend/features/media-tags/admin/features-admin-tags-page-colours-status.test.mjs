@@ -382,3 +382,21 @@ test('Scenes-only admin preview follows saved server defaults without changing p
   assert.equal(movie()?.textContent, 'Post-credits');
   assert.equal(h.JE.currentSettings, own);
 });
+
+test('the selected colours follow the theme accent at a fixed lightness, the blues staying as the fallback', () => {
+  const css = readFileSync(resolve(jsRoot, 'enhanced/admintags/admin-tags.css'), 'utf8');
+  const at = css.indexOf('@supports (color: oklch(from red l c h))');
+  assert.ok(at > css.indexOf('.je-tag-admin {'), 'relative colours override the fixed tokens where supported');
+  const block = css.slice(at, css.indexOf('\n}\n', at));
+  const accent = lightness => new RegExp(`oklch\\(from var\\(--primary-accent-color, #00a4dc\\) ${lightness} c h\\)`);
+  assert.match(block, new RegExp(`--je-ta-accent-text: ${accent('0.75').source}`));
+  assert.match(block, new RegExp(`--je-ta-selected-bg: ${accent('0.52').source}`));
+  assert.match(block, new RegExp(`\\.je-tag-admin\\.je-ta-light \\{[^}]*--je-ta-accent-text: ${accent('0.48').source}`));
+  assert.match(block, new RegExp(`\\.je-ta-light, \\.je-tie-light \\{[^}]*--je-ta-on-light: ${accent('0.52').source}`));
+  // Links, checked tiles and the icon picker draw from the tokens instead of fixed blues.
+  assert.match(css, /\.je-ta-link \{[^}]*color: var\(--je-ta-accent-text\);/);
+  assert.doesNotMatch(css, /\.je-ta-light \.je-ta-link \{/);
+  assert.match(css, /\.je-ta-tile:has\(input:checked\) \{[^}]*background: color-mix\(in srgb, var\(--je-ta-accent\) 12%, transparent\);/);
+  assert.match(css, /\.je-ct-icon-panel button\[aria-pressed="true"\] \{\s*border-color: var\(--je-ta-accent, var\(--primary-accent-color, #00a4dc\)\);/);
+  assert.match(css, /\.je-tie-light \.je-tie-foot \.je-tie-save \{ background: var\(--je-ta-on-light, #0077a3\);/);
+});

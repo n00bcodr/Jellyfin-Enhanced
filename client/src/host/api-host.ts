@@ -78,7 +78,7 @@ export function installApi(): void {
         }
         return { signal, headers: {
             'X-Jellyfin-User-Id': current.user, Authorization: `MediaBrowser Token="${current.token}"`,
-            'X-Emby-Token': current.token, Accept: 'application/json'
+            Accept: 'application/json'
         }, throwIfStale,
         resolve(path) {
             throwIfStale();

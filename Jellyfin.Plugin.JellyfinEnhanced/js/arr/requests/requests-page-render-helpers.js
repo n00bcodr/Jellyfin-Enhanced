@@ -239,6 +239,7 @@
       }
     }
     function hasFutureReleaseDate(item) {
+      if (item.type !== "tv" && !item.digitalReleaseDate && item.theatricalReleaseDate) return true;
       const releaseDate = item.type === "tv" ? item.nextAirDate : item.digitalReleaseDate || item.theatricalReleaseDate;
       if (!releaseDate) return false;
       const date = calendarDate(releaseDate);

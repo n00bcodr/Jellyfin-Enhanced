@@ -41,7 +41,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public bool IsHidden => !IsFeatureEnabled(JellyfinEnhanced.Instance?.Configuration);
 
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
 
         public bool IsLogged => true;
 
@@ -79,7 +79,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             progress?.Report(0);
 
             var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            var jellyfinUsers = _userManager.GetAllUsers().ToList();
+            var jellyfinUsers = _userManager.GetUsers().ToList();
             var blockedIds = JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
             var userIds = jellyfinUsers
                 .Select(u => u.Id.ToString().Replace("-", ""))

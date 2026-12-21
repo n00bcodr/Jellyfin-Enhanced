@@ -44,7 +44,7 @@ export interface PlayerBridge {
     core: {
         api?: { jf(path: string, options: { skipCache?: boolean; signal?: AbortSignal; timeoutMs?: number }): Promise<unknown> };
         navigation?: { onNavigate(callback: () => void): () => void };
-        dom: { waitForElement(selector: string, options: { timeout: number; quiet: boolean; predicate(el: Element): boolean; signal?: AbortSignal }): Promise<Element | null> };
+        dom: { waitForElement(selector: string, options: { timeout: number; quiet: boolean; predicate?(el: Element): boolean; signal?: AbortSignal }): Promise<Element | null> };
         ui: { isTvLayout(): boolean; injectCss?(id: string, css: string): unknown };
     };
     helpers: { onBodyMutation(name: string, callback: (records: MutationRecord[]) => void): Subscription };
@@ -75,6 +75,8 @@ export interface PlayerBridge {
     /** Keep, and stop keeping, the seek history of a player without a `<video>` from jellyfin-web's OSD. */
     watchOsdPosition(): void; stopWatchingOsdPosition(): void;
     skipIntroOutro(): void; cycleSubtitleTrack(): void; cycleAudioTrack(): void; cycleAspect(): void; togglePlaybackInfo(): Promise<void>;
+    /** Opens the player's subtitle or audio menu from its shown button, or toasts `missingKey` when there is none. */
+    openTrackMenu(selector: string, missingKey: string): void;
     adjustSubtitleOffset(deltaSeconds: number): void;
     /** Sets jellyfin-web's subtitle offset through its sync control; false when the player has none. */
     setSubtitleOffset(seconds: number): boolean;

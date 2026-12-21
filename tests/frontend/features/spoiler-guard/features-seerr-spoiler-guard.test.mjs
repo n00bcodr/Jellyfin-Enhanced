@@ -651,18 +651,56 @@ test('Top Rated keeps a protected title where its hidden score puts it', async t
   controller.cleanup();
 });
 
-test('on the TV layout More Info renders its external links inert', t => {
+// Upstream 412f7c72 replaced the inert TV links with phone links (QR codes) and a local trailer player. The rewrite
+// takes the phone links; the player waits for a decision on loading YouTube's iframe API (docs/upstream-sync.json),
+// so on TV a trailer stays an inert tile and upstream's "TV candidates" test waits with it.
+test('TV More Info offers validated phone links; trailers stay inert tiles', t => {
   const { load, document, render } = moreInfo(t);
   load('core/ui-kit.js');
-  const movie = () => ({ ...fullMovie(), ratings: { imdb: { criticsScore: 8.7, url: 'https://imdb.test' } }, mediaInfo: { status: 5, jellyfinMediaId: 'jf1' } });
-  assert.ok(render(movie()).querySelector('a[target="_blank"][href="https://youtube.test/abc"]'));
+  const movie = () => ({ ...fullMovie(), externalIds: { imdbId: 'tt1234567' }, relatedVideos:[{site:'YouTube',type:'Trailer',key:'ABCDEFGHIJK',url:'https://www.youtube.com/watch?v=ABCDEFGHIJK'}], ratings: { imdb: { criticsScore: 8.7, url: 'https://imdb.test' } }, mediaInfo: { status: 5, jellyfinMediaId: 'jf1' } });
+  assert.ok(render(movie()).querySelector('a[target="_blank"][href="https://www.youtube.com/watch?v=ABCDEFGHIJK"]'));
   document.documentElement.classList.add('layout-tv');
   const modal = render(movie());
   assert.equal(modal.querySelector('a[target]'), null);
-  const external = [...modal.querySelectorAll('.je-more-info-rating-badge-item, .trailer-item, .je-more-info-fact:not(.jellyfin)')];
-  // IMDb badge, trailer, TMDB, Trakt, Letterboxd. Upstream counts 6: it also draws a Rotten Tomatoes fact with an
-  // empty href when the title has no Rotten Tomatoes page, which the rewrite leaves out.
-  assert.equal(external.length, 5);
-  assert.ok(external.every(a => a.getAttribute('href') === '#'));
+  assert.equal(modal.querySelector('a[title="IMDb Rating"]'), null);
+  assert.equal(modal.querySelector('a.trailer-item').getAttribute('href'), '#');
+  assert.equal(modal.querySelector('[title="IMDb Rating"]').tagName, 'SPAN');
+  const external = [...modal.querySelectorAll('a.je-more-info-rating-badge-item, a.je-more-info-fact:not(.jellyfin)')];
+  assert.equal(external.length, 0);
+  assert.ok(modal.querySelector('button.tmdb[data-qr]'));
+  assert.equal(modal.querySelector('button.imdb').dataset.qr, 'https://www.imdb.com/title/tt1234567');
   assert.equal(modal.querySelector('.je-more-info-fact.jellyfin').getAttribute('href'), '#!/details?id=jf1');
+});
+
+test('desktop trailers keep supplied safe URLs, order and six-slot limit without a player key', t => {
+  const {render} = moreInfo(t);
+  const urls = ['https://vimeo.com/123?x=1&y=2', 'https://youtu.be/ABCDEFGHIJK?t=10',
+    'https://www.youtube.com/watch?v=ABCDEFGHIJK&list=example', 'https://www.youtube.com/embed/ABCDEFGHIJK',
+    'http://media.example.org/preview#start', 'https://www.youtube.com/shorts/ABCDEFGHIJK'];
+  const entries = [...urls, 'https://media.example.org/seventh'].map((url, i) => ({
+    url, site: i === 0 ? 'Vimeo' : 'YouTube', type: i % 2 ? 'Teaser' : 'Trailer', name: String(i)
+  }));
+  const modal = render({...fullMovie(), relatedVideos: [{type: 'Clip'}, ...entries]});
+  const links = [...modal.querySelectorAll('a.trailer-item')];
+  assert.deepEqual(links.map(a => a.getAttribute('href')), urls);
+  assert.ok(links.every(a => a.target === '_blank' && a.rel === 'noopener noreferrer'));
+  assert.equal(modal.querySelector('button.trailer-item'), null);
+});
+
+test('desktop trailers reject unsafe or malformed destinations even with a valid key', t => {
+  const {render} = moreInfo(t);
+  for (const url of [null, '', 'javascript:alert(1)', 'data:text/html,test', 'file:///video', '//example.org/x',
+    'https:///example.org', 'https://name@example.org/x', 'https://@example.org/x', 'https://example.org/%zz',
+    'https://example.org/\nvideo', 'https://example.org\\evil', 'https://localhost/x', 'https://example..org/x']) {
+    const video = {site: 'YouTube', key: 'ABCDEFGHIJK', name: 'test', type: 'Trailer', url};
+    assert.equal(render({...fullMovie(), relatedVideos: [video]}).querySelector('a.trailer-item'), null);
+  }
+});
+
+test('desktop rejects untrusted trailer and IMDb destinations', t=>{
+  const {render}=moreInfo(t);
+  const film=fullMovie();
+  film.ratings={imdb:{url:'javascript:alert(1)',criticsScore:7}};
+  film.relatedVideos[0].url='javascript:alert(1)';
+  assert.equal(render(film).querySelector('a[href^="javascript:"]'),null);
 });

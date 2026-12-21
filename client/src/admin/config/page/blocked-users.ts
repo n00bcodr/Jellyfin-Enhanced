@@ -66,7 +66,8 @@ export function createBlockedUsers(m: BlockedUsersDeps) {
                     container.appendChild(div);
                 });
                 updateBlockedUsersCount();
-                _blockedUsersLoaded = true;
+                // An empty list leaves nothing to read: a save keeps the stored blocklist.
+                _blockedUsersLoaded = users.length > 0;
 
                 // Show scroll hint if content overflows, hide it once user scrolls to bottom
                 const scrollHint = asHtml(document.getElementById('blockedUsersScrollHint'));
@@ -114,7 +115,7 @@ export function createBlockedUsers(m: BlockedUsersDeps) {
 
             try {
                 // Save config first so the server uses the current blocklist
-                await m.save.saveConfig(new Event('submit'));
+                if (!await m.save.saveConfig(new Event('submit'))) throw new Error('the configuration was not saved');
             } catch (e) {
                 if (!scope.isCurrent()) {
                     btn.disabled = false;

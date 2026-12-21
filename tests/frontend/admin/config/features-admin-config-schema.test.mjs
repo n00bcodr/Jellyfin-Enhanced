@@ -135,3 +135,117 @@ test('linked copies show the analytics icon like their originals', (t) => {
     }
     assert.equal(icon('mdblistRatingsScale--mirror'), null);
 });
+
+// Runs the page's head loader and returns the URLs it asked for. serverKey null means the cache-key request fails.
+// The rewrite's page never makes a synchronous request (ADMIN-CONFIG-01): it reads the key with fetch and loads
+// jeAdmin.js with a script element (client/src/admin/config/startup.ts), so the loader is awaited.
+async function runLoader(t, { tagVersion, serverKey }) {
+    const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
+        .querySelector('#JellyfinEnhancedPage > script').textContent;
+    const tag = tagVersion ? `<script plugin="Jellyfin Enhanced" version="${tagVersion}"></script>` : '';
+    const dom = new JSDOM(`<!doctype html><head>${tag}</head><body></body>`, { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    dom.window.console.warn = () => {};
+    const urls = [];
+    dom.window.ApiClient = { getUrl: (path, query) => (query ? `${path}?v=${query.v}` : path) };
+    dom.window.fetch = async (url) => {
+        urls.push(url);
+        if (url === '/JellyfinEnhanced/cache-key' && serverKey === null) throw new Error('offline');
+        return { status: 200, text: async () => (url === '/JellyfinEnhanced/cache-key' ? serverKey : '') };
+    };
+    dom.window.eval(source);
+    for (let i = 0; i < 10 && !dom.window.document.querySelector('link[rel="stylesheet"]'); i++) await new Promise(r => dom.window.setTimeout(r, 0));
+    urls.push(dom.window.document.querySelector('link[rel="stylesheet"]').getAttribute('href'));
+    for (const script of dom.window.document.head.querySelectorAll('script[src]')) urls.push(script.getAttribute('src'));
+    return { urls, window: dom.window };
+}
+
+test('the page asks for the running build\'s assets when the tab\'s script tag is from before an update (#1150)', async (t) => {
+    const { urls, window } = await runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '12.19.0.0-2' });
+    assert.ok(urls.includes('/JellyfinEnhanced/Configuration/jeAdmin.js?v=12.19.0.0-2'));
+    assert.ok(urls.includes('/JellyfinEnhanced/Configuration/jeAdmin.css?v=12.19.0.0-2'));
+    // The Media Tags tab loads its files with this same value.
+    assert.equal(window.jeCssVersion, '12.19.0.0-2');
+});
+
+test('without a cache key from the server the assets still carry a ?v=', async (t) => {
+    const tagged = await runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: null });
+    assert.equal(tagged.window.jeCssVersion, '12.18.0.0-1');
+    const bare = await runLoader(t, { serverKey: null });
+    assert.match(bare.window.jeCssVersion, /^\d+$/);
+    assert.ok(bare.urls.includes(`/JellyfinEnhanced/Configuration/jeAdmin.js?v=${bare.window.jeCssVersion}`));
+    const html = await runLoader(t, { tagVersion: '12.18.0.0-1', serverKey: '<!DOCTYPE html><title>Sign in</title>' });
+    assert.equal(html.window.jeCssVersion, '12.18.0.0-1');
+});
+
+test('only one copy of the page keeps its content when jellyfin-web holds several', (t) => {
+    const source = new JSDOM(readFileSync(join(config, 'configPage.html'), 'utf8')).window.document
+        .querySelector('#JellyfinEnhancedPage > script').textContent;
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { document } = dom.window;
+    dom.window.ApiClient = { getUrl: (path) => path };
+    // The rewrite reads the cache key with fetch (ADMIN-CONFIG-01: no synchronous request).
+    dom.window.fetch = async () => ({ status: 404, text: async () => '' });
+    // jellyfin-web appends the page, then runs its head script.
+    const load = (name) => {
+        const page = document.createElement('div');
+        page.id = 'JellyfinEnhancedPage';
+        page.setAttribute('data-je-config-page', '');
+        page.innerHTML = `<input id="showFileSizes" value="${name}">`;
+        document.body.appendChild(page);
+        dom.window.eval(source);
+        return page;
+    };
+    const live = () => [...document.querySelectorAll('#showFileSizes')].map((e) => e.value);
+    const first = load('first');
+    const second = load('second');
+    assert.deepEqual(live(), ['second']);
+    assert.equal(document.querySelectorAll('#JellyfinEnhancedPage').length, 1);
+    assert.equal(first.isConnected, true, 'jellyfin-web removes the element itself later');
+    // Going back: jellyfin-web restores the earlier view.
+    first.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['first']);
+    assert.equal(first.id, 'JellyfinEnhancedPage');
+    second.dispatchEvent(new dom.window.CustomEvent('viewbeforeshow'));
+    assert.deepEqual(live(), ['second']);
+});
+
+// Upstream 89b776d1: a listener on document acts only while its copy of the page is the live one.
+test('a listener on document acts only while its copy of the page is the live one', (t) => {
+    const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    const { window } = dom;
+    const { document } = window;
+    window.eval(readFileSync(join(config, 'jeAdmin.js'), 'utf8'));
+    const heard = [];
+    const add = (name) => {
+        document.querySelectorAll('#JellyfinEnhancedPage').forEach((old) => old.removeAttribute('id'));
+        const copy = document.createElement('div');
+        copy.id = 'JellyfinEnhancedPage';
+        document.body.appendChild(copy);
+        window.JEAdmin.onDocument('click', () => heard.push(name));
+        return copy;
+    };
+    const click = () => { heard.length = 0; document.body.click(); return [...heard]; };
+    const first = add('first');
+    const second = add('second');
+    first.jeParked = true;
+    assert.deepEqual(click(), ['second']);
+    first.jeParked = null;
+    second.jeParked = true;
+    assert.deepEqual(click(), ['first']);
+    first.remove();
+    assert.deepEqual(click(), []);
+});
+
+// The rewrite's page modules (client/src/admin/config/page/*.ts, one set per copy of the page, released when
+// jellyfin-web destroys that view) listen on document through JEAdmin.onDocument. The engine's own listeners
+// (engine/*.ts) belong to its current mount, which a later mount disposes, so they need no copy check.
+test('no settings page module adds a document listener of its own', () => {
+    const dir = join(root, '..', 'client', 'src', 'admin', 'config', 'page');
+    const lines = readdirSync(dir).filter((f) => f.endsWith('.ts'))
+        .flatMap((f) => readFileSync(join(dir, f), 'utf8').split('\n').filter((line) => line.includes('document.addEventListener(')));
+    // The one left removes itself again: the timing editor's Escape key.
+    assert.deepEqual(lines.map((l) => l.trim()).filter((l) => !l.includes('onKey')), []);
+});

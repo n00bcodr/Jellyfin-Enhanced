@@ -184,6 +184,22 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
     const showCategory = (categoryKey: string) => {
         part(P, 'showCategoryPage')(categoryKey).catch(error => console.error(`${LOG_PREFIX} Failed to open category`, error));
     };
+    /**
+     * On the TV layout, makes a category tile a remote stop, opened by OK as by a click. Jellyfin's remote
+     * navigation only lands on links, buttons, form fields and `.focusable`; `show-focus` gives the tile
+     * Jellyfin's own card focus ring, as Jellyfin's cards have on a TV.
+     */
+    function makeTileFocusable(image: HTMLElement, open: () => void): void {
+        const tile = image.closest<HTMLElement>('.card');
+        if (!tile || !JE.core?.ui?.isTvLayout?.()) return;
+        tile.classList.add('focusable', 'show-focus');
+        tile.tabIndex = 0;
+        tile.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            open();
+        });
+    }
 
     function createMediaRow(title: string, results: SeerrResult[], viewAllKey?: string, owner?: RenderOwner): HTMLElement {
         const shell = createRowShell();
@@ -215,7 +231,9 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         for (const item of items) {
             const image = createTile(shell.items, 'je-tile-image');
             image.style.backgroundColor = '#fff';
-            image.addEventListener('click', () => showCategory(`${kind}-${item.id}`));
+            const open = () => showCategory(`${kind}-${item.id}`);
+            image.addEventListener('click', open);
+            makeTileFocusable(image, open);
             const fallback = element('span', 'je-tile-fallback-text', image);
             fallback.textContent = item.name;
             if (item.logo) {
@@ -241,7 +259,9 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             if (backdrop) usedBackdrops.add(backdrop);
             const image = createTile(shell.items, 'je-genre-tile-image');
             image.style.backgroundColor = GENRE_COLORS.get(genre.name) ?? GENRE_COLOR_FALLBACK;
-            image.addEventListener('click', () => showCategory(`genre-${mediaType}-${genre.id}`));
+            const open = () => showCategory(`genre-${mediaType}-${genre.id}`);
+            image.addEventListener('click', open);
+            makeTileFocusable(image, open);
             if (backdrop) {
                 const img = element('img', 'je-genre-tile-backdrop', image);
                 img.src = `https://image.tmdb.org/t/p/w500${backdrop}`;
@@ -402,6 +422,19 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         if (part(P, 'addressHoldsFilters')()) address?.adopt(FILTER_MODULE, null, { withSort: false });
         const { bar, tools } = appendHeading(owner);
         const rowsBox = element('div', 'je-reco-rows', container);
+        // On a TV, Up from the first row goes to its View All link, and from there to the filters: Jellyfin's own
+        // navigation picks the header tab instead (from the link, and from any card not under it), which is nearer
+        // the middle of the screen than the filters at the end of the title bar.
+        rowsBox.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowUp' || !JE.core?.ui?.isTvLayout?.()) return;
+            const first = rowsBox.querySelector('.je-recommendations-section');
+            if (!(event.target instanceof Node) || !first?.contains(event.target)) return;
+            const link = first.querySelector<HTMLElement>('.sectionTitleTextButton');
+            const to = link && link !== event.target ? link : tools.querySelector<HTMLElement>('.emby-tab-button-active');
+            if (!to) return;
+            event.preventDefault();
+            to.focus();
+        });
         let filled = '';
         let rowsController: AbortController | null = null;
         const fill = (): Promise<void> => {

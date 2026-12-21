@@ -319,7 +319,7 @@ These controls are server-wide. Each user picks their own triggers from the gear
 
 !!! warning "Free tier limits"
 
-    The free API tier is for non-commercial use and allows 5,000 requests a month and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.
+    The free API tier is for non-commercial use and allows 1,000 requests a month (some keys get more; the Overview tab shows yours) and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.
 
 ## Hidden Content
 

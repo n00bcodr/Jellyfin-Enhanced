@@ -89,6 +89,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             var matcher = CustomTagMatcher.For(config);
             return matcher.Rules.Select((rule, i) => new BootstrapCustomTagSource { Id = matcher.Ids[i], Match = rule.Match, Value = rule.Value }).ToArray();
         }
+
+        /// <summary>The quality tag images for the web (label -> slug, version and size), or null when there are none.</summary>
+        private static Dictionary<string, BootstrapQualityTagImage>? PublicQualityTagImages()
+        {
+            var images = QualityTagImageStore.Current;
+            return images.Any
+                ? images.All.ToDictionary(i => i.Label, i => new BootstrapQualityTagImage { Slug = i.Slug, Version = i.Version, Width = i.Width, Height = i.Height }, StringComparer.Ordinal)
+                : null;
+        }
+
         // [AllowAnonymous]: public-config is loaded by `loadLoginImageEarly` before
         // the user logs in, so we cannot gate the whole endpoint on [Authorize].
         // Instead, sensitive Seerr fields (BaseUrl, UrlMappings) are REDACTED for
@@ -379,6 +389,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 TagHiddenAgeRatings = TagHiddenRules.HiddenAgeRatings(TagHiddenRules.Normalize(config.TagHiddenValues)),
                 // Tag text: the chip text an administrator set instead of a tag's own (canonical JSON; null = none)
                 TagTextOverrides = TagTextRules.Normalize(config.TagTextOverrides),
+                // Quality tag images (#958): label -> the image the web shows instead of that chip's text (null = none)
+                QualityTagImages = PublicQualityTagImages(),
                 TagLabelDensity = TagLayoutRules.NormalizeDensity(config.TagLabelDensity),
                 TagScale = TagLayoutRules.NormalizeScale(config.TagScale),
                 TagGap = TagLayoutRules.NormalizeGap(config.TagGap),

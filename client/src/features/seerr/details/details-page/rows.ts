@@ -36,8 +36,8 @@ export interface RowsRun {
 export function findDetailPage(): DetailPage | null {
     const activePage = document.querySelector('.libraryPage:not(.hide)');
     if (!activePage) return null;
-    // Jellyfin 12 dropped .detailPageContent; #similarCollapsible, the anchor, is still inside.
-    const detailPageContent = activePage.querySelector('.detailPageContent') ?? activePage.querySelector('.detailPageSecondaryContainer') ?? activePage;
+    // .detailPageSecondaryContainer, else the page itself. #similarCollapsible (our insertion anchor) exists inside it.
+    const detailPageContent = activePage.querySelector('.detailPageSecondaryContainer') ?? activePage;
     const moreLikeThisSection = detailPageContent.querySelector('#similarCollapsible');
     return moreLikeThisSection ? { detailPageContent, moreLikeThisSection } : null;
 }

@@ -1,0 +1,19 @@
+First je12 gate final of the second landing (Lenovo, contract commit 8a504512): all PASS in 3.0 min; browser
+837 tests, 800 passed, 6 failed (baseline list 0), 31 skipped. The six failures, on all three projects:
+
+  [chromium|mobile-chromium|firefox] tests/browser/core-boundaries.spec.cjs:51 switching accounts cancels native
+      fetch and queued writes before they can alter the next view
+      Error: expect(received).toEqual(expected): {"token": "b-token"} expected, {} received (line 74)
+  [chromium|mobile-chromium|firefox] tests/browser/downloads-rewrite.spec.cjs:60 Plugin Pages container removal
+      stops the feature poll lifetime
+      Error: expect(received).toBe(expected): null expected, 2 received (pollTimer, after the 5000 ms poll)
+
+After the follow-ups (87e14c2a, 17376a0b), each run alone as the gate runs it (je12 test --only, on ac276edae plus
+the change):
+
+ok   [chromium] › tests/browser/core-boundaries.spec.cjs:53:1 › switching accounts cancels native fetch and queued writes before they can alter the next view (0.1s of its 15s limit)
+ok   [mobile-chromium] › tests/browser/core-boundaries.spec.cjs:53:1 › switching accounts cancels native fetch and queued writes before they can alter the next view (0.2s of its 15s limit)
+ok   [firefox] › tests/browser/core-boundaries.spec.cjs:53:1 › switching accounts cancels native fetch and queued writes before they can alter the next view (0.8s of its 15s limit)
+ok   [chromium] › tests/browser/downloads-rewrite.spec.cjs:60:1 › Plugin Pages container removal stops the feature poll lifetime (0.5s of its 15s limit)
+ok   [mobile-chromium] › tests/browser/downloads-rewrite.spec.cjs:60:1 › Plugin Pages container removal stops the feature poll lifetime (0.5s of its 15s limit)
+ok   [firefox] › tests/browser/downloads-rewrite.spec.cjs:60:1 › Plugin Pages container removal stops the feature poll lifetime (0.9s of its 15s limit)

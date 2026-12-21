@@ -116,7 +116,7 @@
             label: "Show Content Warnings",
             toConfig: (v) => !!v,
             fromConfig: (v) => !!v,
-            desc: '<ul class="je-desc-list"><li>Shows community-voted content warnings (a dog dies, gore, flashing lights and more) on movie and show pages</li><li>Each user picks the triggers they care about with the gear icon on the section</li><li>Requires a free API key from doesthedogdie.com. The free tier is for non-commercial use and allows 5,000 requests a month for the whole server. Results are cached for weeks, so only titles nobody has opened yet cost requests</li></ul>'
+            desc: '<ul class="je-desc-list"><li>Shows community-voted content warnings (a dog dies, gore, flashing lights and more) on movie and show pages</li><li>Each user picks the triggers they care about with the gear icon on the section</li><li>Requires a free API key from doesthedogdie.com. The free tier is for non-commercial use and allows 1,000 requests a month for the whole server (some keys get more, and the Overview tab shows yours). Results are cached for weeks, so only titles nobody has opened yet cost requests</li></ul>'
           },
           {
             id: "doesTheDogDieApiKey",
@@ -1580,6 +1580,15 @@
             desc: "Enhance Jellyfin search by showing results from Seerr.<br/>This allows users to discover and request missing movies and shows directly from Jellyfin."
           },
           {
+            id: "jellyseerrAllowedTagExclusionPatterns",
+            prop: "JellyseerrAllowedTagExclusionPatterns",
+            type: "textarea",
+            rows: 3,
+            label: "Ignore matching allowed tags for Seerr",
+            placeholder: "^JE Arr Tag: \\d+-.+$",
+            desc: "Enter one .NET regular expression per line. All Seerr and TMDB parental checks in JE (searches, details, requests and lookups) ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags. If a line is not a valid pattern, every allowed tag applies and the server log names the line.<br/>Jellyfin library rules, blocked tags and rating limits still apply."
+          },
+          {
             id: "jellyseerrSearchExcludeLibraryItems",
             prop: "JellyseerrSearchExcludeLibraryItems",
             type: "toggle",
@@ -2343,7 +2352,7 @@
             showIf: "ReclaimerrEnabled",
             toConfig: (v) => String(v || "").trim(),
             fromConfig: (v) => String(v || ""),
-            desc: "Create it in Reclaimerr under <em>Settings &gt; Integrations</em> with manage access to <strong>candidates</strong>, <strong>scheduled deletions</strong>, <strong>delete requests</strong> and <strong>users</strong>, and read access to <strong>media</strong>."
+            desc: "Create it in Reclaimerr under <em>Settings &gt; Integrations</em> with manage access to <strong>candidates</strong>, <strong>scheduled deletions</strong>, <strong>delete requests</strong> and <strong>users</strong>, and read access to <strong>media</strong>. Also add read access to <strong>events</strong> (the Leaving soon page's Recently removed list). On Reclaimerr 0.6.25 or newer add <strong>delete requests: create</strong> too (users' requests then need no sign-in below)."
           },
           {
             id: "ReclaimerrUserRequests",
@@ -2352,7 +2361,7 @@
             default: false,
             label: "Let users request removals",
             showIf: "ReclaimerrEnabled",
-            desc: "Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user's linked Reclaimerr account. In Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server's IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses."
+            desc: "Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user's linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token's <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server's IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses."
           },
           {
             id: "ReclaimerrUserHeader",
@@ -2885,6 +2894,7 @@
    *  { id: 'jellyseerrUrlMappings', type: 'textarea' }
    *  { id: 'validateSeerrMappingsBtn', type: 'button' }
    *  { id: 'jellyseerrShowSearchResults', type: 'toggle' }
+   *  { id: 'jellyseerrAllowedTagExclusionPatterns', type: 'textarea' }
    *  { id: 'jellyseerrSearchExcludeLibraryItems', type: 'toggle' }
    *  { id: 'showCollectionsInSearch', type: 'toggle' }
    *  { id: 'jellyseerrEnable4kRequests', type: 'toggle' }

@@ -3,6 +3,8 @@ import { detailOf, isRecord, type JsonRecord } from '../domain/json';
 import { ownMediaInfo, parseMediaType, replaceDetails, tmdbIdOf } from '../domain/media';
 import { createModalScope, isLive } from './scope';
 import { focusFirstAction } from './focus';
+import { dismissChildDialog, showPhone } from './phone-qr';
+import { qrcode } from './qr-code';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
 
 const JE = bridge();
@@ -32,6 +34,7 @@ const keyOf = (event: Event): unknown => ('key' in event ? event.key : undefined
 
 /** Open the modal for a title. Each open supersedes the last; a stale answer is dropped. */
 async function open(tmdbId: TmdbId, rawType: string): Promise<void> {
+    dismissChildDialog(null);
     const generation = ++openGeneration;
     // Opening another title while the modal is open keeps the original opener.
     if (!state.currentModal || state.currentModal._isClosing) restoreFocus = JE.core?.ui?.rememberFocus?.() ?? null;
@@ -134,6 +137,14 @@ function refreshAfterRequest(data: JsonRecord, mediaType: MediaType, modal: More
 }
 
 function wireButtons(modal: MoreInfoModalElement, data: JsonRecord, mediaType: MediaType): void {
+    // On the TV layout a fact or rating link is a button that shows its page as a QR code.
+    modal.addEventListener('click', event => {
+        const phone = event.target instanceof Element ? event.target.closest<HTMLElement>('button[data-qr]') : null;
+        if (!phone) return;
+        event.preventDefault();
+        event.stopPropagation();
+        showPhone(JE, internal, modal, phone);
+    });
     modal.addEventListener('click', event => {
         if (event.target === modal || (event.target instanceof Element && event.target.classList.contains('modal-overlay'))) dismissModal();
     });
@@ -273,6 +284,7 @@ function trapDirectionalFocus(event: Event, modal: MoreInfoModalElement): void {
 }
 
 function closeCurrentModal(): void {
+    dismissChildDialog(null);
     const closing = state.currentModal;
     if (!closing || closing._isClosing) return;
     closing._isClosing = true;
@@ -298,9 +310,16 @@ function close(restore: boolean): void {
 }
 
 moreInfoModal.open = open;
+// Upstream's slot for its vendored encoder; tests/frontend/pages/pages-tv-qr-encoder.test.mjs reads it here.
+internal.qrcode = qrcode;
 moreInfoModal.close = () => close(true);
 
 window.addEventListener('popstate', event => {
+    // Back closes a QR code over the modal first; the modal takes its history entry back for the next Back.
+    if (dismissChildDialog()) {
+        if (historyEntryActive) history.pushState({ [HISTORY_KEY]: historyToken }, '', location.href);
+        return;
+    }
     if (!historyEntryActive) return;
     // A dialog stacked above the modal closes first and keeps this entry.
     if (dialogOpen()) return;

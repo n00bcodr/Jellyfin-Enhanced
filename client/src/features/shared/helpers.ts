@@ -92,7 +92,6 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         const token = api().accessToken?.() || '';
         return {
             'Authorization': 'MediaBrowser Token="' + token + '"',
-            'X-MediaBrowser-Token': token,
         };
     }
 

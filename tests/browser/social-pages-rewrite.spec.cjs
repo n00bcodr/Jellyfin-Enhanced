@@ -24,11 +24,12 @@ test('fixture Catch Up keyboard journey, failure recovery, season selection and 
  await page.getByRole('button',{name:'Mark 2 season(s) watched',exact:true}).click();await expect.poll(()=>page.evaluate(()=>window.calls.filter(p=>p.includes('/PlayedItems/')))).toContain('/Users/user/PlayedItems/s2');
  await page.evaluate(()=>window.changeAccount());await expect(page.locator('.je-catchup')).toBeEmpty();
 });
+// Upstream c930a60b: the whole feed in one read, paged here 20 rows a section at a time with Show more.
 test('fixture Activity paging, filter, failed refresh recovery and account switch',async({page})=>{
  await setup(page);await page.evaluate(()=>{const P=window.JellyfinEnhanced.activityPage;P.injectStyles();return P.renderForCustomTab(document.querySelector('main'));});
- await expect(page.locator('.je-activity-row')).toHaveCount(50);await page.getByRole('button',{name:'Load more',exact:true}).click();await expect(page.locator('.je-activity-row')).toHaveCount(100);
- await page.getByRole('combobox',{name:'Activity type'}).selectOption('Reviewed');await expect(page.locator('.je-activity-section:not([hidden]) .je-activity-row')).toHaveCount(50);
- await page.evaluate(()=>window.fail=true);await page.getByRole('button',{name:'Refresh',exact:true}).click();await expect(page.locator('.je-activity-error')).toHaveCount(2);
- await page.evaluate(()=>window.fail=false);await page.getByRole('button',{name:'Refresh',exact:true}).click();await expect(page.locator('.je-activity-row')).toHaveCount(100);
+ await expect(page.locator('.je-activity-row')).toHaveCount(40);await page.getByRole('button',{name:'Show more',exact:true}).first().click();await expect(page.locator('.je-activity-row')).toHaveCount(45);await expect.poll(()=>page.evaluate(()=>window.calls.filter(p=>p.startsWith('/activity')))).toEqual(['/activity?limit=200']);
+ await page.getByRole('combobox',{name:'Activity type'}).selectOption('Reviewed');await expect(page.locator('.je-activity-section:not([hidden]) .je-activity-row')).toHaveCount(20);
+ await page.evaluate(()=>window.fail=true);await page.getByRole('button',{name:'Refresh',exact:true}).click();await expect(page.locator('.je-page-state[role="alert"]')).toHaveCount(2);
+ await page.evaluate(()=>window.fail=false);await page.getByRole('button',{name:'Refresh',exact:true}).click();await expect(page.locator('.je-activity-section:not([hidden]) .je-activity-row')).toHaveCount(20);
  await page.evaluate(()=>window.changeAccount());await expect(page.locator('.je-activity-feed')).toBeEmpty();
 });

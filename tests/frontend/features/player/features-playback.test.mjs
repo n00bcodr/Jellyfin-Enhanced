@@ -35,11 +35,23 @@ test('optional player buttons follow their settings, are added once and run thei
 });
 test('the Audio Menu shortcut does nothing until assigned, then opens the audio menu once',t=>{
  const state={activeShortcuts:{AudioMenu:''}};let opened=0;
- const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/events.js');
+ const h=createHarness({html:'<button class="btnAudio"></button>',JE:{currentSettings:{},state,t:key=>key,isVideoPage:()=>true,keyCombo:e=>e.key.toUpperCase()}});t.after(()=>h.close());h.load('enhanced/player/playback.js');h.load('enhanced/events.js');
  h.document.querySelector('.btnAudio').addEventListener('click',()=>opened++);
  const press=()=>h.JE.keyListener(new h.window.KeyboardEvent('keydown',{key:'u'}));
  press();assert.equal(opened,0);state.activeShortcuts.AudioMenu='U';press();assert.equal(opened,1);
  h.document.body.insertAdjacentHTML('beforeend','<div class="actionSheet"></div>');press();assert.equal(opened,1);
+});
+test('a track menu opened while the controls are hidden shows them until the sheet is up',async t=>{
+ let sheetUp;const h=createHarness({html:'<div class="videoOsdBottom videoOsdBottom-hidden hide"><button class="btnAudio"></button></div>',JE:{currentSettings:{},t:key=>key,core:{dom:{waitForElement:()=>new Promise(done=>{sheetUp=done;})}}}});t.after(()=>h.close());h.load('enhanced/player/playback.js');
+ const osd=h.document.querySelector('.videoOsdBottom');let shownAtClick;h.document.querySelector('.btnAudio').addEventListener('click',()=>{shownAtClick=osd.className;});
+ h.JE.openTrackMenu('button.btnAudio','toast_no_audio_tracks_found');assert.equal(shownAtClick,'videoOsdBottom');
+ sheetUp();await new Promise(done=>setTimeout(done,0));assert.deepEqual([...osd.classList].sort(),['hide','videoOsdBottom','videoOsdBottom-hidden']);
+});
+test('a track menu whose button the player hides shows the no tracks toast, and the shown button of several opens it',t=>{
+ const toasts=[];const h=createHarness({html:'<div class="videoOsdBottom"><button class="btnAudio" style="display:none"></button><button class="btnSubtitles" style="display:none"></button><button class="btnSubtitles"></button></div>',JE:{currentSettings:{},t:key=>key,toast:m=>toasts.push(m)}});t.after(()=>h.close());h.load('enhanced/player/playback.js');
+ let audio=0;const subs=[];h.document.querySelector('.btnAudio').addEventListener('click',()=>audio++);h.document.querySelectorAll('.btnSubtitles').forEach((b,i)=>b.addEventListener('click',()=>subs.push(i)));
+ h.JE.openTrackMenu('button.btnAudio','toast_no_audio_tracks_found');assert.equal(audio,0);assert.deepEqual(toasts,['toast_no_audio_tracks_found']);
+ h.JE.openTrackMenu('button.btnSubtitles','toast_no_subtitles_found');assert.deepEqual(subs,[1]);assert.equal(toasts.length,1);
 });
 test('disabling Jump to % keeps number keys from jellyfin-web; enabled, they pass through',t=>{
  const state={activeShortcuts:{JumpToPercentage:'0-9'}};const jumps=[],host=[];

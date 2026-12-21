@@ -6,7 +6,7 @@ import {installJellyfinRouter} from '../../helpers/jellyfin-router.mjs';
 async function setup(t) {
  const h=createHarness({url:'http://jellyfin.test/web/index.html#/home',JE:{
   pluginConfig:{BookmarksEnabled:true},userConfig:{bookmark:{bookmarks:{}}},
-  t:k=>k,toast:()=>{},escapeHtml:v=>String(v??''),
+  t:k=>k==='bookmarks_library_title'?'Bookmarks':k,toast:()=>{},escapeHtml:v=>String(v??''),
   session:{getEpoch:()=>0,isCurrent:e=>e===0,onUserChange:()=>()=>{}},
   helpers:{isActiveTabContainer:()=>false,onSidebarRebuilt:()=>()=>{},observeTabContainers:()=>({teardown(){}})},core:{api:{fetch:async()=>({Items:[]})}}
  },apiClient:{getItem:async(_user,id)=>({Id:id,Name:id,Type:'Movie'}),getImageUrl:()=>''}});

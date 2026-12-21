@@ -71,5 +71,65 @@ test('each section that failed to load says so from the translations',async t=>{
  assert.match(h.document.querySelector('.je-active-downloads-section').textContent,/requests_downloads_load_failed/);
  assert.match(h.document.querySelector('.je-requests-section').textContent,/requests_requests_load_failed/);
  assert.match(h.document.querySelector('.je-history-section').textContent,/requests_history_load_failed/);
+ // Upstream 8859de47 gave each Try again the tab buttons' look; upstream c930a60b moved it into the shared error state
+ // (its button follows the text colour, so it reads on any theme) and runs it from a delegated data-action.
+ for(const section of ['.je-active-downloads-section','.je-requests-section','.je-history-section']){
+  const button=h.document.querySelector(`${section} .je-page-state[role="alert"] button[data-action="retry"]`);
+  assert.ok(button,`${section} offers Try again`);
+ }
+ assert.equal(h.document.querySelector('#je-downloads-container [onclick]'),null);
+ const before=h.calls.length;
+ h.document.querySelector('.je-requests-section button[data-action="retry"]').click();
+ await new Promise(r=>setTimeout(r,0));
+ assert.ok(h.calls.length>before,'Try again loads the page again');
+});
+
+// Upstream c930a60b: a poll that builds the same markup leaves the page alone, a real change puts focus back on the
+// same control (found by what it is, not where it was), and filter tabs and pagination run from data-action.
+const request=(id,title)=>({id,title,type:'movie',requestStatus:2,mediaStatus:'Approved'});
+test('a poll that builds the same markup keeps the DOM, its focus and hydrated state',async t=>{
+ const h=setup(t);const box=h.document.getElementById('je-downloads-container');
+ Object.assign(h.P.state,{isLoading:false,requests:[request(1,'One')]});
+ h.P.renderPage(box);
+ const tabButton=box.querySelectorAll('.je-requests-tab')[2];tabButton.focus();
+ const grid=box.querySelector('.je-requests-grid');
+ h.P.renderPage(box);
+ assert.equal(box.querySelector('.je-requests-grid'),grid,'unchanged markup is not rebuilt');
+ h.P.state.requests=[request(1,'One'),request(2,'Two')];
+ h.P.renderPage(box);
+ assert.notEqual(box.querySelector('.je-requests-grid'),grid);
+ assert.ok(h.document.activeElement.getAttribute('data-value'));
+ assert.equal(h.document.activeElement.getAttribute('data-value'),tabButton.getAttribute('data-value'),'focus returns to the same (third) filter tab after a real change');
+});
+test('filter tabs and pagination run from data-action, not inline handlers',async t=>{
+ const h=setup(t);const box=h.document.getElementById('je-downloads-container');const calls=[];
+ h.P.filterRequests=f=>calls.push(['filter',f]);h.P.nextPage=()=>calls.push(['next']);
+ Object.assign(h.P.state,{isLoading:false,requests:[request(1,'One')],requestsTotalPages:3});
+ h.P.renderPage(box);
+ assert.equal(box.querySelector('[onclick]'),null);
+ box.querySelector('[data-action="requests-filter"][data-value="pending"]').click();
+ box.querySelector('[data-action="requests-next"]').click();
+ assert.deepEqual(calls,[['filter','pending'],['next']]);
+});
+test('a re-rendered section makes the next full render rebuild instead of trusting the old markup',async t=>{
+ const h=setup(t);const box=h.document.getElementById('je-downloads-container');
+ Object.assign(h.P.state,{isLoading:false,requests:[request(1,'One')]});
+ h.P.renderPage(box);
+ h.P.state.requests=[request(2,'Two')];h.P.renderSection('requests');
+ h.P.state.requests=[request(1,'One')];h.P.renderPage(box);
+ assert.match(box.querySelector('.je-requests-section').textContent,/One/);
+});
+test('the Requests and Issues filters are remembered per user, restored once, and reset for another user',async t=>{
+ const h=setup(t);let user='alice';h.window.ApiClient.getCurrentUserId=()=>user;h.P.renderSection=()=>{};
+ h.P.filterRequests('pending');h.P.filterIssues('resolved');
+ assert.deepEqual(JSON.parse(h.window.localStorage.getItem('je-requests-view:alice')),{requestsFilter:'pending',issuesFilter:'resolved'});
+ h.change();user='bob';
+ assert.equal(h.P.state.requestsFilter,'all');assert.equal(h.P.state.issuesFilter,'open');
+ h.window.localStorage.setItem('je-requests-view:bob',JSON.stringify({requestsFilter:'bogus',issuesFilter:'resolved'}));
+ await h.P.loadAllData();
+ assert.equal(h.P.state.requestsFilter,'all','an unknown saved filter is ignored');assert.equal(h.P.state.issuesFilter,'resolved');
+ h.change();user='alice';await h.P.loadAllData();
+ assert.equal(h.P.state.requestsFilter,'pending');assert.equal(h.P.state.issuesFilter,'resolved');
+ assert.ok(h.calls.some(([path])=>String(path).includes('filter=pending')),'the restored filter is the one fetched');
 });
 

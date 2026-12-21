@@ -97,7 +97,7 @@ class TmdbFailure extends Error {}
 function tmdbGet(path: string): Promise<unknown> {
     const client = api();
     const url = client.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"`, 'X-Emby-Token': client.accessToken() } })
+    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"` } })
         .then((response): Promise<unknown> => response.ok ? response.json()
             : response.status === 404 ? Promise.resolve(null) : Promise.reject(`API Error: ${response.status}`))
         .catch((error: unknown) => {

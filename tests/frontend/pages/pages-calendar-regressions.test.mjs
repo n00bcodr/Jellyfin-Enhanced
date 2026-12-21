@@ -77,3 +77,13 @@ test('new calendar item click wins when provider lookups resolve in reverse orde
  second.resolve('second-item');await tick();first.resolve('first-item');await tick();
  assert.equal(h.window.location.hash,'#/details?id=second-item');
 });
+// Upstream 8859de47: the load error's Try again is one of the calendar's own buttons (Today's look), readable on the page.
+test('the calendar load error offers Try again as one of its own buttons',t=>{
+ const h=setup(t);const box=h.document.createElement('div');h.document.body.append(box);
+ h.P.state.error='calendar_load_failed';h.P.state.events=[];h.P.state.isLoading=false;
+ h.P.renderPage(box);
+ const button=box.querySelector('.je-calendar-error button');
+ assert.ok(button,'Try again is shown');
+ assert.equal(button.type,'button');
+ assert.deepEqual([...button.classList],['je-calendar-nav-btn','je-calendar-nav-today']);
+});

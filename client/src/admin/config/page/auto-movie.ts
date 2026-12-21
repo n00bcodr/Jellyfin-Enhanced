@@ -23,6 +23,14 @@ export function createAutoMovie(m: AutoMovieDeps) {
             selectEl.appendChild(opt);
         }
 
+        // Select a saved value even when the list it comes from does not (or not yet) offer it: setting a select to a
+        // value it has no option for leaves it empty, and Save would then erase what was stored.
+        function selectStoredValue(selectEl: HTMLSelectElement, value: string, label: string) : void {
+            var offered = Array.from(selectEl.options).some(function (o) { return o.value === value; });
+            if (!offered) addSelectOption(selectEl, value, label);
+            selectEl.value = value;
+        }
+
         function resetSelectWithMessage(selectEl: HTMLSelectElement, value: string, message: string) : void {
             clearSelectOptions(selectEl);
             addSelectOption(selectEl, value, message);
@@ -69,7 +77,7 @@ export function createAutoMovie(m: AutoMovieDeps) {
 
                 var savedServerId = savedConfig ? savedConfig.AutoMovieRequestCustomServerId : null;
                 if (typeof savedServerId === 'number' && savedServerId >= 0) {
-                    serverSelect.value = String(savedServerId);
+                    selectStoredValue(serverSelect, String(savedServerId), 'Server ' + savedServerId + ' (not found)');
                     loadAutoMovieServerDetails(String(savedServerId), savedConfig);
                 }
                 serverSelect.dataset.jeLoaded = 'true';
@@ -116,9 +124,9 @@ export function createAutoMovie(m: AutoMovieDeps) {
                 });
 
                 var savedProfileId = (savedConfig && savedConfig.AutoMovieRequestCustomProfileId) || 0;
-                if (typeof savedProfileId === 'number' && savedProfileId > 0) profileSelect.value = String(savedProfileId);
+                if (typeof savedProfileId === 'number' && savedProfileId > 0) selectStoredValue(profileSelect, String(savedProfileId), 'Profile ' + savedProfileId + ' (not found)');
                 var savedRootFolder = (savedConfig && savedConfig.AutoMovieRequestCustomRootFolder) || '';
-                if (savedRootFolder) folderSelect.value = shown(savedRootFolder);
+                if (savedRootFolder) selectStoredValue(folderSelect, shown(savedRootFolder), shown(savedRootFolder));
                 profileSelect.dataset.jeLoaded = folderSelect.dataset.jeLoaded = 'true';
             }).catch(function(err) {
                 resetSelectWithMessage(profileSelect, '0', 'Failed to load');

@@ -4,7 +4,7 @@ Use the admin configuration page for server features, service connections, and s
 
 ## The admin configuration page
 
-Open **Dashboard → Plugins → Jellyfin Enhanced** as an administrator. On Jellyfin 12 the plugin's navigation entry goes straight there; on 10.11, open the installed plugin's configuration. [Open it on your server](../open-in-jellyfin.md?tab=overview)
+Open **Dashboard → Plugins → Jellyfin Enhanced** as an administrator. The plugin's navigation entry goes straight there. [Open it on your server](../open-in-jellyfin.md?tab=overview)
 
 1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text.
 2. Check the unsaved indicator, then click **Save Settings**.
@@ -60,7 +60,7 @@ In **Overview**, the What's New notice links to the settings groups that contain
 
 ??? info "Admin page details"
 
-    The page uses the same route on both versions: `/web/index.html#/configurationpage?name=Jellyfin%20Enhanced`. Include your Jellyfin base-URL prefix if configured.
+    The page's route is: `/web/index.html#/configurationpage?name=Jellyfin%20Enhanced`. Include your Jellyfin base-URL prefix if configured.
 
     Tabs scroll when they don't fit. Search, section jumps, and links in the What's New notice don't save changes. API fields are masked when unfocused and revealed while editing.
 

@@ -5,6 +5,7 @@
 // filters under a section's header).
 import type { SeerrDiscoveryHost } from '../host-discovery';
 import { isBound, isRangeId, isReversed, MATCH_DEFAULTS, matchOf } from './filters';
+import { fieldsStartLocked } from './menu-remote';
 import type {
     FilterId, FilterMenuOptions, FilterSelection, FilterToken, GroupHandle, ListId, MatchId, MenuGroup, Picked, Range, RangeId, Say,
     UndoWordsOptions
@@ -162,6 +163,8 @@ export function filterMenuGroups(JE: SeerrDiscoveryHost, options: FilterMenuOpti
         input.spellcheck = false;
         input.placeholder = placeholder;
         input.setAttribute('aria-label', `${group}: ${placeholder}`);
+        // On a TV, typed in once OK is pressed on it (menu-remote.ts).
+        input.readOnly = fieldsStartLocked();
         return input;
     };
     /** A quiet line of words under a group's row. (Its words keep their own direction where they are in another language than the page's.) */

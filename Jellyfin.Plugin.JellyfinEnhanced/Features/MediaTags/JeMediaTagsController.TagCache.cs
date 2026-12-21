@@ -238,8 +238,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 Response.Headers["Cache-Control"] = "private, no-cache";
                 Response.Headers["ETag"] = body.ETag;
 
-                if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch)
-                    && ifNoneMatch.ToString().Contains(body.ETag, StringComparison.Ordinal))
+                if (Shared.Tmdb.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], body.ETag))
                 {
                     return StatusCode(304);
                 }

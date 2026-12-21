@@ -20,10 +20,10 @@ import catchupCss from './catchup.css';
 
   /** Publishes the theme colors from the themer as CSS variables. */
   function injectStyles() {
-    let t: {primaryAccent?: string; panelBg?: string; secondaryBg?: string} = {};
+    let t: {primaryAccent?: string; panelBg?: string; secondaryBg?: string; textColor?: string} = {};
     try { t = JE?.themer?.getThemeVariables?.() || {}; } catch (_) { /* fall back to CSS defaults */ }
     const root = document.documentElement.style;
-    [['accent', t.primaryAccent], ['panel', t.panelBg], ['secondary', t.secondaryBg]]
+    [['accent', t.primaryAccent], ['panel', t.panelBg], ['secondary', t.secondaryBg], ['text', t.textColor]]
       .forEach(([k, v]) => { if (v && !/gradient/i.test(v)) root.setProperty(`--je-catchup-${k}`, v); });
     if (document.getElementById('je-catchup-styles')) return;
     const style = document.createElement('style');

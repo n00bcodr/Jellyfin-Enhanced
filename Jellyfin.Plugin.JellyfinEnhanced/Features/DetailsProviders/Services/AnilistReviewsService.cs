@@ -28,6 +28,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly ConcurrentDictionary<int, (DateTime ExpiresUtc, AnilistReviewsResult Result)> _cache = new();
+        // Any signed-in user can ask for any id: one AniList request is shared by everyone asking for the same id at once.
+        private readonly ConcurrentDictionary<int, Lazy<Task<AnilistReviewsResult>>> _inFlight = new();
 
         public AnilistReviewsService(IHttpClientFactory httpClientFactory, Logger logger)
         {
@@ -42,12 +44,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 return cached.Result;
             }
 
+            // The shared fetch runs on its own timeout, not the first caller's token, so one caller leaving does not
+            // fail the others; each caller still stops waiting when its own request is cancelled.
+            Lazy<Task<AnilistReviewsResult>>? lazy = null;
+            lazy = new Lazy<Task<AnilistReviewsResult>>(() => FetchAndCacheAsync(anilistId, lazy!));
+            var shared = _inFlight.GetOrAdd(anilistId, lazy);
+            return await shared.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private Task<AnilistReviewsResult> FetchAndCacheAsync(int anilistId, Lazy<Task<AnilistReviewsResult>> self)
+        {
+            var task = FetchAndCacheCoreAsync(anilistId, self);
+            // If every caller stopped waiting, nobody observes a failure; mark it seen so it does not surface as an
+            // UnobservedTaskException.
+            _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            return task;
+        }
+
+        private async Task<AnilistReviewsResult> FetchAndCacheCoreAsync(int anilistId, Lazy<Task<AnilistReviewsResult>> self)
+        {
+            try
+            {
+                var result = await FetchAsync(anilistId).ConfigureAwait(false);
+                Store(anilistId, result);
+                return result;
+            }
+            finally
+            {
+                // Removes only this lookup's own entry, even if every caller stopped waiting first.
+                _inFlight.TryRemove(new KeyValuePair<int, Lazy<Task<AnilistReviewsResult>>>(anilistId, self));
+            }
+        }
+
+        private void Store(int anilistId, AnilistReviewsResult result)
+        {
+            var now = DateTime.UtcNow;
+            _cache[anilistId] = (now + (result.Reviews.Count > 0 ? FoundTtl : MissTtl), result);
+            // Expired entries go at once; past the cap, the entry that expires first.
+            foreach (var entry in _cache.Where(e => e.Value.ExpiresUtc <= now).ToList()) _cache.TryRemove(entry);
+            foreach (var entry in _cache.OrderBy(e => e.Value.ExpiresUtc).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
+        }
+
+        private async Task<AnilistReviewsResult> FetchAsync(int anilistId)
+        {
             var query = "query($v:Int){Media(id:$v,type:ANIME){siteUrl " +
                 $"reviews(sort:RATING_DESC,perPage:{MaxReviews}){{nodes{{id summary score rating ratingAmount createdAt siteUrl user{{name siteUrl}} body(asHtml:false)}}}}}}}}";
             var payload = JsonSerializer.Serialize(new { query, variables = new { v = anilistId } });
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
+            using var timeout = new CancellationTokenSource(RequestTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json"),
@@ -70,11 +114,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 result = Parse(doc.RootElement);
             }
 
-            var now = DateTime.UtcNow;
-            _cache[anilistId] = (now + (result.Reviews.Count > 0 ? FoundTtl : MissTtl), result);
-            // Expired entries go at once; past the cap, the entry that expires first.
-            foreach (var entry in _cache.Where(e => e.Value.ExpiresUtc <= now).ToList()) _cache.TryRemove(entry);
-            foreach (var entry in _cache.OrderBy(e => e.Value.ExpiresUtc).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
             return result;
         }
 

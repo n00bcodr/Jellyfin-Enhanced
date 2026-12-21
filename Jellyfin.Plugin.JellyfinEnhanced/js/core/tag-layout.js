@@ -2946,6 +2946,70 @@ ${scoped} {${original}}`;
     return { requireLook, normalizeSettings: normalizeSettings2, isLegacySettings: isLegacySettings2, singleChipGroup: singleChipGroup2, promoteLegacySettings: promoteLegacySettings2, lookSettings: lookSettings2, applySize, settingsSource, currentSettings, invalidateSettings, currentLooks, injectStyles };
   }
 
+  // client/src/features/media-tags/layout/quality-images.ts
+  var QUALITY_IMAGE_MAX_ASPECT = 5;
+  var qualityImageBoxSupported = null;
+  function qualityImageBox() {
+    if (qualityImageBoxSupported === null) {
+      const css = typeof CSS !== "undefined" && typeof CSS.supports === "function" ? CSS : null;
+      qualityImageBoxSupported = !!css && css.supports("aspect-ratio", "2 / 1") && css.supports("writing-mode", "vertical-lr");
+    }
+    return qualityImageBoxSupported;
+  }
+  var QUALITY_IMAGE_PAINT = ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip", "border-color", "box-shadow", "outline", "aspect-ratio"];
+  function applyQualityImages(node, images, enabled) {
+    if (!images || !enabled) return;
+    const boxed = qualityImageBox();
+    for (const chip of childrenOf(node)) {
+      if (!chip.classList.contains("quality-overlay-label")) continue;
+      const image = images.of(chip.dataset.quality);
+      if (!image) continue;
+      const text = chip.textContent || "";
+      const doc = chip.ownerDocument;
+      const img = doc.createElement("img");
+      img.className = "je-quality-image";
+      img.src = image.src;
+      img.width = image.width;
+      img.height = image.height;
+      img.alt = "";
+      img.decoding = "async";
+      img.draggable = false;
+      img.onerror = () => {
+        chip.classList.remove("je-quality-image-chip", "je-quality-image-box");
+        for (const prop of [...QUALITY_IMAGE_PAINT, "background", "border", "padding"]) chip.style.removeProperty(prop);
+        chip.textContent = text;
+      };
+      const label = doc.createElement("span");
+      label.className = "je-quality-image-text";
+      label.textContent = text;
+      chip.replaceChildren(img, label);
+      chip.classList.add("je-quality-image-chip");
+      if (boxed) {
+        const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
+        chip.classList.add("je-quality-image-box");
+        const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
+        const paint = [
+          ["background-color", "transparent"],
+          ["background-image", url],
+          ["background-size", "contain"],
+          ["background-position", "center"],
+          ["background-repeat", "no-repeat"],
+          ["background-origin", "border-box"],
+          ["background-clip", "border-box"],
+          ["border-color", "transparent"],
+          ["box-shadow", "none"],
+          ["outline", "none"],
+          ["aspect-ratio", `${Math.round(ratio * 1e4) / 1e4} / 1`]
+        ];
+        for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
+      } else {
+        const paint = [["background", "none"], ["border", "0"], ["box-shadow", "none"], ["padding", "0"], ["outline", "none"]];
+        for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
+      }
+      if (!chip.title) chip.title = text;
+    }
+  }
+
   // client/src/features/media-tags/layout/present.ts
   var PILL_MAX_FACTS = 3;
   var RATING_CHIP_LABELS = [["rating-tag-tmdb", "community"], ["rating-tag-critic", "critic"], ["rating-tag-userreview", "userReview"]];
@@ -3004,6 +3068,7 @@ ${scoped} {${original}}`;
         }
       }
       applyTextOverrides(group, node);
+      if (group === "quality") applyQualityImages(node, JE.core.tagImages, !!JE.pluginConfig?.QualityTagImages);
       const cap = conf.caps[group];
       if (cap > 0) {
         while (node.children.length > cap)
@@ -4206,6 +4271,9 @@ ${scoped} {${original}}`;
       },
       get tagText() {
         return bridge.core?.tagText;
+      },
+      get tagImages() {
+        return bridge.core?.tagImages;
       }
     },
     // Resolve these services at call time: their ordered entries follow the layout.

@@ -186,7 +186,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
                 {
                     Guid? only = null;
                     var count = 0;
-                    foreach (var u in _userManager.GetAllUsers())
+                    foreach (var u in _userManager.GetUsers())
                     {
                         if (++count > 1) { only = null; break; }
                         only = u.Id;

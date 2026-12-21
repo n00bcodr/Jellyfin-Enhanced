@@ -19,6 +19,39 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
 
+  // client/src/features/shared/page-chrome.ts
+  var CSS_ID = "je-page-chrome-css";
+  var CSS = `
+.je-page-topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.je-page-title { font-size: 24px; font-weight: 700; }
+.je-page-refresh { background: none; border: 0; cursor: pointer; color: inherit; opacity: 0.75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.je-page-refresh:hover:not(:disabled), .je-page-refresh:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+.je-page-refresh:disabled { cursor: default; }
+.je-page-refresh .material-icons { font-size: 22px; }
+.je-page-refresh.je-page-refresh-spin .material-icons { animation: je-page-spin 0.8s linear infinite; }
+@keyframes je-page-spin { to { transform: rotate(360deg); } }
+.je-page-state { text-align: center; padding: 32px 16px; font-size: 15px; opacity: 0.7; }
+.je-page-state button { margin-top: 12px; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 6px 16px; cursor: pointer; font: inherit; }
+.je-page-state button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 600px) { .je-page-topbar { margin-bottom: 14px; } .je-page-title { font-size: 20px; } }
+@media (prefers-reduced-motion: reduce) { .je-page-refresh.je-page-refresh-spin .material-icons { animation: none; } }
+`;
+  function escapeText(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+  function ensurePageChromeCss() {
+    if (document.getElementById(CSS_ID)) return;
+    const style = document.createElement("style");
+    style.id = CSS_ID;
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+  function errorStateHtml(text, retryLabel, retryAttrs = "") {
+    ensurePageChromeCss();
+    const button = retryLabel ? `<div><button type="button" ${retryAttrs}>${escapeText(retryLabel)}</button></div>` : "";
+    return `<div class="je-page-state" role="alert">${escapeText(text)}${button}</div>`;
+  }
+
   // client/src/features/downloads/render.ts
   function install(deps) {
     const { JE, P, host, ctx, getApi } = deps;
@@ -41,6 +74,26 @@
     const loadAllData = P.loadAllData;
     const handleRequestAction = P.handleRequestAction;
     const handleRemoveRequest = P.handleRemoveRequest;
+    function runAction(action, value) {
+      const handlers = {
+        "requests-filter": () => P.filterRequests(value || "all"),
+        "issues-filter": () => P.filterIssues(value || ""),
+        "requests-prev": () => P.prevPage(),
+        "requests-next": () => P.nextPage(),
+        "issues-prev": () => P.prevIssuesPage(),
+        "issues-next": () => P.nextIssuesPage(),
+        "history-prev": () => P.prevHistoryPage(),
+        "history-next": () => P.nextHistoryPage(),
+        "retry": () => loadAllData()
+      };
+      const handler = Object.prototype.hasOwnProperty.call(handlers, action) ? handlers[action] : void 0;
+      if (!handler) return false;
+      handler();
+      return true;
+    }
+    function loadErrorHtml(message) {
+      return errorStateHtml(message, JE.t?.("discovery_retry") || "Try again", 'data-action="retry"');
+    }
     function buildRequestsSection() {
       let html = "";
       if (JE.pluginConfig?.JellyseerrEnabled) {
@@ -54,17 +107,17 @@
         const labelComingSoon = JE.t && JE.t("requests_coming_soon") || "Coming Soon";
         html += `
             <div class="je-requests-tabs">
-              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "all" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterRequests('all')">${labelAll}</button>
-              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "pending" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterRequests('pending')">${labelPending}</button>
-              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "processing" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterRequests('processing')">${labelProcessing}</button>
-              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "comingsoon" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterRequests('comingsoon')">${labelComingSoon}</button>
-              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "available" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterRequests('available')">${labelAvailable}</button>
+              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "all" ? "active" : ""}" data-action="requests-filter" data-value="all">${labelAll}</button>
+              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "pending" ? "active" : ""}" data-action="requests-filter" data-value="pending">${labelPending}</button>
+              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "processing" ? "active" : ""}" data-action="requests-filter" data-value="processing">${labelProcessing}</button>
+              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "comingsoon" ? "active" : ""}" data-action="requests-filter" data-value="comingsoon">${labelComingSoon}</button>
+              <button is="emby-button" type="button" class="je-requests-tab emby-button ${state.requestsFilter === "available" ? "active" : ""}" data-action="requests-filter" data-value="available">${labelAvailable}</button>
             </div>
           `;
         if (state.isLoading && state.requests.length === 0) {
           html += JE.core.ui.skeletonGridHtml(6);
         } else if (state.requestsError) {
-          html += `<div class="je-empty-state">${JE.t?.("requests_requests_load_failed") || "Unable to load requests"}</div>`;
+          html += loadErrorHtml(JE.t?.("requests_requests_load_failed") || "Unable to load requests");
         } else if (state.requests.length === 0) {
           html += `
                     <div class="je-empty-state">
@@ -95,9 +148,9 @@
             if (state.requestsTotalPages > 1) {
               html += `
                         <div class="je-pagination">
-                            <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.prevPage()" ${state.requestsPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
+                            <button is="emby-button" type="button" class="emby-button" data-action="requests-prev" ${state.requestsPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
                             <span>${state.requestsPage} / ${state.requestsTotalPages}</span>
-                            <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.nextPage()" ${state.requestsPage >= state.requestsTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
+                            <button is="emby-button" type="button" class="emby-button" data-action="requests-next" ${state.requestsPage >= state.requestsTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
                         </div>
                     `;
             }
@@ -117,8 +170,8 @@
         const labelResolved = JE.t && JE.t("jellyseerr_issue_resolved") || "Resolved";
         html += `
         <div class="je-issues-tabs">
-          <button is="emby-button" type="button" class="je-issues-tab emby-button ${state.issuesFilter === "open" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterIssues('open')">${labelOpen}</button>
-          <button is="emby-button" type="button" class="je-issues-tab emby-button ${state.issuesFilter === "resolved" ? "active" : ""}" onclick="window.JellyfinEnhanced.downloadsPage.filterIssues('resolved')">${labelResolved}</button>
+          <button is="emby-button" type="button" class="je-issues-tab emby-button ${state.issuesFilter === "open" ? "active" : ""}" data-action="issues-filter" data-value="open">${labelOpen}</button>
+          <button is="emby-button" type="button" class="je-issues-tab emby-button ${state.issuesFilter === "resolved" ? "active" : ""}" data-action="issues-filter" data-value="resolved">${labelResolved}</button>
         </div>
       `;
         if (state.isLoading && state.issues.length === 0) {
@@ -144,9 +197,9 @@
           if (state.issuesTotalPages > 1) {
             html += `
             <div class="je-pagination">
-              <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.prevIssuesPage()" ${state.issuesPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
+              <button is="emby-button" type="button" class="emby-button" data-action="issues-prev" ${state.issuesPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
               <span>${state.issuesPage} / ${state.issuesTotalPages}</span>
-              <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.nextIssuesPage()" ${state.issuesPage >= state.issuesTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
+              <button is="emby-button" type="button" class="emby-button" data-action="issues-next" ${state.issuesPage >= state.issuesTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
             </div>
           `;
           }
@@ -164,7 +217,7 @@
         if (state.isLoading && state.history.length === 0) {
           html += JE.core.ui.skeletonGridHtml(6);
         } else if (state.historyError) {
-          html += `<div class="je-empty-state">${JE.t?.("requests_history_load_failed") || "Unable to load history"}</div>`;
+          html += loadErrorHtml(JE.t?.("requests_history_load_failed") || "Unable to load history");
         } else if (state.history.length === 0) {
           const labelNoHistory = JE.t && JE.t("requests_no_history_found") || "No history found";
           html += `
@@ -181,9 +234,9 @@
           if (state.historyTotalPages > 1) {
             html += `
             <div class="je-pagination">
-              <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.prevHistoryPage()" ${state.historyPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
+              <button is="emby-button" type="button" class="emby-button" data-action="history-prev" ${state.historyPage <= 1 ? "disabled" : ""}><span class="material-icons">chevron_left</span></button>
               <span>${state.historyPage} / ${state.historyTotalPages}</span>
-              <button is="emby-button" type="button" class="emby-button" onclick="window.JellyfinEnhanced.downloadsPage.nextHistoryPage()" ${state.historyPage >= state.historyTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
+              <button is="emby-button" type="button" class="emby-button" data-action="history-next" ${state.historyPage >= state.historyTotalPages ? "disabled" : ""}><span class="material-icons">chevron_right</span></button>
             </div>
           `;
           }
@@ -193,6 +246,8 @@
       return html;
     }
     let shown = null;
+    const FOCUSABLE = "button, a[href], input, select";
+    const focusKey = (el) => el.tagName + "|" + el.className + "|" + [...el.attributes].filter((a) => /^(data-|aria-label$|href$|title$)/.test(a.name)).map((a) => a.name + "=" + a.value).join("&");
     function renderPage(targetContainer) {
       let container;
       if (targetContainer) {
@@ -221,7 +276,7 @@
         if (state.isLoading && state.downloads.length === 0) {
           html += JE.core.ui.skeletonGridHtml(6);
         } else if (state.downloadsError) {
-          html += `<div class="je-empty-state">${JE.t?.("requests_downloads_load_failed") || "Unable to load downloads"}</div>`;
+          html += loadErrorHtml(JE.t?.("requests_downloads_load_failed") || "Unable to load downloads");
         } else if (state.downloads.length === 0) {
           const labelNoActiveDownloads = JE.t && JE.t("requests_no_active_downloads") || "No active downloads";
           html += `
@@ -291,6 +346,7 @@
       if (shown && shown.container === container && shown.html === html && shown.first && container.firstChild === shown.first) return;
       const active = document.activeElement;
       const caret = active instanceof HTMLInputElement && active.classList.contains("je-downloads-search-input") && container.contains(active) ? [active.selectionStart, active.selectionEnd] : null;
+      const focusedKey = !caret && active instanceof HTMLElement && container.contains(active) && active.matches(FOCUSABLE) ? focusKey(active) : null;
       clearAvatarObjectUrlCache();
       container.innerHTML = html;
       shown = { container, html, first: container.firstChild };
@@ -300,6 +356,10 @@
       if (search && caret) {
         search.focus();
         search.setSelectionRange(caret[0], caret[1]);
+      }
+      if (focusedKey) {
+        const next = [...container.querySelectorAll(FOCUSABLE)].find((el) => focusKey(el) === focusedKey);
+        if (next) next.focus({ preventScroll: true });
       }
       const refreshBtn = container.querySelector(".je-refresh-btn");
       if (refreshBtn) {
@@ -354,6 +414,12 @@
         container.dataset.jeRequestsActionsBound = "true";
         container.addEventListener("click", (e) => {
           if (!(e.target instanceof Element)) return;
+          const actionBtn = e.target.closest("[data-action]");
+          if (actionBtn && container.contains(actionBtn) && runAction(actionBtn.dataset.action || "", actionBtn.dataset.value)) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
           const playBtn = e.target.closest(".je-request-watch-btn");
           if (playBtn) {
             e.preventDefault();
@@ -446,6 +512,7 @@
         renderPage();
         return;
       }
+      shown = null;
       const template = document.createElement("template");
       template.innerHTML = SECTIONS[name].build();
       const next = template.content.firstElementChild;

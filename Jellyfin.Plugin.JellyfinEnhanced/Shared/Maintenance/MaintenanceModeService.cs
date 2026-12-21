@@ -257,7 +257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
             bool doRemote   = action == "disable_remote"   || action == "both";
 
             // Build the target user set: all non-admin users, filtered to the selection
-            var allNonAdmin = _userManager.GetAllUsers()
+            var allNonAdmin = _userManager.GetUsers()
                 .Where(u => !u.HasPermission(PermissionKind.IsAdministrator))
                 .ToList();
 

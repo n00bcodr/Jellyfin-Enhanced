@@ -74,8 +74,8 @@ function firstCue(video: HTMLVideoElement | null): TextTrackCue | null {
 /**
  * What identifies the subtitles jellyfin-web is drawing: its cue track's first cue object, or its drawn
  * element (libass, custom element). Both are new for every track it shows, and it creates them right
- * after resetting the offset to 0 (htmlVideoPlayer setTrackForDisplay → renderTracksEvents, jellyfin-web
- * 10.11 and 12), even for a file with the same text; an offset change only moves the existing cues' times.
+ * after resetting the offset to 0 (htmlVideoPlayer setTrackForDisplay → renderTracksEvents, jellyfin-web),
+ * even for a file with the same text; an offset change only moves the existing cues' times.
  */
 export function rendererKey(video: HTMLVideoElement | null): object | null {
     return video ? firstCue(video) || drawnSurface(video) : null;

@@ -37,7 +37,7 @@ Add the repository so Jellyfin can offer the JE build that matches your server. 
 
 ??? note "Details"
 
-    The shared manifest lets Jellyfin select the build that matches your server. The plugin version and its Jellyfin build target are separate: one JE release supplies builds for both supported server lines.
+    The shared manifest lets Jellyfin select the build that matches your server. Current JE releases are built for Jellyfin 12 only; on Jellyfin 10.11 the catalog offers JE 12.19, the last release built for it.
 
 ### Step 2: Install Plugin
 

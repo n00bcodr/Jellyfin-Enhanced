@@ -167,8 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             }
 
-            if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch)
-                && ifNoneMatch.ToString().Contains(asset.ETag, StringComparison.Ordinal))
+            if (Shared.Tmdb.TmdbResponseCache.IfNoneMatchMatches(Request.Headers["If-None-Match"], asset.ETag))
             {
                 return StatusCode(304);
             }

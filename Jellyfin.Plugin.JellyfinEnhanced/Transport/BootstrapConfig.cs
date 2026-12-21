@@ -187,6 +187,7 @@ public sealed class BootstrapPublicConfig
     public required TagHiddenValues? TagHiddenValues { get; init; }
     public required string[] TagHiddenAgeRatings { get; init; }
     public required string? TagTextOverrides { get; init; }
+    public required Dictionary<string, BootstrapQualityTagImage>? QualityTagImages { get; init; }
     public required string TagLabelDensity { get; init; }
     public required string TagScale { get; init; }
     public required string TagGap { get; init; }
@@ -371,6 +372,15 @@ public sealed class BootstrapCustomTagRule
     public required string Id { get; init; }
     public required string Label { get; init; }
     public required string? Icon { get; init; }
+}
+
+/// <summary>A quality tag image the web shows instead of that chip's text (#958): its file and pixel size.</summary>
+public sealed class BootstrapQualityTagImage
+{
+    public required string Slug { get; init; }
+    public required string Version { get; init; }
+    public required int Width { get; init; }
+    public required int Height { get; init; }
 }
 
 public sealed class BootstrapCustomTagSource

@@ -126,12 +126,12 @@
             document.querySelector(".dialogBackdrop.dialogBackdropOpened")?.remove();
             document.querySelector(".dialogContainer")?.remove();
           } else {
-            document.querySelector("button.btnSubtitles")?.click();
+            JE.openTrackMenu?.("button.btnSubtitles", "toast_no_subtitles_found");
           }
         }],
         // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
         ["AudioMenu", () => {
-          if (!document.querySelector(".actionSheet")) document.querySelector("button.btnAudio")?.click();
+          if (!document.querySelector(".actionSheet")) JE.openTrackMenu?.("button.btnAudio", "toast_no_audio_tracks_found");
         }],
         // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
         ["CycleSubtitleTracks", () => {

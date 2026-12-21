@@ -82,6 +82,13 @@
     return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
   }
 
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+  }
+
   // client/src/features/catchup/catchup-activity.ts
   (function() {
     "use strict";
@@ -328,7 +335,10 @@
         debounce = setTimeout(load, 300);
       };
       const onKey = (e) => {
-        if (e.key === "Escape" && isOpen() && !root.classList.contains("docked")) close();
+        if (!isTvBackKey(e) || !isOpen() || root.classList.contains("docked")) return;
+        e.preventDefault();
+        close();
+        JE.core.ui?.swallowTvBack?.();
       };
       document.addEventListener("keydown", onKey);
       const observer = new MutationObserver(() => {

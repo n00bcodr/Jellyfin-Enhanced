@@ -80,6 +80,22 @@
     --je-mtp-rule: #00618a;
     --je-border-focus: rgba(0, 0, 0, 0.6);
 }
+/* The selected colours follow the theme's accent. Only its hue and chroma are taken: the lightness is fixed,
+   so text stays legible on any accent. The blues above and the var() fallbacks below are for browsers
+   without relative colours. */
+@supports (color: oklch(from red l c h)) {
+    .je-tag-admin {
+        --je-ta-accent-text: oklch(from var(--primary-accent-color, #00a4dc) 0.75 c h);
+        --je-ta-selected-bg: oklch(from var(--primary-accent-color, #00a4dc) 0.52 c h);
+    }
+    .je-tag-admin.je-ta-light {
+        --je-ta-accent: oklch(from var(--primary-accent-color, #00a4dc) 0.52 c h);
+        --je-ta-accent-text: oklch(from var(--primary-accent-color, #00a4dc) 0.48 c h);
+    }
+    .je-ta-light, .je-tie-light {
+        --je-ta-on-light: oklch(from var(--primary-accent-color, #00a4dc) 0.52 c h);
+    }
+}
 .je-tag-admin *, .je-tag-admin *::before, .je-tag-admin *::after { box-sizing: border-box; }
 /* Focus and scroll-to never land under the toolbar and the sticky tabs (and preview toggle). */
 .je-tag-admin :is(h2, h3, button, input, select, textarea, a, [tabindex]) { scroll-margin-top: calc(var(--je-ta-toolbar, 0px) + 24px); scroll-margin-bottom: 96px; }
@@ -265,8 +281,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-button--primary:hover { filter: brightness(1.1); background: var(--je-ta-selected-bg); }
 .je-ta-button--danger { border-color: rgba(239, 83, 80, 0.6); color: #ff8a80; }
 .je-ta-light .je-ta-button--danger { color: #c62828; }
-.je-ta-link { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; color: #7fd3ff; font-size: 13px; text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
-.je-ta-light .je-ta-link { color: #006f99; }
+.je-ta-link { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; color: var(--je-ta-accent-text); font-size: 13px; text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 .je-ta-link:hover { text-decoration-thickness: 2px; }
 .je-ta-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
 .je-ta-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--je-ta-border-strong); background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; cursor: pointer; }
@@ -286,7 +301,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
 .je-ta-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; min-height: 44px; border-radius: 8px; border: 1px solid var(--je-ta-control-border); background: var(--je-ta-sunken); cursor: pointer; text-align: center; }
 .je-ta-tile:hover { background: var(--je-ta-surface-2); }
-.je-ta-tile:has(input:checked) { border: 2px solid var(--je-ta-accent); padding: 9px 3px 7px; background: rgba(0, 164, 220, 0.12); }
+.je-ta-tile:has(input:checked) { border: 2px solid var(--je-ta-accent); padding: 9px 3px 7px; background: color-mix(in srgb, var(--je-ta-accent) 12%, transparent); }
 .je-ta-tile:has(input:focus-visible) { outline: 2px solid var(--je-ta-accent); outline-offset: 2px; }
 .je-ta-tile input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .je-ta-tile-name { font-size: 13px; font-weight: 600; line-height: 1.2; }
@@ -341,6 +356,10 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-anchor[aria-pressed="true"] { background: var(--je-ta-selected-bg); border-color: var(--je-ta-selected-bg); color: var(--je-ta-selected-text); font-weight: 600; }
 .je-ta-anchors .je-ta-anchor-off { grid-column: 1 / -1; justify-content: center; border-radius: 8px; }
 .je-ta-lrow-slots .je-ta-pill { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+/* Card shapes: each shape's own editor under its choice. */
+.je-ta-shape-editor:not(:empty) { padding: 0 0 12px; }
+.je-ta-shape-editor > [id] { margin-top: 8px; padding-left: 12px; border-left: 3px solid var(--je-ta-accent); }
 
 /* Groups tab: one row per group, opening its panel. */
 .je-ta-grows { display: flex; flex-direction: column; gap: 8px; }
@@ -765,8 +784,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
     background: rgba(128, 128, 128, 0.2);
 }
 .je-ct-icon-panel button[aria-pressed="true"] {
-    border-color: #00a4dc;
-    background: rgba(0, 164, 220, 0.25);
+    border-color: var(--je-ta-accent, var(--primary-accent-color, #00a4dc));
+    background: color-mix(in srgb, var(--je-ta-accent, var(--primary-accent-color, #00a4dc)) 25%, transparent);
 }
 .je-ct-glyph {
     font-family: 'JE Material Symbols Outlined';
@@ -851,7 +870,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-light .je-pt-close:hover, .je-tie-light .je-tie-close:hover { background: rgba(0, 0, 0, 0.06); }
 .je-ta-light .je-pt-btn, .je-tie-light :is(.je-tie-cap button, .je-tie-foot button) { border-color: rgba(0, 0, 0, 0.56); background: rgba(0, 0, 0, 0.04); }
 .je-ta-light .je-pt-btn:hover, .je-tie-light .je-tie-foot button:hover { background: rgba(0, 0, 0, 0.08); }
-.je-ta-light .je-pt-btn[data-primary], .je-tie-light .je-tie-foot .je-tie-save { background: #0077a3; border-color: #0077a3; color: #fff; }
+.je-ta-light .je-pt-btn[data-primary], .je-tie-light .je-tie-foot .je-tie-save { background: var(--je-ta-on-light, #0077a3); border-color: var(--je-ta-on-light, #0077a3); color: #fff; }
 .je-ta-light :is(.je-pt-text, .je-pt-input), .je-tie-light .je-tie select { background: #fff; color: #111; border-color: rgba(0, 0, 0, 0.56); }
 .je-tie-light .je-tie select option { background: #fff; color: #111; }
 .je-ta-light .je-pt-text[readonly] { color: #333; background: #f6f6f6; }
@@ -872,10 +891,10 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tie-light :is(.je-tie-tile, .je-tie-pill):hover { background: rgba(0, 0, 0, 0.05); }
 .je-tie-light :is(.je-tie-tile, .je-tie-pill, .je-tie-anchor):has(input:focus-visible) { outline-color: #111; }
 .je-tie-light .je-tie-card-title { color: #111; }
-.je-tie-light .je-tie-source strong { color: #006f99; }
+.je-tie-light .je-tie-source strong { color: var(--je-ta-on-light, #006f99); }
 .je-tie-light .je-tie-chip { border-color: #7a4a00; color: #7a4a00; }
-.je-tie-light .je-tie-tile:has(input:checked) { border-color: #0077a3; background: rgba(0, 119, 163, 0.1); }
-.je-tie-light .je-tie-keep { border-color: rgba(0, 119, 163, 0.45); }
+.je-tie-light .je-tie-tile:has(input:checked) { border-color: var(--je-ta-on-light, #0077a3); background: color-mix(in srgb, var(--je-ta-on-light, #0077a3) 10%, transparent); }
+.je-tie-light .je-tie-keep { border-color: color-mix(in srgb, var(--je-ta-on-light, #0077a3) 45%, transparent); }
 .je-tie-light .je-tie-keep[data-everyone] { border-color: rgba(178, 106, 0, 0.5); }
 .je-tie-light .je-tie-gsum { color: #555; }
 .je-tie-light .je-tie-group[data-on="0"] .je-tie-gsum { color: #666; }
@@ -1033,3 +1052,29 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tag-admin .je-ts-hidden-view { display: inline; background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--je-ta-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 @container je-ta (max-width: 640px) { .je-tag-admin .je-ts-hidden-view { display: inline-flex; align-items: center; min-height: 44px; vertical-align: middle; } }
 .je-tag-admin :is(.je-ts-inline-link, .je-ts-hidden-pick) { white-space: nowrap; }
+
+/* Quality tag images (#958, sections/quality-images.js): one slot per quality tag. */
+.je-qti-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+.je-tag-admin .je-qti-filter { min-height: 40px; padding: 8px 12px; border: 1px solid var(--je-ta-control-border); border-radius: 10px; background: var(--je-ta-input); color: var(--je-ta-text); font: inherit; font-size: 14px; flex: 1 1 220px; max-width: 320px; outline: none; }
+.je-qti-status { margin: 0; }
+.je-qti-grid { display: flex; flex-direction: column; gap: 8px; }
+.je-qti-group { border: 1px solid var(--je-ta-border); border-radius: 12px; background: var(--je-ta-surface); }
+.je-qti-group-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 40px; padding: 4px 12px; cursor: pointer; list-style: none; color: var(--je-ta-text); }
+.je-qti-group-toggle::-webkit-details-marker { display: none; }
+.je-qti-group-toggle > .material-icons { font-size: 20px; color: var(--je-ta-muted); transform: rotate(-90deg); transition: transform 0.2s ease; }
+.je-qti-group[open] > .je-qti-group-toggle > .material-icons { transform: none; }
+.je-qti-group-name { font-weight: 600; font-size: 14px; }
+.je-qti-group-count { font-size: 12px; color: var(--je-ta-muted); }
+.je-qti-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; padding: 0 8px 8px; }
+.je-tag-admin .je-qti-all { margin-top: 8px; }
+@container je-ta (max-width: 640px) { .je-qti-group-toggle { min-height: 44px; } }
+.je-qti-slot { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--je-ta-border); border-radius: 12px; background: var(--je-ta-surface-2); min-width: 0; }
+.je-qti-slot[data-has-image] { border-color: color-mix(in srgb, var(--je-ta-accent) 55%, var(--je-ta-border)); }
+.je-qti-slot[aria-busy="true"] { opacity: 0.6; }
+.je-qti-preview { display: flex; align-items: center; justify-content: center; height: 44px; border-radius: 8px; background: var(--je-ta-sunken); overflow: hidden; }
+.je-qti-preview img { display: block; height: 28px; width: auto; max-width: 100%; object-fit: contain; }
+.je-qti-text { font-weight: 700; font-size: 12px; font-variant-caps: small-caps; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--je-ta-border-strong); color: var(--je-ta-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.je-qti-name { font-weight: 600; font-size: 14px; color: var(--je-ta-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.je-qti-size { font-size: 12px; color: var(--je-ta-muted); }
+.je-qti-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.je-qti-button { min-height: 30px; padding: 4px 10px; font-size: 13px; flex: 1 1 auto; }

@@ -4,7 +4,7 @@
     <title>Jellyfin Enhanced</title>
 </head>
 <body style="background: black;">
-<div class="page type-interior pluginConfigurationPage" data-role="page" id="JellyfinEnhancedPage">
+<div class="page type-interior pluginConfigurationPage" data-role="page" id="JellyfinEnhancedPage" data-je-config-page>
     <!-- JE_TYPED_SCRIPT:startup -->
     <style>
         .je-msym-rounded {
@@ -80,12 +80,8 @@
             <div id="je-host-mismatch-warning" class="je-note-banner" style="display: none;" role="alert">
                 <i class="material-icons je-note-icon">warning_amber</i>
                 <div>
-                    <strong id="je-host-mismatch-title">Wrong plugin build for this Jellyfin version</strong>
+                    <strong id="je-host-mismatch-title">Plugin restart required</strong>
                     <span id="je-host-mismatch-msg"></span>
-                    <div id="je-host-mismatch-install" style="margin-top:8px;">
-                        Install <code id="je-host-mismatch-asset"></code> instead, from the plugin repository
-                        <a id="je-host-mismatch-link" target="_blank" rel="noopener noreferrer"></a>.
-                    </div>
                     <div id="je-host-unsupported-check" style="margin-top:8px; display:none;">
                         Check the Jellyfin Enhanced releases for a build that lists <span id="je-host-unsupported-line"></span> support:
                         <a id="je-host-unsupported-link" href="https://github.com/n00bcodr/Jellyfin-Enhanced/releases" target="_blank" rel="noopener noreferrer">https://github.com/n00bcodr/Jellyfin-Enhanced/releases</a>.

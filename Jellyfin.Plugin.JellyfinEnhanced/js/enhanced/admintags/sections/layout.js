@@ -216,6 +216,33 @@
   var pascal = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   var layoutOf = (value) => LAYOUTS.find((l) => l === value);
   var SHAPE_FIELDS = [["landscape", "tagShapeLandscapeDefault"], ["list", "tagShapeListDefault"]];
+  var shapeOf = (value) => SHAPE_FIELDS.find(([s]) => s === value)?.[0];
+  var SHAPE_CAP_POLICY = { capAll: true };
+  function wireLook(look) {
+    const caps = look.caps ? Object.fromEntries(Object.entries(look.caps).filter((e) => e[1] !== void 0).map(([g, n]) => [pascal(g), n])) : null;
+    return {
+      Layout: look.layout || null,
+      Density: look.density || null,
+      ...look.tagScale ? { TagScale: look.tagScale } : {},
+      ...look.tagGap ? { TagGap: look.tagGap } : {},
+      Slots: look.slots ? Object.entries(look.slots).filter((e) => e[1] !== void 0).map(([group, slot]) => ({ group, slot })) : null,
+      Caps: caps
+    };
+  }
+  function anchorKeys(e) {
+    const cell = closest(e, ".je-ta-anchors [data-slot]");
+    if (!cell || e.altKey || e.ctrlKey || e.metaKey) return;
+    const cells = allAs(cell.closest(".je-ta-anchors"), "[data-slot]", HTMLElement);
+    const at = cells.indexOf(cell);
+    const step = own({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }, e.key);
+    const next = step ? cells[Math.min(cells.length - 1, Math.max(0, at + step))] : e.key === "Home" ? cells[0] : e.key === "End" ? cells[cells.length - 1] : null;
+    if (!next) return;
+    e.preventDefault();
+    cells.forEach((c) => {
+      c.tabIndex = c === next ? 0 : -1;
+    });
+    next.focus();
+  }
   installSection((A, JE) => {
     const L = () => {
       const layout = JE.core.tagLayout;
@@ -286,6 +313,31 @@
       const cap = state.caps[g];
       return cap !== void 0 && Number.isFinite(cap) ? cap : L().DEFAULT_CAPS[g];
     }
+    function slotPickerHtml(ctx, layout, g, slot, name, id) {
+      const label = ctx.esc(A.fmt("{group} position", { group: name }));
+      if (layout === "corners") {
+        const anchors = ANCHORS.map((a) => {
+          const text = A.fmt(word(A.WORDS.slot, `corners_${a}`));
+          return `<button type="button" class="je-ta-anchor" data-slot="${a}" aria-pressed="${slot === a}" tabindex="${slot === a ? 0 : -1}" aria-label="${ctx.esc(A.fmt("{group}: {slot}", { group: name, slot: text }))}">${ctx.esc(text)}</button>`;
+        }).join("");
+        return `<span class="je-ta-anchors" role="group"${id ? ` id="${ctx.esc(id)}"` : ""} aria-label="${label}">${anchors}<button type="button" class="je-ta-pill je-ta-anchor-off" data-slot="off" aria-pressed="${slot === "off"}" tabindex="${slot === "off" ? 0 : -1}">${ctx.tx("Hidden")}</button></span>`;
+      }
+      return `<span class="je-ta-pills" role="group" aria-label="${label}">${L().LAYOUT_SLOTS[layout].filter((s) => s !== "dots" || g === "quality").map((s) => `<button type="button" class="je-ta-pill" data-slot="${ctx.esc(s)}" aria-pressed="${slot === s}">${ctx.esc(slotWord(layout, s))}</button>`).join("")}</span>`;
+    }
+    function capHtml(ctx, g, cap, name, meta = editorData()?.GROUP_META[g] || {}) {
+      const data = editorData();
+      const stepCap = data ? data.stepCap : () => null;
+      return `<span class="je-ta-lrow-cap" role="group" aria-label="${ctx.esc(A.fmt("{group} limit", { group: name }))}">${ctx.tx("Show up to")}
+                <button type="button" class="je-ta-icon-btn" data-act="cap" data-dir="-1" aria-label="${ctx.esc(A.fmt("Fewer {group} tags", { group: name }))}" ${stepCap(cap, -1, meta) === null ? "disabled" : ""}><span class="material-icons" aria-hidden="true">remove</span></button>
+                <output aria-live="polite">${cap === 0 ? ctx.tx("All") : Number(cap)}</output>
+                <button type="button" class="je-ta-icon-btn" data-act="cap" data-dir="1" aria-label="${ctx.esc(A.fmt("More {group} tags", { group: name }))}" ${stepCap(cap, 1, meta) === null ? "disabled" : ""}><span class="material-icons" aria-hidden="true">add</span></button>
+            </span>`;
+    }
+    function rowSummary(layout, slot, cap, fixed) {
+      const where = slotWord(layout, slot);
+      if (slot === "off" || fixed) return where;
+      return A.fmt(cap === 0 ? "{where} · all tags" : "{where} · up to {cap}", { where, cap: String(cap) });
+    }
     function kindText() {
       const readable = (id) => id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
       return {
@@ -311,29 +363,12 @@
     function rowHtml(ctx, state, g, index, count) {
       const c = ctx.config;
       const name = groupName(g);
-      const data = editorData();
-      const meta = data?.GROUP_META[g] || {};
-      const stepCap = data ? data.stepCap : () => null;
       const cap = capOf(g, state, c);
       const slot = slotOf(c, state, state.layout, g);
       const off = c[enabledKey(g)] !== true;
-      let slots;
-      if (state.layout === "corners") {
-        const anchors = ANCHORS.map((a) => {
-          const label = A.fmt(word(A.WORDS.slot, `corners_${a}`));
-          return `<button type="button" class="je-ta-anchor" data-slot="${a}" aria-pressed="${slot === a}" tabindex="${slot === a ? 0 : -1}" aria-label="${ctx.esc(A.fmt("{group}: {slot}", { group: name, slot: label }))}">${ctx.esc(label)}</button>`;
-        }).join("");
-        slots = `<span class="je-ta-anchors" role="group" id="${L().POSITION_SETTINGS[g].userKey}" aria-label="${ctx.esc(A.fmt("{group} position", { group: name }))}">${anchors}<button type="button" class="je-ta-pill je-ta-anchor-off" data-slot="off" aria-pressed="${slot === "off"}" tabindex="${slot === "off" ? 0 : -1}">${ctx.tx("Hidden")}</button></span>`;
-      } else {
-        slots = `<span class="je-ta-pills" role="group" aria-label="${ctx.esc(A.fmt("{group} position", { group: name }))}">${L().LAYOUT_SLOTS[state.layout].filter((s) => s !== "dots" || g === "quality").map((s) => {
-          const label = slotWord(state.layout, s);
-          return `<button type="button" class="je-ta-pill" data-slot="${s}" aria-pressed="${slot === s}">${ctx.esc(label)}</button>`;
-        }).join("")}</span>`;
-      }
+      const slots = slotPickerHtml(ctx, state.layout, g, slot, name, L().POSITION_SETTINGS[g].userKey);
       const fixed = L().singleChipGroup(g, c);
-      const where = slotWord(state.layout, slot);
-      const capText = cap === 0 ? A.fmt("All") : String(cap);
-      const summary = slot === "off" || fixed ? where : A.fmt(cap === 0 ? "{where} · all tags" : "{where} · up to {cap}", { where, cap: capText });
+      const summary = rowSummary(state.layout, slot, cap, fixed);
       const open = openGroups.get(ctx) === g;
       return `<li class="je-ta-lrow" data-group="${g}" data-off="${off}" data-open="${open}" data-je-anchor="placement-${g}">
             <span class="je-ta-lrow-move">
@@ -345,11 +380,7 @@
             <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" data-dir="0" aria-expanded="${open}" aria-controls="jeTaLrow-${g}" aria-label="${ctx.esc(A.fmt("Edit {group} position and limit", { group: name }))}">${ctx.tx("Edit")}<span class="material-icons" aria-hidden="true">expand_more</span></button>
             <span class="je-ta-lrow-detail" id="jeTaLrow-${g}" ${open ? "" : "hidden"}>
             <span class="je-ta-lrow-slots">${slots}</span>
-            ${fixed ? "" : `<span class="je-ta-lrow-cap" role="group" aria-label="${ctx.esc(A.fmt("{group} limit", { group: name }))}">${ctx.tx("Show up to")}
-                <button type="button" class="je-ta-icon-btn" data-act="cap" data-dir="-1" aria-label="${ctx.esc(A.fmt("Fewer {group} tags", { group: name }))}" ${stepCap(cap, -1, meta) === null ? "disabled" : ""}><span class="material-icons" aria-hidden="true">remove</span></button>
-                <output aria-live="polite">${cap === 0 ? ctx.tx("All") : cap}</output>
-                <button type="button" class="je-ta-icon-btn" data-act="cap" data-dir="1" aria-label="${ctx.esc(A.fmt("More {group} tags", { group: name }))}" ${stepCap(cap, 1, meta) === null ? "disabled" : ""}><span class="material-icons" aria-hidden="true">add</span></button>
-            </span>`}
+            ${fixed ? "" : capHtml(ctx, g, cap, name)}
             ${groupSettingsLink(ctx, g, name)}
             </span>
         </li>`;
@@ -440,20 +471,7 @@
           reorder.setAttribute("aria-pressed", String(on));
           if (reorder.lastElementChild) reorder.lastElementChild.textContent = A.fmt(on ? "Finish reordering" : "Reorder groups");
         });
-        body.addEventListener("keydown", (e) => {
-          const cell = closest(e, ".je-ta-anchors [data-slot]");
-          if (!cell || e.altKey || e.ctrlKey || e.metaKey) return;
-          const cells = allAs(cell.closest(".je-ta-anchors"), "[data-slot]", HTMLElement);
-          const at = cells.indexOf(cell);
-          const step = own({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }, e.key);
-          const next = step ? cells[Math.min(cells.length - 1, Math.max(0, at + step))] : e.key === "Home" ? cells[0] : e.key === "End" ? cells[cells.length - 1] : null;
-          if (!next) return;
-          e.preventDefault();
-          cells.forEach((c) => {
-            c.tabIndex = c === next ? 0 : -1;
-          });
-          next.focus();
-        });
+        body.addEventListener("keydown", anchorKeys);
         body.addEventListener("click", (e) => {
           const button = closest(e, "button");
           const row = button?.closest(".je-ta-lrow");
@@ -520,11 +538,7 @@
       }
     };
     A.registerSection(groupsSection);
-    function recommendedWire(shape) {
-      const look = L().RECOMMENDED_SHAPES[shape];
-      const caps = look.caps ? Object.fromEntries(Object.entries(look.caps).map(([g, n]) => [pascal(g), n])) : null;
-      return { Layout: look.layout, Density: look.density, Slots: Object.entries(look.slots).map(([group, slot]) => ({ group, slot })), Caps: caps };
-    }
+    const recommendedWire = (shape) => wireLook(L().RECOMMENDED_SHAPES[shape]);
     function isRecommended(shape, look) {
       const want = L().readShapeOverrides({ [shape]: L().RECOMMENDED_SHAPES[shape] })[shape];
       const have = L().readShapeOverrides({ [shape]: look })[shape];
@@ -534,7 +548,98 @@
       const look = pick(c.TagShapeOverrides, shape) || null;
       return !look ? "inherit" : isRecommended(shape, look) ? "recommended" : "custom";
     }
-    A.registerSection({
+    const openShapes = /* @__PURE__ */ new WeakMap();
+    function openOf(ctx) {
+      let open = openShapes.get(ctx);
+      if (!open) openShapes.set(ctx, open = /* @__PURE__ */ new Map());
+      return open;
+    }
+    function shapeView(c, look) {
+      const state = readState(c);
+      const layout = look.layout || state.layout;
+      const slots = look.slots || {};
+      return {
+        state,
+        layout,
+        density: look.density || (String(c.TagLabelDensity || "").toLowerCase() === "compact" ? "compact" : "full"),
+        slot: (g) => {
+          const picked = slots[g];
+          return picked && L().LAYOUT_SLOTS[layout].includes(picked) ? picked : slotOf(c, state, layout, g);
+        },
+        cap: (g) => L().singleChipGroup(g, c) ? 1 : look.caps?.[g] ?? capOf(g, state, c)
+      };
+    }
+    function shapeSelectHtml(ctx, shape, key, label, options, value) {
+      const id = ctx.esc(`jeTaShape-${shape}-${key}`);
+      return `<div class="je-ta-field"><span class="je-ta-switch-text"><label class="je-ta-switch-name" for="${id}">${ctx.tx(label)}</label></span>
+            <span class="je-ta-field-control"><select id="${id}" data-shape-key="${ctx.esc(key)}">${options.map(([v, text]) => `<option value="${ctx.esc(v)}" ${v === value ? "selected" : ""}>${ctx.esc(A.fmt(text))}</option>`).join("")}</select></span></div>`;
+    }
+    function shapeEditorHtml(ctx, shape) {
+      const c = ctx.config;
+      const look = L().readShapeOverrides(c.TagShapeOverrides)[shape];
+      if (!look) return "";
+      const open = openOf(ctx).has(shape);
+      const panel = ctx.esc(`jeTaShape-${shape}`);
+      const shapeName = A.fmt(word(A.WORDS.shape, shape));
+      const button = `<button type="button" class="je-ta-button" data-act="edit" aria-expanded="${open}" aria-controls="${panel}" aria-label="${ctx.esc(A.fmt("Edit the look of {shape}", { shape: shapeName }))}"><span class="material-icons" aria-hidden="true">${open ? "expand_less" : "tune"}</span>${ctx.tx(open ? "Close" : "Edit look")}</button>`;
+      if (!open) return button;
+      const view = shapeView(c, look);
+      const posters = "Same as posters";
+      const fields = [
+        shapeSelectHtml(ctx, shape, "layout", "Layout", LAYOUTS.map((id) => [id, word(A.WORDS.layout, id) ?? id]), view.layout),
+        shapeSelectHtml(ctx, shape, "density", "Label density", [["full", "Full"], ["compact", "Compact"]], view.density),
+        shapeSelectHtml(ctx, shape, "tagScale", "Tag size", [["", posters], ["smaller", "85%"], ["default", "100%"], ["larger", "115%"], ["largest", "130%"]], look.tagScale || ""),
+        shapeSelectHtml(ctx, shape, "tagGap", "Gap", [["", posters], ["tight", "Tight"], ["default", "Default"], ["roomy", "Roomy"]], look.tagGap || "")
+      ].join("");
+      const rows = (view.state.order || L().DEFAULT_ORDER).map((g) => {
+        const name = groupName(g);
+        const fixed = L().singleChipGroup(g, c);
+        const slot = view.slot(g);
+        const rowOpen = openOf(ctx).get(shape) === g;
+        const id = ctx.esc(`jeTaShape-${shape}-${g}`);
+        return `<li class="je-ta-lrow" data-group="${ctx.esc(g)}" data-open="${rowOpen}">
+                <span class="je-ta-lrow-name">${ctx.esc(name)}${c[enabledKey(g)] !== true ? `<small>${ctx.tx("Off for new users")}</small>` : ""}</span>
+                <span class="je-ta-lrow-sum">${ctx.esc(rowSummary(view.layout, slot, view.cap(g), fixed))}</span>
+                <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" aria-expanded="${rowOpen}" aria-controls="${id}" aria-label="${ctx.esc(A.fmt("Edit {group} position and limit", { group: name }))}">${ctx.tx("Edit")}<span class="material-icons" aria-hidden="true">expand_more</span></button>
+                <span class="je-ta-lrow-detail" id="${id}" ${rowOpen ? "" : "hidden"}>
+                    <span class="je-ta-lrow-slots">${slotPickerHtml(ctx, view.layout, g, slot, name)}</span>
+                    ${fixed ? "" : capHtml(ctx, g, view.cap(g), name, SHAPE_CAP_POLICY)}
+                </span>
+            </li>`;
+      }).join("");
+      return `${button}<div id="${panel}"><div class="je-ta-fields">${fields}</div><ol class="je-ta-lrows">${rows}</ol></div>`;
+    }
+    function shapeFocusSelector(el) {
+      if (el.dataset.shapeKey) return `[data-shape-key="${el.dataset.shapeKey}"]`;
+      const ownSelector = el.dataset.slot ? `[data-slot="${el.dataset.slot}"]` : el.dataset.act ? `[data-act="${el.dataset.act}"]${el.dataset.dir ? `[data-dir="${el.dataset.dir}"]` : ""}` : null;
+      const row = el.closest(".je-ta-lrow");
+      const g = row instanceof HTMLElement ? row.dataset.group : void 0;
+      return ownSelector && (g ? `.je-ta-lrow[data-group="${g}"] ${ownSelector}` : ownSelector);
+    }
+    function editShape(ctx, shape, edit) {
+      const c = ctx.config;
+      const look = L().readShapeOverrides(c.TagShapeOverrides)[shape];
+      if (!look || edit(look, shapeView(c, look)) === false) return;
+      const out = {};
+      for (const [s] of SHAPE_FIELDS) out[pascal(s)] = s === shape ? wireLook(look) : pick(c.TagShapeOverrides, s) || null;
+      ctx.set("TagShapeOverrides", out);
+      ctx.preview?.follow(shape === "landscape" ? "episode" : "list");
+    }
+    function editShapeKey(look, key, value) {
+      if (key === "layout") {
+        look.slots = null;
+        look.layout = layoutOf(value) ?? null;
+      } else if (key === "density") look.density = value || null;
+      else if (key === "tagScale") {
+        if (value) look.tagScale = value;
+        else delete look.tagScale;
+      } else if (key === "tagGap") {
+        if (value) look.tagGap = value;
+        else delete look.tagGap;
+      } else return false;
+      return true;
+    }
+    const shapesSection = {
       id: "layout-shapes",
       tab: "layout",
       order: 30,
@@ -550,12 +655,58 @@
                 <span class="je-ta-field-control"><select id="${id}" data-shape="${shape}">
                     <option value="inherit">${ctx.tx("Same look as posters")}</option>
                     <option value="recommended">${ctx.tx(word(A.WORDS.shapeRecommended, shape))}</option>
-                    <option value="custom">${ctx.tx("Custom (kept as saved)")}</option>
-                </select></span></div>`).join("")}</div>`;
+                    <option value="custom">${ctx.tx("Custom")}</option>
+                </select></span></div>
+                <div class="je-ta-shape-editor" data-shape-editor="${shape}"></div>`).join("")}</div>`;
+        body.addEventListener("keydown", anchorKeys);
+        const redraw = () => shapesSection.refresh?.(ctx, body);
+        body.addEventListener("click", (e) => {
+          const button = closest(e, "[data-shape-editor] button");
+          const editor = button?.closest("[data-shape-editor]");
+          if (!button || !(editor instanceof HTMLElement) || isDisabled(button)) return;
+          const shape = shapeOf(editor.dataset.shapeEditor);
+          if (!shape) return;
+          const row = button.closest(".je-ta-lrow");
+          const g = row instanceof HTMLElement ? L().normalizeGroup(row.dataset.group || "") : null;
+          const open = openOf(ctx);
+          const keep = shapeFocusSelector(button);
+          if (button.dataset.act === "edit") {
+            if (open.has(shape)) open.delete(shape);
+            else open.set(shape, null);
+            redraw();
+          } else if (!g) return;
+          else if (button.dataset.act === "open") {
+            open.set(shape, open.get(shape) === g ? null : g);
+            redraw();
+          } else if (button.dataset.act === "cap") {
+            editShape(ctx, shape, (look, view) => {
+              const next = editorData()?.stepCap(view.cap(g), Number(button.dataset.dir), SHAPE_CAP_POLICY);
+              if (next === null || next === void 0) return false;
+              look.caps = { ...look.caps || {}, [g]: next };
+              ctx.announce(A.fmt("{group} limit: {n}", { group: groupName(g), n: next === 0 ? A.fmt("all tags") : next }));
+              return true;
+            });
+          } else if (button.dataset.slot) {
+            const slot = button.dataset.slot;
+            editShape(ctx, shape, (look, view) => {
+              if (view.slot(g) === slot) return false;
+              look.slots = { ...look.slots || {}, [g]: slot };
+              return true;
+            });
+          } else return;
+          const again = keep ? find(editor, keep) : null;
+          focus(again && !isDisabled(again) ? again : find(editor, g ? `.je-ta-lrow[data-group="${g}"] button:not([disabled])` : "button"), { preventScroll: true });
+        });
         body.addEventListener("change", (e) => {
           const select = e.target;
           if (!(select instanceof HTMLSelectElement)) return;
-          const shape = SHAPE_FIELDS.find(([s]) => s === select.dataset.shape)?.[0];
+          const key = select.dataset.shapeKey;
+          if (key) {
+            const editing = shapeOf(select.closest("[data-shape-editor]")?.dataset.shapeEditor);
+            if (editing) editShape(ctx, editing, (look) => editShapeKey(look, key, select.value));
+            return;
+          }
+          const shape = shapeOf(select.dataset.shape);
           if (!shape) return;
           const out = {};
           for (const [s] of SHAPE_FIELDS) {
@@ -576,9 +727,12 @@
             custom.disabled = choice !== "custom";
           }
           if (document.activeElement !== select) select.value = choice;
+          const editor = find(body, `[data-shape-editor="${shape}"]`);
+          if (editor) A.redrawList(editor, shapeEditorHtml(ctx, shape), shapeFocusSelector);
         }
       }
-    });
+    };
+    A.registerSection(shapesSection);
     A.registerSection({
       id: "layout-display",
       tab: "layout",

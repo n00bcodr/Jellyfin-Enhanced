@@ -62,33 +62,43 @@
   function themeImport(baseUrl, filename) {
     return filename ? `@import url("${baseUrl}${filename}");` : "";
   }
-  function themeNameFor(baseUrl, stored) {
-    for (const [name, filename] of Object.entries(THEMES)) {
-      if (themeImport(baseUrl, filename) === stored) return name;
+  var HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+  var COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
+  var TRAILING_COMMENT = /[ \t]*\/\*(?:[^*\r\n]|\*(?!\/))*\*\//y;
+  var OLD_BLOCK_MARKERS = /\/\* Jellyfin Enhanced theme selector: (?:start|end) \*\/\r?\n?/g;
+  function readStatements(css) {
+    const statements = [];
+    const themeFiles = Object.values(THEMES);
+    HEAD_ITEM.lastIndex = 0;
+    for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+      const text = match[0];
+      if (text[0] !== "@") continue;
+      const isImport = /^@import/i.test(text);
+      if (/^@layer/i.test(text) && statements.some((statement) => statement.isImport)) break;
+      const file = COLOR_IMPORT.exec(text)?.[1]?.toLowerCase() ?? null;
+      statements.push({ start: match.index, end: HEAD_ITEM.lastIndex, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(";") });
     }
-    return "Default";
+    return statements;
   }
-  var BLOCK_START = "/* Jellyfin Enhanced theme selector: start */";
-  var BLOCK_END = "/* Jellyfin Enhanced theme selector: end */";
-  function splitCustomCss(baseUrl, stored) {
-    const start = stored.indexOf(BLOCK_START);
-    const end = start < 0 ? -1 : stored.indexOf(BLOCK_END, start);
-    if (end >= 0) {
-      return {
-        theme: themeNameFor(baseUrl, stored.slice(start + BLOCK_START.length, end).trim()),
-        rest: stored.slice(0, start) + stored.slice(end + BLOCK_END.length).replace(/^\n/, "")
-      };
+  function themeIn(css) {
+    const themes = readStatements(css).filter((statement) => statement.file);
+    const file = themes.length ? themes[themes.length - 1]?.file : "";
+    return Object.keys(THEMES).find((name) => THEMES[name] === file) ?? "Default";
+  }
+  function withTheme(css, line) {
+    let rest = css.replace(OLD_BLOCK_MARKERS, "");
+    for (const theme of readStatements(rest).filter((statement) => statement.file).reverse()) {
+      rest = rest.slice(0, theme.start) + rest.slice(theme.end).replace(/^\r?\n/, "");
     }
-    const newline = stored.indexOf("\n");
-    const theme = themeNameFor(baseUrl, (newline < 0 ? stored : stored.slice(0, newline)).trim());
-    return { theme, rest: theme === "Default" ? stored : newline < 0 ? "" : stored.slice(newline + 1) };
-  }
-  function withTheme(rest, value) {
-    if (!value || !rest) return value || rest;
-    return `${BLOCK_START}
-${value}
-${BLOCK_END}
-${rest}`;
+    if (!line) return rest;
+    const statements = readStatements(rest);
+    const last = statements.filter((statement) => statement.isImport).pop() ?? statements.pop();
+    if (!last) return rest ? `${line}
+${rest}` : line;
+    TRAILING_COMMENT.lastIndex = last.end;
+    const end = TRAILING_COMMENT.test(rest) ? TRAILING_COMMENT.lastIndex : last.end;
+    return `${rest.slice(0, last.end)}${last.open ? ";" : ""}${rest.slice(last.end, end)}
+${line}${rest.slice(end)}`;
   }
   function utcDay(date) {
     return date.toISOString().split("T")[0] ?? "";
@@ -145,10 +155,17 @@ ${rest}`;
       }
     }
     function setTheme(userId, filename, name = "Default") {
-      const value = withTheme(splitCustomCss(baseUrl, read(userId, "customCss", "") ?? "").rest, themeImport(baseUrl, filename));
-      if (value) write(userId, "customCss", value);
+      let css;
+      try {
+        css = localStorage.getItem(storageKey(userId, "customCss")) ?? "";
+      } catch (error) {
+        console.error("🪼 Jellyfin Enhanced: Theme selector storage read error", error);
+        return;
+      }
+      const next = withTheme(css, themeImport(baseUrl, filename));
+      if (next.trim()) write(userId, "customCss", next);
       else remove(userId, "customCss");
-      console.log(filename ? `${LOG} Theme set to: ${name}` : `${LOG} Theme cleared (default)`);
+      console.log(`${LOG} Theme set to: ${name}`);
     }
     function notify(message) {
       const host = window;
@@ -268,7 +285,7 @@ ${rest}`;
       select.id = "theme-selector-select";
       select.setAttribute("aria-label", "Select theme");
       select.removeAttribute("label");
-      const selected = splitCustomCss(baseUrl, read(userId, "customCss", "") ?? "").theme;
+      const selected = themeIn(read(userId, "customCss", "") ?? "");
       for (const name of Object.keys(THEMES)) {
         const option = document.createElement("option");
         option.value = name;

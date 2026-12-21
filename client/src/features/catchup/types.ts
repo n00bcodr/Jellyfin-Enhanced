@@ -8,7 +8,8 @@ export type Direction = 'left' | 'right' | 'up';
 export type Gesture = Direction | 'down';
 export interface Options {seasons: string[] | null; numbers: string[]}
 export interface Undo {item: Item; dir: Direction; opts?: Options | null | undefined; prior?: PlayState[] | undefined}
-export interface State {mode: 'Movie' | 'Series'; queue: Item[]; seen: Set<string>; undoStack: Undo[]; dismissed: Set<string>; loading: boolean; pickerOpen: boolean}
+/** `undoStacks` keeps each tab's Rewind history for `undoUser` (upstream c930a60b); `undoStack` is the current tab's. */
+export interface State {mode: 'Movie' | 'Series'; queue: Item[]; seen: Set<string>; undoStack: Undo[]; undoStacks: Partial<Record<'Movie' | 'Series', Undo[]>>; undoUser: string; dismissed: Set<string>; loading: boolean; pickerOpen: boolean}
 export interface Image {id: string; tag: string}
 export interface CatchRuntime {
  LOG: string; state: State;

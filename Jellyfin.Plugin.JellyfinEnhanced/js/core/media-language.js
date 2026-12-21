@@ -1142,7 +1142,7 @@
     if (stream?.Role === "secondary")
       return true;
     const text = `${stream?.Title || ""} | ${stream?.DisplayTitle || ""}`;
-    return /comment|kommentar|kommentár|kommentaar|comentari|comentári|komentar|komentář|kommentti|комментар|коментар|σχόλι|yorum|تعليق|פרשנות|解説|解说|解說|评论|評論|コメンタリー|코멘터리|해설|audio[ -]?descri|audio[ -]?deskri|description[ -]audio|described[ -]video|descriptive[ -](?:audio|video|track)|visually[ -]impaired|hörfilm|syntolk|synstolk|kuvailutulk|аудиоопис|аудіоопис|sesli betimleme|音声ガイド|口述影像|音频描述|音訊描述/i.test(text) || /(?<![A-Za-z0-9])AD(?![A-Za-z0-9])/.test(text);
+    return /comment|kommentar|kommentár|kommentaar|comentari|comentári|komentar|komentář|kommentti|комментар|коментар|σχόλι|yorum|تعليق|פרשנות|解説|解说|解說|评论|評論|コメンタリー|코멘터리|해설|audio[ -]?descri|audio[ -]?deskri|description[ -]audio|described[ -]video|descriptive[ -](?:audio|video|track)|visually[ -]impaired|hörfilm|syntolk|synstolk|kuvailutulk|аудиоопис|аудіоопис|sesli betimleme|音声ガイド|口述影像|音频描述|音訊描述/i.test(text) || /(?:^|[^A-Za-z0-9])AD(?![A-Za-z0-9])/.test(text);
   }
   function createMediaLanguage(host) {
     function flagSrc(flagCode) {

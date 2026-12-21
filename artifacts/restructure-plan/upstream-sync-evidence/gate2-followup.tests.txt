@@ -1,0 +1,25 @@
+Second je12 gate final of the second landing (Lenovo, contract commit 41c21a11): all PASS in 2 min 57 s; browser
+837 tests, 805 passed, 1 failed (baseline list 0), 31 skipped.
+
+  [mobile-chromium] tests/browser/admin-config-rewrite.spec.cjs:154 admin configuration page > a recorded key
+      replaces a shortcut and a player key is refused
+      Error: locator.click: Test timeout of 15000ms exceeded.
+        waiting for locator('.jellyfin-tab-button[data-tab="keyboard"]') ... element is not visible
+        at clickTab (tests/browser/admin-config-rewrite.spec.cjs:66)
+      je12 reran it alone 3 time(s), as the gate runs it: passed alone 2/3, failed 1/3
+
+Cause shown with a temporary route in that test that answers /JellyfinEnhanced/cache-key after 400 ms (not committed),
+je12 test --only, on 41c21a11 plus the change:
+
+  before the fix:
+ok   [chromium] › tests/browser/admin-config-rewrite.spec.cjs:154:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (1.4s of its 15s limit)
+FAIL [mobile-chromium] › tests/browser/admin-config-rewrite.spec.cjs:154:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (15.3s of its 15s limit)
+ok   [firefox] › tests/browser/admin-config-rewrite.spec.cjs:154:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (1.6s of its 15s limit)
+
+  with clickTab waiting for .jea-layout (4fc534e9):
+ok   [chromium] › tests/browser/admin-config-rewrite.spec.cjs:156:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (1.4s of its 15s limit)
+ok   [mobile-chromium] › tests/browser/admin-config-rewrite.spec.cjs:156:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (1.4s of its 15s limit)
+ok   [firefox] › tests/browser/admin-config-rewrite.spec.cjs:156:3 › admin configuration page › a recorded key replaces a shortcut and a player key is refused (1.9s of its 15s limit)
+
+  the temporary route removed, the whole spec:
+test --only: pass (0 failed, 49 passed) in 17s

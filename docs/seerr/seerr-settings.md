@@ -142,6 +142,7 @@ Add requestable titles and collections to Jellyfin search.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Show Seerr Results in Search** | On | Adds Seerr results to Jellyfin search when integration and user access are working. |
+| **Ignore matching allowed tags for Seerr** | Blank | Enter one .NET regular expression per line to exclude selected allowed tags from [Seerr parental filtering](seerr-features.md#parental-ratings). |
 | **Exclude search items already in library** | Off | Hides library matches from search, including partially owned series and lower-quality movie copies. |
 | **Show Collections in Seerr Results** | On | Derives collection cards from matching movies. Depends on **Show Seerr Results in Search**. |
 

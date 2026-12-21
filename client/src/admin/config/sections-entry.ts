@@ -165,6 +165,7 @@ import { defineAllSections } from './sections';
  *  { id: 'jellyseerrUrlMappings', type: 'textarea' }
  *  { id: 'validateSeerrMappingsBtn', type: 'button' }
  *  { id: 'jellyseerrShowSearchResults', type: 'toggle' }
+ *  { id: 'jellyseerrAllowedTagExclusionPatterns', type: 'textarea' }
  *  { id: 'jellyseerrSearchExcludeLibraryItems', type: 'toggle' }
  *  { id: 'showCollectionsInSearch', type: 'toggle' }
  *  { id: 'jellyseerrEnable4kRequests', type: 'toggle' }

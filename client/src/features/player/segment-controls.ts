@@ -12,7 +12,7 @@ export function installSegmentControls(context: PlayerContext, sessionItemId: (s
     // ── Segment-data skip (primary), skip-button click (fallback) ───────────
     //
     // The server's native Media Segments API (GET /MediaSegments/{itemId},
-    // available on both 10.11 and 12) gives the exact intro/outro boundaries,
+    // built into Jellyfin) gives the exact intro/outro boundaries,
     // so the shortcut can seek straight past the segment the position is inside
     // — no button, no DOM. The visible skip-button click remains the fallback
     // for items without segment data and for third-party skip-button plugins.

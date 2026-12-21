@@ -45,7 +45,7 @@ export interface Page {
  state:State;
  renderPage(target?:HTMLElement):void; renderSection(list:List):void; createPageContainer():HTMLElement; injectStyles():void;
  clearAvatarObjectUrlCache(force?:boolean):void; hydrateAvatarImages(container:Element):void; hydrateExternalLinks(container:Element):Promise<void>;
- fetchRequests():Promise<unknown>;fetchIssues():Promise<unknown>;fetchHistory():Promise<unknown>;loadAllData():Promise<void>;
+ fetchRequests():Promise<unknown>;fetchIssues():Promise<unknown>;fetchHistory():Promise<unknown>;loadAllData():Promise<void>;saveView():void;
  handleRequestAction(button:HTMLButtonElement,action:'approve'|'decline'):Promise<void>;
  handleRemoveRequest(button:HTMLButtonElement):Promise<void>;
  getIssueMediaType(issue:Issue):string;getIssueTmdbId(issue:Issue):number|null;

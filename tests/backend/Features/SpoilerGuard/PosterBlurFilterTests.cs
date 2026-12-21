@@ -92,7 +92,7 @@ public class PosterBlurFilterTests
             var movie=new Movie{Id=Guid.NewGuid()};
             var boxSet=new BoxSet{Id=Guid.NewGuid(),LinkedChildren=[new LinkedChild{ItemId=movie.Id}]};
             Library.Setup(l=>l.GetItemById(movie.Id)).Returns(movie);Library.Setup(l=>l.GetItemById(boxSet.Id)).Returns(boxSet);
-            // 10.11 resolves linked children one by one through GetItemById; 12 batches them through GetItemList(ItemIds).
+            // Linked children are resolved in a batch through GetItemList(ItemIds).
             Library.Setup(l=>l.GetItemList(It.Is<InternalItemsQuery>(q=>q.ItemIds.Contains(movie.Id)))).Returns(new BaseItem[]{movie});
             BaseItem.LibraryManager=Library.Object;
             UserData.Setup(u=>u.GetUserData(User,movie)).Returns(new UserItemData{Key="collection-movie",Played=false});

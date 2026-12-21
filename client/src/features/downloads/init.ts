@@ -164,9 +164,9 @@ export function install(deps: Dependencies) {
       return;
     }
 
-    const intervalSeconds = config.DownloadsPollIntervalSeconds !== undefined
-      ? config.DownloadsPollIntervalSeconds
-      : 30;
+    // Held to 5..300 s, 30 for a missing or bad value (upstream 87c20b8c).
+    const configured = config.DownloadsPollIntervalSeconds == null ? NaN : Number(config.DownloadsPollIntervalSeconds);
+    const intervalSeconds = Number.isFinite(configured) ? Math.min(300, Math.max(5, configured)) : 30;
 
 
     // Check visibility across all view modes: normal page, plugin pages, or custom tabs

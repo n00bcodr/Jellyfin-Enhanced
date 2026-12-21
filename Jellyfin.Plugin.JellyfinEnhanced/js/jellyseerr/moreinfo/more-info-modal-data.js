@@ -101,7 +101,6 @@
           headers: {
             "X-Jellyfin-User-Id": userId,
             Authorization: `MediaBrowser Token="${client.accessToken()}"`,
-            "X-Emby-Token": client.accessToken(),
             Accept: "application/json",
             ...followUp
           },

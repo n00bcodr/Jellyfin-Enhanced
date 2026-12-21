@@ -142,7 +142,7 @@ internal sealed class ActivityFeedBuilder(
                 try
                 {
                     var author = GetAuthor(candidate.AuthorId);
-                    if (ShouldHideAuthor(author, viewer.Id, viewerIsAdmin, config))
+                    if (ShouldHideAuthor(author, viewer.Id, viewerIsAdmin, config, candidate.Row.ActivityType == "Reviewed"))
                         continue;
 
                     var itemId = candidate.ItemId;
@@ -396,12 +396,17 @@ internal sealed class ActivityFeedBuilder(
         }
     }
 
-    /// <summary>Preserves admin/self exceptions and the configured missing-author fallback.</summary>
-    private static bool ShouldHideAuthor(JUser? author, Guid viewerId, bool viewerIsAdmin, PluginConfiguration config)
+    /// <summary>
+    /// Preserves admin/self exceptions and the configured missing-author fallback. The hidden/disabled author
+    /// settings are review settings: they filter review entries only, so watched and favorited entries of a
+    /// hidden or disabled user stay visible (#1160).
+    /// </summary>
+    private static bool ShouldHideAuthor(JUser? author, Guid viewerId, bool viewerIsAdmin, PluginConfiguration config, bool isReview)
     {
         if (viewerIsAdmin || author?.Id == viewerId) return false;
         if (author == null)
             return config.HideReviewsFromHiddenUsers || config.HideReviewsFromDisabledUsers;
+        if (!isReview) return false;
         if (config.HideReviewsFromHiddenUsers && author.HasPermission(PermissionKind.IsHidden)) return true;
         return config.HideReviewsFromDisabledUsers && author.HasPermission(PermissionKind.IsDisabled);
     }

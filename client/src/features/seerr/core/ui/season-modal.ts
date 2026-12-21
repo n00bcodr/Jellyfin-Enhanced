@@ -88,25 +88,31 @@ export function installSeasonModal(host: SeerrCoreHost): void {
             const canRequest = isRequestable(effective);
             const seasonDownloads = downloads.filter(download => download.episode?.seasonNumber === seasonNumber);
             const { labelKey, cssClass } = getDisplayInfo(effective, seasonDownloads.length > 0);
-            const existing = seasonItem.querySelector('.jellyseerr-season-checkbox');
-            const wasChecked = existing instanceof HTMLInputElement ? existing.checked : false;
             const disabled = !partialRequestsEnabled || !canRequest;
             const episodes = season.episodeCount || 0;
-            seasonItem.innerHTML = `
-                <input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}" ${disabled ? 'disabled' : ''} style="${!partialRequestsEnabled ? 'cursor: not-allowed;' : ''}">
+            // The checkbox is never replaced: a redraw would take a TV remote's focus with it,
+            // and the next arrow press would then move around the page behind the window.
+            let checkbox = seasonItem.querySelector('.jellyseerr-season-checkbox');
+            if (!(checkbox instanceof HTMLInputElement)) {
+                seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}" style="${!partialRequestsEnabled ? 'cursor: not-allowed;' : ''}">`;
+                checkbox = seasonItem.firstElementChild;
+            }
+            if (!(checkbox instanceof HTMLInputElement)) continue;
+            if (disabled && document.activeElement === checkbox) {
+                checkbox.closest('.jellyseerr-season-modal')?.querySelector<HTMLElement>('.jellyseerr-modal-button')?.focus();
+            }
+            checkbox.disabled = disabled;
+            if (disabled) checkbox.checked = false;
+            while (checkbox.nextSibling) checkbox.nextSibling.remove();
+            checkbox.insertAdjacentHTML('afterend', `
                 <div class="jellyseerr-season-info">
                     <div class="jellyseerr-season-name">${escapeHtml(seasonDisplayName(season, JE.t))}</div>
                     <div class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || '').substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(JE.t('jellyseerr_season_episode_count', { count: episodes }))}</span></div>
                 </div>
                 <div class="jellyseerr-season-episodes">${escapeHtml(JE.t('jellyseerr_season_episode_count', { count: episodes }))}</div>
                 <div class="jellyseerr-season-status jellyseerr-season-status-${escapeHtml(cssClass)}">${escapeHtml(JE.t(labelKey))}</div>
-            `;
-            if (existing instanceof HTMLInputElement) {
-                const checkbox = seasonItem.querySelector('.jellyseerr-season-checkbox');
-                if (checkbox instanceof HTMLInputElement) checkbox.checked = wasChecked && !disabled;
-            }
+            `);
             seasonItem.classList.toggle('disabled', !canRequest);
-            seasonItem.querySelector('.jellyseerr-inline-progress')?.remove();
             if (seasonDownloads.length > 0) {
                 const size = seasonDownloads.reduce((sum, d) => sum + (d.size || 0), 0);
                 const sizeLeft = seasonDownloads.reduce((sum, d) => sum + (d.sizeLeft || 0), 0);
@@ -389,6 +395,13 @@ export function installSeasonModal(host: SeerrCoreHost): void {
                 : Promise.resolve();
             void Promise.all([...seasonFetches, tmdbFetch]).then(() => render(latestDetails));
         }
+        // A TV remote's OK is Enter, which does not tick a checkbox by itself.
+        seasonList?.addEventListener('keydown', (event: Event) => {
+            const { key, repeat, target } = event as KeyboardEvent;
+            if (key !== 'Enter' || !(target instanceof HTMLInputElement) || !target.classList.contains('jellyseerr-season-checkbox')) return;
+            event.preventDefault();
+            if (!repeat) target.click();
+        });
         if (singleSeasonOnly && seasonList) {
             seasonList.addEventListener('change', event => {
                 const target = event.target;

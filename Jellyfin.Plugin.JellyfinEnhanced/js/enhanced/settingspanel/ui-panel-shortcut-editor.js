@@ -149,6 +149,10 @@
       queryElements(help, ".shortcut-key:not([data-readonly])").forEach((keyElement) => {
         const getOriginalKey = () => JE.state.activeShortcuts[keyElement.dataset.action ?? ""];
         keyElement.addEventListener("click", () => keyElement.focus());
+        const leaveEditMode = () => {
+          if (help.isConnected) help.focus({ preventScroll: true });
+          if (document.activeElement === keyElement) keyElement.blur();
+        };
         keyElement.addEventListener("focus", () => {
           keyElement.textContent = JE.t("panel_shortcuts_listening");
           if (primaryAccentColor !== void 0) keyElement.style.borderColor = primaryAccentColor;
@@ -165,12 +169,12 @@
           const action = keyElement.dataset.action ?? "";
           if (e.key === "Backspace") {
             setShortcutDisabled(action, false);
-            keyElement.blur();
+            leaveEditMode();
             return;
           }
           if (e.key === "Delete") {
             setShortcutDisabled(action, true);
-            keyElement.blur();
+            leaveEditMode();
             return;
           }
           if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
@@ -179,7 +183,8 @@
           const labelWrapper = keyElement.parentElement?.nextElementSibling ?? null;
           const combo = JE.keyCombo(e);
           const canonical = featureCtx.peer("canonicalCombo") || ((value) => value);
-          if (rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
+          const isPanelKey = e.key === "?";
+          if (isPanelKey || rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
             keyElement.style.background = "rgb(255 0 0 / 60%)";
             keyElement.classList.add("shake-error");
             setTimeout(() => {
@@ -201,7 +206,7 @@
           keyElement.textContent = combo;
           if (labelWrapper && !labelWrapper.querySelector(".modified-indicator")) addIndicator(labelWrapper);
           applyDisabledVisuals(action);
-          keyElement.blur();
+          leaveEditMode();
         });
       });
       queryElements(help, ".shortcut-toggle").forEach((toggleButton) => {

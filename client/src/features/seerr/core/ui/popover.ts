@@ -133,6 +133,9 @@ export function installPopover(host: SeerrCoreHost): void {
         const popup = document.createElement('div');
         bindViewOrigin(host, popup);
         popup.className = 'jellyseerr-4k-popup';
+        // The popup lives on document.body: keep the group that opened it (a re-click toggles it) and the card and
+        // item it is for (the card's overview, with its request button, is gone once the pointer leaves it).
+        (internals.fourKSources ||= new WeakMap()).set(popup, { group: buttonGroup, card: buttonGroup.closest('.jellyseerr-card'), item });
         const button = document.createElement('button');
         button.className = 'jellyseerr-4k-popup-item';
         const display4k = resolve4kDisplayStatus(item.mediaInfo);

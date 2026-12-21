@@ -6,7 +6,7 @@ const delay = (h, ms) => new Promise(resolve => h.window.setTimeout(resolve, ms)
 async function setup(t) {
   let epoch = 0, active = true, userFound = true, navigate;
   const resets = new Map(), searchCalls = [];
-  const h = createHarness({html: `<div id="searchPage"><div class="searchFields"><div class="inputContainer"><input id="searchTextInput"></div></div><div class="searchResults"><div id="native" class="verticalSection">Native movie</div><div id="preserved" class="verticalSection section-hidden">Hidden by host</div><div id="empty" class="noItemsMessage">No items</div></div></div>`, JE: {
+  const h = createHarness({html: `<div id="searchPage"><div class="searchFields"><div class="inputContainer"><input id="searchTextInput"></div></div><div class="searchResults"><div id="native" class="verticalSection">Native movie</div><div id="preserved" class="verticalSection hide">Hidden by host</div><div id="empty" class="noItemsMessage">No items</div></div></div>`, JE: {
     pluginConfig: {JellyseerrEnabled:true,JellyseerrShowGenreDiscovery:false},t:k=>k,toast(){},escapeHtml:value=>String(value),
     session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange:(name,fn)=>resets.set(name,fn)},
     helpers:{onBodyMutation(){},onNavigate(fn){navigate=fn;},trackUsage(){}},
@@ -24,27 +24,35 @@ async function setup(t) {
   const toggle=()=>icon.dispatchEvent(new h.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   return {...h,input,icon,toggle,searchCalls,changeIdentity(status={active:true,userFound:true}){epoch++;active=status.active;userFound=status.userFound;for(const fn of resets.values())fn();},navigate:()=>navigate(),inputEvent:()=>input.dispatchEvent(new h.window.Event('input',{bubbles:true}))};
 }
+const shown=(h,id)=>h.window.getComputedStyle(h.document.getElementById(id)).display!=='none';
+function seerrOnly(h) {
+  assert.equal(h.document.getElementById('searchPage').classList.contains('je-search-seerr'),true,'Seerr-only class on the page');
+  assert.equal(shown(h,'native'),false,'native section hidden');
+  assert.equal(shown(h,'empty'),false,'native empty message hidden');
+}
 function restored(h) {
-  assert.equal(h.document.getElementById('native').classList.contains('section-hidden'),false,'native section restored');
-  assert.equal(h.document.getElementById('empty').classList.contains('section-hidden'),false,'native empty message restored');
-  assert.equal(h.document.getElementById('preserved').classList.contains('section-hidden'),true,'host-owned hiding preserved');
-  assert.equal(h.document.querySelector('#jellyseerr-placeholder'),null,'temporary placement removed');
+  assert.equal(h.document.getElementById('searchPage').classList.contains('je-search-seerr'),false,'Seerr-only class removed');
+  assert.equal(shown(h,'native'),true,'native section restored');
+  assert.equal(shown(h,'empty'),true,'native empty message restored');
+  assert.equal(h.document.getElementById('preserved').classList.contains('hide'),true,'host-owned hiding preserved');
+  assert.equal(h.document.querySelector('#jellyseerr-placeholder'),null,'no temporary placement');
   assert.equal(h.icon.classList.contains('is-filter-active'),false,'filter icon off');
 }
 for (const [label,status] of [['linked account',{active:true,userFound:true}],['unlinked account',{active:true,userFound:false}],['disabled server',{active:false,userFound:false}]]) {
   test(`SRC-R1B-001: ${label} reset restores native results before status resolves`,async t=>{
-    const h=await setup(t);h.toggle();assert(h.document.getElementById('native').classList.contains('section-hidden'));
+    const h=await setup(t);h.toggle();seerrOnly(h);
     h.changeIdentity(status);restored(h);await delay(h,10);restored(h);
   });
 }
 test('query cleared restores native results and the icon',async t=>{const h=await setup(t);h.toggle();h.input.value='';h.inputEvent();restored(h);});
 test('query replaced restores native results before a new row',async t=>{const h=await setup(t);h.toggle();h.input.value='other';h.inputEvent();await delay(h,230);restored(h);});
 test('navigation away restores retained search DOM',async t=>{const h=await setup(t);h.toggle();h.document.getElementById('searchPage').classList.add('hide');h.navigate();await delay(h,230);restored(h);});
-test('explicit toggle retains host hiding and restores original row position',async t=>{
- const h=await setup(t);const results=h.document.querySelector('.searchResults');const row=h.document.querySelector('.jellyseerr-section');const original=[...results.children];const refresh=h.document.getElementById('refresh');
- for(let i=0;i<2;i++){h.toggle();assert.equal(results.firstElementChild,row);h.toggle();restored(h);assert.deepEqual([...results.children],original);assert.equal(h.document.getElementById('refresh'),refresh);}
+test('explicit toggle retains host hiding and leaves every row in place',async t=>{
+ const h=await setup(t);const results=h.document.querySelector('.searchResults');const original=[...results.children];const refresh=h.document.getElementById('refresh');
+ // Seerr only, then library only, then mixed again: classes on the page, no row moves.
+ for(let i=0;i<2;i++){h.toggle();seerrOnly(h);assert.deepEqual([...results.children],original);h.toggle();assert.deepEqual([...results.children],original);h.toggle();restored(h);assert.deepEqual([...results.children],original);assert.equal(h.document.getElementById('refresh'),refresh);}
 });
-test('removed row is not resurrected and its placeholder is still released',async t=>{const h=await setup(t);h.toggle();h.document.querySelector('.jellyseerr-section').remove();h.input.value='';h.inputEvent();restored(h);assert.equal(h.document.querySelector('.jellyseerr-section'),null);});
+test('removed row is not resurrected',async t=>{const h=await setup(t);h.toggle();h.document.querySelector('.jellyseerr-section').remove();h.input.value='';h.inputEvent();restored(h);assert.equal(h.document.querySelector('.jellyseerr-section'),null);});
 
 test('SEERR-CORE-19: modal refresh reaches the current mounted query', async t => {
  const h=await setup(t); h.searchCalls.length=0;

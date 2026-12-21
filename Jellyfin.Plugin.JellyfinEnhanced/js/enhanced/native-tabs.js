@@ -77,11 +77,20 @@
     return element;
   }
 
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+  }
+
   // client/src/features/chrome/native-tabs.ts
   var OWN_ID_PREFIX = "je-native-tab-";
   var RESERVED_ID_PREFIX = "je-native-tab-reserved-";
   var DEEP_LINK_PARAM = "jeTab";
-  var HISTORY_OVERLAY = ".je-more-info-modal, #je-recommendations-category-page:not(.hide)";
+  var MORE_INFO = ".je-more-info-modal";
+  var CATEGORY_BACK = "#je-recommendations-category-page:not(.hide) #je-recommendations-category-back";
+  var BACK_TAKERS = ".je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel, .je-hide-confirm-overlay, .je-catchup:not(.docked) .je-catchup-activity.open";
   var APP_BACK_POLL_MS = 500;
   var APP_BACK_MAX_POLLS = 40;
   var LOG = "🪼 Jellyfin Enhanced: [native-tabs]";
@@ -569,25 +578,32 @@
         removeGroupIfEmpty();
       }
     };
+    function backWithinJe() {
+      const router = host.Emby?.Page;
+      if (typeof router?.canGoBack === "function" && router.canGoBack()) return false;
+      if (document.querySelector(MORE_INFO)) {
+        history.back();
+        return true;
+      }
+      const category = document.querySelector(CATEGORY_BACK);
+      if (category) {
+        category.click();
+        return true;
+      }
+      const active = isHomeHash(hash()) ? document.querySelector(".tabContent.pageTabContent.is-active") : null;
+      const home = document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]');
+      if (!active || !home || !isOwnSlot(active)) return false;
+      userPickedHash = linkOf(hash());
+      home.click();
+      return true;
+    }
     function wrapAppBack() {
       const nav = host.NavigationHelper;
       const original = nav?.goBack;
       if (!nav || typeof original !== "function") return false;
       if (original.jeTabsBack) return true;
       const back = function(...args) {
-        const active = isHomeHash(hash()) ? document.querySelector(".tabContent.pageTabContent.is-active") : null;
-        const home = document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]');
-        const router = host.Emby?.Page;
-        const canGoBack = typeof router?.canGoBack === "function" && router.canGoBack();
-        if (!canGoBack && document.querySelector(HISTORY_OVERLAY)) {
-          history.back();
-          return void 0;
-        }
-        if (!canGoBack && active && home && isOwnSlot(active)) {
-          userPickedHash = linkOf(hash());
-          home.click();
-          return void 0;
-        }
+        if (backWithinJe()) return void 0;
         return original.apply(this, args);
       };
       back.jeTabsBack = true;
@@ -598,6 +614,13 @@
       if (wrapAppBack()) return;
       if (attempt < APP_BACK_MAX_POLLS) setTimeout(() => watchAppBack(attempt + 1), APP_BACK_POLL_MS);
     }
+    function onTvBack(event) {
+      if (event.defaultPrevented || !JE2.core.ui?.isTvLayout?.() || !isTvBackKey(event)) return;
+      if (document.querySelector(BACK_TAKERS) || document.body.classList.contains("jellyseerr-modal-is-open")) return;
+      if (!backWithinJe()) return;
+      event.preventDefault();
+      JE2.core.ui.swallowTvBack?.();
+    }
     function noteTabStripInput(event) {
       if (event.isTrusted && event.target instanceof Element && event.target.closest('[is="emby-tabs"]')) lastTabStripInput = Date.now();
     }
@@ -605,6 +628,9 @@
       document.addEventListener("pointerdown", noteTabStripInput, { capture: true, passive: true });
       document.addEventListener("keydown", noteTabStripInput, { capture: true, passive: true });
       watchAppBack();
+      const tvBack = new AbortController();
+      JE2.core.lifecycle?.register("native-tabs-tv-back").track(tvBack);
+      document.addEventListener("keydown", onTvBack, { signal: tvBack.signal });
       JE2.helpers.observeTabContainers("native-tabs", '.tabContent.pageTabContent[data-index="0"]', scheduleInject);
       JE2.core.navigation.onNavigate(() => {
         if (linkOf(hash()) !== rewrittenHash) {

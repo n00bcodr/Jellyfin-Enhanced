@@ -29,11 +29,7 @@ public class CoreMaintenanceTests
         {
             Admin.SetPermission(PermissionKind.IsAdministrator, true);
             var all = new[] { Admin, Alice, Restricted };
-#if NET9_0
-            Users.SetupGet(x => x.Users).Returns(all);
-#else
             Users.Setup(x => x.GetUsers()).Returns(all);
-#endif
             foreach (var user in all)
             {
                 Policies[user.Id] = new UserPolicy { IsDisabled = user == Restricted, EnableRemoteAccess = user != Restricted };
@@ -571,11 +567,7 @@ public class CoreMaintenanceTests
         var bob = new User("bob", "default", "default") { Id = Guid.NewGuid() };
         f.Policies[bob.Id] = new UserPolicy { IsDisabled = false, EnableRemoteAccess = true };
         var all = new[] { f.Admin, f.Alice, f.Restricted, bob };
-#if NET9_0
-        f.Users.SetupGet(x => x.Users).Returns(all);
-#else
         f.Users.Setup(x => x.GetUsers()).Returns(all);
-#endif
         f.Users.Setup(x => x.GetUserById(bob.Id)).Returns(bob);
         f.Users.Setup(x => x.GetUserDto(bob, It.IsAny<string>())).Returns(() => new UserDto { Id = bob.Id, Policy = JsonConvert.DeserializeObject<UserPolicy>(JsonConvert.SerializeObject(f.Policies[bob.Id]))! });
         var service = new MaintenanceModeService(f.Users.Object, f.Sessions.Object, f.Core.Paths.Object, f.Core.Logger, new Clock());

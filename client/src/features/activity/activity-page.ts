@@ -2,6 +2,8 @@ import {readFeed, readSessions} from './model';
 import type {ActivityItem, Entry, Stream} from './model';
 import { activityHost } from './host';
 import { currentLease, record } from '../shared/wire';
+import { pageHeader, emptyStateHtml, errorStateHtml } from '../shared/page-chrome';
+import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamMeta } from './activity-feed-sections';
 // /js/extras/activity-page.js
 // Core Activity Feed renderer: three sections -- Active Streams (live, reuses
 // GET /JellyfinEnhanced/active-streams/sessions), Watch History (threshold-
@@ -64,20 +66,6 @@ import { currentLease, record } from '../shared/wire';
         style.id = 'je-activity-feed-styles';
         style.textContent = `
 .je-activity-feed { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
-.je-activity-topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 20px;
-}
-.je-activity-title { font-size: 24px; font-weight: 700; color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn {
-  background: none; border: none; cursor: pointer;
-  color: rgba(255,255,255,0.75); padding: 8px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-}
-.je-activity-refresh-btn:hover { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn .material-icons { font-size: 22px; transition: transform 0.5s ease; }
-.je-activity-refresh-btn.je-activity-refresh-spin .material-icons { transform: rotate(360deg); }
-.je-activity-filter, .je-activity-more { color: inherit; background: rgba(128,128,128,.15); border: 1px solid rgba(128,128,128,.5); border-radius: 5px; padding: 8px; font: inherit; }
 .je-activity-section { margin-bottom: 32px; }
 .je-activity-section-header {
   display: flex; align-items: center; gap: 10px;
@@ -133,16 +121,38 @@ import { currentLease, record } from '../shared/wire';
 }
 .je-activity-thumb.je-thumb-landscape { width: 120px; height: 68px; }
 .je-activity-thumb.je-thumb-portrait { width: 56px; height: 84px; }
-.je-activity-empty, .je-activity-error { opacity: 0.7; text-align: center; padding: 32px 16px; font-size: 15px; }
+.je-activity-content.je-expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.je-activity-toggle {
+  background: none; border: 0; padding: 2px 0; margin-top: 2px; cursor: pointer;
+  color: var(--je-activity-accent, #00a4dc); font: inherit; font-size: 13px;
+}
+.je-activity-toggle:hover, .je-activity-toggle:focus-visible { text-decoration: underline; }
+.je-activity-meta { font-size: 13px; opacity: 0.65; margin-top: 4px; }
+.je-activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.je-activity-filter, .je-activity-type-filter {
+  background: color-mix(in srgb, currentColor 8%, transparent); color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
+  padding: 6px 10px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
+}
+.je-activity-filter[hidden] { display: none; }
+.je-activity-filter option, .je-activity-type-filter option { color: #000; }
+.je-activity-day {
+  font-size: 13px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.65;
+  padding: 14px 6px 4px;
+}
+.je-activity-more { display: flex; justify-content: center; padding: 14px 0 0; }
+.je-activity-more button {
+  background: none; color: inherit; font: inherit; cursor: pointer; padding: 6px 18px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.je-activity-more button:hover, .je-activity-more button:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 @media (min-width: 900px) {
   .je-activity-row { padding: 16px 10px; }
 }
 @media (max-width: 600px) {
   .je-activity-feed { padding: 14px 0px 32px; }
-  .je-activity-topbar { margin-bottom: 14px; }
-  .je-activity-title { font-size: 20px; }
-  .je-activity-filter, .je-activity-more { color: inherit; background: rgba(128,128,128,.15); border: 1px solid rgba(128,128,128,.5); border-radius: 5px; padding: 8px; font: inherit; }
-.je-activity-section { margin-bottom: 22px; }
+  .je-activity-feed .je-page-topbar { padding: 0 8px; }
+  .je-activity-section { margin-bottom: 22px; }
   .je-activity-section-header { font-size: 17px; padding: 0 2px 8px; }
   .je-activity-row { padding: 10px 2px; gap: 10px; }
   .je-activity-avatar, .je-activity-icon { width: 40px; height: 40px; font-size: 20px; }
@@ -253,6 +263,7 @@ import { currentLease, record } from '../shared/wire';
                 content.className = 'je-activity-content';
                 content.textContent = entry.Content;
                 body.appendChild(content);
+                addExpander(content, body, translate);
             }
         }
 
@@ -368,6 +379,13 @@ import { currentLease, record } from '../shared/wire';
 
         const dur = item.RunTimeTicks || 0;
         const pos = ps.PositionTicks || 0;
+
+        // How it is playing, on what, and how long is left (upstream c930a60b).
+        const meta = document.createElement('div');
+        meta.className = 'je-activity-meta';
+        meta.textContent = streamMeta(session, translate);
+        body.appendChild(meta);
+
         if (dur > 0) {
             const bar = document.createElement('div');
             bar.className = 'je-activity-progress';
@@ -433,10 +451,11 @@ import { currentLease, record } from '../shared/wire';
         return { section, body };
     }
 
-    function fillSection<T>(body: HTMLElement, items: T[], rowFn: (item: T) => HTMLElement, emptyText: string) {
+    /** Replaces a section body with one row per item, or the empty message. */
+    function fillRows<T>(body: HTMLElement, items: T[], rowFn: (item: T) => HTMLElement, emptyText: string) {
         body.textContent = '';
         if (!items || items.length === 0) {
-            body.innerHTML = `<div class="je-activity-empty">${emptyText}</div>`;
+            body.innerHTML = emptyStateHtml(emptyText);
             return;
         }
         for (const item of items) body.appendChild(rowFn(item));
@@ -470,11 +489,11 @@ import { currentLease, record } from '../shared/wire';
             const sessions = readSessions(await JE.core.api.plugin('/active-streams/sessions',{skipCache:true}));
             if (generation !== pollGeneration || request!==streamsRequest || !section.isConnected || !activeIdentity()) return;
             const active = (sessions || []).filter(s => s.NowPlayingItem);
-            fillSection(body, active, renderSessionRow, JE.t('active_streams_none') || 'No Active Streams');
+            fillRows(body, active, renderSessionRow, JE.t('active_streams_none') || 'No Active Streams');
         } catch (e) {
             if (generation !== pollGeneration || request!==streamsRequest || !section.isConnected || !activeIdentity()) return;
             if(!record(e) || (e.status!==403 && e.status!==404 && e.status!==401)) {
-              body.replaceChildren();const message=document.createElement("div");message.className="je-activity-error";message.textContent=JE.t("activity_error")||"Failed to load recent activity.";body.append(message);return;
+              body.innerHTML=errorStateHtml(translate("activity_error","Failed to load recent activity."));return;
             }
             // Feature disabled or this viewer isn't allowed to see it -- drop
             // the whole section rather than show an error for something that
@@ -527,27 +546,28 @@ import { currentLease, record } from '../shared/wire';
 
         const config = JE.pluginConfig || {};
 
-        // Top bar: title + manual refresh (re-fetches every section in place,
-        // no full page reload).
-        const topBar = document.createElement('div');
-        topBar.className = 'je-activity-topbar';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'je-activity-title';
-        titleEl.textContent = JE.t('activity_title') || 'Activity';
-        const refreshBtn = document.createElement('button');
-        refreshBtn.type = 'button';
-        refreshBtn.className = 'je-activity-refresh-btn';
-        refreshBtn.title = 'Refresh';
-        refreshBtn.setAttribute('aria-label','Refresh');
-        refreshBtn.innerHTML = '<i class="material-icons">refresh</i>';
-        topBar.appendChild(titleEl);
-        topBar.appendChild(refreshBtn);
-        container.appendChild(topBar);
-        const filters=document.createElement('select');filters.className='je-activity-filter';filters.setAttribute('aria-label',translate('activity_filter','Activity type'));
+        // Top bar: title + manual refresh (re-fetches every section in place, no full page reload). The refresh
+        // button's busy state is the shared header's (upstream c930a60b).
+        const header = pageHeader({
+            title: translate('activity_title', 'Activity'),
+            refreshLabel: translate('common_refresh', 'Refresh'),
+            onRefresh: () => loadAll(),
+        });
+        container.appendChild(header.el);
+        // Beside the refresh button: upstream's user picker, shown only when more than one person appears in the
+        // feed, and this tree's activity type filter.
+        const userSelect = document.createElement('select');
+        userSelect.className = 'je-activity-filter';
+        userSelect.hidden = true;
+        userSelect.setAttribute('aria-label', translate('activity_all_users', 'All users'));
+        const filters=document.createElement('select');filters.className='je-activity-type-filter';filters.setAttribute('aria-label',translate('activity_filter','Activity type'));
         for(const [value,label] of [['',translate('activity_filter_all','All activity')],['Watched',translate('activity_section_watch_history','Watch history')],['Reviewed',translate('panel_settings_spoiler_guard_override_reviews','Reviews')],['Favorited',translate('activity_filter_favorites','Favorites')]]) {const option=document.createElement('option');option.value=value||'';option.textContent=label||'';filters.append(option);}
-        topBar.append(filters);
-        let feed: Entry[]=[];let limit=50;let feedRequest=0;let feedError=false;
-        const more=document.createElement('button');more.className='je-activity-more';more.textContent=translate('activity_load_more','Load more');more.hidden=true;
+        const actions = document.createElement('div');
+        actions.className = 'je-activity-actions';
+        actions.append(userSelect, filters, header.refreshBtn);
+        header.el.appendChild(actions);
+        let userFilter = '';
+        let feed: Entry[]=[];let feedRequest=0;let feedError=false;
 
 
         // Each section is only created (header included) when its admin
@@ -570,15 +590,38 @@ import { currentLease, record } from '../shared/wire';
                 container, JE.t('panel_settings_spoiler_guard_override_reviews') || 'Reviews', 'rate_review');
         }
 
-        container.append(more);
+        const emptyText = translate('activity_empty', 'No recent activity yet.');
+        const watchRows = watch ? pagedSection<Entry>(watch.body, renderWatchRow) : null;
+        const reviewRows = reviews ? pagedSection<Entry>(reviews.body, renderRow) : null;
+
+        /** Fills the user picker from the feed; hides it when there is nobody to choose between. */
+        function syncUserFilter() {
+            const users = new Map<string, string>();
+            for (const entry of feed) if (!users.has(entry.UserId)) users.set(entry.UserId, entry.UserName);
+            if (userFilter && !users.has(userFilter)) userFilter = '';
+            userSelect.textContent = '';
+            userSelect.appendChild(new Option(translate('activity_all_users', 'All users'), ''));
+            [...users].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, name]) => userSelect.appendChild(new Option(name, id)));
+            userSelect.value = userFilter;
+            userSelect.hidden = users.size < 2;
+        }
+
+        /** Repaints the history and review sections from the loaded feed for the chosen user and type. */
         function paintFeed() {
           const selected=filters.value;
-          if(watch){watch.section.hidden=!!selected && selected!=='Watched';fillSection(watch.body,feed.filter(i=>i.ActivityType==='Watched'),renderWatchRow,JE.t('activity_empty')||'No recent activity yet.');}
-          if(reviews){reviews.section.hidden=selected==='Watched';fillSection(reviews.body,feed.filter(i=>(i.ActivityType==='Reviewed'||i.ActivityType==='Favorited')&&(!selected||i.ActivityType===selected)).sort((a,b)=>b.Timestamp-a.Timestamp),renderRow,JE.t('activity_empty')||'No recent activity yet.');}
-          more.hidden=feed.length<limit || limit>=200;
+          const mine=feed.filter(i=>!userFilter || i.UserId===userFilter);
+          if(watch && watchRows){watch.section.hidden=!!selected && selected!=='Watched';watchRows.items=mine.filter(i=>i.ActivityType==='Watched');paintSection(watchRows,emptyText,translate);}
+          if(reviews && reviewRows){reviews.section.hidden=selected==='Watched';reviewRows.items=mine.filter(i=>(i.ActivityType==='Reviewed'||i.ActivityType==='Favorited')&&(!selected||i.ActivityType===selected)).sort((a,b)=>b.Timestamp-a.Timestamp);paintSection(reviewRows,emptyText,translate);}
         }
-        filters.onchange=()=>{if(current() && !feedError)paintFeed();};
-        more.onclick=async()=>{if(more.disabled || !current())return;more.disabled=true;const previous=limit;limit=Math.min(200,limit+50);const request=feedRequest+1;try {if(!await loadAll() && request===feedRequest)limit=previous;}finally{if(current())more.disabled=false;}};
+        /** A filter change starts each section from its first page again. A failed load keeps its error. */
+        function repaintFromStart() {
+          if(!current() || feedError)return;
+          if(watchRows)watchRows.shown=PAGE_SIZE;
+          if(reviewRows)reviewRows.shown=PAGE_SIZE;
+          paintFeed();
+        }
+        userSelect.addEventListener('change',()=>{userFilter=userSelect.value;repaintFromStart();});
+        filters.onchange=repaintFromStart;
         async function loadAll() {
             if(!current())return false;
             const request=++feedRequest;let succeeded=true;
@@ -590,18 +633,18 @@ import { currentLease, record } from '../shared/wire';
             if (watch || reviews) {
                 tasks.push((async () => {
                     try {
-                        const data = await JE.core.api.plugin(limit===50 ? '/activity' : `/activity?limit=${limit}`,{skipCache:true});
+                        const data = await JE.core.api.plugin(`/activity?limit=${FEED_LIMIT}`,{skipCache:true});
                         const items = readFeed(data);
 
                         if(!current() || request!==feedRequest)return;
-                        feedError=false;feed=items;paintFeed();
+                        feedError=false;feed=items;syncUserFilter();paintFeed();
                     } catch (e) {
                         if(!current() || request!==feedRequest)return;
                         succeeded=false;feedError=true;
                         console.warn(`${LOG} Failed to load activity feed`, e);
-                        const errorText = JE.t('activity_error') || 'Failed to load recent activity.';
-                        if (watch) watch.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
-                        if (reviews) reviews.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
+                        const errorHtml = errorStateHtml(translate('activity_error', 'Failed to load recent activity.'));
+                        if (watch) watch.body.innerHTML = errorHtml;
+                        if (reviews) reviews.body.innerHTML = errorHtml;
                     }
                 })());
             }
@@ -609,16 +652,6 @@ import { currentLease, record } from '../shared/wire';
             await Promise.all(tasks);
             return succeeded && current() && request===feedRequest;
         }
-
-        refreshBtn.addEventListener('click', () => {
-            if (refreshBtn.disabled) return;
-            refreshBtn.disabled = true;
-            refreshBtn.classList.add('je-activity-refresh-spin');
-            loadAll().finally(() => {
-                refreshBtn.disabled = false;
-                refreshBtn.classList.remove('je-activity-refresh-spin');
-            });
-        });
 
         await loadAll();
 

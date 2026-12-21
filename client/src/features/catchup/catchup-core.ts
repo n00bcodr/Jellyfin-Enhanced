@@ -8,7 +8,7 @@ import type {PlayState} from './model';
 
 /** The core entry alone owns the mutable runtime. Other bundles consume its facade. */
 export function createCatchUp(JE: CatchHost, api: () => SocialApi, navigate: (id: string) => void): CatchRuntime {
- const state: State = {mode:'Movie', queue:[], seen:new Set(), undoStack:[], dismissed:new Set(), loading:false, pickerOpen:false};
+ const state: State = {mode:'Movie', queue:[], seen:new Set(), undoStack:[], undoStacks:{}, undoUser:'', dismissed:new Set(), loading:false, pickerOpen:false};
  let generation=0;
  const lease = () => {const captured=generation, current=currentLease(JE.session, api); return () => captured===generation && current();};
  const reset = () => {generation++; state.loading=false; state.queue=[]; state.seen.clear(); state.undoStack=[]; state.pickerOpen=false;};
@@ -90,6 +90,7 @@ if(ctx && JE?.pluginConfig?.CatchUpEnabled) {
  if(!ctx.own.catchUp) {
   const runtime=createCatchUp(JE,()=>{const api=getApi();if(!api)throw Error('Jellyfin API unavailable');return api;},id=>{try {if(Emby?.Page?.showItem){Emby.Page.showItem(id);return;}}catch{} window.location.hash=`#!/details?id=${id}`;});
   ctx.own.catchUp=runtime;
-  JE.session?.onUserChange('catchup',()=>{runtime.deck?.dispose();runtime.reset();runtime.state.dismissed.clear();});
+  // A rewind must never undo the previous user's swipe on this account: their per-tab history goes too.
+  JE.session?.onUserChange('catchup',()=>{runtime.deck?.dispose();runtime.reset();runtime.state.dismissed.clear();runtime.state.undoStacks={};});
  }
 }

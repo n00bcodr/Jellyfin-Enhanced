@@ -17,7 +17,7 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 **Jellyfin Environment (please complete the following information):**
- - Server Version: [e.g. 10.11.1, 10.10.7]
+ - Server Version: [e.g. 12.4.0]
  - Plugin Version: [e.g. 5.1.0.0, 6.0.0.0]
  - Jellyfin Installation Method: [e.g. Docker, Linux, etc.]
  - Device: [e.g. Jellyfin Android App, Jellyfin Web on Firefox, etc.,]

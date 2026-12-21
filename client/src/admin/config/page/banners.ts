@@ -6,7 +6,7 @@ import type { BannerGroup } from './types';
 export type BannersDeps = Pick<PageModules, 'context'>;
 
 export function createBanners(m: BannersDeps) {
-    const { lifecycle } = m.context;
+    const { JEAdmin, lifecycle } = m.context;
 
         // Collapsible info banners
         //
@@ -181,7 +181,7 @@ export function createBanners(m: BannersDeps) {
 
             // Outside-click closes every open banner. Clicks inside an open
             // banner (e.g. code copy button, links) don't close it.
-            document.addEventListener('click', function(e) {
+            JEAdmin.onDocument('click', function(e) {
                 if (!e.target) return;
                 if (closestTo(e, '.je-banner-trigger, .je-banner-managed')) return;
                 document.querySelectorAll<HTMLElement>('.je-banner-trigger[aria-expanded="true"]').forEach(function(t) {
@@ -190,7 +190,7 @@ export function createBanners(m: BannersDeps) {
                 document.querySelectorAll<HTMLElement>('.je-banner-managed.je-banner-open').forEach(function(b) {
                     b.classList.remove('je-banner-open');
                 });
-            }, { signal: lifecycle.signal });
+            }, lifecycle.signal);
         })();
     }
 

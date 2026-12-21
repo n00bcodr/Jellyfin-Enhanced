@@ -45,7 +45,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public bool IsHidden => !IsFeatureEnabled(JellyfinEnhanced.Instance?.Configuration);
 
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
 
         public bool IsLogged => true;
 

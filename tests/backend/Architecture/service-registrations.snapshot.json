@@ -98,6 +98,7 @@
     "PosterTagUserCache | PosterTagUserCache | Singleton",
     "PosterTagVariantToken | PosterTagVariantToken | Singleton",
     "ReclaimerrActions | ReclaimerrActions | Singleton",
+    "ReclaimerrOverview | ReclaimerrOverview | Singleton",
     "RefreshAwardTagsTask | RefreshAwardTagsTask | Transient",
     "RefreshCdnAssetsTask | RefreshCdnAssetsTask | Transient",
     "RequestIdentityService | RequestIdentityService | Singleton",

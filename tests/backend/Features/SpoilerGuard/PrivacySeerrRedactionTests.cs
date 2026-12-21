@@ -531,7 +531,7 @@ public class PrivacySeerrRedactionTests
         var movie = f.AddMovie();
         var boxSet = new BoxSet { Id = Guid.NewGuid(), LinkedChildren = [new LinkedChild { ItemId = movie.Id }] };
         f.Library.Setup(l => l.GetItemById(boxSet.Id)).Returns(boxSet);
-        // 10.11 resolves linked children one by one; 12 batches them through GetItemList.
+        // Linked children are resolved in a batch through GetItemList.
         f.Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ItemIds.Contains(movie.Id)))).Returns(new BaseItem[] { movie });
         BaseItem.LibraryManager = f.Library.Object;
         f.State.Collections[boxSet.Id.ToString("N")] = new(); f.Save();

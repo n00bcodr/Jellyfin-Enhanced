@@ -43,7 +43,6 @@ export function createManagedFetch(JE: SeerrDiscoveryHost, client: () => Discove
                 headers: {
                     'X-Jellyfin-User-Id': api.getCurrentUserId(),
                     Authorization: `MediaBrowser Token="${token}"`,
-                    'X-Emby-Token': token,
                     Accept: 'application/json'
                 },
                 ...(signal ? { signal } : {})

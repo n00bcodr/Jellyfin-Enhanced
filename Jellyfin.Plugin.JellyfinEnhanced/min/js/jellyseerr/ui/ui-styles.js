@@ -1,12 +1,16 @@
 (() => {
-"use strict";(()=>{function s(e,r,o){let t=r.core?.featureContext;if(typeof t!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return t(e,r,o)}var l=new WeakMap;function i(e){let r=l.get(e);return r||(r=s("seerr",e,{internalSlots:["jellyseerrUi"],internalsObject:()=>e.internals||(e.internals={})}),l.set(e,r)),r}function d(){let e=window,r=e.JellyfinEnhanced;if(!r)throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");return{JE:r,window:e,document,apiClient:()=>e.ApiClient,liveBridge:()=>e.JellyfinEnhanced}}function x(e){let r=i(e).own;return r.jellyseerrUi||(r.jellyseerrUi={state:{jellyseerrHoverPopover:null,jellyseerrHoverLock:!1,active4KPopup:null}})}function c(e,r){let o=x(e),t=o.installed||(o.installed=new Set);return t.has(r)?!1:(t.add(r),!0)}var p=`
+"use strict";(()=>{function a(e,r,o){let t=r.core?.featureContext;if(typeof t!="function")throw new Error(`${e}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return t(e,r,o)}var l=new WeakMap;function i(e){let r=l.get(e);return r||(r=a("seerr",e,{internalSlots:["jellyseerrUi"],internalsObject:()=>e.internals||(e.internals={})}),l.set(e,r)),r}function d(){let e=window,r=e.JellyfinEnhanced;if(!r)throw new Error("Jellyfin Enhanced must be initialized before the Seerr core group");return{JE:r,window:e,document,apiClient:()=>e.ApiClient,liveBridge:()=>e.JellyfinEnhanced}}function x(e){let r=i(e).own;return r.jellyseerrUi||(r.jellyseerrUi={state:{jellyseerrHoverPopover:null,jellyseerrHoverLock:!1,active4KPopup:null}})}function c(e,r){let o=x(e),t=o.installed||(o.installed=new Set);return t.has(r)?!1:(t.add(r),!0)}var p=`
             /* LAYOUT & ICONS */
             .jellyseerr-section { margin-bottom: 1em; }
             .jellyseerr-section .itemsContainer { }
             /* Hides the native (React-owned) no-results message while the plugin
                shows its own replacement — the native element must never be
                mutated directly or React's reconciler crashes (NotFoundError). */
-            .jellyseerr-native-message-hidden { display: none !important; }
+            #searchPage:not(.je-search-library) .jellyseerr-native-message-hidden { display: none !important; }
+            /* Seerr-only search: drop Jellyfin's rows and messages */
+            .je-search-seerr .verticalSection:not(.jellyseerr-section), .je-search-seerr .noItemsMessage { display: none !important; }
+            /* Library-only search: drop the Seerr row and give the native message back */
+            .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }
             #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }
             .inputContainer { position: relative !important; }
             .jellyseerr-icon { width: 30px; height: 50px; filter: drop-shadow(2px 2px 6px #000); }
@@ -278,7 +282,6 @@
             .jellyseerr-hover-popover .eta { margin-left: auto; font-size: .75rem; color: #cbd5e1; opacity: .9; white-space: nowrap; }
             /* UTILITY CLASSES */
             @keyframes jellyseerr-spin { to { transform: rotate(360deg) } }
-            .section-hidden { display: none !important; }
         `;var u=`
             /* MODAL STYLES */
             .jellyseerr-season-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 10, 20, 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 10000; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.3s ease; }
@@ -408,5 +411,5 @@
             .jellyseerr-quota-chip-warning { background: rgba(180, 83, 9, 0.18); border-color: rgba(251, 146, 60, 0.45); color: #fdba74; }
             .jellyseerr-quota-chip-restricted { background: rgba(127, 29, 29, 0.25); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
             .jellyseerr-quota-chip-sub { font-size: 0.8rem; opacity: 0.85; font-weight: 400; }
-        `;var b="jellyseerr-styles",g="jellyseerr-season-styles",m=p,f=u;var{JE:n,document:a}=d();function y(e,r){if(a.getElementById(e))return;let o=a.createElement("style");o.id=e,o.textContent=r,a.head.appendChild(o)}if(c(n,"ui-styles")){let e=n.jellyseerrUI||(n.jellyseerrUI={});e.addMainStyles=()=>y(b,m),e.addSeasonModalStyles=()=>y(g,f),e.addMainStyles(),e.addSeasonModalStyles()}})();
+        `;var b="jellyseerr-styles",g="jellyseerr-season-styles",m=p,f=u;var{JE:n,document:s}=d();function y(e,r){if(s.getElementById(e))return;let o=s.createElement("style");o.id=e,o.textContent=r,s.head.appendChild(o)}if(c(n,"ui-styles")){let e=n.jellyseerrUI||(n.jellyseerrUI={});e.addMainStyles=()=>y(b,m),e.addSeasonModalStyles=()=>y(g,f),e.addMainStyles(),e.addSeasonModalStyles()}})();
 })();

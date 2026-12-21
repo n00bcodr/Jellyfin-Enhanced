@@ -2,7 +2,7 @@ import { mediaTagsSurface } from '../../../host/admin-config-host';
 import type { PageModules } from './modules';
 import { humanizeSettingId, mediaTagsLocations, mediaTagsWhatsNewEntries } from '../domain/whats-new';
 import { asObject, shown, text } from '../domain/config';
-import { asHtml, asSelect, needAnchor, needHtml, plainLabel } from './dom';
+import { asHtml, asSelect, needHtml, plainLabel } from './dom';
 import type { WhatsNewEntry, WhatsNewSetting } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -48,7 +48,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
          * @returns {Array<{tab: string, tabLabel: string, title: string, href: string, mediaTags: {section: string, group: ?string}, ids: string[]}>}
          */
 
-        // Warns when this build targets a different Jellyfin line or the file was replaced (GET host-compat).
+        // Warns when this build does not support the running Jellyfin or the file was replaced (GET host-compat).
         function checkHostCompat() : void {
             ApiClient.ajax({
                 type: 'GET',
@@ -58,30 +58,18 @@ export function createWhatsNew(m: WhatsNewDeps) {
                 const data = asObject(response);
                 var banner = asHtml(document.getElementById('je-host-mismatch-warning'));
                 if (!banner) return;
-                if (!data.mismatch && !data.stale) {
+                if (!data.unsupported && !data.stale) {
                     banner.style.display = 'none';
                     return;
                 }
-                // This rewrite supports Jellyfin 12.x only; a missing expected asset is the fallback signal.
-                var unsupported = !!data.mismatch && (data.hostTarget === 'unsupported' || !data.expectedAsset);
+                var unsupported = !!data.unsupported;
                 needHtml(document.getElementById('je-host-mismatch-title')).textContent = data.stale
                     ? 'Plugin restart required'
-                    : unsupported
-                        ? 'This Jellyfin version is not supported'
-                        : 'Wrong plugin build for this Jellyfin version';
+                    : 'This Jellyfin version is not supported yet';
                 needHtml(document.getElementById('je-host-mismatch-msg')).textContent = ' ' + text(data.message);
-                needHtml(document.getElementById('je-host-mismatch-install')).style.display = data.mismatch && !unsupported ? '' : 'none';
-                needHtml(document.getElementById('je-host-mismatch-asset')).textContent = text(data.expectedAsset);
                 var hostMajor = parseInt(String(data.hostVersion || ''), 10);
                 needHtml(document.getElementById('je-host-unsupported-check')).style.display = unsupported ? '' : 'none';
                 needHtml(document.getElementById('je-host-unsupported-line')).textContent = isNaN(hostMajor) ? 'this Jellyfin version' : 'Jellyfin ' + hostMajor;
-                var link = needAnchor(document.getElementById('je-host-mismatch-link'));
-                link.textContent = text(data.manifestUrl);
-                if (/^https:\/\//i.test(text(data.manifestUrl))) {
-                    link.href = text(data.manifestUrl);
-                } else {
-                    link.removeAttribute('href');
-                }
                 banner.style.display = '';
             }).catch(function(err) {
                 console.warn('[JE] host-compat check failed:', err);

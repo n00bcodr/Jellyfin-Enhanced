@@ -13,6 +13,9 @@ import type {
  */
 export type SeerrStatusFacade = ReturnType<typeof createStatusFacade>;
 
+/** Which results the search page shows: mixed, only Seerr's, or only the library's. */
+export type SeerrSearchMode = 'all' | 'seerr' | 'library';
+
 export interface ReadOptions {
     signal?: AbortSignal | null;
     skipCache?: boolean;
@@ -91,7 +94,7 @@ export interface SeerrUiFacade {
     isQuotaError(error: unknown): boolean;
     showQuotaErrorDialog(error: unknown, mediaType: string): Promise<void>;
     buildQuotaChip(quota: unknown, mediaType: string): HTMLElement | null;
-    updateJellyseerrIcon(isJellyseerrActive: boolean, jellyseerrUserFound: boolean, isJellyseerrOnlyMode: boolean, onToggleFilter: (() => void) | null): void;
+    updateJellyseerrIcon(isJellyseerrActive: boolean, jellyseerrUserFound: boolean, searchMode: SeerrSearchMode, onToggleFilter: (() => void) | null): void;
     clearInjectedSearchResults(): void;
     renderJellyseerrResults(results: SeerrMediaItem[], query: string, isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): void;
     updateJellyseerrResults(newResults: readonly SeerrMediaItem[], isJellyseerrActive: boolean, jellyseerrUserFound: boolean, container?: ParentNode): void;
@@ -120,6 +123,8 @@ export interface SeerrUiInternals {
     positionHoverPopover?(element: HTMLElement, x: number, y: number): void;
     createInlineProgress?(downloadStatus: InlineProgressInput | null | undefined): HTMLElement | null;
     hide4KPopup?(): void;
+    /** What each 4K popup was opened for: it lives on document.body, away from its card and button group. */
+    fourKSources?: WeakMap<Element, { group: HTMLElement; card: Element | null; item: SeerrMediaItem }>;
     show4KPopup?(buttonGroup: HTMLElement, item: SeerrMediaItem): void;
     addDownloadProgressHover?(button: HTMLElement, item: SeerrMediaItem): void;
     clearDownloadProgressHover?(button: HTMLElement): void;

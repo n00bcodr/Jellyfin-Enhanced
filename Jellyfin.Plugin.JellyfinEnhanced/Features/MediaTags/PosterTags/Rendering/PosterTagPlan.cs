@@ -727,6 +727,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
 
         private PlannedItem MeasureQuality(QualityTag tag, PosterTagCss css, bool keepEnd, TagStyleSet styles)
         {
+            // An administrator's image (#958) takes the text chip's height and its own aspect ratio, at most
+            // QualityTagImageStore.MaxAspect times as wide as high (the web's .je-quality-image).
+            if (tag.Image is { } key && _assets.GetQualityImage(key) is { } image)
+            {
+                float imageHeight = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
+                float imageWidth = PosterTagCss.Lu(Math.Min(imageHeight * image.Width / image.Height, imageHeight * QualityTagImageStore.MaxAspect));
+                return new PlannedItem(PosterTagTileKind.QualityImage, tag, key, string.Empty, imageWidth, imageHeight);
+            }
+
             var label = ClampText(tag.DisplayText ?? tag.Label, keepEnd);
             var layout = _text.Layout(label, css.QualityFontSize, smallCaps: true, letterSpacing: 0f);
             float width = PosterTagCss.LuCeil(layout.Width) + (2 * PosterTagCss.Lu(css.QualityPaddingH)) + 2f;

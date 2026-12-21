@@ -9,6 +9,7 @@
  */
 import { featureContext, type FeatureContext } from '../../host/context';
 import type { SpoilerBlurPeerApi } from '../spoiler-guard/public-api';
+import type { QrCode, QrErrorCorrectionLevel } from './details/moreinfo/qr-code';
 export type MediaType = 'movie' | 'tv';
 export type TmdbId = number | string;
 export type UrlParams = Record<string, string | number | boolean>;
@@ -141,6 +142,7 @@ export interface CoreFacade {
         fetch(url: string, options: { skipRetry: boolean; signal?: AbortSignal }): Promise<unknown>;
     };
     lifecycle?: { register(name: string): LifecycleHandleFacade };
+    mediaLanguage?: { uiLocale?(): string | null | undefined };
     navigation?: {
         onNavigate(callback: () => void): unknown;
         onViewPage(callback: (view: unknown, element: unknown, hash: unknown, item: unknown, event: Event | null) => void): unknown;
@@ -267,6 +269,10 @@ export interface MoreInfoSurface {
 
     buildRatingLogos(ratings: unknown, details: unknown, mediaType: MediaType, tmdbId: TmdbId): string;
     buildMediaFacts(details: unknown, mediaType: MediaType, tmdbId: TmdbId): string;
+    /** The site a TV phone link opens (shown as a QR code), or null when the URL does not qualify. */
+    phoneProvider(url: unknown): string | null;
+    phoneLabel(provider: string): string;
+    qrcode(typeNumber: number, errorCorrectionLevel: QrErrorCorrectionLevel): QrCode;
     buildStatusChip(status: number, status4k: number, isMovie: boolean, downloads?: readonly unknown[], downloads4k?: readonly unknown[],
         jellyfinId?: string | null, jellyfinId4k?: string | null, is4kChip?: boolean): HTMLElement;
     resolveStatusLabel(status: number, status4k: number, isMovie: boolean, downloads?: readonly unknown[], downloads4k?: readonly unknown[],

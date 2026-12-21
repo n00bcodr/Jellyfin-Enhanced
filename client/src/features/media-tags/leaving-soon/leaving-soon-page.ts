@@ -1,6 +1,7 @@
 import { apiClient, type TagRuntimeBridge } from '../host';
 import { isRecord } from '../pipeline/dto';
 import CSS from './leaving-soon-page.css';
+import { loadOverview, paintOverview, type OverviewPainter, type ReclaimerrOverview } from './leaving-soon-overview';
 
 // The Leaving soon page (upstream da0ea773, extras/leavingsoon-page.js): everything the removal tool (Maintainerr or
 // Reclaimerr, whichever is on) will remove, with the days left, for every user (only items they can see: the server's
@@ -211,10 +212,16 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     /** Until when the refresh icon spins (the list is redrawn, so the new button carries the animation). */
     let spinUntil = 0;
     let loadTicket = 0;
+    /** Approve forms open on the drawn page: a poll does not redraw over a half-filled note or date (upstream c930a60b). */
+    const openForms = new Set<HTMLElement>();
     /** The host the list was last drawn into (a failed reload keeps that list). */
     let drawnHost: HTMLElement | null = null;
     /** Which Reclaimerr the drawn requests came from (the list's `source`); every review sends it back (upstream da3d9ee9). */
     let requestSource: string | null = null;
+    /** Reclaimerr's holds and recent removals for administrators (the last answer), drawn under the lists; null for everyone else (upstream c917329b). */
+    let overview: ReclaimerrOverview | null = null;
+    /** Where the last draw put those sections (kept, so filling them in after the list looks nothing up). */
+    let overviewSlot: HTMLElement | null = null;
 
     const t = (key: string, params?: Readonly<Record<string, unknown>>): string => {
         try { return JE.t(key, params); } catch { return key; }
@@ -350,7 +357,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     }
 
     /** What exactly a request would delete when that is less than the whole title: a season, an episode or one movie version. */
-    function scopeLabel(r: LeavingRequest): string {
+    function scopeLabel(r: Pick<LeavingRequest, 'scope' | 'seasonNumber' | 'episodeNumber' | 'versionResolution' | 'versionSize'>): string {
         if (r.scope === 'season' && r.seasonNumber != null) return t('leavingsoon_scope_season', { season: r.seasonNumber });
         if (r.scope === 'episode' && r.episodeNumber != null && r.seasonNumber != null) return t('leavingsoon_scope_episode', { season: r.seasonNumber, episode: r.episodeNumber });
         if (r.scope === 'movie_version') return [t('leavingsoon_scope_version'), r.versionResolution, formatSize(r.versionSize)].filter(Boolean).join(' · ');
@@ -405,6 +412,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         if (actions) {
             const box = actions;
             const showChoice = (): void => {
+                openForms.delete(box);
                 box.textContent = '';
                 const ok = iconButton('approve', 'check', t('leavingsoon_approve'));
                 const no = iconButton('deny', 'close', t('leavingsoon_deny'));
@@ -416,6 +424,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
             // words (naming the scope when it is less than the title), the choice of when, and an optional note for the requester.
             const deleteText = scope ? t('leavingsoon_confirm_delete_scope', { scope }) : t('leavingsoon_confirm_delete');
             const showConfirm = (): void => {
+                openForms.add(box);
                 box.textContent = '';
                 const warn = document.createElement('div');
                 warn.className = 'je-ls-warn';
@@ -487,6 +496,9 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         return el;
     }
 
+    /** What the On hold and Recently removed sections borrow from the page. */
+    const painter: OverviewPainter = { t, esc, scopeLabel, relativeDate, formatSize, linkTo };
+
     function section(icon: string, title: string, rows: readonly LeavingRequest[], admin: boolean, data?: LeavingList): HTMLElement {
         const sec = document.createElement('div');
         sec.className = 'je-ls-section';
@@ -550,6 +562,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     }
 
     function draw(host: HTMLElement, data: LeavingList): void {
+        openForms.clear();
         host.textContent = '';
         requestSource = data.source;
         const root = document.createElement('div');
@@ -578,18 +591,37 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         }
         if (data.admin && data.requests.length) root.appendChild(section('inbox', t('leavingsoon_requests_title', { count: data.requests.length }), data.requests, true, data));
         if (!data.admin && data.mine.length) root.appendChild(section('outbox', t('leavingsoon_my_requests'), data.mine, false));
+        // Reclaimerr's holds and recent removals (administrators): filled in after the list, so a slow answer never delays it.
+        if (!(data.admin && data.provider === 'reclaimerr')) overview = null;
+        const overviewHost = document.createElement('div');
+        overviewHost.className = 'je-ls-overview';
+        paintOverview(overviewHost, overview, painter);
+        root.appendChild(overviewHost);
+        overviewSlot = overviewHost;
         host.appendChild(root);
         drawnHost = host;
     }
 
-    async function refresh(): Promise<void> {
+    /** `polled`: a timer-driven refresh, which must not redraw over an Approve form someone opened meanwhile. */
+    async function refresh(polled = false): Promise<void> {
         if (!mounted) return;
         const ticket = ++loadTicket;
         const lease = JE.session?.createLease?.();
         try {
             const data = await load();
             // A newer load, another mount, or another user signed in meanwhile: this answer is not theirs to draw.
-            if (ticket === loadTicket && mounted && (!lease || lease.isCurrent())) draw(mounted, data);
+            if (ticket !== loadTicket || !mounted || (lease && !lease.isCurrent())) return;
+            // A poll that finished while an Approve form is open leaves the list for the next one (upstream c930a60b).
+            if (polled && openForms.size) return;
+            draw(mounted, data);
+            if (data.admin && data.provider === 'reclaimerr') {
+                // A manual refresh or an action taken here asks Reclaimerr afresh; the timer-driven one may reuse a few seconds' answer.
+                const answer = await loadOverview(!polled, LOG);
+                if (ticket !== loadTicket || !mounted || (lease && !lease.isCurrent())) return;
+                // A failed answer clears the sections instead of leaving an old one that looks current.
+                overview = answer;
+                if (overviewSlot) paintOverview(overviewSlot, overview, painter);
+            }
         } catch (err: unknown) {
             console.warn(LOG, 'could not load the list:', err);
             // Unknown is not "nothing": a failed first load says so; a failed reload keeps the last list.
@@ -615,7 +647,11 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
         void refresh();
         // A data poll: what is leaving changes on the server's schedule. Leaving the page stops it (the custom tab, the
         // Plugin Pages page and the navigation hook below call stopPolling).
-        pollTimer = setInterval(() => { void refresh(); }, POLL_MS);
+        pollTimer = setInterval(() => {
+            // Redrawing wipes a half-filled Approve form (note, date), and nobody is looking at a hidden tab.
+            if (!mounted || document.visibilityState === 'hidden' || openForms.size) return;
+            void refresh(true);
+        }, POLL_MS);
         // An action taken here or from the item menu (keep, change date) changes the list.
         window.addEventListener('je-leaving-soon-changed', onChanged);
     }

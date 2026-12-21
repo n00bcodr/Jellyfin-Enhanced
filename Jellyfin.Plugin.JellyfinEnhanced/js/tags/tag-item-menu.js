@@ -89,10 +89,10 @@
       icon.setAttribute("aria-hidden", "true");
       const body = document.createElement("div");
       body.className = "listItemBody actionsheetListItemBody";
-      const text = document.createElement("div");
-      text.className = "listItemBodyText actionSheetItemText";
-      text.textContent = JE.t("common_media_tags");
-      body.appendChild(text);
+      const text2 = document.createElement("div");
+      text2.className = "listItemBodyText actionSheetItemText";
+      text2.textContent = JE.t("common_media_tags");
+      body.appendChild(text2);
       button.append(icon, body);
       return button;
     }
@@ -170,7 +170,7 @@
   }
 
   // client/src/features/media-tags/editor/maintainerr-item-menu.css
-  var maintainerr_item_menu_default = ".je-mt-backdrop{position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.6);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:je-mt-fade .15s ease}\n@keyframes je-mt-fade{from{opacity:0}to{opacity:1}}\n.je-mt-dialog{--je-mt-accent:#00a4dc;background:linear-gradient(180deg,#252a2f,#1b1f23);color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:20px 22px 18px;max-width:460px;width:100%;box-shadow:0 18px 60px rgba(0,0,0,.65);font-size:15px;animation:je-mt-pop .18s ease}\n@keyframes je-mt-pop{from{transform:translateY(8px) scale(.98);opacity:0}to{transform:none;opacity:1}}\n.je-mt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}\n.je-mt-title{margin:0;font-size:1.3em;font-weight:600;display:flex;align-items:center;gap:12px}\n.je-mt-logo{width:34px;height:34px;object-fit:contain;flex:none}\n.je-mt-x{background:none;border:none;color:inherit;opacity:.65;cursor:pointer;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;padding:0}\n.je-mt-x:hover,.je-mt-x:focus-visible{opacity:1;background:rgba(255,255,255,.1);outline:none}\n.je-mt-current{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:16px}\n.je-mt-current .material-icons{color:var(--je-mt-accent);font-size:26px}\n.je-mt-hint{margin:0;font-weight:600}\n.je-mt-when{opacity:.7;font-size:.9em;margin-top:2px}\n.je-mt-section{margin-bottom:16px}\n.je-mt-quick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}\n.je-mt-button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:inherit;border-radius:10px;padding:9px 12px;cursor:pointer;font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s,transform .1s}\n.je-mt-button:hover,.je-mt-button:focus-visible{background:rgba(255,255,255,.16);outline:none}\n.je-mt-button:active{transform:scale(.97)}\n.je-mt-day{border-radius:999px;padding:9px 6px;font-weight:600;background:color-mix(in srgb,var(--je-mt-accent) 18%,transparent);border-color:color-mix(in srgb,var(--je-mt-accent) 45%,transparent)}\n.je-mt-day:hover,.je-mt-day:focus-visible{background:color-mix(in srgb,var(--je-mt-accent) 38%,transparent)}\n.je-mt-primary{background:var(--je-mt-accent);border-color:transparent;color:var(--je-mt-on-accent,#fff);font-weight:600;padding:9px 16px}\n.je-mt-primary:hover,.je-mt-primary:focus-visible{filter:brightness(1.12);background:var(--je-mt-accent)}\n.je-mt-custom{display:flex;align-items:flex-end;gap:10px}\n.je-mt-custom label{display:flex;flex-direction:column;gap:5px;flex:1}\n.je-mt-label,.je-mt-datelabel{font-size:.8em;opacity:.7;text-transform:uppercase;letter-spacing:.04em}\n.je-mt-input,.je-mt-date{background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 11px;font:inherit;width:100%;box-sizing:border-box;color-scheme:dark}\n.je-mt-input:focus,.je-mt-date:focus{border-color:var(--je-mt-accent);outline:none}\n.je-mt-preview{min-height:1.4em;margin:-4px 0 12px;text-align:center;font-size:.9em;color:var(--je-mt-accent);font-weight:600}\n@media (max-width:420px){.je-mt-quick{grid-template-columns:repeat(2,1fr)}}\n";
+  var maintainerr_item_menu_default = ".je-mt-backdrop{position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.6);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:je-mt-fade .15s ease}\n@keyframes je-mt-fade{from{opacity:0}to{opacity:1}}\n.je-mt-dialog{--je-mt-accent:#00a4dc;background:linear-gradient(180deg,#252a2f,#1b1f23);color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:20px 22px 18px;max-width:460px;width:100%;box-shadow:0 18px 60px rgba(0,0,0,.65);font-size:15px;animation:je-mt-pop .18s ease}\n@keyframes je-mt-pop{from{transform:translateY(8px) scale(.98);opacity:0}to{transform:none;opacity:1}}\n.je-mt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}\n.je-mt-title{margin:0;font-size:1.3em;font-weight:600;display:flex;align-items:center;gap:12px}\n.je-mt-logo{width:34px;height:34px;object-fit:contain;flex:none}\n.je-mt-x{background:none;border:none;color:inherit;opacity:.65;cursor:pointer;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;padding:0}\n.je-mt-x:hover,.je-mt-x:focus-visible{opacity:1;background:rgba(255,255,255,.1);outline:none}\n.je-mt-current{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:16px}\n.je-mt-current .material-icons{color:var(--je-mt-accent);font-size:26px}\n.je-mt-hint{margin:0;font-weight:600}\n.je-mt-when{opacity:.7;font-size:.9em;margin-top:2px}\n.je-mt-section{margin-bottom:16px}\n.je-mt-quick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}\n.je-mt-button{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:inherit;border-radius:10px;padding:9px 12px;cursor:pointer;font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s,transform .1s}\n.je-mt-button:hover,.je-mt-button:focus-visible{background:rgba(255,255,255,.16);outline:none}\n.je-mt-button:active{transform:scale(.97)}\n.je-mt-day{border-radius:999px;padding:9px 6px;font-weight:600;background:color-mix(in srgb,var(--je-mt-accent) 18%,transparent);border-color:color-mix(in srgb,var(--je-mt-accent) 45%,transparent)}\n.je-mt-day:hover,.je-mt-day:focus-visible{background:color-mix(in srgb,var(--je-mt-accent) 38%,transparent)}\n.je-mt-primary{background:var(--je-mt-accent);border-color:transparent;color:var(--je-mt-on-accent,#fff);font-weight:600;padding:9px 16px}\n.je-mt-primary:hover,.je-mt-primary:focus-visible{filter:brightness(1.12);background:var(--je-mt-accent)}\n.je-mt-custom{display:flex;align-items:flex-end;gap:10px}\n.je-mt-custom label,.je-mt-copylabel{display:flex;flex-direction:column;gap:5px;flex:1}\n.je-mt-label,.je-mt-datelabel,.je-mt-copytext{font-size:.8em;opacity:.7;text-transform:uppercase;letter-spacing:.04em}\n.je-mt-input,.je-mt-date,.je-mt-copy{background:rgba(0,0,0,.28);color:inherit;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 11px;font:inherit;width:100%;box-sizing:border-box;color-scheme:dark}\n.je-mt-input:focus,.je-mt-date:focus,.je-mt-copy:focus{border-color:var(--je-mt-accent);outline:none}\n.je-mt-preview{min-height:1.4em;margin:-4px 0 12px;text-align:center;font-size:.9em;color:var(--je-mt-accent);font-weight:600}\n@media (max-width:420px){.je-mt-quick{grid-template-columns:repeat(2,1fr)}}\n";
 
   // client/src/features/media-tags/editor/maintainerr-item-menu.ts
   var RequestError = class extends Error {
@@ -312,6 +312,11 @@
     function stateOf(value) {
       return export4(value) ? value : null;
     }
+    function copiesOf(value) {
+      if (!export4(value) || !Array.isArray(value.copies)) return null;
+      const copies = value.copies.flatMap((c) => export4(c) && typeof c.id === "number" && typeof c.name === "string" ? [{ id: c.id, name: c.name }] : []);
+      return { copies, guess: typeof value.guess === "number" ? value.guess : null };
+    }
     function daysLeft(deleteAt) {
       if (typeof deleteAt !== "number" || !Number.isFinite(deleteAt)) return null;
       const day = (ms) => {
@@ -364,7 +369,7 @@
       const [r = 0, g = 0, b = 0] = rgb;
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.55 ? "#10151a" : "#fff";
     }
-    function postpone(itemId, state, opener, mode = "postpone", mediaSourceId) {
+    function postpone(itemId, state, opener, mode = "postpone", mediaSourceId, copyInfo = null) {
       document.getElementById("je-mt-dialog")?.remove();
       JE.core.ui?.injectCss?.("je-maintainerr-menu", maintainerr_item_menu_default);
       const backdrop = document.createElement("div");
@@ -378,7 +383,7 @@
       const days = daysLeft(state.DeleteAt);
       const exact = exactDates();
       const tool = exact ? "reclaimerr" : "maintainerr";
-      dialog.innerHTML = `<div class="je-mt-head"><h2 id="je-mt-title" class="je-mt-title"><img class="je-mt-logo" alt="" width="34" height="34" /><span class="je-mt-titletext"></span></h2><button type="button" class="je-mt-x" aria-label="Close"><i class="material-icons" aria-hidden="true">close</i></button></div><div class="je-mt-current"><i class="material-icons" aria-hidden="true">event</i><div><p class="je-mt-hint"></p><div class="je-mt-when"></div></div></div><div class="je-mt-section"><div class="je-mt-quick"></div></div><div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-label"></span><input type="number" min="1" max="${MAX_DAYS}" step="1" inputmode="numeric" class="je-mt-input" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-apply"></button></div></div>` + (exact ? '<div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-datelabel"></span><input type="date" class="je-mt-date" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-applydate"></button></div></div>' : "") + '<div class="je-mt-preview" aria-live="polite"></div>';
+      dialog.innerHTML = '<div class="je-mt-head"><h2 id="je-mt-title" class="je-mt-title"><img class="je-mt-logo" alt="" width="34" height="34" /><span class="je-mt-titletext"></span></h2><button type="button" class="je-mt-x" aria-label="Close"><i class="material-icons" aria-hidden="true">close</i></button></div>' + (mode === "mark" && (copyInfo?.copies.length ?? 0) > 1 ? '<div class="je-mt-section"><label class="je-mt-copylabel"><span class="je-mt-copytext"></span><select class="je-mt-copy"></select></label></div>' : "") + `<div class="je-mt-current"><i class="material-icons" aria-hidden="true">event</i><div><p class="je-mt-hint"></p><div class="je-mt-when"></div></div></div><div class="je-mt-section"><div class="je-mt-quick"></div></div><div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-label"></span><input type="number" min="1" max="${MAX_DAYS}" step="1" inputmode="numeric" class="je-mt-input" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-apply"></button></div></div>` + (exact ? '<div class="je-mt-section"><div class="je-mt-custom"><label><span class="je-mt-datelabel"></span><input type="date" class="je-mt-date" /></label><button type="button" class="je-mt-button je-mt-primary je-mt-applydate"></button></div></div>' : "") + '<div class="je-mt-preview" aria-live="polite"></div>';
       const setText = (selector, value) => {
         const el = dialog.querySelector(selector);
         if (el) el.textContent = value;
@@ -403,11 +408,33 @@
         const accent = JE.themer?.getThemeVariables?.()?.primaryAccent;
         if (accent) {
           dialog.style.setProperty("--je-mt-accent", accent);
-          const text = onAccent(accent);
-          if (text) dialog.style.setProperty("--je-mt-on-accent", text);
+          const text2 = onAccent(accent);
+          if (text2) dialog.style.setProperty("--je-mt-on-accent", text2);
         }
       } catch {
       }
+      const copySelect = dialog.querySelector(".je-mt-copy");
+      if (copySelect && copyInfo) {
+        setText(".je-mt-copytext", JE.t("reclaimerr_copy_label"));
+        const add = (value, label) => {
+          const o = document.createElement("option");
+          o.value = value;
+          o.textContent = label;
+          copySelect.appendChild(o);
+        };
+        if (copyInfo.guess == null) add("", JE.t("reclaimerr_copy_choose"));
+        for (const c of copyInfo.copies) add(String(c.id), c.name);
+        add("all", JE.t("reclaimerr_copy_all"));
+        copySelect.value = copyInfo.guess == null ? "" : String(copyInfo.guess);
+      }
+      const copyPart = () => !copySelect ? {} : copySelect.value === "all" ? { allCopies: true } : { copyIds: [Number(copySelect.value)] };
+      const copyMissing = () => {
+        if (copySelect && copySelect.value === "") {
+          copySelect.focus();
+          return true;
+        }
+        return false;
+      };
       const quick = dialog.querySelector(".je-mt-quick");
       const input = dialog.querySelector(".je-mt-input");
       const shortDate2 = (ms) => new Date(ms).toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" });
@@ -440,10 +467,11 @@
       const markUndo = { path: "unmark", body: { itemId }, doneKey: "maintainerr_kept" };
       const version = mediaSourceId ? { mediaSourceId } : {};
       const run = (count) => {
+        if (mode === "mark" && copyMissing()) return;
         close();
         if (mode === "mark") {
           const at = new Date(Date.now() + (count ?? 30) * DAY_MS2).toISOString();
-          void act("mark", exact ? { itemId, date: at, ...version } : { itemId, ...version }, "maintainerr_marked", markUndo);
+          void act("mark", exact ? { itemId, date: at, ...version, ...copyPart() } : { itemId, ...version }, "maintainerr_marked", markUndo);
           return;
         }
         void act("postpone", count === null ? { itemId } : { itemId, days: count }, count === null ? "maintainerr_reset" : "maintainerr_postponed", null);
@@ -451,8 +479,9 @@
       const runDate = (day) => {
         const iso = dayToIso(day);
         if (!iso) return;
+        if (mode === "mark" && copyMissing()) return;
         close();
-        if (mode === "mark") void act("mark", { itemId, date: iso, ...version }, "maintainerr_marked", markUndo);
+        if (mode === "mark") void act("mark", { itemId, date: iso, ...version, ...copyPart() }, "maintainerr_marked", markUndo);
         else void act("postpone", { itemId, date: iso }, "maintainerr_postponed", null);
       };
       for (const count of QUICK_DAYS) {
@@ -580,9 +609,19 @@
         const mark = buildRow(scroller, ROWS.mark, "auto_delete", JE.t("maintainerr_mark"));
         mark.addEventListener("click", () => {
           setTimeout(() => {
-            const version = pickedVersion(opener);
-            if (exact) postpone(itemId, current, opener, "mark", version.mediaSourceId);
-            else void act("mark", { itemId, ...version }, "maintainerr_marked", { path: "unmark", body: { itemId }, doneKey: "maintainerr_kept" });
+            void (async () => {
+              const version = pickedVersion(opener);
+              let copyInfo = null;
+              if (exact && (type === "Series" || type === "Season")) {
+                try {
+                  copyInfo = copiesOf(await request("GET", `item/${itemId}/copies`));
+                } catch (err) {
+                  console.warn(LOG2, "could not read the copies:", err);
+                }
+              }
+              if (exact) postpone(itemId, current, opener, "mark", version.mediaSourceId, copyInfo);
+              else void act("mark", { itemId, ...version }, "maintainerr_marked", { path: "unmark", body: { itemId }, doneKey: "maintainerr_kept" });
+            })();
           }, 0);
         });
         rows.push(mark);
@@ -625,7 +664,98 @@
   }
 
   // client/src/features/media-tags/leaving-soon/leaving-soon-page.css
-  var leaving_soon_page_default = ".je-ls { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }\n.je-ls-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }\n.je-ls-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.6em; font-weight: 500; }\n.je-ls-heading { display: inline-flex; align-items: baseline; gap: 10px; }\n.je-ls-count { opacity: .65; font-size: .55em; font-weight: 400; }\n.je-ls-spacer { flex: 1; }\n.je-ls-pills { display: flex; gap: 8px; }\n.je-ls-pill, .je-ls-btn { border: 1px solid rgba(128,128,128,.4); background: rgba(128,128,128,.16); color: inherit; border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit; font-size: .9em; }\n.je-ls-btn { border-radius: 6px; padding: 5px 10px; font-size: .85em; }\n.je-ls-pill:hover, .je-ls-btn:hover, .je-ls-pill:focus-visible, .je-ls-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }\n.je-ls-refresh { background: none; border: none; cursor: pointer; color: inherit; opacity: .75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }\n.je-ls-refresh:hover, .je-ls-refresh:focus-visible { background: rgba(128,128,128,.2); opacity: 1; outline: none; }\n.je-ls-refresh .material-icons { font-size: 22px; }\n.je-ls-refresh.spin .material-icons { animation: je-ls-spin .6s ease; }\n@keyframes je-ls-spin { to { transform: rotate(360deg); } }\n.je-ls-icon-btn { width: 36px; height: 36px; box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; background: rgba(128,128,128,.16); padding: 0; flex: none; transition: background .15s, border-color .15s, color .15s; }\n.je-ls-icon-btn:hover, .je-ls-icon-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }\n.je-ls-icon-btn[disabled] { opacity: .5; cursor: default; }\n.je-ls-icon-btn .material-icons { font-size: 20px; line-height: 1; }\n.je-ls-icon-btn.approve, .je-ls-icon-btn.keep { color: #3fbf6a; border-color: rgba(63,191,106,.55); }\n.je-ls-icon-btn.deny { color: #ef5350; border-color: rgba(239,83,80,.55); }\n.je-ls-icon-btn.date { color: var(--je-ls-accent, #00a4dc); border-color: rgba(0,164,220,.55); }\n.je-ls-icon-btn.approve:hover, .je-ls-icon-btn.approve:focus-visible, .je-ls-icon-btn.keep:hover, .je-ls-icon-btn.keep:focus-visible { background: #2e9d4f; border-color: #2e9d4f; color: #fff; }\n.je-ls-icon-btn.deny:hover, .je-ls-icon-btn.deny:focus-visible { background: #d03a3a; border-color: #d03a3a; color: #fff; }\n.je-ls-icon-btn.date:hover, .je-ls-icon-btn.date:focus-visible { background: var(--je-ls-accent, #00a4dc); border-color: transparent; color: #fff; }\n.je-ls-pill.active { background: rgba(128,128,128,.34); border-color: var(--je-ls-accent, #00a4dc); font-weight: 600; }\n.je-ls-btn[disabled] { opacity: .5; cursor: default; }\n.je-ls-btn.danger { background: #d03a3a; border-color: transparent; color: #fff; }\n/* Cards: the Requests page's layout (poster left, details right), one column on a phone. */\n.je-ls-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1.1em; }\n.je-ls-card { display: flex; gap: 1em; padding: 1em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }\n.je-ls-poster { position: relative; width: 80px; height: 120px; flex: none; border-radius: .5em; overflow: hidden; background: rgba(128,128,128,.18); cursor: pointer; }\n.je-ls-poster.plain { cursor: default; }\n.je-ls-poster img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }\n.je-ls-poster .je-ls-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2.2em; opacity: .35; }\n.je-ls-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .3em; }\n.je-ls-head { display: flex; align-items: baseline; gap: .4em; min-width: 0; }\n.je-ls-name { font-weight: 600; line-height: 1.25; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }\n.je-ls-name.plain { cursor: default; }\n.je-ls-year { opacity: .65; font-size: .85em; flex: none; }\n.je-ls-sub { opacity: .7; font-size: .85em; overflow-wrap: anywhere; }\n.je-ls-note { font-style: italic; }\n.je-ls-badges { display: flex; gap: .4em; flex-wrap: wrap; align-items: center; }\n.je-ls-chip, .je-ls-scope { display: inline-block; padding: .18em .6em; border-radius: 999px; font-size: .68em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; line-height: 1.4; color: #fff; background: rgba(90,90,90,.85); }\n.je-ls-scope { background: rgba(128,128,128,.28); color: inherit; text-transform: none; font-weight: 600; }\n.je-ls-chip.warn { background: #c77c0a; }\n.je-ls-chip.urgent { background: #c62828; }\n.je-ls-chip.ok { background: #2e7d32; }\n.je-ls-chip.soon { background: rgba(0,164,220,.85); }\n.je-ls-actions, .je-ls-reqactions { margin-top: auto; padding-top: .4em; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }\n.je-ls-reqactions:has(.je-ls-warn) { flex-direction: column; align-items: stretch; gap: 8px; }\n.je-ls-warn { font-size: .82em; line-height: 1.3; color: #ef7a6c; }\n.je-ls-confirm { display: flex; gap: 6px; flex-wrap: wrap; }\n.je-ls-note-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(128,128,128,.45); background: rgba(128,128,128,.12); color: inherit; font: inherit; font-size: .85em; }\n.je-ls-who { display: flex; align-items: center; gap: 6px; font-size: .88em; opacity: .9; flex-wrap: wrap; }\n.je-ls-avatar { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--je-ls-accent, #00a4dc); color: #fff; font-size: .75em; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }\n.je-ls-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }\n.je-ls-err { font-size: .82em; color: #ef7a6c; overflow-wrap: anywhere; }\n.je-ls-section { margin-top: 34px; }\n.je-ls-section h3 { margin: 0 0 12px; font-size: 1.15em; font-weight: 500; display: flex; align-items: center; gap: 8px; }\n.je-ls-notice { padding: 10px 12px; border-radius: 8px; background: rgba(199,124,10,.18); font-size: .9em; margin-top: 24px; }\n.je-ls-empty { opacity: .7; padding: 40px 0; text-align: center; }\n@media (max-width: 600px) {\n  .je-ls-top { gap: 10px; }\n  .je-ls-title { flex: 1 0 100%; }\n  .je-ls-pills { order: 1; }\n  .je-ls-spacer { order: 2; }\n  .je-ls-refresh { order: 3; }\n  .je-ls-grid { grid-template-columns: minmax(0, 1fr); gap: .8em; }\n  .je-ls-card { padding: .8em; gap: .8em; }\n  .je-ls-poster { width: 72px; height: 108px; }\n}\n";
+  var leaving_soon_page_default = ".je-ls { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }\n.je-ls-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }\n.je-ls-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.6em; font-weight: 500; }\n.je-ls-heading { display: inline-flex; align-items: baseline; gap: 10px; }\n.je-ls-count { opacity: .65; font-size: .55em; font-weight: 400; }\n.je-ls-spacer { flex: 1; }\n.je-ls-pills { display: flex; gap: 8px; }\n.je-ls-pill, .je-ls-btn { border: 1px solid rgba(128,128,128,.4); background: rgba(128,128,128,.16); color: inherit; border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit; font-size: .9em; }\n.je-ls-btn { border-radius: 6px; padding: 5px 10px; font-size: .85em; }\n.je-ls-pill:hover, .je-ls-btn:hover, .je-ls-pill:focus-visible, .je-ls-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }\n.je-ls-refresh { background: none; border: none; cursor: pointer; color: inherit; opacity: .75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }\n.je-ls-refresh:hover, .je-ls-refresh:focus-visible { background: rgba(128,128,128,.2); opacity: 1; outline: none; }\n.je-ls-refresh .material-icons { font-size: 22px; }\n.je-ls-refresh.spin .material-icons { animation: je-ls-spin .6s ease; }\n@keyframes je-ls-spin { to { transform: rotate(360deg); } }\n.je-ls-icon-btn { width: 36px; height: 36px; box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; background: rgba(128,128,128,.16); padding: 0; flex: none; transition: background .15s, border-color .15s, color .15s; }\n.je-ls-icon-btn:hover, .je-ls-icon-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }\n.je-ls-icon-btn[disabled] { opacity: .5; cursor: default; }\n.je-ls-icon-btn .material-icons { font-size: 20px; line-height: 1; }\n.je-ls-icon-btn.approve, .je-ls-icon-btn.keep { color: #3fbf6a; border-color: rgba(63,191,106,.55); }\n.je-ls-icon-btn.deny { color: #ef5350; border-color: rgba(239,83,80,.55); }\n.je-ls-icon-btn.date { color: var(--je-ls-accent, #00a4dc); border-color: rgba(0,164,220,.55); }\n.je-ls-icon-btn.approve:hover, .je-ls-icon-btn.approve:focus-visible, .je-ls-icon-btn.keep:hover, .je-ls-icon-btn.keep:focus-visible { background: #2e9d4f; border-color: #2e9d4f; color: #fff; }\n.je-ls-icon-btn.deny:hover, .je-ls-icon-btn.deny:focus-visible { background: #d03a3a; border-color: #d03a3a; color: #fff; }\n.je-ls-icon-btn.date:hover, .je-ls-icon-btn.date:focus-visible { background: var(--je-ls-accent, #00a4dc); border-color: transparent; color: #fff; }\n.je-ls-pill.active { background: rgba(128,128,128,.34); border-color: var(--je-ls-accent, #00a4dc); font-weight: 600; }\n.je-ls-btn[disabled] { opacity: .5; cursor: default; }\n.je-ls-btn.danger { background: #d03a3a; border-color: transparent; color: #fff; }\n/* Cards: the Requests page's layout (poster left, details right), one column on a phone. */\n.je-ls-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1.1em; }\n.je-ls-card { display: flex; gap: 1em; padding: 1em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }\n.je-ls-poster { position: relative; width: 80px; height: 120px; flex: none; border-radius: .5em; overflow: hidden; background: rgba(128,128,128,.18); cursor: pointer; }\n.je-ls-poster.plain { cursor: default; }\n.je-ls-poster img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }\n.je-ls-poster .je-ls-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2.2em; opacity: .35; }\n.je-ls-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .3em; }\n.je-ls-head { display: flex; align-items: baseline; gap: .4em; min-width: 0; }\n.je-ls-name { font-weight: 600; line-height: 1.25; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }\n.je-ls-name.plain { cursor: default; }\n.je-ls-year { opacity: .65; font-size: .85em; flex: none; }\n.je-ls-sub { opacity: .7; font-size: .85em; overflow-wrap: anywhere; }\n.je-ls-note { font-style: italic; }\n.je-ls-badges { display: flex; gap: .4em; flex-wrap: wrap; align-items: center; }\n.je-ls-chip, .je-ls-scope { display: inline-block; padding: .18em .6em; border-radius: 999px; font-size: .68em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; line-height: 1.4; color: #fff; background: rgba(90,90,90,.85); }\n.je-ls-scope { background: rgba(128,128,128,.28); color: inherit; text-transform: none; font-weight: 600; }\n.je-ls-chip.warn { background: #c77c0a; }\n.je-ls-chip.urgent { background: #c62828; }\n.je-ls-chip.ok { background: #2e7d32; }\n.je-ls-chip.soon { background: rgba(0,164,220,.85); }\n.je-ls-actions, .je-ls-reqactions { margin-top: auto; padding-top: .4em; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }\n.je-ls-reqactions:has(.je-ls-warn) { flex-direction: column; align-items: stretch; gap: 8px; }\n.je-ls-warn { font-size: .82em; line-height: 1.3; color: #ef7a6c; }\n.je-ls-confirm { display: flex; gap: 6px; flex-wrap: wrap; }\n.je-ls-note-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(128,128,128,.45); background: rgba(128,128,128,.12); color: inherit; font: inherit; font-size: .85em; }\n.je-ls-who { display: flex; align-items: center; gap: 6px; font-size: .88em; opacity: .9; flex-wrap: wrap; }\n.je-ls-avatar { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--je-ls-accent, #00a4dc); color: #fff; font-size: .75em; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }\n.je-ls-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }\n.je-ls-err { font-size: .82em; color: #ef7a6c; overflow-wrap: anywhere; }\n.je-ls-rows { display: flex; flex-direction: column; gap: .5em; }\n.je-ls-row { display: flex; align-items: center; gap: .4em .8em; flex-wrap: wrap; padding: .6em .8em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }\n.je-ls-row .je-ls-name { flex: 1 1 14em; }\n.je-ls-row .je-ls-sub { flex: 1 1 100%; }\n.je-ls-section { margin-top: 34px; }\n.je-ls-section h3 { margin: 0 0 12px; font-size: 1.15em; font-weight: 500; display: flex; align-items: center; gap: 8px; }\n.je-ls-notice { padding: 10px 12px; border-radius: 8px; background: rgba(199,124,10,.18); font-size: .9em; margin-top: 24px; }\n.je-ls-empty { opacity: .7; padding: 40px 0; text-align: center; }\n@media (max-width: 600px) {\n  .je-ls-top { gap: 10px; }\n  .je-ls-title { flex: 1 0 100%; }\n  .je-ls-pills { order: 1; }\n  .je-ls-spacer { order: 2; }\n  .je-ls-refresh { order: 3; }\n  .je-ls-grid { grid-template-columns: minmax(0, 1fr); gap: .8em; }\n  .je-ls-card { padding: .8em; gap: .8em; }\n  .je-ls-poster { width: 72px; height: 108px; }\n}\n";
+
+  // client/src/features/media-tags/leaving-soon/leaving-soon-overview.ts
+  var records = (value) => Array.isArray(value) ? value.filter(export4) : [];
+  var text = (value) => typeof value === "string" ? value : "";
+  var num = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  function overviewOf(value) {
+    const data = export4(value) ? value : {};
+    return {
+      problems: Array.isArray(data.problems) ? data.problems.filter((p) => typeof p === "string" && p !== "") : [],
+      held: records(data.held).map((h) => ({
+        kind: text(h.kind),
+        title: text(h.title),
+        year: num(h.year),
+        scope: text(h.scope) || null,
+        seasonNumber: num(h.seasonNumber),
+        episodeNumber: num(h.episodeNumber),
+        state: text(h.state),
+        reasons: records(h.reasons).map((r) => ({ code: text(r.code), seasonNumber: num(r.seasonNumber), episodeNumber: num(r.episodeNumber) })),
+        error: text(h.error) || null,
+        size: num(h.size),
+        itemId: text(h.itemId) || null
+      })),
+      removed: records(data.removed).map((r) => ({
+        action: text(r.action),
+        at: text(r.at) || null,
+        title: text(r.title),
+        seasonNumber: num(r.seasonNumber),
+        episodeNumber: num(r.episodeNumber),
+        version: r.version === true
+      }))
+    };
+  }
+  async function loadOverview(fresh, log) {
+    try {
+      const client = export0();
+      return overviewOf(await client.ajax({ type: "GET", url: client.getUrl("JellyfinEnhanced/reclaimerr/overview") + (fresh ? "?fresh=true" : ""), dataType: "json" }));
+    } catch (err) {
+      console.debug(log, "could not load the holds and removals:", err);
+      return null;
+    }
+  }
+  function holdText(reason, p) {
+    const key = `leavingsoon_hold_${reason.code}`;
+    const said = p.t(key);
+    const base = said && said !== key ? said : p.t("leavingsoon_hold_unknown");
+    const where = reason.episodeNumber != null && reason.seasonNumber != null ? p.t("leavingsoon_scope_episode", { season: reason.seasonNumber, episode: reason.episodeNumber }) : reason.seasonNumber != null ? p.t("leavingsoon_scope_season", { season: reason.seasonNumber }) : "";
+    return where ? `${base} (${where})` : base;
+  }
+  function overviewRow(p, title, itemId, year, chipText, chipLevel, details) {
+    const el = document.createElement("div");
+    el.className = "je-ls-row";
+    el.innerHTML = `<div class="je-ls-name${itemId ? "" : " plain"}"${itemId ? ' role="link" tabindex="0"' : ""} title="${p.esc(title)}">${p.esc(title)}</div>` + (year ? `<span class="je-ls-year">(${p.esc(year)})</span>` : "") + `<span class="je-ls-chip ${p.esc(chipLevel)}">${p.esc(chipText)}</span>` + (details.length ? `<div class="je-ls-sub">${p.esc(details.join(" · "))}</div>` : "");
+    if (itemId) p.linkTo(el, itemId);
+    return el;
+  }
+  function rowsSection(p, icon, title, rows) {
+    const sec = document.createElement("div");
+    sec.className = "je-ls-section";
+    sec.innerHTML = `<h3><span class="material-icons" aria-hidden="true">${p.esc(icon)}</span>${p.esc(title)}</h3>`;
+    const list = document.createElement("div");
+    list.className = "je-ls-rows";
+    list.append(...rows);
+    sec.appendChild(list);
+    return sec;
+  }
+  function paintOverview(host, overview, p) {
+    host.textContent = "";
+    if (!overview) return;
+    for (const problem of overview.problems) {
+      const note = document.createElement("div");
+      note.className = "je-ls-notice";
+      note.textContent = p.t("leavingsoon_overview_problem", { reason: problem });
+      host.appendChild(note);
+    }
+    if (overview.held.length) {
+      host.appendChild(rowsSection(p, "pause_circle", p.t("leavingsoon_held_title", { count: overview.held.length }), overview.held.map((h) => {
+        const scope = h.scope === "version" ? p.t("leavingsoon_scope_version") : h.kind === "schedule" ? p.scopeLabel(h) : "";
+        const details = [scope, ...h.reasons.map((r) => holdText(r, p)), h.error ?? "", p.formatSize(h.size)].filter(Boolean);
+        const failed = h.state === "failed";
+        return overviewRow(p, h.title, h.itemId, h.year, p.t(failed ? "leavingsoon_held_failed" : "leavingsoon_held_blocked"), failed ? "urgent" : "warn", details);
+      })));
+    }
+    if (overview.removed.length) {
+      host.appendChild(rowsSection(p, "history", p.t("leavingsoon_removed_title", { count: overview.removed.length }), overview.removed.map((r) => {
+        const scope = r.version ? p.t("leavingsoon_scope_version") : p.scopeLabel({ ...r, scope: r.episodeNumber != null ? "episode" : r.seasonNumber != null ? "season" : "" });
+        const details = [scope, r.at ? p.relativeDate(r.at) : ""].filter(Boolean);
+        const moved = r.action === "moved";
+        return overviewRow(p, r.title, null, null, p.t(moved ? "leavingsoon_removed_moved" : "leavingsoon_removed_deleted"), moved ? "soon" : "ok", details);
+      })));
+    }
+  }
 
   // client/src/features/media-tags/leaving-soon/leaving-soon-page.ts
   var LOG = "🪼 Jellyfin Enhanced: Leaving Soon:";
@@ -672,12 +802,12 @@
     return null;
   }
   function paintPopups(select, dateInput) {
-    const text = parseColour(getComputedStyle(select).color);
-    const light = !!text && brightness(text) > 140;
+    const text2 = parseColour(getComputedStyle(select).color);
+    const light = !!text2 && brightness(text2) > 140;
     const surface = opaqueSurface(select);
-    const readable = !!text && !!surface && Math.abs(brightness(text) - brightness(surface)) > 90;
+    const readable = !!text2 && !!surface && Math.abs(brightness(text2) - brightness(surface)) > 90;
     const bg = readable && surface ? `rgb(${surface[0]}, ${surface[1]}, ${surface[2]})` : light ? "#2b2b2b" : "#ffffff";
-    const fg = readable && text ? `rgb(${text[0]}, ${text[1]}, ${text[2]})` : light ? "#f2f2f2" : "#1a1a1a";
+    const fg = readable && text2 ? `rgb(${text2[0]}, ${text2[1]}, ${text2[2]})` : light ? "#f2f2f2" : "#1a1a1a";
     for (const el of [select, dateInput]) if (el) el.style.colorScheme = light ? "dark" : "light";
     for (const option of select.options) {
       option.style.backgroundColor = bg;
@@ -696,9 +826,9 @@
     return path.startsWith("/") ? `https://image.tmdb.org/t/p/w185${path}` : null;
   }
   function requesterNote(note) {
-    const text = (note ?? "").trim();
-    if (/^(?:Approved|Denied) by .+ in Jellyfin$/.test(text)) return "";
-    return text.replace(/ \((?:Approved|Denied) by [^()]+ in Jellyfin\)$/, "");
+    const text2 = (note ?? "").trim();
+    if (/^(?:Approved|Denied) by .+ in Jellyfin$/.test(text2)) return "";
+    return text2.replace(/ \((?:Approved|Denied) by [^()]+ in Jellyfin\)$/, "");
   }
   function navigateToItem(itemId) {
     if (!itemId) return;
@@ -719,8 +849,11 @@
     let filter = "all";
     let spinUntil = 0;
     let loadTicket = 0;
+    const openForms = /* @__PURE__ */ new Set();
     let drawnHost = null;
     let requestSource = null;
+    let overview = null;
+    let overviewSlot = null;
     const t = (key, params) => {
       try {
         return JE.t(key, params);
@@ -866,6 +999,7 @@
       if (actions) {
         const box = actions;
         const showChoice = () => {
+          openForms.delete(box);
           box.textContent = "";
           const ok = iconButton("approve", "check", t("leavingsoon_approve"));
           const no = iconButton("deny", "close", t("leavingsoon_deny"));
@@ -877,6 +1011,7 @@
         };
         const deleteText = scope ? t("leavingsoon_confirm_delete_scope", { scope }) : t("leavingsoon_confirm_delete");
         const showConfirm = () => {
+          openForms.add(box);
           box.textContent = "";
           const warn = document.createElement("div");
           warn.className = "je-ls-warn";
@@ -941,6 +1076,7 @@
       }
       return el;
     }
+    const painter = { t, esc, scopeLabel, relativeDate, formatSize, linkTo };
     function section(icon, title, rows, admin, data) {
       const sec = document.createElement("div");
       sec.className = "je-ls-section";
@@ -1006,6 +1142,7 @@
       return top;
     }
     function draw(host, data) {
+      openForms.clear();
       host.textContent = "";
       requestSource = data.source;
       const root = document.createElement("div");
@@ -1032,16 +1169,30 @@
       }
       if (data.admin && data.requests.length) root.appendChild(section("inbox", t("leavingsoon_requests_title", { count: data.requests.length }), data.requests, true, data));
       if (!data.admin && data.mine.length) root.appendChild(section("outbox", t("leavingsoon_my_requests"), data.mine, false));
+      if (!(data.admin && data.provider === "reclaimerr")) overview = null;
+      const overviewHost = document.createElement("div");
+      overviewHost.className = "je-ls-overview";
+      paintOverview(overviewHost, overview, painter);
+      root.appendChild(overviewHost);
+      overviewSlot = overviewHost;
       host.appendChild(root);
       drawnHost = host;
     }
-    async function refresh() {
+    async function refresh(polled = false) {
       if (!mounted) return;
       const ticket = ++loadTicket;
       const lease = JE.session?.createLease?.();
       try {
         const data = await load();
-        if (ticket === loadTicket && mounted && (!lease || lease.isCurrent())) draw(mounted, data);
+        if (ticket !== loadTicket || !mounted || lease && !lease.isCurrent()) return;
+        if (polled && openForms.size) return;
+        draw(mounted, data);
+        if (data.admin && data.provider === "reclaimerr") {
+          const answer = await loadOverview(!polled, LOG);
+          if (ticket !== loadTicket || !mounted || lease && !lease.isCurrent()) return;
+          overview = answer;
+          if (overviewSlot) paintOverview(overviewSlot, overview, painter);
+        }
       } catch (err) {
         console.warn(LOG, "could not load the list:", err);
         if (ticket === loadTicket && mounted && drawnHost !== mounted) mounted.textContent = t("leavingsoon_unavailable");
@@ -1066,7 +1217,8 @@
       host.textContent = t("leavingsoon_loading");
       void refresh();
       pollTimer = setInterval(() => {
-        void refresh();
+        if (!mounted || document.visibilityState === "hidden" || openForms.size) return;
+        void refresh(true);
       }, POLL_MS);
       window.addEventListener("je-leaving-soon-changed", onChanged);
     }

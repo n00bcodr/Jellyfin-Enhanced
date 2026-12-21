@@ -54,8 +54,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
     /// A quality chip such as "4K", "HDR10", "Dolby Vision", "HEVC", "Atmos 7.1".
     /// <paramref name="Label"/> is the exact text the web shows; <paramref name="Category"/> is the web's
     /// quality category key (resolution, source, dynamicRange, specialFormat, videoCodec, audioInfo).
+    /// <paramref name="Image"/> is the key (slug@version) of the administrator's image drawn instead of the text (#958).
     /// </summary>
-    public sealed record QualityTag(string Label, string Category, string? DisplayText = null) : PosterTag;
+    public sealed record QualityTag(string Label, string Category, string? DisplayText = null, string? Image = null) : PosterTag;
 
     /// <summary>A genre chip. <paramref name="Icon"/> is the Material Symbols glyph name the web uses.</summary>
     public sealed record GenreTag(string Genre, string Icon) : PosterTag;

@@ -122,3 +122,15 @@ test('an answer that arrives after the page was dropped is not drawn', async (t)
   assert.equal(out.textContent, '');
   assert.equal(out.style.display, 'none');
 });
+
+// Upstream c917329b: on the token path (Reclaimerr 0.6.25 with delete_requests:create) the audit skips the sign-in checks and says
+// so in `notes`. A note is drawn under the summary, apart from the Setup card, and the result still reads as clean.
+test('a note from the audit is said under the summary, not as a setup problem', async (t) => {
+  const note = 'Users\' requests for a whole movie or series go through the API token, so the trusted-proxy sign-in was not checked.';
+  const h = await boot(t, { version: '0.6.25', requestsEnabled: true, issues: [], notes: [note], users: [user('Teken', 'Teken')] });
+  const out = await h.run();
+  assert.equal(out.querySelector('.je-audit-summary-title').textContent, 'All 1 user(s) are set up. Reclaimerr 0.6.25.');
+  assert.deepEqual(Array.from(out.querySelectorAll('.je-audit-note > div'), (d) => d.textContent), [note]);
+  assert.equal(out.querySelectorAll('.je-audit-card').length, 0, 'no Setup card');
+  assert.deepEqual(Array.from(h.document.querySelectorAll('#reclaimerrAuditResult--mirror .je-audit-note > div'), (d) => d.textContent), [note]);
+});

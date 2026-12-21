@@ -41,7 +41,7 @@ Seerr adds movies and series you can request alongside Jellyfin's own search res
   <figcaption>The demonstration stops before submission.</figcaption>
 </figure>
 
-To show only Seerr results, double-click or double-tap the active Seerr icon. With the active icon focused, you can also press ++enter++ or ++space++ to toggle this mode. You need a linked account.
+Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to your server's custom branding icon (Media branding upload), or the Jellyfin logo when none is set. With the icon focused, ++enter++ or ++space++ does the same. A new search returns to mixed results. You need a linked account.
 
 To narrow results by year, search for `Title (YYYY)`, including the closing parenthesis.
 
@@ -242,6 +242,8 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
+    On TV layouts, a TV app cannot open another site, so the IMDb, TMDB, TheTVDB, Rotten Tomatoes, Trakt, Letterboxd and SIMKL links and rating badges open a QR code to scan with a phone instead. Links to other pages are shown as text. A trailer that is not a valid web link is listed as unavailable.
+
     On a title protected by Spoiler Guard, More Info and result cards follow your [Spoiler Guard settings](../spoiler-guard/spoiler-guard-features.md#what-spoiler-guard-protects), wherever you open them from. External links in More Info, such as **View on Seerr**, lead to the unprotected pages on those sites.
 
     The modal's **Streaming** section is independent of poster icons. With TMDB configured, it shows up to six unique subscription providers using your per-user Elsewhere region, then the server region (US by default). If the selected region is absent from supplied data, it tries US and then the first supplied region. See [provider settings](seerr-settings.md#streaming-providers).
@@ -434,6 +436,28 @@ There is no separate setting. Active search/discovery/page settings and their ex
 JE applies your Jellyfin parental policy to protected Seerr browsing and request paths. You do not need a separate JE switch.
 
 **How to use:** Configure the user's parental policy in Jellyfin.
+
+**Ignore library tags when browsing Seerr**
+
+A requester tag such as `JE Arr Tag: 42-alice` can restrict Alice's library to her approved movies.
+TMDB keywords do not identify requesters. If this is Alice's only allowed tag, JE can hide every Seerr result.
+
+In **Seerr → Search & Requests → Ignore matching allowed tags for Seerr**, enter one .NET regular expression per line.
+For example, these patterns match numeric requester tags and internal library tags.
+
+```regex
+^JE Arr Tag: \d+-.+$
+^library:(movies|series)-\d+$
+```
+
+Choose **Save**. JE ignores case, trims spaces around each line, and skips blank lines. Use `^` and `$` to match the entire tag.
+If any line is not a valid pattern, JE ignores every pattern, applies every allowed tag, and names the line in the server log.
+Clear the field and choose **Save** to use every allowed tag again.
+
+The patterns apply to every viewer across all of JE's Seerr and TMDB parental checks: searches, discovery, title details, manual requests, and the TMDB lookups behind them.
+If Alice also has the allowed tag `family`, JE still requires that keyword.
+If all her allowed tags match a pattern, JE requires no keyword. A broad pattern such as `.*` removes that requirement for everyone.
+Blocked tags, rating limits, unrated rules, and Jellyfin library access still apply.
 
 ??? info "How it works"
 
@@ -661,7 +685,8 @@ The Seerr search icon shows whether your connection and account link are working
 
 | Icon | State | Meaning |
 | :---: | --- | --- |
-| <img alt="Active Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #000);" /> | Active | Connected and linked. Tooltip: **Seerr is active** followed by **Double-click to show only Seerr results**, or **Double-click to show all results** in Seerr-only mode. |
+| <img alt="Active Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #000);" /> | Active | Connected and linked. Tooltip: **Seerr is active** followed by **Double-click to show only Seerr results**. In Seerr-only mode: **Showing Seerr results only**, **Double-click to show only library results**. |
+| <img alt="Library results only" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/jellyfin.svg" style="width:30px;height:50px;filter:drop-shadow(2px 2px 6px #3b82f6);" /> | Library only | Seerr results are hidden. Tooltip: **Showing library results only**, **Double-click to show all results**. |
 | <img alt="Seerr user not found" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:hue-rotate(125deg) brightness(100%);" /> | Unlinked | Hue-shifted icon; tooltip **User not found on Seerr**. Check import/linkage and **Blocked Users**. |
 | <img alt="Inactive Seerr connection" src="https://cdn.jsdelivr.net/gh/selfhst/icons/svg/seerr.svg" style="width:30px;height:50px;filter:grayscale(1);opacity:.8;" /> | Inactive | Grayscale icon; tooltip **Seerr is not connected.** Check integration and server connectivity. |
 

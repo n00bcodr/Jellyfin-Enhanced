@@ -127,9 +127,8 @@
     "X1 render": 1
   },
   "client/src/features/media-tags/admin/sections/layout.ts": {
-    "X1 capOf": 2,
     "X1 groupSettingsLink": 1,
-    "X1 rowHtml": 6
+    "X1 rowHtml": 4
   },
   "client/src/features/media-tags/admin/sections/overview.ts": {
     "X1 render": 2

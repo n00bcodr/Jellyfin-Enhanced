@@ -17,6 +17,8 @@ export function createSpoiler(m: SpoilerDeps) {
         var _spoilerAutoEnableLibrariesRaw = '';
 
         var _spoilerAutoEnableLibrariesRendered = false;
+        // The latest library request: an older answer, success or failure, is ignored.
+        var _spoilerAutoEnableLibrariesRequest = 0;
 
         /**
          * Renders the Spoiler Guard auto-enable library allow-list as one
@@ -30,8 +32,10 @@ export function createSpoiler(m: SpoilerDeps) {
             if (!host) return;
             _spoilerAutoEnableLibrariesRaw = String(selectedRaw || '');
             _spoilerAutoEnableLibrariesRendered = false;
+            var request = ++_spoilerAutoEnableLibrariesRequest;
             var selected = _spoilerAutoEnableLibrariesRaw.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
             ApiClient.getJSON(ApiClient.getUrl('Library/VirtualFolders')).then(function (folders) {
+                if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '';
                 var eligible = asObjects(folders).filter(function (f) {
                     var t = text(f.CollectionType).toLowerCase();
@@ -60,12 +64,25 @@ export function createSpoiler(m: SpoilerDeps) {
                     host.appendChild(wrap);
                 });
                 if (!eligible.length) {
-                    host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found.</div>';
+                    // Left unrendered: an empty answer must not save as "every library".
+                    host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found. Saving keeps the current selection.</div>';
+                    return;
                 }
                 // Ids saved earlier whose library has since been deleted: the
                 // server can't match them (so, if they were the only ones,
                 // nothing auto-enables) until the admin saves again.
                 var stale = selected.filter(function (id) { return !known[id]; });
+                if (stale.length > 0 && stale.length === selected.length) {
+                    var gone = document.createElement('div');
+                    gone.className = 'fieldDescription';
+                    gone.textContent = 'None of the previously selected libraries exist any more, so nothing is switched on automatically. Tick libraries to change that.';
+                    host.appendChild(gone);
+                    // Nothing ticked is stored as "every library", so the stored value stays until a box is changed.
+                    host.querySelectorAll<HTMLInputElement>('input.spoilerAutoEnableLibrary').forEach(function (box) {
+                        box.addEventListener('change', function () { _spoilerAutoEnableLibrariesRendered = true; }, { signal: lifecycle.signal });
+                    });
+                    return;
+                }
                 if (stale.length) {
                     var note = document.createElement('div');
                     note.className = 'fieldDescription';
@@ -76,6 +93,7 @@ export function createSpoiler(m: SpoilerDeps) {
                 }
                 _spoilerAutoEnableLibrariesRendered = true;
             }).catch(function () {
+                if (request !== _spoilerAutoEnableLibrariesRequest) return;
                 host.innerHTML = '<div class="fieldDescription">Could not load the library list. Saving keeps the current selection.</div>';
             });
         }

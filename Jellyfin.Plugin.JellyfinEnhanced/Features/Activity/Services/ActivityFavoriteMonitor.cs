@@ -34,8 +34,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services
             {
                 // Playback events are frequent and never toggle favorites.
                 // Filter before touching the shared JSON file, including for
-                // items that have never been favorited. These reasons exist
-                // on both Jellyfin 10.11 and 12.
+                // items that have never been favorited.
                 if (e.SaveReason != UserDataSaveReason.UpdateUserRating
                     && e.SaveReason != UserDataSaveReason.UpdateUserData
                     && e.SaveReason != UserDataSaveReason.Import) return;

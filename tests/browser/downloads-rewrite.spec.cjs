@@ -58,6 +58,9 @@ test('pending queue after navigation does not populate a hidden standalone view'
 });
 
 test('Plugin Pages container removal stops the feature poll lifetime',async({page})=>{
+ // The poll runs every 5 s at least (upstream 87c20b8c holds the setting to 5..300 s), and its next tick notices the
+ // removal: the fake clock reaches that tick without waiting for it.
+ await page.clock.install();
  await setup(page);await page.evaluate(()=>{
   const api=window.JellyfinEnhanced.downloadsPage;
   api.hidePage();document.querySelector('#je-downloads-page').remove();
@@ -66,6 +69,7 @@ test('Plugin Pages container removal stops the feature poll lifetime',async({pag
   window.removedPoll=api._state.pollTimer;container.remove();
  });
  expect(await page.evaluate(()=>window.removedPoll)).not.toBe(null);
+ await page.clock.runFor(5_000);
  await expect.poll(()=>page.evaluate(()=>window.JellyfinEnhanced.downloadsPage._state.pollTimer)).toBe(null);
  await page.evaluate(()=>window.dispose());
 });

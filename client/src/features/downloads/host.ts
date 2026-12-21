@@ -8,7 +8,7 @@ export interface DownloadsHost {
  internals:{requestsPage?:Partial<Page>};downloadsPage:PublicPage;initializeDownloadsPage():void;
  pluginConfig?:{DownloadsPageEnabled?:boolean;DownloadsUseCustomTabs?:boolean;DownloadsUseNativeTab?:boolean;DownloadsUsePluginPages?:boolean;DownloadsPagePollingEnabled?:boolean;DownloadsPollIntervalSeconds?:number;DownloadsPageShowIssues?:boolean;DownloadsShowHistory?:boolean;ShowDownloadsInRequests?:boolean;JellyseerrEnabled?:boolean;ArrLinksEnabled?:boolean;JellyseerrUrl?:string;JellyseerrShowDetailPageLink?:boolean};
  session?:{checkNow?(reason:string):void;getEpoch():number;isCurrent(epoch:number):boolean;onUserChange(name:string,callback:()=>void):unknown};
- t(key:string):string;toast?(message:string,duration?:number):void;escapeHtml(value:string|number|null|undefined):string;
+ t(key:string,params?:Record<string,string|number>):string;toast?(message:string,duration?:number):void;escapeHtml(value:string|number|null|undefined):string;
  cdn:{selfhst(path:string):string};themer?:{getThemeVariables():{primaryAccent?:string}};
  helpers:{escHtml?(value:unknown):string;clearAvatarObjectUrlCache(force?:boolean):void;hydrateAvatarImages(container:Element):void;isAdmin():boolean;isActiveTabContainer(element:HTMLElement):boolean;onSidebarRebuilt(name:string,selector:string,callback:()=>void):unknown;onNavigate?(callback:()=>void):()=>void;observeTabContainers(name:string,selector:string,callback:()=>void):unknown};
  nativeTabs:{register(name:string,title:string,callback:(panel:HTMLElement)=>void,icon:string):void};

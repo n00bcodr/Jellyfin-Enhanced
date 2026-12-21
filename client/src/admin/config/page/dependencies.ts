@@ -161,8 +161,8 @@ export function createDependencies(m: DependenciesDeps) {
         ];
 
         /**
-         * Shows the `je-note-banner` under a `*UseCustomTabs` checkbox, on
-         * Jellyfin 12, when it's checked and its Native Tab counterpart isn't.
+         * Shows the `je-note-banner` under a `*UseCustomTabs` checkbox
+         * when it's checked and its Native Tab counterpart isn't.
          * @param {Object} dep - Entry from CUSTOM_TABS_V12_HINTS
          */
         function updateCustomTabsV12Hint(dep: CustomTabsV12Hint) : void {
@@ -170,7 +170,7 @@ export function createDependencies(m: DependenciesDeps) {
             var banner = asHtml(document.getElementById(dep.bannerId));
             if (!checkbox || !banner) return;
             var nativeCheckbox = asInput(document.getElementById(dep.nativeId));
-            var shouldWarn = m.plugins.isJellyfin12 && checkbox.checked && !(nativeCheckbox && nativeCheckbox.checked);
+            var shouldWarn = checkbox.checked && !(nativeCheckbox && nativeCheckbox.checked);
             banner.style.display = shouldWarn ? '' : 'none';
         }
 
@@ -344,7 +344,7 @@ export function createDependencies(m: DependenciesDeps) {
         var PARENT_DEPS: readonly ParentDep[] = [
             { parent: 'elsewhereEnabled', label: 'Enable Elsewhere', children: ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', 'ElsewhereUseSeerrRegion', 'ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'showReviews'] },
             { parent: 'doesTheDogDieEnabled', label: 'Show Content Warnings', children: ['doesTheDogDieApiKey'] },
-            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale'] },
+            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale', 'mdblistRatingsScaleOnPosters'] },
             { parent: 'showReviews', anyOf: ['showReviews', 'showUserReviews', 'showAnilistReviews'], label: 'Show TMDB Reviews" / "Enable User Written Reviews" / "Show AniList Reviews', children: ['reviewsExpandedByDefault'] },
             { parent: 'reviewTranslationEnabled', label: 'Enable Review Translation', children: ['reviewTranslationUrl', 'reviewTranslationApiKey'] },
             { parent: 'showUserReviews', label: 'Enable User Reviews', children: ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers', 'mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters'] },

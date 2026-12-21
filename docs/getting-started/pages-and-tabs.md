@@ -4,7 +4,7 @@ JE adds seven pages for bookmarks, upcoming releases, requests, and more. Choose
 
 ## Choose a placement
 
-Native Home tabs need no companion plugin and work on Jellyfin 12 and 10.11.
+Native Home tabs need no companion plugin and work on Jellyfin 12.
 
 1. Open admin **Dashboard → Plugins → Jellyfin Enhanced →** [**Pages**](../open-in-jellyfin.md?tab=pages).
 2. Enable the feature and its **Add … as a native Home tab** option.
@@ -96,7 +96,7 @@ Admin [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=pages&card=hidde
 
 ## Requests and downloads
 
-**Requests** brings together Seerr requests and issues with Sonarr/Radarr downloads and download history. Use it to check progress in one place. Scroll through the stacked **Downloads**, **Requests**, **Issues**, and **History** sections when their content is enabled and available.
+**Requests** brings together Seerr requests and issues with Sonarr/Radarr downloads and download history. Use it to check progress in one place. Scroll through the stacked **Downloads**, **Requests**, **Issues**, and **History** sections when their content is enabled and available. The page remembers your Requests and Issues filter on this browser.
 
 <figure class="je-video">
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="Scrolling through stacked Downloads, Requests, Issues and History sections">
@@ -189,6 +189,8 @@ Admin [**Pages → Seerr Recommendations Page**](../open-in-jellyfin.md?tab=page
 
 See recent watched, favorited, and reviewed activity from people on your server. Library access and author-visibility rules control what you can see.
 
+Entries are grouped under Today, Yesterday and dated headings, 20 at a time with **Show more**. When more than one person appears, a user picker narrows the history and reviews, and long reviews expand in place. A live stream shows whether it is direct playing or transcoding, the client and the time left.
+
 Open **Activity** from a configured tab or Plugin Pages entry. See [Enhanced features](../enhanced/enhanced-features.md) and [Enhanced settings](../enhanced/enhanced-settings.md).
 
 Admin [**Pages → Activity Feed**](../open-in-jellyfin.md?tab=pages&card=activity-feed); every option and default is in [Enhanced settings → Activity Feed](../enhanced/enhanced-settings.md#activity-feed).
@@ -218,7 +220,7 @@ Choose activity types in this admin section.
 Work through unwatched titles as a card deck. You'll see only titles you can access.
 
 1. Open **Catch Up** from a configured tab or Plugin Pages entry.
-2. Use buttons or swipe gestures to mark a title watched, dismiss it, or add it to your watchlist.
+2. Use buttons or swipe gestures to mark a title watched, dismiss it, or add it to your watchlist. Tapping a card opens the title. Rewind keeps its history when you switch between Movies and Shows.
 
 See [Enhanced features](../enhanced/enhanced-features.md) for the deck and its actions.
 

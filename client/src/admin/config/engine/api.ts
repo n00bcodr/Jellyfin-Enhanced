@@ -43,4 +43,10 @@ export interface AdminEngine {
     openCard(button: Element | null | undefined, slug: string | null | undefined): void;
     /** Put the analytics icon on every setting whose property the usage report carries (GET usage/fields). */
     markAnalytics(properties: readonly string[]): void;
+    /**
+     * Listen on document only while the copy of the page that adds the listener is the live one: jellyfin-web may hold
+     * several copies, and a plain listener from an older one keeps acting.
+     */
+    onDocument<K extends keyof DocumentEventMap>(type: K, listener: (event: DocumentEventMap[K]) => void, signal?: AbortSignal): void;
+    onDocument(type: string, listener: (event: Event) => void, signal?: AbortSignal): void;
 }

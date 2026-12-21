@@ -91,6 +91,8 @@
     const S = runtime;
     const { state, tt, h, icon, ACTIONS, ACT_NAME } = S;
     const THRESHOLD = 110;
+    const TAP_SLOP = 8;
+    const TAP_MS = 400;
     const REFILL_AT = 6;
     const FLY = { right: [1, 0], left: [-1, 0], up: [0, -1] };
     const store = {
@@ -171,6 +173,15 @@
       attachDrag(el);
       return el;
     }
+    const preloaded = /* @__PURE__ */ new Set();
+    function preloadQueue() {
+      state.queue.slice(0, 3).forEach((item) => {
+        const url = S.imageUrl(S.imageOf(item), 700);
+        if (!url || preloaded.has(url)) return;
+        preloaded.add(url);
+        new Image().src = url;
+      });
+    }
     function render() {
       if (!ui) return;
       liveCards().forEach((c) => {
@@ -185,6 +196,7 @@
       }
       liveCards().forEach((c, i, all) => c.classList.toggle("back", i < all.length - 1));
       ui.empty.style.display = liveCards().length ? "none" : "flex";
+      preloadQueue();
       if (state.queue.length < REFILL_AT) {
         const current = viewLease();
         S.refill().then((n) => {
@@ -255,17 +267,21 @@
       const current = viewLease();
       const identity = currentLease(JE.session, getApi);
       if (busy || !current()) return;
-      const last = state.undoStack[state.undoStack.length - 1];
+      const stack = state.undoStack, last = stack[stack.length - 1];
       if (!last) return;
       busy = true;
       try {
         await ACTIONS[last.dir].undo(last.item, last.opts, last.prior);
+        const spent = stack.lastIndexOf(last);
+        if (spent >= 0) stack.splice(spent, 1);
         if (!current()) {
           if (identity() && ui?.root.isConnected) await start();
           return;
         }
-        state.undoStack.pop();
         S.logEvent({ type: "swipe", action: "undo", undoOf: ACT_NAME[last.dir], itemId: last.item.Id, ok: true });
+        state.queue = state.queue.filter((q) => q.Id !== last.item.Id);
+        liveCards().filter((c) => c.item.Id === last.item.Id).forEach((c) => c.remove());
+        state.seen.add(last.item.Id);
         const live = liveCards();
         state.queue.unshift(last.item, ...live.slice().reverse().map((c) => c.item));
         live.forEach((c) => c.remove());
@@ -338,13 +354,14 @@
       p.root.style.display = "flex";
     }
     function attachDrag(el) {
-      let sx = 0, sy = 0, dragging = false;
+      let sx = 0, sy = 0, downAt = 0, dragging = false;
       const stamp = (k) => el.querySelector(".je-catchup-stamp." + k);
       el.addEventListener("pointerdown", (e) => {
-        if (el.classList.contains("back")) return;
+        if (el.classList.contains("back") || e.button > 0) return;
         dragging = true;
         sx = e.clientX;
         sy = e.clientY;
+        downAt = performance.now();
         el.setPointerCapture(e.pointerId);
         el.style.transition = "none";
       });
@@ -364,6 +381,11 @@
         const dx = e.clientX - sx, dy = e.clientY - sy, horiz = Math.abs(dx) > Math.abs(dy);
         const committed = Math.max(Math.abs(dx), Math.abs(dy)) > THRESHOLD;
         el.style.transition = "transform .25s";
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < TAP_SLOP && performance.now() - downAt < TAP_MS && !state.pickerOpen) {
+          resetCard(el);
+          void fire("down");
+          return;
+        }
         if (committed) fire(horiz ? dx > 0 ? "right" : "left" : dy > 0 ? "down" : "up");
         if (!committed || !horiz && dy > 0 || horiz && dx > 0 && state.mode === "Series") resetCard(el);
       };
@@ -420,7 +442,8 @@
         b.onclick = fn;
         buttons.append(b);
       });
-      const hint = h("div", "je-catchup-hint", tt("catchup_hint", "→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind"));
+      const touchOnly = !!window.matchMedia?.("(hover: none) and (pointer: coarse)").matches;
+      const hint = h("div", "je-catchup-hint", touchOnly ? tt("catchup_hint_touch", "Swipe right = watched · left = dismiss · up = watchlist · down or tap = open") : tt("catchup_hint", "→ watched · ← dismiss · ↑ watchlist · ↓ open · Backspace = rewind"));
       const picker = buildPicker();
       main.append(head, tabs, stage, buttons, hint);
       root.append(picker.root);
@@ -463,12 +486,22 @@
       ui.tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
       S.reset();
       busy = false;
+      preloaded.clear();
       ui.picker.root.style.display = "none";
       const current = viewLease();
       S.loadDismissed();
       state.queue = [];
       state.seen = /* @__PURE__ */ new Set();
-      state.undoStack = [];
+      let uid = "";
+      try {
+        uid = S.userId() || "";
+      } catch (_) {
+      }
+      if (state.undoUser !== uid) {
+        state.undoStacks = {};
+        state.undoUser = uid;
+      }
+      state.undoStack = state.undoStacks[state.mode] || (state.undoStacks[state.mode] = []);
       ui.stage.querySelectorAll(".je-catchup-card").forEach((c) => c.remove());
       try {
         await S.refill();

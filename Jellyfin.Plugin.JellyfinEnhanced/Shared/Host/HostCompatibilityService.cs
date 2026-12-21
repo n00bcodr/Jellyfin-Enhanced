@@ -7,18 +7,20 @@ using MediaBrowser.Controller;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Host
 {
     /// <summary>
-    /// Diagnoses whether the running host is in the supported Jellyfin 12.x line.
-    /// A plugin's minimum ABI does not impose an upper major-version bound, so
-    /// future hosts must be rejected explicitly. Older hosts are unsupported too;
-    /// their runtimes may reject this .NET 10 assembly before diagnostics can run.
+    /// Says whether the running server is one this DLL supports, and whether the plugin file on disk
+    /// is still the one Jellyfin loaded.
+    ///
+    /// The plugin targets Jellyfin 12 only. Jellyfin's plugin loader enforces only a LOWER ABI bound
+    /// (targetAbi &lt;= server version), so a Jellyfin 13 host would load this build without complaint
+    /// and fail later on a changed server API. Nothing in Jellyfin tells the admin why; this service does.
+    ///
+    /// Depends only on IServerApplicationHost, which Jellyfin registers before any plugin service,
+    /// so this check itself can never be the first thing to throw on an unsupported host.
     /// </summary>
     public class HostCompatibilityService
     {
-        /// <summary>The sole build target of this rewrite.</summary>
-        public static string BuiltFor => "jf12";
-
-        /// <summary>Upstream plugin manifest; retained for administrator diagnostics.</summary>
-        public const string ManifestUrl = "https://raw.githubusercontent.com/n00bcodr/jellyfin-plugins/main/manifest.json";
+        /// <summary>Build target reported by analytics and build attestation ("jf10" came from releases that also built for 10.11).</summary>
+        public const string BuiltFor = "jf12";
 
         /// <summary>Public releases page, where a release that supports a newer Jellyfin line will be listed.</summary>
         public const string ReleasesUrl = "https://github.com/n00bcodr/Jellyfin-Enhanced/releases";
@@ -30,25 +32,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Host
             _appHost = appHost;
         }
 
-        /// <summary>Host target for a Jellyfin line that no build of this release supports (any major other than 12).</summary>
-        public const string UnsupportedTarget = "unsupported";
-
         /// <summary>Assembly version of the running server (12.0.0-rc1 reports 12.0.0.0).</summary>
         public Version HostVersion => _appHost.ApplicationVersion;
 
-        /// <summary>Human-readable server version, e.g. "12.0.0" or "10.11.11".</summary>
+        /// <summary>Human-readable server version, e.g. "12.0.0".</summary>
         public string HostVersionString => _appHost.ApplicationVersionString;
 
-        /// <summary>
-        /// "jf12" for major 12; every older or newer major is unsupported.
-        /// </summary>
-        public string HostTarget => HostVersion.Major == 12 ? BuiltFor : UnsupportedTarget;
-
-        /// <summary>True when the host is a Jellyfin line no build of this release supports.</summary>
-        public bool IsHostUnsupported => HostTarget == UnsupportedTarget;
-
-        /// <summary>True when this DLL was built for a different Jellyfin line than the host.</summary>
-        public bool IsMismatch => !string.Equals(BuiltFor, HostTarget, StringComparison.Ordinal);
+        /// <summary>True when the host is newer than the Jellyfin line this build supports (13 and newer).</summary>
+        public bool IsHostUnsupported => HostVersion.Major >= 13;
 
         /// <summary>
         /// True when the plugin file on disk differs from the module running in memory.
@@ -91,49 +82,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Host
             }
         }
 
-        /// <summary>Release asset the admin should have installed instead, or null when no asset of this release fits the host.</summary>
-        public string? ExpectedAssetName => HostTarget switch
-        {
-            "jf12" => "Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip",
-            _ => null,
-        };
-
-        private const string BuiltForLine = "12.x";
-
         /// <summary>
         /// One-line diagnosis for the log and administrator diagnostics endpoint, using an
         /// already computed stale state so the condition and the message agree.
         /// </summary>
         /// <param name="isStale">Whether the plugin file on disk differs from the running module.</param>
-        /// <param name="includeInstallAdvice">Include the supported-releases URL (the log); the config page shows its own link.</param>
-        /// <returns>The diagnosis, or null when the build matches the host and is not stale.</returns>
-        public string? GetCompatibilityMessage(bool isStale, bool includeInstallAdvice = false)
+        /// <param name="includeReleasesLink">Name the releases page (the log); the config page shows its own link.</param>
+        /// <returns>The diagnosis, or null when the host is supported and the file is not stale.</returns>
+        public string? GetCompatibilityMessage(bool isStale, bool includeReleasesLink = false)
         {
-            if (!IsMismatch && !isStale) return null;
-
-            var diagnosis = "";
             if (IsHostUnsupported)
             {
-                diagnosis = $"This release of Jellyfin Enhanced supports Jellyfin 12.x only " +
-                    $"(the server is Jellyfin {HostVersionString}; this copy was built for Jellyfin {BuiltForLine}). " +
-                    "Features may fail unpredictably. " +
-                    (HostVersion.Major < 12
-                        ? "Upgrade the server to Jellyfin 12.x before using this rewrite."
-                        : "Use a Jellyfin Enhanced release that explicitly supports this server's major version.");
-                if (includeInstallAdvice)
-                    diagnosis += $" See {ReleasesUrl} for supported releases.";
+                var unsupported = $"This release of Jellyfin Enhanced does not support Jellyfin {HostVersion.Major}.x yet " +
+                    $"(the server is Jellyfin {HostVersionString}; this copy was built for Jellyfin 12.x). " +
+                    "Features may fail unpredictably. Stay on Jellyfin 12.x" +
+                    // The config page shows its own releases link under the message.
+                    (includeReleasesLink
+                        ? $" until a Jellyfin Enhanced release lists Jellyfin {HostVersion.Major} support; see {ReleasesUrl}."
+                        : ".");
+                return isStale
+                    ? unsupported + " The plugin file on disk was also replaced after Jellyfin loaded it; stop and start " +
+                      "the Jellyfin service or container (e.g. systemctl restart jellyfin, docker restart <container>) to load it."
+                    : unsupported;
             }
 
-            // Replacing the DLL does not replace the image already mapped by the
-            // running process. This remains relevant for updates within the 12.x line.
-            if (isStale)
-            {
-                if (diagnosis.Length > 0) diagnosis += " ";
-                diagnosis += "The plugin file on disk was replaced after Jellyfin loaded it, but Jellyfin is still " +
-                    "running the old copy from memory and a dashboard restart keeps it loaded. Stop and start the " +
-                    "Jellyfin service or container (e.g. systemctl restart jellyfin, docker restart <container>) to load it.";
-            }
-            return diagnosis;
+            // A reinstall can write the same path (same version folder, same file name), and Jellyfin's
+            // in-process dashboard restart then keeps running the image it already has mapped (issue #948).
+            return isStale
+                ? "The plugin file on disk was replaced after Jellyfin loaded it, but Jellyfin is still " +
+                  "running the old copy from memory and a dashboard restart keeps it loaded. Stop and start the " +
+                  "Jellyfin service or container (e.g. systemctl restart jellyfin, docker restart <container>) to load it."
+                : null;
         }
     }
 }

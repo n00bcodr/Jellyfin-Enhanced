@@ -1,5 +1,6 @@
 import { captureIdentity, isSameIdentity, type ChromeSession, type IdentityClient, type IdentitySnapshot } from './host';
 import { createCustomElement } from '../shared/dom';
+import { isTvBackKey } from '../../core/ui/tv-back';
 
 /**
  * Shared registry for self-contained tabs on the Home page's native tab strip.
@@ -33,6 +34,8 @@ export interface NativeTabsBridge {
     core: {
         dom: { afterNextPaint(callback: () => void): unknown };
         navigation: { onNavigate(callback: () => void): unknown; onViewPage(callback: () => void, options: { fetchItem: boolean }): unknown };
+        ui?: { isTvLayout?(): boolean; swallowTvBack?(): void };
+        lifecycle?: { register(name: string): { track<T>(resource: T): T } };
     };
     nativeTabs?: NativeTabsFacade;
 }
@@ -60,8 +63,12 @@ type AppBack = ((this: unknown, ...args: unknown[]) => unknown) & { jeTabsBack?:
 const OWN_ID_PREFIX = 'je-native-tab-';
 const RESERVED_ID_PREFIX = 'je-native-tab-reserved-';
 const DEEP_LINK_PARAM = 'jeTab';
-/** Overlays that hold a same-URL history entry and close on popstate (Seerr's More Info, a Recommendations category). */
-const HISTORY_OVERLAY = '.je-more-info-modal, #je-recommendations-category-page:not(.hide)';
+/** Seerr's More Info: it holds a same-URL history entry and closes on popstate. */
+const MORE_INFO = '.je-more-info-modal';
+/** The open Recommendations category page's back arrow. */
+const CATEGORY_BACK = '#je-recommendations-category-page:not(.hide) #je-recommendations-category-back';
+/** Windows that take a TV remote's Back themselves (ours, Jellyfin's dialogs; Seerr's modals mark the body instead). */
+const BACK_TAKERS = '.je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel, .je-hide-confirm-overlay, .je-catchup:not(.docked) .je-catchup-activity.open';
 const APP_BACK_POLL_MS = 500;
 const APP_BACK_MAX_POLLS = 40;
 const LOG = '🪼 Jellyfin Enhanced: [native-tabs]';
@@ -614,10 +621,30 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
     };
 
     /**
-     * Jellyfin treats every Home URL (`?tab=N` included) as the start page, so the Android app's Back
-     * exits the app from one of our tabs: it calls NavigationHelper.goBack(), which exits by itself when
-     * the router cannot go back. On one of our tabs Back selects the Home tab instead, or closes an open
-     * overlay, and the app exits as usual from there. The app injects NavigationHelper; no other client has it.
+     * Jellyfin treats every Home URL (`?tab=N` included) as the start page, so Back on one of our tabs exits the
+     * app. When the router cannot go back, Back closes our window or selects the Home tab instead, and the app
+     * exits as usual from there. Whether Back was handled here.
+     */
+    function backWithinJe(): boolean {
+        const router = host.Emby?.Page;
+        if (typeof router?.canGoBack === 'function' && router.canGoBack()) return false;
+        // More Info closes on popstate, but this Back never reaches history on a Home URL.
+        if (document.querySelector(MORE_INFO)) { history.back(); return true; }
+        // The category page closes by its own back arrow, which returns to the tab on a page its address opened.
+        const category = document.querySelector<HTMLElement>(CATEGORY_BACK);
+        if (category) { category.click(); return true; }
+        const active = isHomeHash(hash()) ? document.querySelector('.tabContent.pageTabContent.is-active') : null;
+        const home = document.querySelector<HTMLElement>('.emby-tabs-slider .emby-tab-button[data-index="0"]');
+        if (!active || !home || !isOwnSlot(active)) return false;
+        // The URL still says ?tab=N. Spend that deep link now: Jellyfin reports the tab change
+        // only ~120 ms after the click, and syncDeepLink would select N again.
+        userPickedHash = linkOf(hash());
+        home.click();
+        return true;
+    }
+    /**
+     * The Android app's Back calls NavigationHelper.goBack(), which exits by itself when the router cannot go
+     * back. The app injects NavigationHelper; no other client has it.
      */
     function wrapAppBack(): boolean {
         const nav = host.NavigationHelper;
@@ -625,19 +652,7 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
         if (!nav || typeof original !== 'function') return false;
         if (original.jeTabsBack) return true;
         const back: AppBack = function (this: unknown, ...args: unknown[]): unknown {
-            const active = isHomeHash(hash()) ? document.querySelector('.tabContent.pageTabContent.is-active') : null;
-            const home = document.querySelector<HTMLElement>('.emby-tabs-slider .emby-tab-button[data-index="0"]');
-            const router = host.Emby?.Page;
-            const canGoBack = typeof router?.canGoBack === 'function' && router.canGoBack();
-            // These overlays close on popstate, but this Back never reaches history on a Home URL.
-            if (!canGoBack && document.querySelector(HISTORY_OVERLAY)) { history.back(); return undefined; }
-            if (!canGoBack && active && home && isOwnSlot(active)) {
-                // The URL still says ?tab=N. Spend that deep link now: Jellyfin reports the tab change
-                // only ~120 ms after the click, and syncDeepLink would select N again.
-                userPickedHash = linkOf(hash());
-                home.click();
-                return undefined;
-            }
+            if (backWithinJe()) return undefined;
             return original.apply(this, args);
         };
         back.jeTabsBack = true;
@@ -650,6 +665,18 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
         if (attempt < APP_BACK_MAX_POLLS) setTimeout(() => watchAppBack(attempt + 1), APP_BACK_POLL_MS);
     }
 
+    /**
+     * A TV remote's Back is a key that exits the app on Home. This bubble listener runs before Jellyfin's, which
+     * skips default-prevented keys. Left alone while a window is open: they handle it.
+     */
+    function onTvBack(event: KeyboardEvent): void {
+        if (event.defaultPrevented || !JE.core.ui?.isTvLayout?.() || !isTvBackKey(event)) return;
+        if (document.querySelector(BACK_TAKERS) || document.body.classList.contains('jellyseerr-modal-is-open')) return;
+        if (!backWithinJe()) return;
+        event.preventDefault();
+        JE.core.ui.swallowTvBack?.();
+    }
+
     function noteTabStripInput(event: Event): void {
         if (event.isTrusted && event.target instanceof Element && event.target.closest('[is="emby-tabs"]')) lastTabStripInput = Date.now();
     }
@@ -658,6 +685,10 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
         document.addEventListener('pointerdown', noteTabStripInput, { capture: true, passive: true });
         document.addEventListener('keydown', noteTabStripInput, { capture: true, passive: true });
         watchAppBack();
+        // Tracked with its own lifetime (observeTabContainers tears 'native-tabs' down), so teardownAll() can remove it.
+        const tvBack = new AbortController();
+        JE.core.lifecycle?.register('native-tabs-tv-back').track(tvBack);
+        document.addEventListener('keydown', onTvBack, { signal: tvBack.signal });
         // A replacement Home root can arrive hidden and be revealed after the view event.
         JE.helpers.observeTabContainers('native-tabs', '.tabContent.pageTabContent[data-index="0"]', scheduleInject);
         // Every navigation (hashchange, popstate and pushState).

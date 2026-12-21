@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models
@@ -25,6 +26,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models
         /// <summary>Gets or sets the version picked on the item page; it tells apart the 4K and 1080p copies of one movie.</summary>
         [JsonPropertyName("mediaSourceId")]
         public string? MediaSourceId { get; set; }
+
+        /// <summary>Gets or sets, for mark of a series or season, the Sonarr copies (Reclaimerr's instance ids) to remove when it is kept more than once.</summary>
+        [JsonPropertyName("copyIds")]
+        public List<int>? CopyIds { get; set; }
+
+        /// <summary>Gets or sets, for mark of a series or season kept more than once, whether every copy is removed.</summary>
+        [JsonPropertyName("allCopies")]
+        public bool AllCopies { get; set; }
     }
 
     /// <summary>Body of the request review routes (approve, deny).</summary>

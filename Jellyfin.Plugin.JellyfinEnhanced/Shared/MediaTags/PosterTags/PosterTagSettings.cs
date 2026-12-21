@@ -42,7 +42,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// Version of the resolution rules, part of <see cref="Digest"/>. Bump it when a change to
         /// the resolver changes the tags produced for the same settings and data.
         /// </summary>
-        public const string ResolverVersion = "43";
+        public const string ResolverVersion = "44";
 
         private static readonly JsonSerializerSettings LenientRead = new() { NullValueHandling = NullValueHandling.Ignore };
 
@@ -378,6 +378,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <summary>The texts shown instead of a tag's own (Tag text, the administrator's).</summary>
         public TagTextSet Texts { get; private init; } = TagTextSet.Empty;
 
+        /// <summary>The administrator's quality tag images (#958), drawn instead of those chips' text.</summary>
+        public QualityTagImageSet QualityImages { get; private init; } = QualityTagImageSet.Empty;
+
         /// <summary>
         /// Whether a group shows on a card of this item type (its "Where to show" switch for the type: personal,
         /// else the administrator's, else on). Rating keeps its own switches (RatingRules.IsExcludedByScope); the
@@ -668,6 +671,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 AdminScopes = TagLayoutRules.NormalizeScopes(config.TagGroupScopes),
                 Hidden = TagHiddenSet.For(config.TagHiddenValues),
                 Texts = TagTextSet.For(config.TagTextOverrides),
+                QualityImages = QualityTagImageStore.Current,
                 RatingTagsOnMovies = TagLayoutRules.RatingScope(user, config, "movies"),
                 RatingTagsOnSeries = TagLayoutRules.RatingScope(user, config, "series"),
                 RatingTagsOnSeasons = TagLayoutRules.RatingScope(user, config, "seasons"),
@@ -1371,6 +1375,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
             {
                 if (Texts.Any(group) && Shows(GroupOf(group))) values["text." + group] = Texts.DigestOf(group);
             }
+
+            // Quality tag images: only when a shown quality group has any, so every other digest stays the same.
+            // Each image's version is in it, so replacing or removing one gives every poster a new URL.
+            if (QualityImages.Any && Shows(PosterTagGroup.Quality)) values["quality.images"] = QualityImages.Digest;
 
             // "Where to show": only switches that hide a shown group on some item type, so a document
             // that never set one keeps its digest (and every poster URL).

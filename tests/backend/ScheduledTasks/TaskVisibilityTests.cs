@@ -37,13 +37,17 @@ public class TaskVisibilityTests
         var set = FeatureTasks.Single(t => t.Task == taskType).Set;
         var task = (IConfigurableScheduledTask)RuntimeHelpers.GetUninitializedObject(taskType);
 
+        // IsEnabled follows the feature too, so Jellyfin skips the triggers
+        // (no empty run in the log) while it is off.
         set(f.Plugin.Configuration, false);
         Assert.True(task.IsHidden);
+        Assert.False(task.IsEnabled);
         set(f.Plugin.Configuration, true);
         Assert.False(task.IsHidden);
+        Assert.True(task.IsEnabled);
         set(f.Plugin.Configuration, false);
         Assert.True(task.IsHidden);
-        Assert.True(task.IsEnabled);
+        Assert.False(task.IsEnabled);
         Assert.True(task.IsLogged);
     }
 

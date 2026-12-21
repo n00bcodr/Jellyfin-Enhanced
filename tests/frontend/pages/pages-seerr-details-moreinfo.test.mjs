@@ -468,6 +468,8 @@ test('date-only values stay on their day in every time zone; unreadable ones are
   process.env.TZ = 'America/Los_Angeles';
   t.after(() => { process.env.TZ = zone; });
   const h = moreInfoHarness(t);
+  // Dates follow the UI language (upstream 9bc9a8e4): name it, so the machine's own locale does not matter.
+  (h.JE.core ?? (h.JE.core = {})).mediaLanguage = { uiLocale: () => 'en-US' };
   const host = h.document.createElement('div');
   host.innerHTML = h.internal.buildModalContent(movie(1, { releaseDate: '2021-01-01' }), 'movie');
   assert.equal(host.querySelector('.year').textContent, '(2021)');
@@ -476,6 +478,25 @@ test('date-only values stay on their day in every time zone; unreadable ones are
   host.innerHTML = h.internal.buildModalContent(movie(1, { releaseDate: 'soon' }), 'movie');
   assert.equal(host.querySelector('.year').textContent, '(N/A)');
   assert.doesNotMatch(host.textContent, /Invalid Date|NaN/);
+});
+
+// Upstream 9bc9a8e4: the facts panel's dates follow the UI language (still on their calendar day), not always en-US.
+test('facts panel dates are written in the UI language, and in English when that language cannot format', t => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  t.after(() => { process.env.TZ = zone; });
+  const h = moreInfoHarness(t);
+  const core = h.JE.core ?? (h.JE.core = {});
+  const released = (locale, type = 'movie', data = { releaseDate: '2021-01-01' }) => {
+    core.mediaLanguage = { uiLocale: () => locale };
+    const host = h.document.createElement('div');
+    host.innerHTML = h.internal.buildModalContent(type === 'movie' ? movie(1, data) : show(1, data), type);
+    return [...host.querySelectorAll('.je-more-info-stat-row')].map(row => [row.querySelector('.je-more-info-stat-label').textContent, row.querySelector('.je-more-info-stat-value').textContent]);
+  };
+  assert.deepEqual(released('de').find(([label]) => label === 'jellyseerr_modal_release_date'), ['jellyseerr_modal_release_date', '1. Januar 2021']);
+  assert.deepEqual(released('fr', 'tv', { firstAirDate: '2019-03-31', lastAirDate: '2020-12-31' }).filter(([label]) => /air_date/.test(label)),
+    [['jellyseerr_modal_first_air_date', '31 mars 2019'], ['jellyseerr_modal_last_air_date', '31 décembre 2020']]);
+  assert.deepEqual(released('not a locale!').find(([label]) => label === 'jellyseerr_modal_release_date'), ['jellyseerr_modal_release_date', 'January 1, 2021']);
 });
 
 test('a backfilled season date keeps its year in every time zone', async t => {

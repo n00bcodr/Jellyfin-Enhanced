@@ -257,6 +257,17 @@
     const showCategory = (categoryKey) => {
       part(P, "showCategoryPage")(categoryKey).catch((error) => console.error(`${LOG_PREFIX} Failed to open category`, error));
     };
+    function makeTileFocusable(image, open) {
+      const tile = image.closest(".card");
+      if (!tile || !JE.core?.ui?.isTvLayout?.()) return;
+      tile.classList.add("focusable", "show-focus");
+      tile.tabIndex = 0;
+      tile.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        open();
+      });
+    }
     function createMediaRow(title, results, viewAllKey, owner) {
       const shell = createRowShell();
       if (viewAllKey) {
@@ -284,7 +295,9 @@
       for (const item of items) {
         const image = createTile(shell.items, "je-tile-image");
         image.style.backgroundColor = "#fff";
-        image.addEventListener("click", () => showCategory(`${kind}-${item.id}`));
+        const open = () => showCategory(`${kind}-${item.id}`);
+        image.addEventListener("click", open);
+        makeTileFocusable(image, open);
         const fallback = element("span", "je-tile-fallback-text", image);
         fallback.textContent = item.name;
         if (item.logo) {
@@ -311,7 +324,9 @@
         if (backdrop) usedBackdrops.add(backdrop);
         const image = createTile(shell.items, "je-genre-tile-image");
         image.style.backgroundColor = GENRE_COLORS.get(genre.name) ?? GENRE_COLOR_FALLBACK;
-        image.addEventListener("click", () => showCategory(`genre-${mediaType}-${genre.id}`));
+        const open = () => showCategory(`genre-${mediaType}-${genre.id}`);
+        image.addEventListener("click", open);
+        makeTileFocusable(image, open);
         if (backdrop) {
           const img = element("img", "je-genre-tile-backdrop", image);
           img.src = `https://image.tmdb.org/t/p/w500${backdrop}`;
@@ -459,6 +474,16 @@
       if (part(P, "addressHoldsFilters")()) address?.adopt(FILTER_MODULE, null, { withSort: false });
       const { bar, tools } = appendHeading(owner);
       const rowsBox = element("div", "je-reco-rows", container);
+      rowsBox.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowUp" || !JE.core?.ui?.isTvLayout?.()) return;
+        const first = rowsBox.querySelector(".je-recommendations-section");
+        if (!(event.target instanceof Node) || !first?.contains(event.target)) return;
+        const link = first.querySelector(".sectionTitleTextButton");
+        const to = link && link !== event.target ? link : tools.querySelector(".emby-tab-button-active");
+        if (!to) return;
+        event.preventDefault();
+        to.focus();
+      });
       let filled = "";
       let rowsController = null;
       const fill = () => {

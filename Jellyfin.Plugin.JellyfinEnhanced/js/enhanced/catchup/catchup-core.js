@@ -89,7 +89,7 @@
 
   // client/src/features/catchup/catchup-core.ts
   function createCatchUp(JE2, api, navigate) {
-    const state = { mode: "Movie", queue: [], seen: /* @__PURE__ */ new Set(), undoStack: [], dismissed: /* @__PURE__ */ new Set(), loading: false, pickerOpen: false };
+    const state = { mode: "Movie", queue: [], seen: /* @__PURE__ */ new Set(), undoStack: [], undoStacks: {}, undoUser: "", dismissed: /* @__PURE__ */ new Set(), loading: false, pickerOpen: false };
     let generation = 0;
     const lease = () => {
       const captured = generation, current = currentLease(JE2.session, api);
@@ -240,6 +240,7 @@
         runtime.deck?.dispose();
         runtime.reset();
         runtime.state.dismissed.clear();
+        runtime.state.undoStacks = {};
       });
     }
   }

@@ -87,6 +87,13 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
 
             keyElement.addEventListener('click', () => keyElement.focus());
 
+            // Leaves "Waiting" by handing focus to the panel. A plain blur() goes to nothing, and the
+            // panel's focus guard (ui-panel.ts) then puts focus back on this key, which reads Waiting again.
+            const leaveEditMode = () => {
+                if (help.isConnected) help.focus({ preventScroll: true });
+                if (document.activeElement === keyElement) keyElement.blur();
+            };
+
             keyElement.addEventListener('focus', () => {
                 keyElement.textContent = JE.t('panel_shortcuts_listening');
                 // A missing theme colour is an invalid value the legacy assignment ignored.
@@ -108,13 +115,13 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
 
                 if (e.key === 'Backspace') {
                     setShortcutDisabled(action, false);
-                    keyElement.blur(); // Exit the "Listening..." mode
+                    leaveEditMode();
                     return;
                 }
 
                 if (e.key === 'Delete') {
                     setShortcutDisabled(action, true);
-                    keyElement.blur(); // Exit the "Listening..." mode
+                    leaveEditMode();
                     return;
                 }
 
@@ -127,7 +134,9 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
                 // Stored bindings may list their modifiers in any order ("Shift+Ctrl+S");
                 // compare them the way the key listener does (events.js).
                 const canonical = featureCtx.peer('canonicalCombo') || ((value: string) => value);
-                if (rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
+                // '?' (with or without modifiers) opens this panel (events.ts), so it can never be bound.
+                const isPanelKey = e.key === '?';
+                if (isPanelKey || rejectsBinding(action, combo, JE.state.activeShortcuts, canonical)) {
                     keyElement.style.background = 'rgb(255 0 0 / 60%)';
                     keyElement.classList.add('shake-error');
                     setTimeout(() => {
@@ -156,7 +165,7 @@ export function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPane
                 keyElement.textContent = combo;
                 if (labelWrapper && !labelWrapper.querySelector('.modified-indicator')) addIndicator(labelWrapper);
                 applyDisabledVisuals(action);
-                keyElement.blur(); // Triggers the blur event to clean up styles
+                leaveEditMode();
             });
         });
 

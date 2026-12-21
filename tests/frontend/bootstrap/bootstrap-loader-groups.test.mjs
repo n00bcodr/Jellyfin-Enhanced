@@ -485,7 +485,7 @@ const PAGE_FLAGS = { HiddenContent: 'HiddenContentEnabled', CatchUp: 'CatchUpEna
   Calendar: 'CalendarPageEnabled', ActivityFeed: 'ActivityFeedEnabled', LeavingSoonPage: 'LeavingSoonPageEnabled', Bookmarks: 'BookmarksEnabled' };
 const TABBED_CONFIG = Object.fromEntries(Object.entries(PAGE_FLAGS).flatMap(([delivery, flag]) => [[flag, true], [`${delivery}UseNativeTab`, true]]));
 const TAB_TITLES = { hidden_content_manage_title: 'Versteckt', catchup_title: 'Nachholen', recommendations_title: 'Empfehlungen', requests_requests: 'Anfragen',
-  calendar_title: 'Kalender', activity_title: 'Aktivität', leavingsoon_title: 'Bald weg' };
+  calendar_title: 'Kalender', activity_title: 'Aktivität', leavingsoon_title: 'Bald weg', bookmarks_library_title: 'Lesezeichen' };
 const TAB_MANIFEST = [...TAB_MODULES, 'fake/tags-1.js', ...PAGE_GROUPS.map(id => `fake/${id}-1.js`)];
 const TAB_GROUPS = [{ id: 'tags', modules: ['fake/tags-1.js'] }, ...PAGE_GROUPS.map(id => ({ id, modules: [`fake/${id}-1.js`] }))];
 const tabbed = (t, options = {}) => bootLoader(t, { manifest: TAB_MANIFEST, groups: TAB_GROUPS, real: TAB_MODULES, translations: TAB_TITLES,
@@ -527,6 +527,7 @@ test('the loader registers the eight Home tabs right after core, in the single b
     [...TAB_MODULES, ...tabs.map(id => `tab:${id}`), 'fake/tags-1.js']);
   const ours = boot.registrations.map(args => describeRegistration(args, boot.document));
   assert.deepEqual(ours, await pageModuleRegistrations(t));
+  assert.equal(ours.find(([id]) => id === 'bookmarks')[1], 'Lesezeichen', 'upstream 79b9f611: the Bookmarks tab takes its translated title');
   assert.deepEqual(plain(boot.plugin.loader.catalog().pages.map(page => page.tab[0])), tabs);
   // With no poster tag type on, nothing but core is asked for: the eight tabs are registered all the same.
   const tagless = tabbed(t, { userSettings: {} });

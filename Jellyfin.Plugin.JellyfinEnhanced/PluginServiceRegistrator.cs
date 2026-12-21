@@ -37,11 +37,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
         {
             serviceCollection.AddJePlatform();
-            // Build-target vs host-version check; logged at startup and surfaced
-            // on the config page so unsupported host majors are not silent.
+            // Unsupported-server and replaced-file check; logged at startup and surfaced
+            // on the config page.
             serviceCollection.AddSingleton<HostCompatibilityService>();
 
-            // Request-time injection middlewares (Jellyfin 12):
+            // Request-time injection middlewares:
             //   - ScriptInjectionStartupFilter injects the client <script> into the
             //     web index.html;
             //   - BrandingAssetStartupFilter serves custom logo/banner/favicon images.

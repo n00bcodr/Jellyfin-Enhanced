@@ -267,6 +267,8 @@ export function install(deps: Dependencies) {
    * Check if an item has a future release date
    */
   function hasFutureReleaseDate(item: Item) {
+    // A movie in cinemas with no digital release date yet stays Coming Soon until the digital release.
+    if (item.type !== 'tv' && !item.digitalReleaseDate && item.theatricalReleaseDate) return true;
     const releaseDate = item.type === 'tv'
       ? item.nextAirDate
       : (item.digitalReleaseDate || item.theatricalReleaseDate);

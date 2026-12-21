@@ -143,9 +143,11 @@
       }
       let approvalButtons = "";
       if (state.canApproveRequests && item.requestStatus === 1 && item.id) {
+        const approveLabel = JE.t?.("requests_approve") || "Approve";
+        const declineLabel = JE.t?.("requests_decline") || "Decline";
         approvalButtons = `
-        <button class="je-request-approve-btn" data-request-id="${escapeHtml(String(item.id))}" title="Approve"><span class="material-icons">check</span></button>
-        <button class="je-request-decline-btn" data-request-id="${escapeHtml(String(item.id))}" title="Decline"><span class="material-icons">close</span></button>
+        <button class="je-request-approve-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(approveLabel)}" aria-label="${escapeHtml(approveLabel)}"><span class="material-icons">check</span></button>
+        <button class="je-request-decline-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(declineLabel)}" aria-label="${escapeHtml(declineLabel)}"><span class="material-icons">close</span></button>
       `;
       }
       let removeButton = "";
@@ -287,7 +289,7 @@
             ${avatarHtml}
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="View issue" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
               <span class="material-icons">visibility</span>
             </button>
           </div>
@@ -406,10 +408,10 @@
       const url = safeUrl(mappedUrl || "", host.location.href);
       if (mediaType === "movie") {
         if (!url) return null;
-        return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `movie/${encodeURIComponent(tmdbId)}`, host.location.href))}" target="_blank" rel="noopener noreferrer" title="Open in Radarr" aria-label="Open in Radarr"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
+        return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `movie/${encodeURIComponent(tmdbId)}`, host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
       }
       if (!url || !match?.titleSlug) return null;
-      return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `series/${encodeURIComponent(match.titleSlug)}`, host.location.href))}" target="_blank" rel="noopener noreferrer" title="Open in Sonarr" aria-label="Open in Sonarr"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
+      return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `series/${encodeURIComponent(match.titleSlug)}`, host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
     }
     async function hydrateExternalLinks(container) {
       const lease = life.capture();

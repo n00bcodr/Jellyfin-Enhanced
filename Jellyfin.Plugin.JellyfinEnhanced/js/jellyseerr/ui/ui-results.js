@@ -76,6 +76,11 @@
   // client/src/features/seerr/core/ui/results.ts
   var PRIMARY_CARD_TYPES = ["movie", "series"];
   var isTmdbId = (value) => /^\d+$/.test(value);
+  var MODE_TOOLTIPS = {
+    all: "jellyseerr_icon_active_tooltip",
+    seerr: "jellyseerr_icon_seerr_only_tooltip",
+    library: "jellyseerr_icon_library_only_tooltip"
+  };
   function installResults(host) {
     const { JE, document: document2, window: window2 } = host;
     if (!firstInstall(JE, "ui-results")) return;
@@ -119,8 +124,34 @@
       if (!export22(tmdbId) && typeof tmdbId !== "number" || !tmdbId || !export22(mediaType) || !mediaType) return;
       markCardRequested(String(tmdbId), mediaType, detail.is4k === true);
     });
+    const BRANDING_ICON = "icon-transparent.png";
+    const jellyfinLogo = () => JE.cdn?.selfhst?.("svg/jellyfin.svg") ?? "";
+    let libraryIconSrc = null;
+    let libraryIconLoading = false;
+    let libraryIconGeneration = 0;
+    const releaseLibraryIcon = (src) => {
+      if (src?.startsWith("blob:")) URL.revokeObjectURL(src);
+    };
+    JE.session?.onUserChange("jellyseerr-library-icon", () => {
+      libraryIconGeneration++;
+      releaseLibraryIcon(libraryIconSrc);
+      libraryIconSrc = null;
+      libraryIconLoading = false;
+    });
+    async function loadLibraryIcon() {
+      try {
+        const status = await JE.core?.api?.plugin("/BrandingStatus", { skipRetry: true });
+        const client = host.apiClient();
+        if (!export19(status) || status[BRANDING_ICON] !== true || !client) return jellyfinLogo();
+        const headers = { Authorization: `MediaBrowser Token="${String(client.accessToken?.() ?? "")}"` };
+        const image = await window2.fetch(client.getUrl("/JellyfinEnhanced/BrandingImage", { fileName: BRANDING_ICON }), { headers });
+        return image.ok ? URL.createObjectURL(await image.blob()) : jellyfinLogo();
+      } catch {
+        return jellyfinLogo();
+      }
+    }
     let iconState = { active: false, userFound: false, onToggle: null };
-    function updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, isJellyseerrOnlyMode, onToggleFilter) {
+    function updateJellyseerrIcon(isJellyseerrActive, jellyseerrUserFound, searchMode, onToggleFilter) {
       iconState = { active: isJellyseerrActive, userFound: jellyseerrUserFound, onToggle: onToggleFilter };
       const anchor = document2.querySelector(".searchFields .inputContainer") || document2.querySelector("#searchPage .searchFields") || document2.querySelector("#searchPage");
       if (!anchor) return;
@@ -129,8 +160,6 @@
         const img = document2.createElement("img");
         img.id = "jellyseerr-search-icon";
         img.className = "jellyseerr-icon";
-        img.src = JE.cdn?.selfhst?.("svg/seerr.svg") ?? "";
-        img.alt = "Seerr";
         let tapCount = 0;
         let tapTimer = null;
         const toggle = () => iconState.active && iconState.userFound ? iconState.onToggle : null;
@@ -161,11 +190,28 @@
         anchor.appendChild(img);
         icon = img;
       }
+      if (isJellyseerrActive && jellyseerrUserFound && !libraryIconLoading) {
+        libraryIconLoading = true;
+        const generation = libraryIconGeneration;
+        void loadLibraryIcon().then((src) => {
+          if (generation !== libraryIconGeneration) {
+            releaseLibraryIcon(src);
+            return;
+          }
+          libraryIconSrc = src;
+          const current = document2.getElementById("jellyseerr-search-icon");
+          if (current?.getAttribute("alt") === "Jellyfin") current.setAttribute("src", src);
+        });
+      }
+      const libraryOnly = searchMode === "library";
+      const source = libraryOnly ? libraryIconSrc ?? jellyfinLogo() : JE.cdn?.selfhst?.("svg/seerr.svg") ?? "";
+      if (icon.getAttribute("src") !== source) icon.setAttribute("src", source);
+      icon.setAttribute("alt", libraryOnly ? "Jellyfin" : "Seerr");
       icon.classList.remove("is-active", "is-disabled", "is-no-user", "is-filter-active");
       if (isJellyseerrActive && jellyseerrUserFound) {
-        icon.title = JE.t(isJellyseerrOnlyMode ? "jellyseerr_icon_active_filter_tooltip" : "jellyseerr_icon_active_tooltip");
+        icon.title = JE.t(MODE_TOOLTIPS[searchMode]);
         icon.classList.add("is-active");
-        if (isJellyseerrOnlyMode) icon.classList.add("is-filter-active");
+        if (searchMode !== "all") icon.classList.add("is-filter-active");
       } else if (isJellyseerrActive && !jellyseerrUserFound) {
         icon.title = JE.t("jellyseerr_icon_no_user_tooltip");
         icon.classList.add("is-no-user");
@@ -273,8 +319,12 @@
       };
       const isNoResultsMessageShown = (el) => {
         if (el.style.display === "none") return false;
-        if (el.classList.contains("jellyseerr-native-message-hidden") || el.classList.contains("section-hidden")) return true;
-        return getComputedStyle(el).display !== "none";
+        if (el.classList.contains("jellyseerr-native-message-hidden")) return true;
+        const filtered = searchPage.classList.contains("je-search-seerr");
+        if (filtered) searchPage.classList.remove("je-search-seerr");
+        const shown = getComputedStyle(el).display !== "none";
+        if (filtered) searchPage.classList.add("je-search-seerr");
+        return shown;
       };
       function positionSection() {
         const noResultsMessage = [...searchPage.querySelectorAll(".noItemsMessage:not(.jellyseerr-no-results-message)")].find(isNoResultsMessageShown);

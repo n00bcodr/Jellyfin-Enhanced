@@ -42,11 +42,7 @@ public sealed class PrivacyIdentityTests : IDisposable
 
     private void SetUsers(params Guid[] ids)
     {
-#if NET9_0
-        _users.SetupGet(x => x.Users).Returns(ids.Select(User).ToArray());
-#else
         _users.Setup(x => x.GetUsers()).Returns(ids.Select(User).ToArray());
-#endif
     }
 
     private static User User(Guid id) => new("test", "default", "default") { Id = id };

@@ -14,6 +14,7 @@ const layout = createTagLayout({
         tagScopes: { excludes: (group, element) => bridge.core?.tagScopes?.excludes(group, element) ?? false },
         get tagHidden() { return bridge.core?.tagHidden; },
         get tagText() { return bridge.core?.tagText; },
+        get tagImages() { return bridge.core?.tagImages; },
     },
     // Resolve these services at call time: their ordered entries follow the layout.
     tagPosterColours: {

@@ -2,7 +2,8 @@
 "use strict";
 (() => {
   // client/src/features/seerr/recommendations/recommendation-tiles.css
-  var recommendation_tiles_default = `
+  var recommendation_tiles_default = `      #je-recommendations-container { padding: 5em 0.5em 0; }
+
       [dir="ltr"] .je-pad-left {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createHarness, plain, jsRoot } from '../../../helpers/harness.mjs';
-import { bootGenerated, settle } from '../../../helpers/admin-config-page.mjs';
+import { bootGenerated, HARNESS_CACHE_KEY, settle } from '../../../helpers/admin-config-page.mjs';
 import { setup, OLD_FORM, POSITION_GROUPS, ALSO_WRITES, PAGE_FIELDS } from '../../../helpers/admin-tags-page.mjs';
 
 const require = createRequire(import.meta.url);
@@ -213,6 +213,50 @@ test('Layout defaults: card shapes write the recommended look, keep a custom one
   assert.equal(h.server.TagShapeOverrides, null);
 });
 
+test('Layout defaults: each card shape has its own editor, saving only that shape', async t => {
+  const list = { Layout: 'corners', Density: 'compact', Slots: [{ group: 'quality', slot: 'tl' }], Caps: null };
+  const h = setup(t, { config: { TagShapeOverrides: { Landscape: null, List: list } } });
+  const L = h.JE.core.tagLayout;
+  const look = (shape) => plain(L.readShapeOverrides(h.server.TagShapeOverrides)[shape]);
+  const editor = () => h.$('[data-shape-editor="landscape"]');
+  const inEditor = (selector) => editor().querySelector(selector);
+  const pickIn = (key, value) => h.change(inEditor(`[data-shape-key="${key}"]`), value);
+  assert.equal(editor().children.length, 0, 'the default look has no editor');
+  h.change(h.$('#tagShapeLandscapeDefault'), 'recommended');
+  inEditor('[data-act="edit"]').click();
+  assert.equal(inEditor('[data-shape-key="layout"]').value, 'bands');
+
+  inEditor('.je-ta-lrow[data-group="awards"] [data-act="open"]').click();
+  inEditor('.je-ta-lrow[data-group="awards"] [data-slot][aria-pressed="true"]').click();
+  assert.equal(h.$('#tagShapeLandscapeDefault').value, 'recommended', 'the pressed position is not an edit');
+  inEditor('.je-ta-lrow[data-group="genre"] [data-act="open"]').click();
+  inEditor('.je-ta-lrow[data-group="genre"] [data-slot="bottom"]').click();
+  inEditor('.je-ta-lrow[data-group="genre"] [data-act="cap"][data-dir="-1"]').click();
+  pickIn('tagScale', 'larger');
+  pickIn('tagGap', 'tight');
+  await h.save();
+  assert.equal(look('landscape').slots.genre, 'bottom');
+  assert.equal(look('landscape').caps.genre, 2);
+  assert.equal(look('landscape').tagScale, 'larger');
+  assert.equal(look('landscape').tagGap, 'tight');
+  assert.equal(h.$('#tagShapeLandscapeDefault').value, 'custom');
+  assert.deepEqual(look('list'), plain(L.readShapeOverrides({ list }).list), 'the other shape is kept');
+
+  // Its row is still open: up past 10 is All.
+  for (let i = 2; i <= 10; i++) inEditor('.je-ta-lrow[data-group="genre"] [data-act="cap"][data-dir="1"]').click();
+  await h.save();
+  assert.equal(look('landscape').caps.genre, 0, 'a shape limit goes past 10 to All');
+
+  pickIn('tagScale', '');
+  pickIn('layout', 'corners');
+  await h.save();
+  assert.equal(look('landscape').tagScale, undefined, 'Same as posters clears the size');
+  assert.equal(look('landscape').slots, null, 'another layout starts from its own profile');
+  inEditor('.je-ta-lrow[data-group="genre"] .je-ta-anchor[data-slot="bc"]').click();
+  await h.save();
+  assert.deepEqual(look('landscape').slots, { genre: 'bc' });
+});
+
 test('Overview: Apply defaults to all users saves first, then asks the server to copy them', async t => {
   const h = setup(t);
   h.change(h.$('#tagsHideOnHover'), true);
@@ -295,7 +339,8 @@ test('What\'s New on the main page lists new Media Tags settings with a link to 
   const opened = [];
   const page = bootGenerated({
     saved: {},
-    globals: { JellyfinEnhanced: { t: key => key, core: { tagLayout: {} }, mediaTagsSettingsUi: { registry: {} }, adminTags: { mountTab: async () => ({ openTab: (section, options) => opened.push([section, options]) }), holdSaves: fn => fn() } } },
+    // The tab's modules are already loaded, under the running build's key (#1150).
+    globals: { jeAdminTagsKey: HARNESS_CACHE_KEY, JellyfinEnhanced: { t: key => key, core: { tagLayout: {} }, mediaTagsSettingsUi: { registry: {} }, adminTags: { mountTab: async () => ({ openTab: (section, options) => opened.push([section, options]) }), holdSaves: fn => fn() } } },
     ajax: request => (/\/whats-new$/.test(request.url) && request.type === 'GET' ? {
       pluginVersion: '9.9.9',
       newSettings: { showFileSizes: '9.9.9', tagLayout: '9.9.9', ratingTagsOnNextUp: '9.9.9', tagDrawnAlready: '9.9.9', notOnAnyPage: '9.9.9' },

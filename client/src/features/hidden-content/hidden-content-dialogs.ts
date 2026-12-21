@@ -1,6 +1,7 @@
 import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
 import { lease, onIdentityDispose, type DialogOptions } from './host';
 import type { HiddenItem } from './model';
+import { isTvBackKey } from '../../core/ui/tv-back';
 import { host, registry, type HiddenHost } from './host';
 /**
  * @file Hidden Content — undo toast and the hide-confirmation dialogs
@@ -376,7 +377,10 @@ import { host, registry, type HiddenHost } from './host';
         });
 
         const escHandler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') closeDialog();
+            if (!isTvBackKey(e)) return;
+            e.preventDefault();
+            closeDialog();
+            JE.core?.ui?.swallowTvBack?.();
         };
         document.addEventListener('keydown', escHandler);
 

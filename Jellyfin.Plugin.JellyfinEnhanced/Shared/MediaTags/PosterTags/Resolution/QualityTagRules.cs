@@ -102,6 +102,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         // TRaSH-Guides audio scores, highest first; from Dolby Digital+ on, lossy tracks rank by channels first (audioOrder in qualitytags.js).
         private static readonly string[] AudioOrder = { "TRUEHD ATMOS", "DTS-X", "ATMOS", "DD+ ATMOS", "TRUEHD", "DTS-HD MA", "PCM", "FLAC", "DTS-HD HRA", "DTS-HD", "Dolby Digital+", "DTS", "Dolby Digital", "7.1", "6.1", "5.1" };
         private static readonly int LossyAudioFrom = Array.IndexOf(AudioOrder, "Dolby Digital+");
+        /// <summary>The categories whose labels are listed above, in the order the admin image list shows them.</summary>
+        private static readonly (string Category, string[] Order)[] LabelCategories =
+        {
+            (Resolution, ResolutionOrder), (DynamicRange, DynamicRangeOrder), (VideoCodec, CodecOrder), (AudioInfo, AudioOrder),
+            (Source, SourceOrder), (SpecialFormat, SpecialFormatOrder),
+        };
+
+        /// <summary>
+        /// The category a Tag Styles quality label belongs to and its rank inside it, the way the web and native
+        /// posters order a chip. Labels outside every list are editions, apart from the series "Mixed" chip.
+        /// </summary>
+        /// <param name="label">A quality catalog label.</param>
+        /// <returns>The category key and the rank (int.MaxValue when the category has no order of its own).</returns>
+        internal static (string Category, int Rank) CategoryOfLabel(string label)
+        {
+            foreach (var (category, order) in LabelCategories)
+            {
+                var rank = Array.IndexOf(order, label);
+                if (rank >= 0) return (category, rank);
+            }
+
+            return (label == "Mixed" ? Other : Edition, int.MaxValue);
+        }
+
         private static readonly string[] AudioBases = { "TRUEHD ATMOS", "DD+ ATMOS", "Dolby Digital+", "Dolby Digital", "ATMOS", "DTS-X", "TRUEHD", "DTS-HD MA", "DTS-HD HRA", "DTS-HD", "DTS", "PCM", "FLAC" };
 
         // Video codec detection order (first match wins), on the lowercased Codec then DisplayTitle.
@@ -128,7 +152,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         /// <summary>One video stream's dynamic range, Dolby Vision base layer and known-SDR flag.</summary>
         internal readonly record struct RangeFacts(string? Range, string? Base, bool Sdr);
 
-        // Jellyfin VideoRangeType names (both targets), lowercased; mirrors RANGE_TYPES in qualitytags.js.
+        // Jellyfin VideoRangeType names, lowercased; mirrors RANGE_TYPES in qualitytags.js.
         private static readonly Dictionary<string, RangeFacts> RangeTypes = new(StringComparer.Ordinal)
         {
             ["sdr"] = new(null, null, true),

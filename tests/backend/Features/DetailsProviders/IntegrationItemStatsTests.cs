@@ -22,11 +22,7 @@ public class IntegrationItemStatsTests
         var item = new Audio { Id = Guid.NewGuid(), Size = 2048, RunTimeTicks = runtime };
         var data = new UserItemData { Key = "test", Played = watched, PlaybackPositionTicks = position };
         var manager = new Mock<IUserDataManager>();
-#if NET10_0_OR_GREATER
         manager.Setup(m => m.GetUserDataBatch(It.IsAny<IReadOnlyList<BaseItem>>(), user)).Returns(new Dictionary<Guid, UserItemData> { [item.Id] = data });
-#else
-        manager.Setup(m => m.GetUserData(user, item)).Returns(data);
-#endif
         var result = new ItemStatsService(Mock.Of<ILibraryManager>(), manager.Object).Compute(user, item, null);
         Assert.Equal(2048, result.Size); Assert.Equal(expected, result.Progress);
         Assert.Equal(runtime, result.TotalRuntimeTicks);
@@ -48,9 +44,7 @@ public class IntegrationItemStatsTests
         var children = Expression.Lambda<Func<Folder, IEnumerable<BaseItem>>>(Expression.Call(parameter, method, arguments), parameter);
         folder.Setup(children).Returns(new BaseItem[] { item, item, folder.Object, new Person { Id = Guid.NewGuid() } });
         var manager = new Mock<IUserDataManager>();
-#if NET10_0_OR_GREATER
         manager.Setup(m => m.GetUserDataBatch(It.Is<IReadOnlyList<BaseItem>>(items => items.Count == 1 && items[0] == item), user)).Returns(new Dictionary<Guid, UserItemData>());
-#endif
         var result = new ItemStatsService(Mock.Of<ILibraryManager>(), manager.Object).Compute(user, folder.Object, null);
         Assert.Equal(2048, result.Size); Assert.Equal(100, result.TotalRuntimeTicks);
         folder.Verify(children, Times.Once);
@@ -62,9 +56,7 @@ public class IntegrationItemStatsTests
         var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
         var item = new Audio { Id = Guid.NewGuid(), Size = 2048, RunTimeTicks = 100 };
         var manager = new Mock<IUserDataManager>();
-#if NET10_0_OR_GREATER
         manager.Setup(m => m.GetUserDataBatch(It.IsAny<IReadOnlyList<BaseItem>>(), user)).Returns(new Dictionary<Guid, UserItemData>());
-#endif
         var service = new ItemStatsService(Mock.Of<ILibraryManager>(), manager.Object);
         Assert.Equal(2048, service.Compute(user, item, item.Id.ToString("N").ToUpperInvariant()).Size);
         var missing = service.Compute(user, item, Guid.NewGuid().ToString("N"));

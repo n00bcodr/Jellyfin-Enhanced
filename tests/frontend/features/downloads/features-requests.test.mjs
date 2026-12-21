@@ -28,3 +28,11 @@ test('request filtering applies hidden policy before status and case-insensitive
 for(const [value,expected] of [[null,''],['00:00:05','5s'],['00:02:05','2m 5s'],['01:02:03','1h 2m 3s'],['unknown','unknown']]){
  test(`download remaining time ${value}`,t=>{const h=setup(t);assert.equal(h.api.formatTimeRemaining(value),expected);});
 }
+test('an approved movie in cinemas with no digital date yet stays Coming Soon (upstream 04a56b8f, #1145)',t=>{
+ const h=setup(t);const chip=item=>h.api.resolveRequestStatus(item.mediaStatus,item).className;
+ const film={type:'movie',mediaStatus:'Approved',theatricalReleaseDate:'2020-01-01'};
+ assert.equal(chip(film),'je-chip-coming-soon');
+ assert.equal(chip({...film,digitalReleaseDate:'2020-06-01'}),'je-chip-requested');
+ assert.equal(chip({...film,mediaStatus:'Available'}),'je-chip-available');
+ assert.equal(chip({type:'tv',mediaStatus:'Approved',theatricalReleaseDate:'2020-01-01'}),'je-chip-requested');
+});

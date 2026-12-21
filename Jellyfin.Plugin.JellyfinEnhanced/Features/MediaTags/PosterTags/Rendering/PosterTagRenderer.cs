@@ -551,10 +551,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                     case PosterTagTileKind.Custom:
                         PaintCustom(canvas, plan, item, local, border, space);
                         break;
+                    case PosterTagTileKind.QualityImage:
+                        PaintQualityImage(canvas, item, local, space);
+                        break;
                 }
 
                 canvas.Flush();
                 return surface.Snapshot();
+            }
+
+            /// <summary>
+            /// An administrator's quality tag image (#958): the picture alone over the chip's whole border box,
+            /// without the chip's background, border or shadow (the image is the badge).
+            /// </summary>
+            private void PaintQualityImage(SKCanvas canvas, PlannedItem item, SKRect local, TileSpace space)
+            {
+                if (Assets.GetQualityImage(item.Text) is not { } image) return;
+                // The planner sized the box from the image's own shape, so it differs from it only by the snap to
+                // device pixels: fill it, so the image is exactly as tall as the text chips beside it. A box the
+                // MaxAspect limit made narrower than the image contains it instead, centred.
+                var target = local;
+                float imageAspect = (float)image.Width / image.Height;
+                float boxAspect = local.Width / local.Height;
+                if (MathF.Abs(boxAspect - imageAspect) > imageAspect * 0.04f)
+                {
+                    float fit = Math.Min(local.Width / image.Width, local.Height / image.Height);
+                    target = SKRect.Create(local.MidX - (image.Width * fit / 2f), local.MidY - (image.Height * fit / 2f), image.Width * fit, image.Height * fit);
+                }
+
+                int deviceWidth = Math.Max(1, (int)MathF.Round(target.Width * space.Scale));
+                int deviceHeight = Math.Max(1, (int)MathF.Round(target.Height * space.Scale));
+                using var scaled = PosterTagImageScaler.Scale(image, deviceWidth, deviceHeight);
+                using var paint = new SKPaint { IsAntialias = true };
+                canvas.DrawImage(scaled ?? image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
             }
 
             /// <summary>.je-tag-more has size-scaled text/padding, fixed colours and no box or text shadow.</summary>

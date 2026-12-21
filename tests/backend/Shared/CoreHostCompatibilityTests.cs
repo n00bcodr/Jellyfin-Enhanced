@@ -1,22 +1,15 @@
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using MediaBrowser.Controller;
 using Moq;
-using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 
 namespace JE.Tests;
 
 public class CoreHostCompatibilityTests
 {
-    private static HostCompatibilityService Service(bool mismatch)
-    {
-        var version = new Version(mismatch ? 10 : 12, 0);
-        var host = new Mock<IServerApplicationHost>();
-        host.SetupGet(h => h.ApplicationVersion).Returns(version);
-        host.SetupGet(h => h.ApplicationVersionString).Returns(version.ToString());
-        return new HostCompatibilityService(host.Object);
-    }
+    private static HostCompatibilityService Service() => Service("12.0.0");
 
     private static HostCompatibilityService Service(string versionString)
     {
@@ -40,7 +33,7 @@ public class CoreHostCompatibilityTests
 
     [Fact]
     public void RunningModuleMatchesItsUnchangedFile()
-        => Assert.False(Service(false).IsStale);
+        => Assert.False(Service().IsStale);
 
     [Fact]
     public void MvidCheckDetectsReplacementAndRechecksTheSamePath()
@@ -112,85 +105,57 @@ public class CoreHostCompatibilityTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void GuidanceDistinguishesUnsupportedHostFromProcessRestart(bool mismatch, bool stale)
+    [InlineData("12.0.0", false)]
+    [InlineData("12.0.0", true)]
+    [InlineData("12.4.0", false)]
+    public void SupportedHostReportsOnlyAReplacedFile(string version, bool stale)
     {
-        var service = Service(mismatch);
-        var message = service.GetCompatibilityMessage(stale);
-        if (!mismatch && !stale)
+        var message = Service(version).GetCompatibilityMessage(stale);
+        if (!stale)
         {
             Assert.Null(message);
             return;
         }
 
-        Assert.NotNull(message);
-        Assert.Equal(stale, message.Contains("a dashboard restart keeps", StringComparison.Ordinal));
-        Assert.Equal(stale, message.Contains("systemctl restart jellyfin", StringComparison.Ordinal));
-        Assert.Equal(stale, message.Contains("docker restart <container>", StringComparison.Ordinal));
-        Assert.Equal(stale, message.Contains("still running the old copy from memory", StringComparison.Ordinal));
-        Assert.Equal(mismatch, message.Contains("Upgrade the server to Jellyfin 12.x", StringComparison.Ordinal));
-        Assert.DoesNotContain(".zip", message);
-        Assert.DoesNotContain("Both builds", message);
+        Assert.Contains("still running the old copy from memory", message);
+        Assert.Contains("a dashboard restart keeps", message);
+        Assert.Contains("systemctl restart jellyfin", message);
+        Assert.Contains("docker restart <container>", message);
     }
 
     [Theory]
-    [InlineData("0.0.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("9.0.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("10.10.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("10.11.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("10.11.11", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("11.0.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("12.0.0", "jf12", "Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip")]
-    [InlineData("12.0.0-rc1", "jf12", "Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip")]
-    [InlineData("12.4.0", "jf12", "Jellyfin.Plugin.JellyfinEnhanced_12.0.0.zip")]
-    [InlineData("13.0.0", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("13.0.0-rc1", HostCompatibilityService.UnsupportedTarget, null)]
-    [InlineData("14.1.0", HostCompatibilityService.UnsupportedTarget, null)]
-    public void HostLinesMapToExactTargets(string version, string target, string? asset)
+    [InlineData("12.0.0", false)]
+    [InlineData("12.0.0-rc1", false)]
+    [InlineData("12.4.0", false)]
+    [InlineData("13.0.0", true)]
+    [InlineData("13.0.0-rc1", true)]
+    [InlineData("14.1.0", true)]
+    public void HostsNewerThanTwelveAreUnsupported(string version, bool unsupported)
     {
         var service = Service(version);
-        Assert.Equal(target, service.HostTarget);
-        Assert.Equal(asset, service.ExpectedAssetName);
-        Assert.Equal(target == HostCompatibilityService.UnsupportedTarget, service.IsHostUnsupported);
-        Assert.Equal(target != HostCompatibilityService.BuiltFor, service.IsMismatch);
-        Assert.Equal(service.IsMismatch, service.GetCompatibilityMessage(false) is not null);
+        Assert.Equal(unsupported, service.IsHostUnsupported);
+        Assert.Equal(unsupported, service.GetCompatibilityMessage(false) is not null);
     }
 
     [Theory]
-    [InlineData("10.11.0", false)]
-    [InlineData("10.11.0", true)]
-    [InlineData("11.0.0", false)]
-    [InlineData("11.0.0", true)]
     [InlineData("13.0.0", false)]
     [InlineData("13.0.0", true)]
     [InlineData("13.0.0-rc1", false)]
-    [InlineData("14.1.0", true)]
     public void UnsupportedHostNamesTheLinesAndOffersNoAsset(string version, bool stale)
     {
         var service = Service(version);
-        Assert.True(service.IsMismatch);
-        Assert.True(service.IsHostUnsupported);
-        Assert.Null(service.ExpectedAssetName);
-
         var message = service.GetCompatibilityMessage(stale)!;
-        Assert.Contains("supports Jellyfin 12.x only", message);
+        Assert.Contains("does not support Jellyfin 13.x yet", message);
         Assert.Contains($"the server is Jellyfin {version}", message);
-        Assert.DoesNotContain("yet", message);
+        // The config page adds its own releases link, so the shown message stops at the advice.
+        Assert.Contains("Stay on Jellyfin 12.x.", message);
+        Assert.DoesNotContain("lists Jellyfin 13 support", message);
         Assert.DoesNotContain(".zip", message);
-        Assert.DoesNotContain(HostCompatibilityService.ManifestUrl, message);
         Assert.DoesNotContain(HostCompatibilityService.ReleasesUrl, message);
-        Assert.Equal(stale, message.Contains("plugin file on disk was replaced", StringComparison.Ordinal));
-        if (service.HostVersion.Major < 12)
-            Assert.Contains("Upgrade the server to Jellyfin 12.x", message);
-        else
-            Assert.Contains("explicitly supports this server's major version", message);
+        Assert.Equal(stale, message.Contains("plugin file on disk was also replaced", StringComparison.Ordinal));
 
-        var logged = service.GetCompatibilityMessage(stale, includeInstallAdvice: true)!;
-        Assert.Contains(HostCompatibilityService.ReleasesUrl, logged);
-        Assert.DoesNotContain(HostCompatibilityService.ManifestUrl, logged);
+        var logged = service.GetCompatibilityMessage(stale, includeReleasesLink: true)!;
+        Assert.Contains($"Stay on Jellyfin 12.x until a Jellyfin Enhanced release lists Jellyfin 13 support; see {HostCompatibilityService.ReleasesUrl}.", logged);
         Assert.DoesNotContain(".zip", logged);
     }
 }

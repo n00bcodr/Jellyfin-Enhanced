@@ -185,7 +185,7 @@
   function tmdbGet(path) {
     const client = export0();
     const url = client.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"`, "X-Emby-Token": client.accessToken() } }).then((response) => response.ok ? response.json() : response.status === 404 ? Promise.resolve(null) : Promise.reject(`API Error: ${response.status}`)).catch((error) => {
+    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"` } }).then((response) => response.ok ? response.json() : response.status === 404 ? Promise.resolve(null) : Promise.reject(`API Error: ${response.status}`)).catch((error) => {
       console.error(`🪼 Jellyfin Enhanced: Release Date: TMDB request failed for ${path}`, error);
       throw new TmdbFailure(String(error));
     });

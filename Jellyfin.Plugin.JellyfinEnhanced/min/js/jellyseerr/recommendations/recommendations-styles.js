@@ -1,5 +1,6 @@
 (() => {
-"use strict";(()=>{var t=`
+"use strict";(()=>{var t=`      #je-recommendations-container { padding: 5em 0.5em 0; }
+
       [dir="ltr"] .je-pad-left {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }

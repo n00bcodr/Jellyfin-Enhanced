@@ -47,35 +47,69 @@ const APPLIED_KEY = 'jellyfin-theme-applied';
 export function themeImport(baseUrl: string, filename: string): string {
     return filename ? `@import url("${baseUrl}${filename}");` : '';
 }
-/** The theme whose import equals the stored customCss, else Default (custom CSS is left untouched). */
-export function themeNameFor(baseUrl: string, stored: string): string {
-    for (const [name, filename] of Object.entries(THEMES)) {
-        if (themeImport(baseUrl, filename) === stored) return name;
-    }
-    return 'Default';
+// --- The user's Custom CSS ---
+// The theme is one @import line inside Jellyfin's "Custom CSS code", which holds the user's own CSS too, so only
+// that line is ever added, replaced or removed.
+
+// One thing that may stand before the style rules: space, a comment, or an @charset, @layer or @import statement.
+// Strings are read whole, as font URLs carry semicolons.
+const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+// An unconditional import of a Jellyfish colour sheet, from the plugin's CDN route or from jsDelivr.
+const COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
+// A comment that follows a statement on its own line, which stays with that statement.
+const TRAILING_COMMENT = /[ \t]*\/\*(?:[^*\r\n]|\*(?!\/))*\*\//y;
+// The markers this selector once put around its import (a block ahead of the user's CSS); they leave with it.
+const OLD_BLOCK_MARKERS = /\/\* Jellyfin Enhanced theme selector: (?:start|end) \*\/\r?\n?/g;
+
+interface HeadStatement {
+    start: number;
+    end: number;
+    isImport: boolean;
+    /** The colour sheet of a theme import. */
+    file: string | null;
+    /** A last statement written without its semicolon. */
+    open: boolean;
 }
-const BLOCK_START = '/* Jellyfin Enhanced theme selector: start */';
-const BLOCK_END = '/* Jellyfin Enhanced theme selector: end */';
-/**
- * Split a stored customCss value into the selector's own theme and the user's own CSS, which it never
- * changes. The selector's part is its marked block, or a first line that is one of its imports (the
- * format it writes when there is no other CSS, and the only one older versions wrote).
- */
-function splitCustomCss(baseUrl: string, stored: string): { theme: string; rest: string } {
-    const start = stored.indexOf(BLOCK_START);
-    const end = start < 0 ? -1 : stored.indexOf(BLOCK_END, start);
-    if (end >= 0) {
-        return { theme: themeNameFor(baseUrl, stored.slice(start + BLOCK_START.length, end).trim()),
-            rest: stored.slice(0, start) + stored.slice(end + BLOCK_END.length).replace(/^\n/, '') };
+
+/** The statements ahead of the first style rule, the only place a browser honours an @import, in source order. */
+function readStatements(css: string): HeadStatement[] {
+    const statements: HeadStatement[] = [];
+    const themeFiles = Object.values(THEMES);
+    HEAD_ITEM.lastIndex = 0;
+    for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+        const text = match[0];
+        if (text[0] !== '@') continue;
+        const isImport = /^@import/i.test(text);
+        // An @layer after an @import ends the import section: a browser ignores any later import.
+        if (/^@layer/i.test(text) && statements.some(statement => statement.isImport)) break;
+        const file = COLOR_IMPORT.exec(text)?.[1]?.toLowerCase() ?? null;
+        statements.push({ start: match.index, end: HEAD_ITEM.lastIndex, isImport, file: file && themeFiles.includes(file) ? file : null, open: !text.endsWith(';') });
     }
-    const newline = stored.indexOf('\n');
-    const theme = themeNameFor(baseUrl, (newline < 0 ? stored : stored.slice(0, newline)).trim());
-    return { theme, rest: theme === 'Default' ? stored : newline < 0 ? '' : stored.slice(newline + 1) };
+    return statements;
 }
-/** A theme's import ahead of the user's own CSS (an @import must come first), marked as the selector's. */
-function withTheme(rest: string, value: string): string {
-    if (!value || !rest) return value || rest;
-    return `${BLOCK_START}\n${value}\n${BLOCK_END}\n${rest}`;
+
+/** The theme a Custom CSS value imports (the last colour import is the one that applies), else Default. */
+export function themeIn(css: string): string {
+    const themes = readStatements(css).filter(statement => statement.file);
+    const file = themes.length ? themes[themes.length - 1]?.file : '';
+    return Object.keys(THEMES).find(name => THEMES[name] === file) ?? 'Default';
+}
+
+/** Puts a theme's import line into the user's Custom CSS, leaving everything else as written; '' takes it out. */
+export function withTheme(css: string, line: string): string {
+    let rest = css.replace(OLD_BLOCK_MARKERS, '');
+    // Last first, so the earlier positions stay true.
+    for (const theme of readStatements(rest).filter(statement => statement.file).reverse()) {
+        rest = rest.slice(0, theme.start) + rest.slice(theme.end).replace(/^\r?\n/, '');
+    }
+    if (!line) return rest;
+    // After the last import, so no other sheet (Jellyfish's theme.css sets a colour too) overrides it.
+    const statements = readStatements(rest);
+    const last = statements.filter(statement => statement.isImport).pop() ?? statements.pop();
+    if (!last) return rest ? `${line}\n${rest}` : line;
+    TRAILING_COMMENT.lastIndex = last.end;
+    const end = TRAILING_COMMENT.test(rest) ? TRAILING_COMMENT.lastIndex : last.end;
+    return `${rest.slice(0, last.end)}${last.open ? ';' : ''}${rest.slice(last.end, end)}\n${line}${rest.slice(end)}`;
 }
 export function utcDay(date: Date): string {
     return date.toISOString().split('T')[0] ?? '';
@@ -125,10 +159,18 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
     }
 
     function setTheme(userId: string, filename: string, name = 'Default'): void {
-        const value = withTheme(splitCustomCss(baseUrl, read(userId, 'customCss', '') ?? '').rest, themeImport(baseUrl, filename));
-        if (value) write(userId, 'customCss', value);
+        let css: string;
+        try {
+            // Read directly: a failed read must not be taken for empty CSS and written over.
+            css = localStorage.getItem(storageKey(userId, 'customCss')) ?? '';
+        } catch (error) {
+            console.error('🪼 Jellyfin Enhanced: Theme selector storage read error', error);
+            return;
+        }
+        const next = withTheme(css, themeImport(baseUrl, filename));
+        if (next.trim()) write(userId, 'customCss', next);
         else remove(userId, 'customCss');
-        console.log(filename ? `${LOG} Theme set to: ${name}` : `${LOG} Theme cleared (default)`);
+        console.log(`${LOG} Theme set to: ${name}`);
     }
 
     function notify(message: string): void {
@@ -255,7 +297,7 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
         select.id = 'theme-selector-select';
         select.setAttribute('aria-label', 'Select theme');
         select.removeAttribute('label');
-        const selected = splitCustomCss(baseUrl, read(userId, 'customCss', '') ?? '').theme;
+        const selected = themeIn(read(userId, 'customCss', '') ?? '');
         for (const name of Object.keys(THEMES)) {
             const option = document.createElement('option');
             option.value = name;

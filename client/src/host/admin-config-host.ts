@@ -60,6 +60,10 @@ interface AdminGlobals {
     JellyfinEnhanced?: MediaTagsHostSurface;
     jeCdnUrl?: (subpath: string) => string;
     jeCssVersion?: string | null;
+    /** The asset key jeAdmin.js was loaded under: an engine kept from before an update is replaced. */
+    jeAdminEngineKey?: string;
+    /** The asset key admin-tags.js was loaded under: its modules stay in memory for the life of the browser tab. */
+    jeAdminTagsKey?: string | null;
     testCustomPluginLinks?: readonly CustomPluginLink[];
 }
 
@@ -144,6 +148,19 @@ export function publishEngine(value: AdminEngine): void {
     window.JEAdmin = value;
 }
 
+export function engineKey(): string | undefined {
+    return globals().jeAdminEngineKey;
+}
+
+export function publishEngineKey(key: string): void {
+    globals().jeAdminEngineKey = key;
+}
+
+/** Drop an engine loaded under another build's key, so the next jeAdmin.js defines its own. */
+export function discardEngine(): void {
+    delete globals().JEAdmin;
+}
+
 export function requireEngine(): AdminEngine {
     const value = engine();
     if (!value) throw new Error('The Jellyfin Enhanced settings engine has not loaded');
@@ -168,6 +185,14 @@ export function assetVersion(): string | null {
 
 export function publishAssetVersion(version: string | null): void {
     globals().jeCssVersion = version;
+}
+
+export function mediaTagsModulesKey(): string | null {
+    return globals().jeAdminTagsKey ?? null;
+}
+
+export function publishMediaTagsModulesKey(key: string | null): void {
+    globals().jeAdminTagsKey = key;
 }
 
 export function publishCdnRoute(route: (subpath: string) => string): void {

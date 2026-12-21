@@ -26,7 +26,7 @@ const isPageHash = (hash: string): boolean => /^#\/recommendations(?:\?[^#]*)?(?
         page.innerHTML = `
         <div data-role="content">
           <div class="content-primary je-recommendations-page">
-            <div id="${CONTAINER_ID}" style="padding-top: 5em; padding-left: 0.5em; padding-right: 0.5em;"></div>
+            <div id="${CONTAINER_ID}"></div>
           </div>
         </div>
       `;

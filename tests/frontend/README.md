@@ -51,7 +51,11 @@ realm and independent coverage counters for each test.
 Specs are grouped by feature under `bootstrap/`, `core/`, `features/`, `pages/`,
 `requests/`, and `regressions/`. Feature specs mirror `client/src/features/`:
 `features/<feature>/` (Media Tags admin specs in `features/media-tags/admin/`), and
-the admin configuration page's specs are in `admin/config/`. Both runners discover nested `*.test.mjs` files
+the admin configuration page's specs are in `admin/config/`; its load-and-save round trip
+(`features-admin-config-round-trip.test.mjs`, through `helpers/config-page.mjs`) starts from
+`fixtures/plugin-configuration.json`, the dump of PluginConfiguration's defaults that
+`ConfigurationDefaultsFixtureTests` keeps current, and checks the committed list of editable settings in
+`fixtures/config-page-edited-settings.json`. Both runners discover nested `*.test.mjs` files
 through `helpers/discovery.mjs`; an empty discovery fails. Shared helpers live
 in `helpers/`. `guards/` holds the source-scanning bug-class guards (escape, CSS injection,
 error-as-empty, leaks, performance rules, config controls), each ratcheted by a checked-in baseline;

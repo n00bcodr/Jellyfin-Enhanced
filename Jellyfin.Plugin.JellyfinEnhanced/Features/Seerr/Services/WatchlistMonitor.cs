@@ -173,7 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     return;
                 }
 
-                var usersByNormalizedId = _userManager.GetAllUsers()
+                var usersByNormalizedId = _userManager.GetUsers()
                     .GroupBy(user => NormalizeUserId(user.Id.ToString()), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 

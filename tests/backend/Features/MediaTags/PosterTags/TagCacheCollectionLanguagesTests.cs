@@ -709,7 +709,7 @@ public class TagCacheCollectionLanguagesTests
         var library = new Library();
         const string path = "/movies/Pathed (2020)/Pathed (2020).mkv";
         var pathed = new Movie { Id = Guid.NewGuid(), Name = "Pathed", Path = path, Sources = Tracks("eng", "fre") };
-        // Jellyfin 10.11 stores a manual collection link by path only.
+        // A manual collection link can be stored by path only.
         var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { Path = path }] };
         library.Items.AddRange(new BaseItem[] { pathed, box });
         library.Mock.Setup(l => l.FindByPath(path, It.IsAny<bool?>())).Returns(pathed);

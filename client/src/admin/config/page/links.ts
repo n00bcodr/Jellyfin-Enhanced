@@ -71,15 +71,15 @@ export function createLinks(m: LinksDeps) {
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
             // The Media Tags section shown goes into the address as `tab`, while that tab is the one shown.
-            document.addEventListener('je-media-tags-section', function (e) {
+            JEAdmin.onDocument('je-media-tags-section', function (e) {
                 const section = eventDetail(e).section;
                 if (page.classList.contains('je-mt-active') && typeof section === 'string') JEAdmin.setHash('tab', section);
-            }, { signal: lifecycle.signal });
+            }, lifecycle.signal);
 
             // Links to this page itself (the Display card, the Media Tags tab's own links, What's New, the Enhanced panel's
             // pointers to the Media Tags tab) open in place: navigating would rebuild the whole page (leaving an older view
             // behind) and drop unsaved changes on its other tabs. Only while this view is the one shown.
-            document.addEventListener('click', function (e) {
+            JEAdmin.onDocument('click', function (e) {
                 if (!page || !page.isConnected || page.classList.contains('hide')) return;
                 var inPage = closestTo(e, '[data-role="page"]');
                 if (inPage && inPage !== page) return;
@@ -93,7 +93,7 @@ export function createLinks(m: LinksDeps) {
                 if (name !== 'Jellyfin Enhanced' && name !== 'JellyfinEnhancedMediaTags') return;
                 e.preventDefault();
                 if (!jeOpenLinkTarget(params, true)) m.mediaTagsTab.jeOpenMediaTags(null, null, true);
-            }, { signal: lifecycle.signal });
+            }, lifecycle.signal);
 
             // The address the page opened at. Restoring the session's tab below writes the address (activateTab), and the
             // link that opened the page must still decide what is shown (upstream b0a8a963 followed the rewritten one).

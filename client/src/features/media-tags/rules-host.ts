@@ -24,6 +24,7 @@ export interface TagRulesBridge {
         };
         tagHidden?: import('./pipeline/tag-hidden').TagHidden;
         tagText?: import('./pipeline/tag-text').TagText;
+        tagImages?: import('./pipeline/tag-images').TagImages;
     };
     currentSettings?: LanguageSettings & RatingSettings & import('./layout/layout-rules').LayoutDocument;
     pluginConfig?: LanguageConfig & RatingConfig & import('./layout/layout-rules').LayoutDocument;

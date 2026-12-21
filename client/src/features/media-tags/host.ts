@@ -80,6 +80,7 @@ export interface TagRuntimeCore {
     tagScopes?: TagScopes;
     tagHidden?: import('./pipeline/tag-hidden').TagHidden;
     tagText?: import('./pipeline/tag-text').TagText;
+    tagImages?: import('./pipeline/tag-images').TagImages;
     tagSettingsMatrix?: TagSettingsMatrix;
     languageTags?: import('./types/language/languagetags').LanguageTagsApi;
 }

@@ -358,6 +358,7 @@
       const popup = document2.createElement("div");
       bindViewOrigin(host, popup);
       popup.className = "jellyseerr-4k-popup";
+      (internals.fourKSources || (internals.fourKSources = /* @__PURE__ */ new WeakMap())).set(popup, { group: buttonGroup, card: buttonGroup.closest(".jellyseerr-card"), item });
       const button = document2.createElement("button");
       button.className = "jellyseerr-4k-popup-item";
       const display4k = export11(item.mediaInfo);

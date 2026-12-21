@@ -52,6 +52,8 @@ export interface LayoutHost {
         tagHidden?: Pick<import('../pipeline/tag-hidden').TagHidden, 'any' | 'hides' | 'hidesAgeRating'> | undefined;
         /** Tag text (pipeline/tag-text.ts), read at call time. */
         tagText?: import('../pipeline/tag-text').TagText | undefined;
+        /** Quality tag images (pipeline/tag-images.ts), read at call time. */
+        tagImages?: import('../pipeline/tag-images').TagImages | undefined;
     };
     tagPosterColours?: Pick<PosterColours, 'track' | 'release'>;
     /** The status-tag backdrop painter (types/status/backdrop/), once its group has loaded. */

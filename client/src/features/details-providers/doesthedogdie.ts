@@ -90,7 +90,16 @@ JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
     function buildSection(entry: DddEntry, picks: ReadonlySet<number>, rebuild: () => void): HTMLDetailsElement {
         const view = dddView(entry.Topics, picks);
         const section = el('details', `detailSection ${SECTION_CLASS}`);
-        section.open = true;
+        // Starts closed, as a warning's name can give away the plot; the user's last choice is kept.
+        section.open = JE.currentSettings?.contentWarningsExpanded === true;
+        // The choice belongs to the account that saw the section, never to one signed in since.
+        const builtFor = owner();
+        section.addEventListener('toggle', () => {
+            const settings = JE.currentSettings;
+            if (!section.isConnected || owner() !== builtFor || !settings || !!settings.contentWarningsExpanded === section.open) return;
+            settings.contentWarningsExpanded = section.open;
+            JE.saveUserSettings('settings.json', settings);
+        });
         const summary = el('summary', 'sectionTitle', JE.t('ddd_title'));
         const gear = el('i', 'material-icons je-ddd-gear', 'settings');
         gear.title = JE.t('ddd_choose_triggers');

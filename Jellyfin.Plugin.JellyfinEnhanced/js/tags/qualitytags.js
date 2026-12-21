@@ -216,6 +216,47 @@
                     background: rgba(106, 27, 154, 0.95) !important;
                     color: #ffffff !important;
                 }
+                /* Quality tag images (#958, layout/quality-images.ts): the picture is the badge.
+                   The chip keeps the padding, border and font size every layout, look and tag size gives a text
+                   chip, so it is exactly as tall as one: its text is a zero-width line (still read by screen
+                   readers) and the chip's inline axis runs down, so the inline aspect-ratio (the image's own, at
+                   most five times as wide as high like QualityTagImageStore.MaxAspect) turns that height into
+                   the width. The image is the chip's background over the whole border box, set inline. */
+                .${overlayClass}.je-quality-image-box {
+                    display: block;
+                    writing-mode: vertical-lr;
+                    box-sizing: border-box;
+                    min-width: 0;
+                }
+                .${overlayClass}.je-quality-image-box .je-quality-image { display: none; }
+                .${overlayClass}.je-quality-image-box .je-quality-image-text {
+                    display: block;
+                    writing-mode: horizontal-tb;
+                    width: 0;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    color: transparent;
+                }
+                /* Browsers without aspect-ratio: the image alone, close to a text chip's height. */
+                .${overlayClass}.je-quality-image-chip:not(.je-quality-image-box) {
+                    display: block;
+                    line-height: 0;
+                }
+                .${overlayClass}:not(.je-quality-image-box) .je-quality-image {
+                    display: block;
+                    height: calc(1.2em + 6px * var(--je-tag-scale, 1));
+                    width: auto;
+                    max-width: calc(5 * (1.2em + 6px * var(--je-tag-scale, 1)));
+                    object-fit: contain;
+                }
+                .${overlayClass}:not(.je-quality-image-box) .je-quality-image-text {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    overflow: hidden;
+                    clip-path: inset(50%);
+                    white-space: nowrap;
+                }
             `;
   }
 
@@ -474,8 +515,8 @@
     }
     function codecTitle(title) {
       return String(title || "").toLowerCase().replace(
-        /(?<![a-z0-9])(h)[. ](26[456])(?![0-9])|(?<![a-z0-9])(vc|mpeg|vp)[-. ]([1-9])(?![a-z0-9])/g,
-        (_, h, hn, w, wn) => h ? h + hn : w + wn
+        /(^|[^a-z0-9])(?:(h)[. ](26[456])(?![0-9])|(vc|mpeg|vp)[-. ]([1-9])(?![a-z0-9]))/g,
+        (_, p, h, hn, w, wn) => p + (h ? h + hn : w + wn)
       );
     }
     function detectVideoCodec(video) {
@@ -510,7 +551,7 @@
       const displayTitle = codecTitle(video.DisplayTitle);
       return current.find(([needle]) => new RegExp(`(?:^|[^a-z0-9])${needle}(?![a-z0-9])`).test(displayTitle))?.[1] || null;
     }
-    const RELEASE_GROUP = /(?<=(?:^|[. _\-[\](){}])(?:[xh]\.?26[45]|hevc|avc|av1|vp9|xvid|divx|mpeg2|aac|ac3|e?ac3|dts|ma|ddp?|flac|opus|atmos|truehd|\d\.\d|\d{3,4}p|web|webrip|web[. _\-[\]()]*dl|bluray|remux|hdtv|dvdrip|10bit|hdr|hdr10|dv|sdr))-[A-Za-z0-9]{2,}$/i;
+    const RELEASE_GROUP = /((?:^|[. _\-[\](){}])(?:[xh]\.?26[45]|hevc|avc|av1|vp9|xvid|divx|mpeg2|aac|ac3|e?ac3|dts|ma|ddp?|flac|opus|atmos|truehd|\d\.\d|\d{3,4}p|web|webrip|web[. _\-[\]()]*dl|bluray|remux|hdtv|dvdrip|10bit|hdr|hdr10|dv|sdr))-[A-Za-z0-9]{2,}$/i;
     function withoutReleaseGroup(path) {
       if (!path) return path;
       const bare = (path.includes("://") ? path.split(/[?#]/)[0] : path) ?? path;
@@ -519,7 +560,7 @@
       const dot = file.lastIndexOf(".");
       const extension = dot > 0 && file.length - dot >= 2 && file.length - dot <= 5 ? file.slice(dot) : "";
       const stem = extension ? file.slice(0, -extension.length) : file;
-      return bare.slice(0, slash + 1) + stem.replace(RELEASE_GROUP, "") + extension;
+      return bare.slice(0, slash + 1) + stem.replace(RELEASE_GROUP, "$1") + extension;
     }
     function interlacedLabel(tag, video) {
       return ["1080p", "576p", "480p"].includes(tag) && video?.IsInterlaced === true ? tag.slice(0, -1) + "i" : tag;

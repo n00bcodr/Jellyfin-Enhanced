@@ -9,7 +9,7 @@ import { MIRROR } from '../engine/schema';
 export type ServiceStatusDeps = Pick<PageModules, 'context' | 'connections' | 'tabs'>;
 
 export function createServiceStatus(m: ServiceStatusDeps) {
-    const { ApiClient } = m.context;
+    const { ApiClient, JEAdmin } = m.context;
 
         /**
          * Reads `.value` from a selector, returning '' if the element is missing.
@@ -86,7 +86,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                     return u;
                 }).then(function(response) {
                     const u = asObject(response);
-                    done({ remaining: typeof u.RemainingMonth === 'number' ? u.RemainingMonth : null, limit: num(u.LimitMonth) || 5000 });
+                    done({ remaining: typeof u.RemainingMonth === 'number' ? u.RemainingMonth : null, limit: num(u.LimitMonth) || 1000 });
                 }).catch(function() { done({ error: 'Could not read DoesTheDogDie usage' }); });
             }
         }
@@ -514,6 +514,8 @@ export function createServiceStatus(m: ServiceStatusDeps) {
         function paint(out: HTMLElement, data: JsonObject): void {
             var users = Array.isArray(data.users) ? data.users.map(asObject) : [];
             var setup = issuesOf(data);
+            // What the audit did not check and why (the token path skips the sign-in checks; upstream c917329b): said, not a problem.
+            var notes = Array.isArray(data.notes) ? data.notes.filter(function(n): n is string { return typeof n === 'string'; }) : [];
             var version = text(data.version);
             var flagged = users.filter(function(u) { return issuesOf(u).length > 0; });
             var unchecked = users.filter(function(u) { return !issuesOf(u).length && u.checked === false; });
@@ -538,6 +540,11 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                 summary.append(chips);
             }
             out.append(summary);
+            if (notes.length) {
+                var noteBox = node('div', 'je-audit-note');
+                notes.forEach(function(n) { noteBox.append(node('div', null, n)); });
+                out.append(noteBox);
+            }
             var cards = node('div', 'je-audit-cards');
             if (setup.length) {
                 var card = node('div', 'je-audit-card je-audit-card-warn');
@@ -596,12 +603,12 @@ export function createServiceStatus(m: ServiceStatusDeps) {
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
         // Maintainerr and Reclaimerr are one choice: switching either on switches the other off (upstream da0ea773).
-        document.addEventListener('change', function(e) {
+        JEAdmin.onDocument('change', function(e) {
             var target = asInput(e.target instanceof Element ? e.target : null);
             if (!target || !target.checked || (target.id !== 'LeavingSoonMaintainerrEnabled' && target.id !== 'ReclaimerrEnabled')) return;
             var other = asInput(document.getElementById(target.id === 'ReclaimerrEnabled' ? 'LeavingSoonMaintainerrEnabled' : 'ReclaimerrEnabled'));
             if (other && other.checked) { other.checked = false; other.dispatchEvent(new Event('change', { bubbles: true })); }
-        }, { signal: m.context.lifecycle.signal });
+        }, m.context.lifecycle.signal);
         wireImportUsers();
         wireUserAudit();
         // The Maintainerr card: Refresh now, and a fresh read whenever the Services tab (its linked copy) is opened,
@@ -609,10 +616,10 @@ export function createServiceStatus(m: ServiceStatusDeps) {
         var refreshButton = asControl(document.getElementById('maintainerrRefreshBtn'));
         if (refreshButton) {
             refreshButton.addEventListener('click', function() { void loadMaintainerr(true); }, { signal: m.context.lifecycle.signal });
-            document.addEventListener('click', function(e) {
+            JEAdmin.onDocument('click', function(e) {
                 var target = e.target instanceof Element ? e.target : null;
                 if (target && target.closest('.jellyfin-tab-button[data-tab="services"]')) m.context.lifecycle.timeout(function() { void loadMaintainerr(false); }, 0);
-            }, { signal: m.context.lifecycle.signal });
+            }, m.context.lifecycle.signal);
             m.context.lifecycle.timeout(function() { void loadMaintainerr(false); }, 0);
         }
     }

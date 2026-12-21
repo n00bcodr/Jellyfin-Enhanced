@@ -236,7 +236,7 @@ Jellyfin.Plugin.JellyfinEnhanced/
 
 Only Jellyfin 12.x is supported; requesting `jf10` or a framework other than `net10.0` fails explicitly. Package-reference changes require refreshing `packages.jf12.lock.json` beside both the plugin and `tests/backend/JE.Tests.csproj`. See [CONTRIBUTING.md](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/CONTRIBUTING.md) for build and locked-restore instructions.
 
-`Logger.cs` forwards messages to Jellyfin's main log and writes `JellyfinEnhanced_YYYY-MM-DD.log` under Jellyfin's log directory. `Shared/Host/HostCompatibilityService.cs` compares the assembly's build target with the running host and exposes mismatch diagnostics.
+`Logger.cs` forwards messages to Jellyfin's main log and writes `JellyfinEnhanced_YYYY-MM-DD.log` under Jellyfin's log directory. `Shared/Host/HostCompatibilityService.cs` reports a server newer than Jellyfin 12 and a plugin file replaced after it was loaded.
 
 ### Configuration and persistence
 
@@ -331,6 +331,7 @@ These indexes group client modules and relevant supporting server files by web f
 | `tag-layout.js` | Poster tag layouts (`JE.core.tagLayout`): resolves the user's layout, slots, group order, caps and label density (with the migration for settings saved before layouts), keeps one controller per card and presents each group's chips in slots, the caption outlet, the summary pill, quality dots and the hover scrim. `JE.reinitializeTagLayout()` re-presents every card; Status Tags supply translated compact labels through `data-je-compact`. `resolveLayout()` picks each card's look: lock, then first matching rule, then the default. It also decides which cards rest in flow (asked of the browser in idle time, never while a card is drawn) and, in Chromium-based browsers, moves each group container that used to be contained to the whole pixel it was painted from (`--je-snap-x` / `--je-snap-y`, measured in the same idle pass and again when a card's size changes). |
 | `tag-look.js` | Tag look rules and locks (`JE.core.tagLook`): normalization, condition matching, card facts from cache entries, saving rules, locking and unlocking. |
 | `ui-kit.js` | HTML escaping, toasts, deduplicated CSS injection and scroll-friendly direct/delegated tap listeners. |
+| page chrome | The title row with a refresh button and the empty and error states the list pages share (Activity, Requests). Upstream ships it as `core/page-chrome.js` in its own `page-chrome` group; here its source is `client/src/features/shared/page-chrome.ts`, bundled into `js/extras/activity-page.js` and `js/arr/requests/requests-page-render.js`, so nothing loads it at boot. |
 
 ### Enhanced UI: `js/enhanced/`
 
@@ -342,7 +343,7 @@ These indexes group client modules and relevant supporting server files by web f
 | `features-random-button.js` | Random-item selection and header entry point. |
 | `icons.js` | Emoji, Lucide and Material icon selection/rendering. |
 | `native-tabs.js` | Registry for JE Home tabs. Reconciles positions against live tabs and other plugins' claimed indexes, and handles stable `jeTab=<id>` deep links. |
-| `themer.js`, `ui-styles.js` | Theme detection, panel styling and responsive injected UI. |
+| `themer.js`, `ui-styles.js` | Theme detection (Jellyfish, ElegantFin and its descendants, Zesty and Zombie, plus Catppuccin, Evergreen, Scyfin, Flow, Finity, Jamfin, Abyss, Finimalism, infinitv, JellySkin, Ultrachromic and Glassmorphism from `client/src/features/shared/themer-themes.ts`, part of `themer.js` here where upstream loads `themer-themes.js` on demand), panel styling and responsive injected UI. |
 | `translations.js` | Dedicated translation loader/cache, outside the component manifest. `js/locales/en.json` is the English string reference. |
 | `bookmarks/` | `bookmarks.js` handles playback bookmark creation with ++b++, timeline markers and navigation. Seven `bookmarks-library-*` modules cover styles, page, rendering, item management, modals, replacements and initialization, including orphan cleanup, duplicate detection and time-offset adjustment. |
 | `hiddencontent/` | Sixteen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's state, admin operations, cards, rendering, navigation and mounting. |
@@ -484,7 +485,7 @@ Administrator setting under **Display**:
 
 ### Activity Feed
 
-`js/extras/activity-page.js` renders the feed; `activity-custom-tab.js` mounts it.
+`js/extras/activity-page.js` renders the feed (its paged sections, day headings, review expander and stream line come from `client/src/features/activity/activity-feed-sections.ts`, bundled into it); `activity-custom-tab.js` mounts it.
 
 On the server, `Features/Activity/Events/ActivityPlaybackConsumer.cs` records playback-stop activity after at least 5% progress or Jellyfin-reported completion. `Features/Activity/Services/ActivityFavoriteMonitor.cs` watches favorite changes; `ActivityService.cs` supplies the recording API over `UserConfigurationManager` storage. `ActivityFeedBuilder.cs` merges activity and reviews, filters by viewer access/author visibility, then hydrates card data.
 
@@ -568,7 +569,7 @@ Paths are relative to `Jellyfin.Plugin.JellyfinEnhanced/`. `Features/<F>/` holds
 | `Features/Platform/Services/CdnAssetService.cs` | Local routes and disk caching for third-party static assets; separate from generated embedded poster assets. |
 | `Features/Platform/Services/ScriptInjectionStartupFilter.cs`, `Features/Chrome/Services/BrandingAssetStartupFilter.cs` | Request-time loader injection and custom branding asset delivery. |
 | `Shared/Branding/ElsewhereBrandingIcon.cs` | The uploaded Elsewhere custom branding icon: its branding slot, accepted types, content sniffing and the upload version, used by the Chrome branding routes (`ElsewhereBrandingIcon`, `BrandingImage`, `UploadBrandingImage`) and by public config (`ElsewhereCustomBrandingIconVersion`). |
-| `Features/Platform/Services/StartupService.cs`, `Shared/Host/HostCompatibilityService.cs` | Scheduled startup initialization and build/host compatibility diagnostics. |
+| `Features/Platform/Services/StartupService.cs`, `Shared/Host/HostCompatibilityService.cs` | Scheduled startup initialization and unsupported-server and replaced-file diagnostics. |
 | `Features/Admin/Services/WhatsNewService.cs` | Admin control-schema discovery and change-baseline persistence. |
 | `Shared/Analytics/UsageEventCounterService.cs`, `Features/Platform/Services/AnalyticsReportingService.cs` | Usage counters and opt-in report construction/sending; see [Community Analytics](community-analytics.md). |
 | `Features/DetailsProviders/Services/WikidataAwardsService.cs`, `MdblistService.cs` | Awards and MDBList fetching/cache ownership. |
@@ -584,7 +585,8 @@ Files in this table are under `Features/SpoilerGuard/Services/` unless the row n
 |---|---|
 | `ImageBlurService.cs` | SkiaSharp Gaussian blur, stock cards and pre-encoded fail-closed JPEG fallback, with result caching. |
 | `SpoilerBlurImageFilter.cs` | Replaces protected image/trickplay responses with parent art, blur or fallback according to mode and availability. |
-| `Shared/SpoilerGuard/SpoilerFieldStripFilter.cs`, `SpoilerFieldStripFilter.AdditionalParts.cs` | Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides. The partial file handles the extra files of a multi-part episode. |
+| `Shared/SpoilerGuard/SpoilerFieldStripFilter.cs`, `SpoilerFieldStripFilter.AdditionalParts.cs`, `SpoilerFieldStripFilter.ItemUpdate.cs` | Strips/rewrites supported unwatched-item metadata in Jellyfin API responses, honoring user state and overrides. `AdditionalParts` handles the extra files of a multi-part episode. On a metadata save (`POST /Items/{itemId}`) `ItemUpdate` rebuilds the item as the poster saw it and hands it to `SpoilerItemUpdateMerge.cs`. |
+| `Shared/SpoilerGuard/SpoilerItemUpdateMerge.cs` | Keeps a metadata save from writing stripped values over stored ones (#1156): restores every field left as shown, merges hidden list entries and cast roles back. |
 | `Shared/SpoilerGuard/SpoilerIdentityService.cs`, `Features/SpoilerGuard/Services/SpoilerIdentityTagFilter.cs` | Stable per-user markers (keyed with the plugin secret) and item DTO image-tag stamping for anonymous image requests. The tag filter also calls native poster stamping. |
 | `Shared/SpoilerGuard/ImageTagDecoration.cs` | Shared parsing/composition of `[sb-{8hex}-]{jellyfinTag}[-jet{23hex}][-jeu{12hex}]`. |
 | `Shared/SpoilerGuard/SpoilerUserResolver.cs` | Loads Spoiler Guard state for the resolved requester. |
@@ -632,6 +634,7 @@ Per-user setting in the Enhanced panel:
 | `Shared/MediaTags/PosterTags/TagStylePalettes.cs` | Group, label and preset ids, the preset palettes and built-in colours shared by web CSS, the config page and native drawing, and the WCAG contrast check. |
 | `Shared/MediaTags/PosterTags/TagHiddenRules.cs` | Hidden tags: validation of `TagHiddenValues`, the Tag Styles label each chip is matched by, and the immutable set the native resolver and the settings digest read. |
 | `Shared/MediaTags/PosterTags/TagTextRules.cs` | Tag text: the words a Tag Styles label's chips show instead of their own (the `TagTextOverrides` JSON document): validation, the canonical document, and the immutable set the native resolver and the settings digest read. |
+| `Shared/MediaTags/PosterTags/QualityTagImages.cs`, `Features/MediaTags/JeMediaTagsController.QualityImages.cs` | Quality tag images (#958): `QualityTagImageStore` keeps one PNG per quality catalog label in `quality_tag_images/` beside `custom_branding/`, named by a slug from the server's allowlist; uploads must decode as PNG or WebP within the size limits and are re-encoded to PNG. Its immutable `QualityTagImageSet` feeds `PosterTagSettings.QualityImages` (digest key `quality.images`, so a replacement changes every variant token; `PosterTagSettingsProvider` drops snapshots built with an older set), `QualityTag.Image` (slug@version) in the resolver, the `QualityImage` tile kind in the planner and renderer, and the public configuration's `QualityTagImages`, which `JE.core.tagImages` (`client/src/features/media-tags/pipeline/tag-images.ts`, in `core/tag-renderer-base.js`) and `applyQualityImages` (`layout/quality-images.ts`, in `core/tag-layout.js`) use on the web. Upload and removal are administrator-only (`quality-tag-images/{slug}`); `quality-tag-image/{slug}?v=` serves the file to any `<img>`. The admin slots are `client/src/features/media-tags/admin/sections/quality-images.ts`, which `sections/colours.ts` installs (so they ship in `sections/colours.js`), grouped by `QualityTagRules.CategoryOfLabel`. On the web an image chip keeps the text chip's box (vertical writing mode plus `aspect-ratio`, the image as its border-box background), so its height always matches; natively the image fills the planned chip box. |
 | `Shared/MediaTags/PosterTags/PosterColour.cs` | The Poster preset's colours: an artwork's dominant colour (downscaled histogram) normalised for legible text, its worst-case contrast, and the example colours; the renderer samples each poster with it. |
 | `Resolution/` | `LogoRules.cs` (logo validation and name-chip text), `RatingRules.cs`. The rules Shared code also reads are in `Shared/MediaTags/PosterTags/Resolution/`: `AgeRatingRules.cs`, `GenreIcons.cs`, `JsText.cs`, `LanguageFlagRules.cs`, `LanguageNames.cs`, `QualityTagRules.cs` (including source/edition categories, order and low-quality gate), `StatusRules.cs`, `ResolutionData.g.cs`. |
 | `Rendering/` | `PosterTagAssets.cs`, `PosterTagCss.cs` (in `Shared/MediaTags/PosterTags/Rendering/`), `PosterTagImageScaler.cs`, `PosterTagPlan.cs`, `PosterTagRenderer.cs`, `PosterTagText.cs`, `PosterTagTileCache.cs`: embedded assets, layout, scaling, text shaping, drawing and reusable tile caching. |
@@ -649,7 +652,7 @@ Missing or wrong-length keys are recreated; old URLs can serve original artwork 
 | Helpers | `Shared/Arr/ArrUrlGuard.cs` checks integration URLs; `Features/Platform/Services/BuildAttestation.cs` handles release attestation; `Shared/MediaTags/PluginConfigurationPatch.cs` writes a few configuration fields on top of the live configuration and reports conflicting edits (the Media Tags tab's saves); `Shared/MediaTags/MediaTagsPageFields.cs` is the list of fields those saves may write, read from the page's section modules; `Shared/MediaTags/MediaTagsPortable.cs` reads and writes the versioned Media Tags documents (user and server export, import preview with the save paths' validators, presets: built-in, per-user and offered); `Features/Seerr/Services/DiscoveryFilterProfiles.cs` checks and stores a user's saved Seerr filter profiles; `Shared/Arr/ProviderHelper.cs` and `Infrastructure/Auth/UserHelper.cs` resolve provider/user identifiers; `Shared/Reviews/ReviewVisibility.cs` applies author visibility; `Features/MediaTags/Services/TagEpisodeSelector.cs` chooses representative episodes with usable streams. |
 | Language handling | `Features/MediaTags/Services/MatroskaLanguageReader.cs`, `Features/MediaTags/Services/MediaStreamLanguageResolver.cs` recover stream language data; `Features/MediaTags/Services/MatroskaLanguageCache.cs` keeps each file's parsed languages (persisted, keyed by path, size and modification time) so unchanged files are not reopened; `Features/MediaTags/Services/AudioLanguageTagHelper.cs` maps base/regional codes to tag names and computes changes. |
 | `Shared/Seerr/`, `Shared/Parental/` | `Shared/Seerr/`: `SeerrHttpHelper.cs`, `JellyseerrPermissionHelper.cs`, `JellyseerrUserImportHelper.cs`: HTTP, permission and import helpers. `Shared/Parental/`: `ParentalRatingDecision.cs`, `ParentalTagDecision.cs`, `SeerrCertificationExtractor.cs`, `SeerrTagSignatureExtractor.cs`: shared parental decisions/extraction. |
-| `Infrastructure/Extensions/` | `ItemRepositoryExtensions.cs`, `JellyfinDbContextExtensions.cs`, `UserManagerExtensions.cs`: repository/database provider lookups and compatible user enumeration across server API changes. |
+| `Infrastructure/Extensions/` | `ItemRepositoryExtensions.cs`, `JellyfinDbContextExtensions.cs`: repository/database provider lookups. |
 | `Shared/MediaTags/MediaNamingTags.cs` | Server-side source/edition detection from file and immediate parent-folder names, physical-stub priority and resolution-ranked multi-version selection. Shared by the tag cache and `/tag-data`; only labels reach clients. |
 | `Shared/MediaTags/TagCacheEntry.cs` | Tag data at the current cache schema (`CurrentCacheSchemaVersion` in `Features/MediaTags/Services/TagCache/TagCacheService.cs`), including source/edition labels, named-source ratings, Custom rule matches, Logos (`Shared/MediaTags/TagLogo.cs`), series/season quality summaries, Status Tags facts and server-only contributor IDs for access filtering, plus precomputed item tag data, including parent-series IDs for Spoiler Guard filtering without per-entry library lookups. |
 | `Shared/MediaTags/TagQualitySummary.cs`, `Shared/MediaTags/SeriesQualityAggregation.cs` | Policy-independent container quality facts, bounded distinct values, audio-language variants and policy resolution; built from existing episode streams and recomputed through the cache access filter for restricted users. |
@@ -674,10 +677,11 @@ Event consumers live in each feature's `Events/` folder; `UserTopologyEvents.cs`
 
 The table lists task names as shown by Jellyfin and their default triggers. Files are in each feature's `Tasks/` folder (`Features/<F>/Tasks/`), except `StartupService.cs`. Task types keep the namespace `Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks` (and `StartupService` keeps `…Services`) so admins' saved schedules and history survive the move.
 
-Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off and appears again once the feature is on, with no restart. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.
+Feature gates still apply when a task runs. A task is hidden from the dashboard list while its feature is off, and its triggers are skipped, so it does not run or write a log line. Once the feature is on it appears again and its schedule restarts, with no server restart. Refresh Leaving Soon Tags follows whether a Leaving soon source is set. Always listed: Refresh Translation Cache, Refresh CDN Assets and Jellyfin Enhanced Startup. Default triggers are distinct from an administrator's saved schedule.
 
 | File | Task name | Default triggers |
 |---|---|---|
+| `Features/Seerr/Tasks/AutoRequestRemovalTask.cs` | **Remove watched requests from Seerr** | Daily at 04:30 |
 | `Features/Platform/Tasks/AnalyticsReportTask.cs` | **Send Anonymous Usage Report** | Every 24 hours; execution also checks the configured reporting interval. |
 | `Features/MediaTags/Tasks/ArrTagsSyncTask.cs` | **Sync Tags from \*arr to Jellyfin** | None |
 | `Features/MediaTags/Tasks/AudioLanguageTagsSyncTask.cs` | **Sync Audio Language Tags to Jellyfin** | None |
@@ -687,13 +691,15 @@ Feature gates still apply when a task runs. A task is hidden from the dashboard 
 | `Features/Seerr/Tasks/JellyseerrUserImportTask.cs` | **Import Jellyfin Users to Seerr** | Every six hours |
 | `Features/Seerr/Tasks/JellyseerrWatchlistSyncTask.cs` | **Sync Watchlist from Seerr to Jellyfin** | Daily at 03:00 |
 | `Features/Seerr/Tasks/WatchlistRemovalSyncTask.cs` | **Sync Watchlist Removals between Jellyfin and Seerr** | Daily at 04:00 |
+| `Features/MediaTags/Tasks/RefreshAwardTagsTask.cs` | **Refresh Awards Tags** | Daily at 04:00 |
+| `Features/MediaTags/Tasks/RefreshLeavingSoonTagsTask.cs` | **Refresh Leaving Soon Tags** | Every hour |
 | `Features/DetailsProviders/Tasks/MdblistRatingsFetchTask.cs` | **Fetch Ratings from MDBList** | None |
 | `Features/DetailsProviders/Tasks/MdblistRatingsSyncTask.cs` | **Sync Ratings from MDBList to Jellyfin** | None |
 | `Features/Platform/Tasks/RefreshCdnAssetsTask.cs` | **Refresh CDN Assets** | Application startup and every 24 hours |
 | `Features/SpoilerGuard/Tasks/SpoilerApplyExistingTitlesTask.cs` | **Spoiler Guard: apply to existing titles** | None |
 | `Features/Platform/Services/StartupService.cs` | **Jellyfin Enhanced Startup** | Application startup |
 
-`Features/DetailsProviders/Tasks/MdblistRatingsFetchRunner.cs` is shared fetching logic, not another task. Hosted timers/monitors listed above are separate from this dashboard task system.
+`Features/DetailsProviders/Tasks/MdblistRatingsFetchRunner.cs` is shared fetching logic, not another task. `Features/Platform/Tasks/FeatureTaskTriggers.cs` is not a task either: it restarts a task's schedule when its feature is switched on. Hosted timers/monitors listed above are separate from this dashboard task system.
 
 Administrator setting under **Display**:
 
@@ -860,7 +866,8 @@ The inventory at `tests/docs/production-inventory.json` records lexical producti
 
 | Workflows | Purpose |
 |---|---|
-| `regression.yml` | Regression suites, lock checks and production inventory. |
+| `regression.yml` | Every test: backend (Jellyfin 12, with lock checks), frontend, per-browser, real-server, poster, mutation, past-bug replay and production inventory. |
+| `inventory-sync.yml` | Inventory regeneration after a push to `main`. |
 | `docs.yml` | Generated config groups, Zensical build, versioned Pages deployment with mike, and a build-only run on pull requests. |
 | `translation_validation.yml`, `check-unused-translations.yml` | Locale validation and unused-key reporting. |
 | `validate-manifest.yml` | Release manifest validation. |

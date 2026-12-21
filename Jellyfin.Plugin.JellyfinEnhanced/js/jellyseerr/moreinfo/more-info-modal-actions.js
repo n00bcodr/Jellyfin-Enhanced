@@ -211,6 +211,7 @@
 
   // client/src/features/seerr/details/moreinfo/focus.ts
   function focusFirstAction(modal) {
+    if (modal.querySelector(".je-phone")) return;
     (modal.querySelector(".je-more-info-actions button:not([disabled])") ?? modal.querySelector(".modal-close"))?.focus();
   }
 

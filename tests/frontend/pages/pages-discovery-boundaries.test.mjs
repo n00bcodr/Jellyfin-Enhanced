@@ -12,7 +12,7 @@ const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', '
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const LIST_PAGE = '<div class="page libraryPage" id="list"><div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div></div>';
-const DETAIL_PAGE = '<div class="page itemDetailPage" id="detail"><div class="detailPageContent"></div></div>';
+const DETAIL_PAGE = '<div class="page itemDetailPage" id="detail"><div class="detailPageSecondaryContainer"></div></div>';
 const COMEDY = [`${API}/tmdb/genres/tv`, [{ id: 35, name: 'Comedy' }]];
 const COMEDY_MOVIES = [`${API}/tmdb/genres/movie`, [{ id: 36, name: 'Comedy' }]];
 
@@ -480,7 +480,7 @@ test('collection discovery lists the missing movies oldest first with its count,
   h.load('jellyseerr/discovery/collection-discovery.js');
   await until(() => h.section('collection'), 'collection section');
   const section = h.section('collection');
-  assert.equal(section.parentElement.className, 'detailPageContent');
+  assert.equal(section.parentElement.className, 'detailPageSecondaryContainer');
   assert.equal(section.querySelector('.sectionTitle').textContent, 'Missing from Trilogy (1/3)');
   assert.deepEqual(ids(section), [3, 2]);
   assert.equal(section.querySelector('.card').getAttribute('data-media-type'), 'movie');
@@ -508,7 +508,7 @@ test('DISCOVERY-RECOMMENDATIONS-009: leaving collection discovery early stops th
 
 test('DISCOVERY-RECOMMENDATIONS-011: a detail section waits for the new page instead of joining the outgoing one', async t => {
   const h = setup(t, { hash: '#/details?id=other', items: { p2: { Id: 'p2', Type: 'Person' } },
-    html: '<div class="page itemDetailPage" id="old"><div class="detailPageContent"></div></div>', routes: [
+    html: '<div class="page itemDetailPage" id="old"><div class="detailPageSecondaryContainer"></div></div>', routes: [
       [`${API}/person/p2`, { name: 'Bea', tmdbId: '2' }],
       [`${API}/jellyseerr/person/2/combined_credits`, { cast: [{ id: 1, mediaType: 'movie' }] }]
     ] });
@@ -518,7 +518,7 @@ test('DISCOVERY-RECOMMENDATIONS-011: a detail section waits for the new page ins
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(h.document.querySelector('#old .jellyseerr-person-discovery-section'), null, 'the outgoing page stays clean');
   h.document.querySelector('#old').classList.add('hide');
-  h.document.body.insertAdjacentHTML('beforeend', '<div class="page itemDetailPage" id="new"><div class="detailPageContent"></div></div>');
+  h.document.body.insertAdjacentHTML('beforeend', '<div class="page itemDetailPage" id="new"><div class="detailPageSecondaryContainer"></div></div>');
   await until(() => h.document.querySelector('#new .jellyseerr-person-discovery-section'), 'section on the new page');
   assert.equal(h.document.querySelectorAll('.jellyseerr-person-discovery-section').length, 1);
 });

@@ -40,6 +40,8 @@ async function boot(t, { saved = {}, stored = [], loads = () => false, upload } 
     }
     get src() { return this._src; }
   };
+  // The engine is asked for once the page has read the asset cache key (#1150).
+  for (let i = 0; i < 40 && !h.held.release; i++) await settle(h.window, 1);
   h.held.release();
   await h.ready();
   h.show();

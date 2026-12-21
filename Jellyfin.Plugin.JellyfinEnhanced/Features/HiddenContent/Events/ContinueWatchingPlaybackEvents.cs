@@ -191,7 +191,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
             {
                 try
                 {
-                    foreach (var userId in _userManager.GetAllUsers().Select(u => u.Id))
+                    foreach (var userId in _userManager.GetUsers().Select(u => u.Id))
                     {
                         PruneOrphan(userId, idStr);
                     }

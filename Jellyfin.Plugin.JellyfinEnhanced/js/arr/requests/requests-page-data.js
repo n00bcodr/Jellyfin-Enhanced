@@ -136,6 +136,7 @@
     const logPrefix = "🪼 Jellyfin Enhanced: Requests Page:";
     let requestsOwner;
     let loaded = false;
+    let viewRestored = false;
     const state = {
       downloads: [],
       requests: [],
@@ -183,6 +184,9 @@
       state.historyPage = 1;
       state.historyTotalPages = 1;
       issueMediaCache.clear();
+      state.requestsFilter = "all";
+      state.issuesFilter = "open";
+      viewRestored = false;
       state.downloadsError = false;
       state.requestsError = false;
       state.historyError = false;
@@ -460,9 +464,30 @@
         return null;
       }
     }
+    const REQUEST_FILTERS = ["all", "pending", "processing", "comingsoon", "available"];
+    const ISSUE_FILTERS = ["open", "resolved"];
+    const viewKey = () => `je-requests-view:${host.ApiClient?.getCurrentUserId?.() || ""}`;
+    function restoreView() {
+      if (viewRestored) return;
+      viewRestored = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem(viewKey()) || "{}");
+        if (!record(saved)) return;
+        if (typeof saved.requestsFilter === "string" && REQUEST_FILTERS.includes(saved.requestsFilter)) state.requestsFilter = saved.requestsFilter;
+        if (typeof saved.issuesFilter === "string" && ISSUE_FILTERS.includes(saved.issuesFilter)) state.issuesFilter = saved.issuesFilter;
+      } catch (_) {
+      }
+    }
+    function saveView() {
+      try {
+        localStorage.setItem(viewKey(), JSON.stringify({ requestsFilter: state.requestsFilter, issuesFilter: state.issuesFilter }));
+      } catch (_) {
+      }
+    }
     async function loadAllData() {
       const lease = life.capture("load");
       if (!lease.current()) return;
+      restoreView();
       state.isLoading = true;
       if (!loaded) renderPage();
       await Promise.all([fetchDownloads(), fetchRequests(), fetchIssues(), fetchHistory()]);
@@ -503,7 +528,7 @@
         console.error(`${logPrefix} Failed to ${action} request ${requestId}:`, err);
         life.mutations.set(mutationKey, record(err) && typeof err.status === "number" && err.status >= 400 && err.status < 500 ? "failed" : "uncertain");
         if (!lease.current() || !btn.isConnected) return;
-        JE.toast?.("Request action failed. Refresh to check its current status.");
+        JE.toast?.(JE.escapeHtml((action === "approve" ? JE.t?.("requests_approve_failed") : JE.t?.("requests_decline_failed")) || "Could not update the request"), 4e3);
         btn.disabled = false;
         if (icon) icon.textContent = action === "approve" ? "check" : "close";
       }
@@ -574,6 +599,7 @@ ${text2}` : text2));
     P.getIssueMediaType = getIssueMediaType;
     P.getIssueTmdbId = getIssueTmdbId;
     P.loadAllData = loadAllData;
+    P.saveView = saveView;
     P.handleRequestAction = handleRequestAction;
     P.handleRemoveRequest = handleRemoveRequest;
   }

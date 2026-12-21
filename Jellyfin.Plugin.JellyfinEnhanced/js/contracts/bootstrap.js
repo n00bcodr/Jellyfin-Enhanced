@@ -503,6 +503,30 @@
         ],
         "additionalProperties": false
       },
+      "BootstrapQualityTagImage": {
+        "type": "object",
+        "properties": {
+          "Height": {
+            "type": "integer"
+          },
+          "Slug": {
+            "type": "string"
+          },
+          "Version": {
+            "type": "string"
+          },
+          "Width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Height",
+          "Slug",
+          "Version",
+          "Width"
+        ],
+        "additionalProperties": false
+      },
       "Shortcut": {
         "type": "object",
         "properties": {
@@ -1999,6 +2023,19 @@
           "QualityMinimumResolution": {
             "type": "string"
           },
+          "QualityTagImages": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/BootstrapQualityTagImage"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "QualityTagsAudioLanguageFromUser": {
             "type": "boolean"
           },
@@ -2687,6 +2724,7 @@
           "QualityHdrDisplayMode",
           "QualityHideSdr",
           "QualityMinimumResolution",
+          "QualityTagImages",
           "QualityTagsAudioLanguageFromUser",
           "QualityTagsEnabled",
           "QualityTagsPosition",
@@ -3299,6 +3337,9 @@
           },
           "CalendarDisplayMode": {
             "type": "string"
+          },
+          "ContentWarningsExpanded": {
+            "type": "boolean"
           },
           "CustomSubtitleBgColor": {
             "type": "string"
@@ -3989,6 +4030,7 @@
           "BitrateTagOrder",
           "CalendarDefaultViewMode",
           "CalendarDisplayMode",
+          "ContentWarningsExpanded",
           "CustomSubtitleBgColor",
           "CustomSubtitleTextColor",
           "CustomTagsEnabled",
@@ -4380,6 +4422,9 @@
           },
           "CalendarDisplayMode": {
             "type": "string"
+          },
+          "ContentWarningsExpanded": {
+            "type": "boolean"
           },
           "CustomSubtitleBgColor": {
             "type": "string"
@@ -5067,6 +5112,7 @@
           "BitrateTagOrder",
           "CalendarDefaultViewMode",
           "CalendarDisplayMode",
+          "ContentWarningsExpanded",
           "CustomSubtitleBgColor",
           "CustomSubtitleTextColor",
           "CustomTagsEnabled",

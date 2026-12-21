@@ -113,4 +113,28 @@ public class CdnAssetPinningTests
         Assert.Null(await service.GetAsync("selfhst", path, forceRefresh: true, CancellationToken.None));
         Assert.Equal(1, transport.Calls);
     }
+
+    // Upstream 79b9f611: a conditional request gets a 304 for a validator that matches (weakly), not for any header
+    // the tag merely appears in.
+    [Fact]
+    public async Task AssetsAnswerNotModifiedOnlyToAMatchingValidator()
+    {
+        using var f = new CoreFixture();
+        using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("network used"));
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        async Task<(int Status, string ETag)> Get(string? ifNoneMatch)
+        {
+            var controller = JE.Tests.ApiAssetTests.Controller(f, service);
+            if (ifNoneMatch != null) controller.Request.Headers["If-None-Match"] = ifNoneMatch;
+            var result = await controller.GetCdnAsset("locales", "en.json", CancellationToken.None);
+            return (result is Microsoft.AspNetCore.Mvc.StatusCodeResult code ? code.StatusCode : 200, controller.Response.Headers["ETag"].ToString());
+        }
+        var (_, etag) = await Get(null);
+        Assert.StartsWith("\"", etag);
+        Assert.Equal(304, (await Get(etag)).Status);
+        Assert.Equal(304, (await Get("W/" + etag)).Status);
+        Assert.Equal(304, (await Get("\"other\", " + etag)).Status);
+        Assert.Equal(200, (await Get(etag + "x")).Status);
+        Assert.Equal(200, (await Get("\"other\"")).Status);
+    }
 }

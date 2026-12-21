@@ -32,6 +32,19 @@ test('ADMIN-CONFIG-01: the page never blocks on a synchronous request and starts
   assert.ok(h.document.getElementById('showFileSizes'), 'controls exist');
 });
 
+test('ADMIN-CONFIG-01: an engine kept in memory from before a plugin update is replaced, not reused (#1150)', async t => {
+  let staleMounts = 0;
+  const stale = { sections: { old: {} }, mount() { staleMounts++; } };
+  const h = boot(t, { globals: { JEAdmin: stale, jeAdminEngineKey: '12.18.0.0-1' }, saved: { ShowFileSizes: true } });
+  h.show();
+  await h.ready();
+  assert.equal(h.calls.engineRequests, 1, "the running build's engine was asked for");
+  assert.equal(staleMounts, 0, 'the old engine drew nothing');
+  assert.notEqual(h.window.JEAdmin, stale);
+  assert.ok(h.document.querySelector('.jea-layout'), 'the page started on the new engine');
+  assert.equal(h.document.getElementById('showFileSizes').checked, true);
+});
+
 test('ADMIN-CONFIG-01: a page shown before the engine arrives still loads its settings', async t => {
   const h = boot(t, { engine: 'hold', saved: { ShowFileSizes: true, TMDB_API_KEY: 'k' } });
   await settle(h.window);

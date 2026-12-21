@@ -15,7 +15,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 {
     /// <summary>
     /// DoesTheDogDie content-warning votes, cached to ddd-cache.json. The free tier is only
-    /// 5,000 requests a month, so titles are cached for weeks and every call is gated by the
+    /// 1,000 requests a month (some keys get more), so titles are cached for weeks and every call is gated by the
     /// API's rate-limit headers.
     /// </summary>
     public class DoesTheDogDieService : IDisposable

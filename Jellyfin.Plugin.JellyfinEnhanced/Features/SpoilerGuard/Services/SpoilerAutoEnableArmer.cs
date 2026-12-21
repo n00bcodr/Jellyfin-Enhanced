@@ -65,7 +65,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         {
             anyRestrictedUser = false;
             var users = new List<User>();
-            foreach (var user in userManager.GetAllUsers())
+            foreach (var user in userManager.GetUsers())
             {
                 if (!user.HasPermission(PermissionKind.EnableAllFolders)) anyRestrictedUser = true;
                 users.Add(user);

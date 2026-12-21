@@ -118,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         }
 
         /// <summary>
-        /// Which Jellyfin line this DLL was built for vs which one is running it.
+        /// Whether this build supports the running Jellyfin, and whether the plugin file was replaced.
         /// Exposes build/host compatibility for administrator diagnostics.
         /// </summary>
         [HttpGet("host-compat")]
@@ -134,13 +134,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             return new JsonResult(new
             {
                 builtFor = Jellyfin.Plugin.JellyfinEnhanced.Shared.Host.HostCompatibilityService.BuiltFor,
-                hostTarget = _hostCompatibility.HostTarget,
                 hostVersion = _hostCompatibility.HostVersionString,
                 pluginVersion = JellyfinEnhanced.Instance?.Version.ToString(),
-                mismatch = _hostCompatibility.IsMismatch,
+                unsupported = _hostCompatibility.IsHostUnsupported,
                 stale = isStale,
-                expectedAsset = _hostCompatibility.ExpectedAssetName,
-                manifestUrl = Jellyfin.Plugin.JellyfinEnhanced.Shared.Host.HostCompatibilityService.ManifestUrl,
                 message = _hostCompatibility.GetCompatibilityMessage(isStale)
             });
         }
@@ -342,7 +339,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         public IActionResult GetMaintenanceModeUsers()
         {
             if (!IsAdminUser()) return Forbid();
-            var users = _userManager.GetAllUsers()
+            var users = _userManager.GetUsers()
                 .Where(u => !u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))
                 // HasImage lets the page skip avatar requests that can only 404.
                 .Select(u => new { Id = u.Id.ToString(), u.Username, HasImage = u.ProfileImage != null })

@@ -79,14 +79,14 @@ test('server changes reset same-user identity; removed handlers stay removed', t
   off(); server = 'three'; JE.session.checkNow('test'); assert.equal(count,1);
 });
 
-test('authenticated requests resolve plugin paths, JSON bodies, and compatible headers', async t => {
+test('authenticated requests resolve plugin paths, JSON bodies, and auth headers', async t => {
   let request;
   const { JE } = setup(t, { fetch: async (...args) => { request = args; return jsonResponse({ ok: true }); } });
   assert.deepEqual(plain(await JE.core.api.plugin('/preferences', { method: 'POST', body: { language: '日本語' } })), { ok: true });
   assert.equal(request[0], 'http://jellyfin.test/JellyfinEnhanced/preferences');
   assert.equal(request[1].headers.Authorization, 'MediaBrowser Token="test-token"');
   assert.equal(request[1].headers['X-Jellyfin-User-Id'], 'user-a');
-  assert.equal(request[1].headers['X-Emby-Token'], 'test-token');
+  assert.equal(request[1].headers['X-Emby-Token'], undefined);
   assert.equal(request[1].body, '{"language":"日本語"}');
 });
 

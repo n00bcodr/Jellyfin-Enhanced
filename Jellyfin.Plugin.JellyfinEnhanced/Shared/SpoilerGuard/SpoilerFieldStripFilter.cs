@@ -34,7 +34,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     // HiddenContentResponseFilter).
     public sealed partial class SpoilerFieldStripFilter : IAsyncActionFilter
     {
-        // Action-name table built from live observation on Jellyfin 10.11.x:
+        // Action-name table built from live observation on Jellyfin:
         // - /Items                        → Items.GetItems
         // - /Items?<filter>               → Items.GetItems (same)
         // - /Items/Resume                 → Items.GetResumeItems / GetResumeItemsLegacy
@@ -144,17 +144,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             ILibraryManager libraryManager,
             IUserManager userManager,
             IUserDataManager userDataManager,
-            SpoilerNextUnwatchedService nextUnwatched)
+            SpoilerNextUnwatchedService nextUnwatched,
+            MediaBrowser.Controller.Dto.IDtoService? dtoService = null)
         {
             _resolver = resolver;
             _libraryManager = libraryManager;
             _userManager = userManager;
             _userDataManager = userDataManager;
             _nextUnwatched = nextUnwatched;
+            _dtoService = dtoService;
         }
 
         public Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
         {
+            // A metadata save is checked before it runs, so the stripped values the
+            // editor was shown are not written over the stored ones (ItemUpdate.cs).
+            if (IsItemUpdateRoute(context)) return CheckItemUpdate(context, next);
             // Sync fast-path bail order — three short-circuit checks before
             // we touch anything expensive. Returns the original Task<>
             // unchanged so non-matching routes pay zero overhead.
@@ -554,7 +559,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         // Per-item strip. Mutates `item` in place when applicable; no-op otherwise.
-        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId)
+        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, bool fullStrip = false)
         {
             if (item == null) return;
 
@@ -718,7 +723,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0);
             if (played) return;
 
-            ApplyStripping(item, userState, cfg, userId, ResolveCategoryReveal(item, userState, cfg, userId, seriesId.Value));
+            ApplyStripping(item, userState, cfg, userId, fullStrip ? CategoryReveal.None : ResolveCategoryReveal(item, userState, cfg, userId, seriesId.Value));
         }
 
         // Advanced-mode category reveal for an unwatched episode of a guarded

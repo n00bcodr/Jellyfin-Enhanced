@@ -114,6 +114,13 @@ public class IntegrationTmdbTests
     public void ConditionalGetUsesWeakComparisonAndRejectsMalformedValidators(string header, bool matches) =>
         Assert.Equal(matches, TmdbResponseCache.IfNoneMatchMatches(header, "\"tag\""));
 
+    // Upstream 79b9f611: an unquoted or empty tag from a caller never matches, and does not throw mid-request.
+    [Theory]
+    [InlineData("tag")]
+    [InlineData("")]
+    public void ConditionalGetWithAnUnquotedTagIsNoMatch(string etag) =>
+        Assert.False(TmdbResponseCache.IfNoneMatchMatches("\"tag\"", etag));
+
     [Theory]
     [InlineData("{")]
     [InlineData("{\"V\":1,\"Entries\":null}")]

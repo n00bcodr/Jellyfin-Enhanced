@@ -1,3 +1,4 @@
+import { assetVersion, pluginVersion } from '../../../host/admin-config-host';
 import { setHash, slugOf } from './address';
 import type { MountLifecycle } from './lifecycle';
 import { syncMirrors } from './mirrors';
@@ -148,9 +149,10 @@ export function mountShell(lifecycle: MountLifecycle): void {
     toggle.innerHTML = '<i class="material-icons" aria-hidden="true">menu</i><span class="jea-nav-current"></span>';
     const main = document.createElement('div');
     main.className = 'jea-main';
-    const version = document.querySelector('script[plugin="Jellyfin Enhanced"]')?.getAttribute('version');
+    // The page's cache key is the running build's; the script tag may be from before an update.
+    const version = assetVersion() || pluginVersion();
     const title = header.querySelector('h2.sectionTitle');
-    if (version && title && !title.querySelector('.jea-ver')) {
+    if (version && version.includes('.') && title && !title.querySelector('.jea-ver')) {
         const chip = document.createElement('span');
         chip.className = 'jea-ver';
         chip.textContent = 'v' + version.split('-')[0];

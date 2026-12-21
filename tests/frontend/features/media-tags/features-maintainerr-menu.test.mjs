@@ -457,3 +457,40 @@ test('a done action tells the Leaving soon page to reload; a failed one does not
   await failing.JE.removalMenu.act('mark', { itemId: MOVIE }, 'maintainerr_marked', null);
   assert.equal(failed, 0);
 });
+
+test('with Reclaimerr, marking a series kept in two Sonarr copies asks which copy, preselecting its own (upstream 253bdf78)', async t => {
+  const copies = [{ id: 1, name: 'Sonarr', path: '/tv/Show' }, { id: 2, name: 'Sonarr 4K', path: '/tv4k/Show' }];
+  // The harness answers a GET by its last path segment: item/<id>/copies reads states.copies.
+  const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series'), states: { [SERIES]: { Marked: false }, copies: { copies, guess: 2 } } });
+  await h.open(SERIES);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  assert.deepEqual(h.requests.map(r => r.path), [`item/${SERIES}`, `item/${SERIES}/copies`]);
+  const select = h.$('.je-mt-dialog .je-mt-copy');
+  assert.deepEqual([...select.options].map(o => [o.value, o.textContent]), [['1', 'Sonarr'], ['2', 'Sonarr 4K'], ['all', 'reclaimerr_copy_all']]);
+  assert.equal(select.value, '2');
+  h.click(h.$('.je-mt-dialog').querySelectorAll('.je-mt-day')[2]);
+  await h.settle();
+  assert.deepEqual(h.requests.at(-1).body.copyIds, [2]);
+
+  // No copy shown to be this one: a day sends nothing until one (or all) is chosen.
+  h.JE.removalMenu.postpone(SERIES, { Marked: false }, null, 'mark', undefined, { copies, guess: null });
+  const dialog = h.$('.je-mt-dialog');
+  const choose = dialog.querySelector('.je-mt-copy');
+  assert.equal(choose.value, '');
+  assert.equal(choose.options[0].textContent, 'reclaimerr_copy_choose');
+  const sent = h.requests.length;
+  h.click(dialog.querySelectorAll('.je-mt-day')[2]);
+  await h.settle();
+  assert.equal(h.requests.length, sent);
+  assert.equal(h.document.activeElement, choose);
+  choose.value = 'all';
+  h.click(dialog.querySelectorAll('.je-mt-day')[2]);
+  await h.settle();
+  assert.equal(h.requests.at(-1).body.allCopies, true);
+  assert.equal(h.requests.at(-1).body.copyIds, undefined);
+
+  // A movie, or a series kept once, asks for no copy.
+  h.JE.removalMenu.postpone(SERIES, { Marked: false }, null, 'mark', undefined, { copies: copies.slice(0, 1), guess: null });
+  assert.equal(h.$('.je-mt-dialog .je-mt-copy'), null);
+});

@@ -476,7 +476,9 @@ public class TaskAutoRequestTests
     // A watcher limited to PG-13: the series' own rating decides, as for a manual request.
     [InlineData(8, 10, 1, false, 0, false, false, false, "TV-MA")]
     [InlineData(8, 10, 1, false, 1, false, false, false, "TV-PG")]
-    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null)
+    // Upstream 87c20b8c: a stored threshold below the page's 1..20 range counts as 1, so the last-but-one episode still requests.
+    [InlineData(9, 10, 1, false, 1, false, false, false, null, 0)]
+    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null, int threshold = 2)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -484,7 +486,7 @@ public class TaskAutoRequestTests
         config.JellyseerrEnabled = true;
         config.JellyseerrUrls = "http://seerr.test";
         config.JellyseerrApiKey = "test";
-        config.AutoSeasonRequestThresholdValue = 2;
+        config.AutoSeasonRequestThresholdValue = threshold;
         config.AutoSeasonRequestRequireAllWatched = requireWatched;
         var user = new User("viewer", "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = rating == null ? null : 13 };
         var users = new Mock<IUserManager>();

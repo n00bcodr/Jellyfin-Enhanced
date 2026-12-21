@@ -7,10 +7,9 @@ const OVERALL_WAIT_MS = 30000;
 const POLL_MS = 100;
 const VISIBLE_DETAIL = '.itemDetailPage:not(.hide)';
 
-/** Jellyfin 12 dropped the .detailPageContent wrapper; fall back to the secondary container, then the page. */
+/** The sections go in .detailPageSecondaryContainer, else the page itself. */
 function detailAnchor(page: HTMLElement): HTMLElement {
-    return page.querySelector<HTMLElement>('.detailPageContent') ??
-        page.querySelector<HTMLElement>('.detailPageSecondaryContainer') ?? page;
+    return page.querySelector<HTMLElement>('.detailPageSecondaryContainer') ?? page;
 }
 
 export function createPageReady(JE: SeerrDiscoveryHost) {

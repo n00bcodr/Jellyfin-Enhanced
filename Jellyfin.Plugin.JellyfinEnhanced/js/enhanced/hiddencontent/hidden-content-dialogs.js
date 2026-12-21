@@ -78,6 +78,13 @@
     } };
   }
 
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+  }
+
   // client/src/features/hidden-content/hidden-content-dialogs.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-dialogs")) return;
@@ -354,7 +361,10 @@
         if (e.target === overlay) closeDialog();
       });
       const escHandler = (e) => {
-        if (e.key === "Escape") closeDialog();
+        if (!isTvBackKey(e)) return;
+        e.preventDefault();
+        closeDialog();
+        JE.core?.ui?.swallowTvBack?.();
       };
       document.addEventListener("keydown", escHandler);
       const release = onDispose(JE, closeDialog);

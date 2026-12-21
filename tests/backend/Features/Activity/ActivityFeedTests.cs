@@ -26,12 +26,9 @@ public class ActivityFeedTests
         var viewer = User(); var author = User(); var blocked = Guid.NewGuid(); var allowed = Guid.NewGuid();
         var library = new Mock<ILibraryManager>(); var users = new Mock<IUserManager>(); var repository = new Mock<IItemRepository>();
         var allowedIds = new[] { allowed };
-        // Library items are only visible to a query scoped to a user: on Jellyfin 12 by
-        // ConfigureUserAccess(query, user), on 10.11 by the user-bound recursive query.
+        // Library items are only visible to a query scoped to a user, by
+        // ConfigureUserAccess(query, user).
         var scopedTo = new Dictionary<InternalItemsQuery, User>(ReferenceEqualityComparer.Instance);
-#if NET9_0
-        library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns<InternalItemsQuery>(query => query.User == null ? [] : allowedIds);
-#else
         // Like Jellyfin 12's AddUserToQuery, the library scope only applies while ItemIds is
         // still empty; configuring access after narrowing to the page leaves the query unscoped.
         library.Setup(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>())).Callback<InternalItemsQuery, User>((query, user) =>
@@ -39,7 +36,6 @@ public class ActivityFeedTests
             if (query.ItemIds.Length == 0) scopedTo[query] = user;
         });
         library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns<InternalItemsQuery>(query => scopedTo.ContainsKey(query) ? allowedIds : []);
-#endif
         library.Setup(x => x.GetItemById(allowed)).Returns(new Movie { Id = allowed, Name = "Visible movie" });
         users.Setup(x => x.GetUserById(author.Id)).Returns(author);
         var builder = new ActivityFeedBuilder(library.Object,users.Object,repository.Object,env.Logger);
@@ -49,9 +45,7 @@ public class ActivityFeedTests
         var row = Assert.Single(builder.Build(entries, [], viewer, false, config, 1));
         Assert.Equal("author",row.UserName); Assert.True(row.Completed); Assert.Equal(1,row.Progress);
         library.Verify(x => x.GetItemById(blocked), Times.Never);
-#if !NET9_0
         Assert.Contains(viewer, scopedTo.Values);
-#endif
         allowedIds = [];
         Assert.Empty(builder.Build(entries, [], User(), false, config, 1));
         // A later request sees the author's new state from a fresh lookup (a new User object),
@@ -59,7 +53,8 @@ public class ActivityFeedTests
         allowedIds = [allowed];
         var hiddenAuthor = User(author.Id); hiddenAuthor.SetPermission(PermissionKind.IsHidden,true);
         users.Setup(x => x.GetUserById(author.Id)).Returns(hiddenAuthor);
-        Assert.Empty(builder.Build(entries, [], viewer, false, config, 1));
+        // The hidden-user setting is a review setting: the author's watched entries stay visible (#1160).
+        Assert.Single(builder.Build(entries, [], viewer, false, config, 1));
         Assert.Single(builder.Build(entries, [], hiddenAuthor, false, config, 1));
         Assert.Single(builder.Build(entries, [], viewer, true, config, 1));
     }
@@ -101,6 +96,31 @@ public class ActivityFeedTests
         }
         Assert.Equal(category, Assert.Single(rows).ActivityType);
         library.Verify(x => x.GetItemIds(It.IsAny<InternalItemsQuery>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("Watched", false)] [InlineData("Favorited", false)] [InlineData("Reviewed", true)]
+    public void HiddenAndDisabledAuthorSettingsOnlyFilterReviews(string category, bool hidden)
+    {
+        using var env = new CoreFixture();
+        var viewer = User(); var author = User(); var itemId = Guid.NewGuid();
+        author.SetPermission(PermissionKind.IsHidden, true); author.SetPermission(PermissionKind.IsDisabled, true);
+        var library = new Mock<ILibraryManager>(); var repository = new Mock<IItemRepository>(); var users = new Mock<IUserManager>();
+        library.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
+        library.Setup(x => x.GetItemById(itemId)).Returns(new Movie { Id = itemId, Name = "Visible movie" });
+        repository.Setup(x => x.GetItemIdsList(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { itemId });
+        users.Setup(x => x.GetUserById(author.Id)).Returns(author);
+        var builder = new ActivityFeedBuilder(library.Object, users.Object, repository.Object, env.Logger);
+        var config = new PluginConfiguration
+        {
+            ActivityFeedShowWatched = category == "Watched", ActivityFeedShowFavorited = category == "Favorited",
+            ActivityFeedShowReviewed = category == "Reviewed", HideReviewsFromHiddenUsers = true, HideReviewsFromDisabledUsers = true
+        };
+        var activity = category == "Reviewed" ? [] : new[] { new ActivityEntry { UserId = author.Id.ToString("N"), ItemId = itemId.ToString("N"), ActivityType = category, OccurredAt = "2025-01-01T00:00:00Z" } };
+        var reviews = category == "Reviewed" ? new[] { new UserReview { UserId = author.Id.ToString("N"), TmdbId = "42", CreatedAt = "2025-01-01T00:00:00Z", Rating = 4 } } : [];
+        var rows = builder.Build(activity, reviews, viewer, false, config, 5);
+        Assert.Equal(hidden ? 0 : 1, rows.Count());
+        Assert.Single(builder.Build(activity, reviews, viewer, true, config, 5));
     }
 
     [Fact]

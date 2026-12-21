@@ -17,11 +17,15 @@ registerSection({
         { id: 'tagStylesEnabled', key: 'TagStylesEnabled', type: 'switch', label: 'Use tag colours' },
         { id: 'tagStyleTarget', key: 'TagStyleTarget', type: 'pills', label: 'Apply to' },
         { id: 'tagStylesAllowUserPreset', key: 'TagStylesAllowUserPreset', type: 'switch', label: 'Let users pick their own preset' },
+registerSection({
+    tab: 'colours',
+    title: 'Quality tag images',
 */
 import { find, findAs } from '../dom';
 import { word } from '../format';
 import type { HiddenStore, PageContext, TagStylesEditor, TextStore } from '../types';
 import { installSection } from './install';
+import { installQualityImages } from './quality-images';
 
 // Every group's renderer, to redraw its tags after the hidden lists changed.
 const RENDERERS = ['quality', 'genre', 'rating', 'agerating', 'status', 'language', 'awards', 'logos', 'custom'];
@@ -217,3 +221,6 @@ installSection((A, JE) => {
         },
     });
 });
+
+// The quality tag images card (upstream sections/quality-images.js) loads with this tab's module.
+installQualityImages();

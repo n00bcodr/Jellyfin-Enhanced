@@ -106,7 +106,7 @@
   function findDetailPage() {
     const activePage = document.querySelector(".libraryPage:not(.hide)");
     if (!activePage) return null;
-    const detailPageContent = activePage.querySelector(".detailPageContent") ?? activePage.querySelector(".detailPageSecondaryContainer") ?? activePage;
+    const detailPageContent = activePage.querySelector(".detailPageSecondaryContainer") ?? activePage;
     const moreLikeThisSection = detailPageContent.querySelector("#similarCollapsible");
     return moreLikeThisSection ? { detailPageContent, moreLikeThisSection } : null;
   }

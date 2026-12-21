@@ -209,7 +209,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     var map = new Dictionary<string, Guid>(StringComparer.Ordinal);
                     var collided = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var user in _userManager.GetAllUsers())
+                    foreach (var user in _userManager.GetUsers())
                     {
                         var m = MintMarker(user.Id);
                         if (!map.TryAdd(m, user.Id))

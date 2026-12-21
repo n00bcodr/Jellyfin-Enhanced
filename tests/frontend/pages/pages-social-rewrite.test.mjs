@@ -63,14 +63,18 @@ test('Catch Up preserves legacy dismissals once and isolates subsequent server/a
  const h=setup(t);h.window.localStorage.setItem('je-catchup-dismissed-alice','["a"]');await h.render();assert.equal(h.top().Id,'b');assert.equal(h.window.localStorage.getItem('je-catchup-dismissed-alice'),'["a"]');h.change('alice','http://two.test');await h.render();assert.equal(h.top().Id,'a');h.change('alice','http://one.test');await h.render();assert.equal(h.top().Id,'b');
 });
 const entry=(n,type='Watched')=>({ActivityType:type,UserId:'u',UserName:'Viewer',Timestamp:n,Item:{Id:String(n),Name:`Movie ${n}`}});
-test('Activity generated assets filter, increase bounded page size and refresh',async t=>{
- const h=setup(t,{plugin:async path=>({items:Array.from({length:path.includes('100')?100:50},(_,n)=>entry(n,n%2?'Reviewed':'Watched'))})});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);
- assert.equal(h.document.querySelectorAll('.je-activity-row').length,50);h.document.querySelector('.je-activity-more').click();await tick();assert.ok(h.calls.some(c=>c.path==='/activity?limit=100'));assert.equal(h.document.querySelectorAll('.je-activity-row').length,100);
- const filter=h.document.querySelector('.je-activity-filter');filter.value='Reviewed';filter.dispatchEvent(new h.window.Event('change'));assert.equal(h.document.querySelectorAll('.je-activity-section:not([hidden]) .je-activity-row').length,50);
- h.document.querySelector('.je-activity-refresh-btn').click();await tick();assert.equal(filter.value,'Reviewed');
+// Upstream c930a60b: the feed is read whole (the server's cap of 200) and paged here, 20 rows a section at a time with
+// Show more, so paging sends no request. The rewrite's type filter stays, beside upstream's user picker.
+const feedReads=h=>h.calls.filter(c=>c.path.startsWith('/activity')).map(c=>c.path);
+test('Activity generated assets filter by type, page with Show more and keep the filter across refresh',async t=>{
+ const h=setup(t,{plugin:async()=>({items:Array.from({length:50},(_,n)=>entry(n,n%2?'Reviewed':'Watched'))})});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);
+ assert.deepEqual(feedReads(h),['/activity?limit=200']);assert.equal(h.document.querySelectorAll('.je-activity-row').length,40);
+ h.document.querySelector('.je-activity-more button').click();assert.equal(h.document.querySelectorAll('.je-activity-row').length,45);assert.equal(feedReads(h).length,1);
+ const filter=h.document.querySelector('.je-activity-type-filter');filter.value='Reviewed';filter.dispatchEvent(new h.window.Event('change'));assert.equal(h.document.querySelectorAll('.je-activity-section:not([hidden]) .je-activity-row').length,20);
+ h.document.querySelector('.je-page-refresh').click();await tick();assert.equal(filter.value,'Reviewed');assert.equal(feedReads(h).length,2);
 });
 test('Activity malformed response errors and pending old-account response cannot repopulate',async t=>{
- const pending=deferred();let mode='bad';const h=setup(t,{plugin:async()=>mode==='bad'?{items:{}}:pending.promise});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-activity-error').length,2);
+ const pending=deferred();let mode='bad';const h=setup(t,{plugin:async()=>mode==='bad'?{items:{}}:pending.promise});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-page-state[role="alert"]').length,2);
  mode='pending';const load=h.JE.activityPage.renderForCustomTab(h.host);h.change();pending.resolve({items:[entry(1)]});await load;assert.equal(h.document.querySelectorAll('.je-activity-row').length,0);assert.equal(h.host.textContent,'');
 });
 test('Catch Up admin filters reject out-of-order replies and normal users have no panel',async t=>{
@@ -106,13 +110,16 @@ test('Catch Up failed undo reconciles without falsely restoring the old card',as
  let watched=false;const h=setup(t,{jf:async(path,options)=>{if(options?.method==='DELETE')throw Error('undo denied');if(options?.method==='POST'){watched=true;return {};}return {Items:watched?[movie('b')]:[movie('a'),movie('b')]};}});
  await h.render();h.button('r').click();await tick();h.button('z').click();await tick();assert.equal(h.top().Id,'b');assert.match(h.toasts[0],/undo denied/);
 });
-test('Activity older refresh cannot overwrite newer paging response and failed page can retry',async t=>{
- const old=deferred();let calls=0,fail=false;const h=setup(t,{plugin:async path=>{calls++;if(calls===2)return old.promise;if(fail)throw Error('offline');return {items:Array.from({length:path.includes('100')?100:50},(_,n)=>entry(n))};}});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);
- h.document.querySelector('.je-activity-refresh-btn').click();h.document.querySelector('.je-activity-more').click();await tick();assert.equal(h.document.querySelectorAll('.je-activity-row').length,100);old.resolve({items:[entry(999)]});await tick();assert.doesNotMatch(h.host.textContent,/Movie 999/);
- fail=true;h.document.querySelector('.je-activity-more').click();await tick();assert.ok(h.document.querySelector('.je-activity-error'));fail=false;h.document.querySelector('.je-activity-more').click();await tick();assert.equal(h.calls.filter(c=>c.path==='/activity?limit=150').length,2);
+// Upstream c930a60b pages locally, so two loads overlap only across a remount; a refresh still owns nothing it started
+// for an older mount.
+test('Activity older refresh cannot overwrite a newer load and a failed refresh can retry',async t=>{
+ const old=deferred();let calls=0,fail=false;const h=setup(t,{plugin:async()=>{calls++;if(calls===2)return old.promise;if(fail)throw Error('offline');return {items:Array.from({length:30},(_,n)=>entry(n))};}});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);
+ h.document.querySelector('.je-page-refresh').click();await h.JE.activityPage.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-activity-row').length,20);old.resolve({items:[entry(999)]});await tick();assert.doesNotMatch(h.host.textContent,/Movie 999/);
+ fail=true;h.document.querySelector('.je-page-refresh').click();await tick();assert.ok(h.document.querySelector('.je-page-state[role="alert"]'));
+ fail=false;h.document.querySelector('.je-page-refresh').click();await tick();assert.equal(h.document.querySelectorAll('.je-activity-row').length,20);assert.equal(h.document.querySelector('.je-page-state[role="alert"]'),null);
 });
 test('Activity malformed streams display an error; authorization denial alone removes section',async t=>{
- const h=setup(t,{plugin:async path=>path.includes('sessions')?{}:{items:[]}});Object.assign(h.JE.pluginConfig,{ActiveStreamsEnabled:true,ActivityFeedShowActiveStreams:true});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-activity-section').length,3);assert.ok(h.document.querySelector('.je-activity-error'));
+ const h=setup(t,{plugin:async path=>path.includes('sessions')?{}:{items:[]}});Object.assign(h.JE.pluginConfig,{ActiveStreamsEnabled:true,ActivityFeedShowActiveStreams:true});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);assert.equal(h.document.querySelectorAll('.je-activity-section').length,3);assert.ok(h.document.querySelector('.je-page-state[role="alert"]'));
 });
 test('colored Activity icons retain multilingual matching and initialize/stop without duplicate watchers',async t=>{
  let subscriptions=0,teardowns=0;const h=createHarness({html:'<a href="#/dashboard/activity"><div class="MuiTypography-body1">User has successfully authenticated</div><div class="MuiAvatar-root"><svg></svg></div></a>',JE:{helpers:{onBodyMutation:()=>{subscriptions++;return {unsubscribe(){subscriptions--;}};}},core:{lifecycle:{register:()=>({track(){},teardown(){teardowns++;}})},navigation:{onNavigate:()=>()=>{}}}}});t.after(()=>h.close());h.load('extras/colored-activity-icons.js');h.JE.initializeActivityIcons();assert.equal(h.document.querySelector('.material-icons').textContent,'key');h.JE.initializeActivityIcons();assert.equal(subscriptions,1);h.JE.stopActivityIconsMonitoring();assert.equal(subscriptions,0);assert.equal(teardowns,2);
@@ -153,5 +160,43 @@ test('Catch Up drag cancellation cannot send a mutation; completed drag progress
  pointer('pointerdown',0);pointer('pointermove',200);pointer('pointercancel',200);await tick();assert.equal(h.calls.filter(c=>c.options?.method).length,0);assert.equal(h.top().Id,'a');pointer('pointerdown',0);pointer('pointerup',200);await tick();assert.equal(h.top().Id,'b');
 });
 test('Activity filtering does not disguise a failed load as a successful empty feed',async t=>{
- const h=setup(t,{plugin:async()=>({items:null})});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);const filter=h.document.querySelector('.je-activity-filter');filter.value='Reviewed';filter.dispatchEvent(new h.window.Event('change'));assert.equal(h.document.querySelectorAll('.je-activity-error').length,2);assert.equal(h.document.querySelectorAll('.je-activity-empty').length,0);
+ const h=setup(t,{plugin:async()=>({items:null})});h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.host);const filter=h.document.querySelector('.je-activity-type-filter');filter.value='Reviewed';filter.dispatchEvent(new h.window.Event('change'));assert.equal(h.document.querySelectorAll('.je-page-state[role="alert"]').length,2);assert.equal(h.document.querySelectorAll('.je-page-state:not([role])').length,0);
+});
+// Upstream c930a60b: a tap opens the title, the hint describes gestures on a touch-only device, the next posters are
+// fetched ahead, and Rewind history is kept per tab, never across users.
+test('Catch Up tap opens the title; a press that moves or uses another button does not',async t=>{
+ const h=setup(t);await h.render();const card=h.document.querySelector('.je-catchup-card:not(.back)');card.setPointerCapture=()=>{};
+ const pointer=(type,x,button=0)=>{const e=new h.window.MouseEvent(type,{clientX:x,clientY:0,button,bubbles:true});Object.defineProperty(e,'pointerId',{value:1});card.dispatchEvent(e);};
+ pointer('pointerdown',0,2);pointer('pointerup',0,2);assert.notEqual(h.window.location.hash,'#!/details?id=a');
+ pointer('pointerdown',0);pointer('pointerup',30);assert.notEqual(h.window.location.hash,'#!/details?id=a');
+ pointer('pointerdown',0);pointer('pointerup',3);assert.equal(h.window.location.hash,'#!/details?id=a');
+ assert.equal(h.calls.filter(c=>c.options?.method && c.path!=='/catchup/event').length,0,'opening sends no write');
+});
+test('Catch Up hint describes gestures on a touch-only device and keys elsewhere',async t=>{
+ const touch=setup(t);touch.window.matchMedia=q=>({matches:q==='(hover: none) and (pointer: coarse)'});await touch.render();
+ assert.equal(touch.document.querySelector('.je-catchup-hint').textContent,'Swipe right = watched · left = dismiss · up = watchlist · down or tap = open');
+ const mouse=setup(t);mouse.window.matchMedia=()=>({matches:false});await mouse.render();
+ assert.match(mouse.document.querySelector('.je-catchup-hint').textContent,/Backspace = rewind/);
+});
+test('Catch Up fetches the next posters ahead, each once',async t=>{
+ const h=setup(t,{jf:async()=>({Items:['a','b','c','d','e'].map(movie)})});const loaded=[];
+ h.window.Image=class{set src(v){loaded.push(v);}};
+ await h.render();h.button('l').click();await tick();
+ assert.deepEqual(loaded,['c','d','e'].map(id=>`http://one.test/Items/${id}/Images/Primary`));
+});
+test('Catch Up keeps Rewind history per tab and drops it for another user',async t=>{
+ const h=setup(t);await h.render();
+ h.button('l').click();await tick();assert.equal(h.S.state.undoStack.length,1);
+ h.document.querySelector('[data-mode="Series"]').click();await tick();assert.equal(h.S.state.undoStack.length,0);
+ h.document.querySelector('[data-mode="Movie"]').click();await tick();assert.equal(h.S.state.undoStack.length,1);
+ h.button('z').click();await tick();assert.equal(h.top().Id,'a');assert.equal(h.S.state.undoStack.length,0);
+ h.button('l').click();await tick();assert.equal(h.S.state.undoStack.length,1);
+ h.change();await h.render();assert.equal(h.S.state.undoStack.length,0);
+});
+test('Catch Up rewind that finishes after a tab switch is spent: rewinding again does not repeat it',async t=>{
+ const pending=deferred();let undos=0;const h=setup(t,{jf:async(path,options)=>{if(options?.method==='DELETE'){undos++;return pending.promise;}if(path.includes('Filters=IsNotFolder'))return {Items:[{Id:path.match(/Ids=(\w+)/)?.[1],UserData:{Played:false,PlayCount:0,PlaybackPositionTicks:0}}]};return {Items:[movie('a'),movie('b'),movie('c')]};}});
+ await h.render();h.button('u').click();await tick();assert.equal(h.S.state.undoStack.length,1);
+ h.button('z').click();await tick();h.document.querySelector('[data-mode="Series"]').click();pending.resolve({});await tick();await tick();
+ h.document.querySelector('[data-mode="Movie"]').click();await tick();await tick();
+ assert.equal(h.S.state.undoStack.length,0);h.button('z').click();await tick();assert.equal(undos,1);
 });

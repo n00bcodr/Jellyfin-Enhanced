@@ -137,7 +137,8 @@
       if (!config.DownloadsPagePollingEnabled) {
         return;
       }
-      const intervalSeconds = config.DownloadsPollIntervalSeconds !== void 0 ? config.DownloadsPollIntervalSeconds : 30;
+      const configured = config.DownloadsPollIntervalSeconds == null ? NaN : Number(config.DownloadsPollIntervalSeconds);
+      const intervalSeconds = Number.isFinite(configured) ? Math.min(300, Math.max(5, configured)) : 30;
       const isVisible = viewIsVisible();
       if (!isVisible) {
         return;

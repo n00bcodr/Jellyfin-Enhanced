@@ -195,7 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
                 var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var blockedIds = Shared.Seerr.JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
-                var userIds = _userManager.GetAllUsers()
+                var userIds = _userManager.GetUsers()
                     .Select(u => u.Id.ToString().Replace("-", ""))
                     .Where(id => !blockedIds.Contains(id))
                     .ToList();

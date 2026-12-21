@@ -2,6 +2,7 @@ import { asObject, shown, text } from '../domain/config';
 import type { PageModules } from './modules';
 import { failureDescription } from '../domain/http';
 import { shortcutEntries } from '../domain/shortcuts';
+import { maintenanceUserIds } from '../domain/config-values';
 import { asControl, asHtml, asInput, needControl, needHtml, needInput } from './dom';
 import type { AdminConfig } from '../domain/config';
 
@@ -72,8 +73,10 @@ export function createLoad(m: LoadDeps) {
                 needInput(document.getElementById('mmAction_accounts')).checked = savedAction === 'disable_accounts' || savedAction === 'both';
                 needInput(document.getElementById('mmAction_remote')).checked   = savedAction === 'disable_remote'   || savedAction === 'both';
                 // Restore user selection radio + checkboxes
-                const savedUsers = config.MaintenanceModeAffectedUsers || 'all';
-                if (savedUsers === 'all') {
+                const savedUsers = text(config.MaintenanceModeAffectedUsers) || 'all';
+                // An empty selection means every user to the server, so it is shown as that.
+                needHtml(document.getElementById('je-mm-user-list')).dataset.preselect = '';
+                if (!maintenanceUserIds(savedUsers).length) {
                     needInput(document.querySelector('#mmUsers_all')).checked = true;
                     needHtml(document.getElementById('je-mm-user-list')).style.display = 'none';
                 } else {

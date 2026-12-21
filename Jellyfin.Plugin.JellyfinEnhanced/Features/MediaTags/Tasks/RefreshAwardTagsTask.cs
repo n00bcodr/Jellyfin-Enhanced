@@ -17,7 +17,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         public string Description => "Refreshes IMDb/Letterboxd chart membership, Certified Fresh and Oscar/Emmy wins. Cached results respect the configured refresh interval and provider retry limits.";
         public string Category => "Jellyfin Enhanced";
         public bool IsHidden => JellyfinEnhanced.Instance?.Configuration.AwardsTagsEnabled != true;
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
         public bool IsLogged => true;
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[] { new TaskTriggerInfo { Type = TaskTriggerInfoType.DailyTrigger, TimeOfDayTicks = TimeSpan.FromHours(4).Ticks } };
         public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken) => _cache.RefreshAwardsAsync(progress, cancellationToken);

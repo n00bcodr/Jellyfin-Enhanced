@@ -14,10 +14,18 @@ export function calendarYear(value: string): number | undefined {
     return Number.isNaN(year) ? undefined : year;
 }
 
-/** "March 31, 1999" for the day a date string names, or undefined when it names none. */
-export function longDate(value: string): string | undefined {
+/**
+ * "March 31, 1999" for the day a date string names, or undefined when it names none. Written in `locale` (the
+ * browser's own when undefined), and in English when that locale cannot format.
+ */
+export function longDate(value: string, locale?: string): string | undefined {
     const iso = isIsoDate(value);
     const date = new Date(iso ? `${value.slice(0, 10)}T00:00:00Z` : value);
     if (Number.isNaN(date.getTime())) return undefined;
-    return date.toLocaleDateString('en-US', iso ? { ...LONG_DATE, timeZone: 'UTC' } : LONG_DATE);
+    const options = iso ? { ...LONG_DATE, timeZone: 'UTC' } : LONG_DATE;
+    try {
+        return date.toLocaleDateString(locale, options);
+    } catch {
+        return date.toLocaleDateString('en-US', options);
+    }
 }

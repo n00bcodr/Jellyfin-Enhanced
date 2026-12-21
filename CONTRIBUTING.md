@@ -220,7 +220,7 @@ Two more guards come from Canopy's `leak-guard` and `ConfigControlCoverageTests`
 
 ## ✅ CI Checks
 
-Pull requests run automated backend regressions for the Jellyfin 12 target, JavaScript behavioral tests with coverage, and browser tests, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those three; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
+Pull requests run automated backend regressions for the Jellyfin 12 target, JavaScript behavioral tests with coverage, browser tests, real Jellyfin server checks, poster tag checks and fault-injection checks, alongside the static checks below. A pull request that only changes translated locale files (not `en.json`) skips those; they run after the merge to `main`. See [Regression testing](tests/README.md) for setup, commands, reports, and current coverage gaps.
 
 | Check | What it does | Reproduce locally |
 |---|---|---|

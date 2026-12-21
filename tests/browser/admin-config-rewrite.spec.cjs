@@ -61,7 +61,9 @@ async function open(page, { engine = () => served('.js'), hash = '#/configuratio
 const settled = page => page.waitForTimeout(650);
 const tab = (page, id) => page.locator(`.jellyfin-tab-button[data-tab="${id}"]`);
 const clickTab = async (page, id) => {
-  // The phone layout keeps the tabs in its drawer.
+  // The phone layout keeps the tabs in its drawer. The engine draws the drawer's toggle when it loads, after the
+  // page has read the cache key, so wait for its layout before asking whether there is a toggle to open.
+  await page.locator('.jea-layout').waitFor();
   if (await page.locator('.jea-nav-toggle').isVisible()) await page.locator('.jea-nav-toggle').click();
   await tab(page, id).click();
 };

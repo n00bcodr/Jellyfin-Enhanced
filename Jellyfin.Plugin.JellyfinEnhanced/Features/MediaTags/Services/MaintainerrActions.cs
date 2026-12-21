@@ -19,7 +19,7 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
     /// <summary>One of Maintainerr's collections as its <c>GET /api/collections</c> lists it.</summary>
-    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId, bool Deletes = true);
+    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId, bool Deletes = true, bool RulesOff = false);
 
     /// <summary>One of Maintainerr's Radarr or Sonarr servers (<c>GET /api/settings/radarr|sonarr</c>), with its key for the probe only.</summary>
     public sealed record MaintainerrArrServer(int Id, string Name, string Url, string ApiKey);
@@ -122,16 +122,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// or null when a server could not be asked). No fit, or more than one, fails with a reason naming the
         /// collections, so the administrator can see what Maintainerr has.
         /// </summary>
-        internal static async Task<MaintainerrMatch> MatchAsync(BaseItem item, string? libraryId, IReadOnlyList<MaintainerrCollection> collections, Func<string, Task<IReadOnlyList<MaintainerrArrServer>>> servers, Func<MaintainerrArrServer, string, Task<bool?>> holds)
+        internal static async Task<MaintainerrMatch> MatchAsync(BaseItem item, string? libraryId, IReadOnlyList<MaintainerrCollection> collections, Func<string, Task<IReadOnlyList<MaintainerrArrServer>>> servers, Func<MaintainerrArrServer, string, Task<bool?>> holds, string? rulesError = null)
         {
             var type = MediaType(item);
             if (type == null) return MaintainerrMatch.Fail("Only movies, series and seasons can be marked.");
             var manual = collections.Where(c => c.IsActive && c.Manual && c.Deletes).ToList();
-            if (manual.Count == 0) return MaintainerrMatch.Fail(NoManualCollection(collections));
+            if (manual.Count == 0) return MaintainerrMatch.Fail(NoManualCollection(collections, rulesError));
             var typed = manual.Where(c => c.Type == type).ToList();
             if (typed.Count == 0) return MaintainerrMatch.Fail($"Maintainerr has no manual collection for {type}s (it has: {Names(manual)}).");
             var inLibrary = libraryId == null ? typed : typed.Where(c => c.LibraryId != null && string.Equals(c.LibraryId.Replace("-", string.Empty), libraryId, StringComparison.OrdinalIgnoreCase)).ToList();
             if (inLibrary.Count == 0) return MaintainerrMatch.Fail($"No Maintainerr manual collection is on this item's library (the {type} collections are: {Names(typed)}).");
+            // A Use rules off collection beside a Custom collection (manualCollection) on one library: the former is the one meant for marking by hand.
+            if (inLibrary.Count > 1 && inLibrary.Any(c => c.RulesOff) && inLibrary.Any(c => !c.RulesOff)) inLibrary = inLibrary.Where(c => c.RulesOff).ToList();
             if (inLibrary.Count == 1) return MaintainerrMatch.Of(inLibrary[0]);
 
             // Several collections on one library: the one whose *arr server has the item.
@@ -155,13 +157,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>The "no manual collection" reason, with what Maintainerr did return so the administrator can see which condition failed.</summary>
-        private static string NoManualCollection(IReadOnlyList<MaintainerrCollection> collections)
+        private static string NoManualCollection(IReadOnlyList<MaintainerrCollection> collections, string? rulesError = null)
         {
-            const string Hint = "A manual collection comes from a Maintainerr rule with 'Use manual collection' on; the rule must also be active and its action must delete files.";
+            const string Hint = "A manual collection comes from a Maintainerr rule with 'Use rules' off; the rule must also be active and its action must delete files.";
             if (collections.Count == 0) return "Maintainerr returned no collections. " + Hint;
             var found = string.Join(", ", collections.Take(5).Select(c => $"{c.Title} ({(c.Manual ? "manual" : "not manual")}, {(c.IsActive ? "active" : "inactive")}{(c.Deletes ? "" : ", does not delete")})"));
             if (collections.Count > 5) found += ", ...";
-            return $"Maintainerr has no active manual collection that deletes. It returned {collections.Count}: {found}. {Hint}";
+            return $"Maintainerr has no active manual collection that deletes. It returned {collections.Count}: {found}. {Hint}" + (rulesError == null ? string.Empty : $" Maintainerr's rule groups could not be read ({rulesError}), so rules with 'Use rules' off could not be recognised.");
         }
 
         private static string Names(IEnumerable<MaintainerrCollection> collections) => string.Join(", ", collections.Select(c => c.Title));
@@ -198,12 +200,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public async Task<MaintainerrItemState> MarkAsync(BaseItem item, PluginConfiguration config, CancellationToken token, string? mediaSourceId = null)
         {
             var type = MediaType(item) ?? throw new ActionException("Only movies, series and seasons can be marked.");
-            var collections = await GetCollectionsAsync(config, token).ConfigureAwait(false);
+            var (collections, rulesError) = await GetCollectionsWithRulesAsync(config, token).ConfigureAwait(false);
             var existing = await MembershipAsync(item, config, token).ConfigureAwait(false);
             if (existing != null && collections.Any(c => c.Id == existing)) throw new ActionException("This item is already marked for removal.");
             var libraryId = ItemLibraryResolver.Resolve(_library, item);
             var version = FindVersion(item, mediaSourceId);
-            var match = await MatchAsync(item, libraryId, collections, kind => GetArrServersAsync(config, kind, token), (server, kind) => ArrHolds(server, kind, item, version, token)).ConfigureAwait(false);
+            var match = await MatchAsync(item, libraryId, collections, kind => GetArrServersAsync(config, kind, token), (server, kind) => ArrHolds(server, kind, item, version, token), rulesError).ConfigureAwait(false);
             if (match.Collection == null) throw new ActionException(match.Error ?? "No Maintainerr collection fits this item.");
             await SendAsync(config, HttpMethod.Post, "/api/collections/media/add", new { action = 0, mediaId = item.Id.ToString("N"), context = new { id = item.Id.ToString("N"), type }, collectionId = match.Collection.Id }, token).ConfigureAwait(false);
             _logger.Info($"[Maintainerr] Marked '{item.Name}' for removal in collection '{match.Collection.Title}'.");
@@ -240,11 +242,62 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return await AfterAsync(item, config, collections, token).ConfigureAwait(false);
         }
 
-        /// <summary>Maintainerr's collections, now.</summary>
+        /// <summary>Maintainerr's collections, now, as <c>GET /api/collections</c> lists them.</summary>
         public async Task<IReadOnlyList<MaintainerrCollection>> GetCollectionsAsync(PluginConfiguration config, CancellationToken token)
         {
             using var doc = await SendAsync(config, HttpMethod.Get, "/api/collections", null, token).ConfigureAwait(false);
             return ParseCollections(doc.RootElement);
+        }
+
+        /// <summary>
+        /// The collections plus, for Mark, the rule groups' view of which are manual. Maintainerr 3.x keeps "Use rules" off
+        /// on the rule group, not on <c>/api/collections</c>. The second value is why the rule groups could not be read (null when they were),
+        /// so a failed or slow read leaves the collections as listed and never marks or unmarks anything.
+        /// </summary>
+        internal async Task<(IReadOnlyList<MaintainerrCollection> Collections, string? RulesError)> GetCollectionsWithRulesAsync(PluginConfiguration config, CancellationToken token)
+        {
+            var collections = await GetCollectionsAsync(config, token).ConfigureAwait(false);
+            try
+            {
+                using var rules = await SendAsync(config, HttpMethod.Get, "/api/rules", null, token).ConfigureAwait(false);
+                return (MarkRulelessAsManual(collections, rules.RootElement), null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+            {
+                var why = MaintainerrHttp.Describe(ex);
+                _logger.Warning($"[Maintainerr] Could not read the rule groups ({why}); only collections flagged manual are used.");
+                return (collections, why);
+            }
+        }
+
+        /// <summary>
+        /// Flag as manual each collection whose rule group (<c>GET /api/rules</c>) has <c>useRules</c> off: its items are added by hand,
+        /// which is what Maintainerr 3.x calls a manual rule. Collections already flagged manual (<c>manualCollection</c>) stay so.
+        /// </summary>
+        internal static IReadOnlyList<MaintainerrCollection> MarkRulelessAsManual(IReadOnlyList<MaintainerrCollection> collections, JsonElement rules)
+        {
+            var list = rules;
+            if (rules.ValueKind == JsonValueKind.Object)
+            {
+                list = default;
+                foreach (var name in new[] { "data", "items", "results" })
+                {
+                    if (rules.TryGetProperty(name, out var inner) && inner.ValueKind == JsonValueKind.Array) { list = inner; break; }
+                }
+            }
+
+            if (list.ValueKind != JsonValueKind.Array) return collections;
+            var manualIds = new HashSet<int>();
+            foreach (var group in list.EnumerateArray())
+            {
+                if (group.ValueKind != JsonValueKind.Object) continue;
+                if (!group.TryGetProperty("useRules", out var use) || use.ValueKind != JsonValueKind.False) continue;
+                var id = Int(group, "collectionId");
+                if (id == null && group.TryGetProperty("collection", out var inline) && inline.ValueKind == JsonValueKind.Object) id = Int(inline, "id");
+                if (id is { } found) manualIds.Add(found);
+            }
+
+            return manualIds.Count == 0 ? collections : collections.Select(c => manualIds.Contains(c.Id) ? c with { Manual = true, RulesOff = true } : c).ToList();
         }
 
         /// <summary>Read <c>GET /api/collections</c> into the fields the resolver needs.</summary>

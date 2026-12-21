@@ -244,6 +244,8 @@
   var TYPING_GAP_MAX_MS = 450;
   var RENDER_HOLD_MARGIN_MS = 30;
   var USER_WAIT_TIMEOUT_MS = 2e4;
+  var NEXT_SEARCH_MODE = { all: "seerr", seerr: "library", library: "all" };
+  var SEARCH_MODE_TOASTS = { all: "jellyseerr_toast_filter_off", seerr: "jellyseerr_toast_filter_on", library: "jellyseerr_toast_filter_library" };
   function installSearch(host) {
     const { JE, document: document2, window: window2 } = host;
     if (!firstInstall(JE, "search")) return;
@@ -291,10 +293,7 @@
       let debounceTimeout = null;
       let isJellyseerrActive = false;
       let jellyseerrUserFound = false;
-      let isJellyseerrOnlyMode = false;
-      let hiddenSections = [];
-      let originalPosition = null;
-      let movedSection = null;
+      let searchMode = "all";
       let generation = 0;
       let searchCurrentPage = 0;
       let searchTotalPages = 0;
@@ -313,53 +312,31 @@
         const input = document2.querySelector(visibleOnly ? "#searchPage:not(.hide) #searchTextInput" : "#searchPage #searchTextInput");
         return input instanceof HTMLInputElement ? input : null;
       };
-      const updateIcon = () => ui.updateJellyseerrIcon?.(isJellyseerrActive, jellyseerrUserFound, isJellyseerrOnlyMode, toggleJellyseerrOnlyMode);
+      const updateIcon = () => ui.updateJellyseerrIcon?.(isJellyseerrActive, jellyseerrUserFound, searchMode, cycleSearchMode);
       const hidden = (items) => {
         const hiddenContent = seerr.peer("hiddenContent");
         return hiddenContent?.filterJellyseerrResults ? hiddenContent.filterJellyseerrResults(items, "search") : items;
       };
       const abortSignal = () => JE.requestManager?.getAbortSignal?.("jellyseerr-search") || null;
       const createCard = (item) => ui.createJellyseerrCard?.(item, isJellyseerrActive, jellyseerrUserFound) ?? null;
-      function restoreNativeResults() {
-        hiddenSections.forEach((section) => section.classList.remove("section-hidden"));
-        hiddenSections = [];
-        if (movedSection?.parentNode && originalPosition?.parentNode) {
-          originalPosition.parentNode.insertBefore(movedSection, originalPosition);
-        }
-        originalPosition?.remove();
-        originalPosition = null;
-        movedSection = null;
-        isJellyseerrOnlyMode = false;
+      function resetSearchMode() {
+        searchMode = "all";
+        document2.querySelectorAll(".je-search-seerr, .je-search-library").forEach((el) => el.classList.remove("je-search-seerr", "je-search-library"));
       }
-      function toggleJellyseerrOnlyMode() {
+      function cycleSearchMode() {
         const searchPage = document2.querySelector("#searchPage");
         if (!searchPage) {
-          restoreNativeResults();
+          resetSearchMode();
           updateIcon();
           return;
         }
-        if (!isJellyseerrOnlyMode) {
-          isJellyseerrOnlyMode = true;
-          const sections = searchPage.querySelectorAll(".verticalSection:not(.jellyseerr-section), .noItemsMessage");
-          hiddenSections = Array.from(sections).filter((section) => !section.classList.contains("section-hidden"));
-          hiddenSections.forEach((section) => section.classList.add("section-hidden"));
-          const seerrSection = searchPage.querySelector(".jellyseerr-section");
-          const results = searchPage.querySelector('.searchResults, [class*="searchResults"], .padded-top.padded-bottom-page');
-          if (seerrSection?.parentNode && results) {
-            originalPosition = document2.createElement("div");
-            originalPosition.id = "jellyseerr-placeholder";
-            movedSection = seerrSection;
-            seerrSection.parentNode.insertBefore(originalPosition, seerrSection);
-            results.insertBefore(seerrSection, results.firstChild);
-          }
-          JE.toast?.(JE.t("jellyseerr_toast_filter_on"), 3e3);
-        } else {
-          restoreNativeResults();
-          JE.toast?.(JE.t("jellyseerr_toast_filter_off"), 3e3);
-        }
+        searchMode = NEXT_SEARCH_MODE[searchMode];
+        searchPage.classList.toggle("je-search-seerr", searchMode === "seerr");
+        searchPage.classList.toggle("je-search-library", searchMode === "library");
+        JE.toast?.(JE.t(SEARCH_MODE_TOASTS[searchMode]), 3e3);
         const title = searchPage.querySelector(".jellyseerr-section .sectionTitle");
         if (title) {
-          const text2 = isJellyseerrOnlyMode ? JE.t("jellyseerr_results_title") : JE.t("jellyseerr_discover_title");
+          const text2 = searchMode === "seerr" ? JE.t("jellyseerr_results_title") : JE.t("jellyseerr_discover_title");
           const node = title.firstChild;
           if (node && node.nodeType === Node.TEXT_NODE) node.nodeValue = text2;
           else title.insertBefore(document2.createTextNode(text2), title.firstChild);
@@ -556,7 +533,7 @@
         results = applyFilters(results);
         if (searchDeduplicator) results = searchDeduplicator.filter(results);
         searchYield.rendered += results.length;
-        if (results.length > 0 || searchHasMore) ui.renderJellyseerrResults?.(results, query, isJellyseerrOnlyMode, isJellyseerrActive, jellyseerrUserFound);
+        if (results.length > 0 || searchHasMore) ui.renderJellyseerrResults?.(results, query, searchMode === "seerr", isJellyseerrActive, jellyseerrUserFound);
         if (results.length > 0) {
           collectionsSettleAt = performance.now() + COLLECTION_SETTLE_MS;
           collectionQueue = Promise.resolve();
@@ -703,7 +680,7 @@
         dropPendingRender();
         forgetCollections();
         lastProcessedQuery = null;
-        restoreNativeResults();
+        resetSearchMode();
         resetSearchPagination();
         ui.clearInjectedSearchResults?.();
         updateIcon();
@@ -726,8 +703,8 @@
                 resumeCollections();
                 return;
               }
-              if (isJellyseerrOnlyMode) {
-                restoreNativeResults();
+              if (searchMode !== "all") {
+                resetSearchMode();
                 updateIcon();
               }
               lastProcessedQuery = latestQuery;
@@ -848,9 +825,13 @@
           document2.querySelectorAll(".jellyseerr-card.is-touch").forEach((card) => card.classList.remove("is-touch"));
         }
       }, { passive: true });
+      const closeFourKPopup = (popup) => {
+        if (internals.hide4KPopup) internals.hide4KPopup();
+        else (popup ?? document2.querySelector(".jellyseerr-4k-popup"))?.remove();
+      };
       document2.body.addEventListener("click", (event) => {
         const target = event.target instanceof Element ? event.target : null;
-        if (!target?.closest(".jellyseerr-button-group") && !target?.closest(".jellyseerr-4k-popup")) document2.querySelector(".jellyseerr-4k-popup")?.remove();
+        if (!target?.closest(".jellyseerr-button-group") && !target?.closest(".jellyseerr-4k-popup")) closeFourKPopup();
       });
       const titleFor = (card, item, fallback) => card?.querySelector(".cardText-first bdi")?.textContent || item?.name || item?.title || item?.originalName || item?.originalTitle || fallback;
       const failureText = (error, fallback, userNotFound) => {
@@ -868,16 +849,17 @@
         const popup = item.closest(".jellyseerr-4k-popup");
         item.disabled = true;
         item.innerHTML = `<span>${JE.t("jellyseerr_btn_requesting")}</span><span class="jellyseerr-button-spinner"></span>`;
-        const card = event.target instanceof Element ? event.target.closest(".jellyseerr-card") : null;
-        const resultItem = export26(card?.querySelector(".jellyseerr-request-button")?.dataset.searchResultItem);
+        const source = popup ? internals.fourKSources?.get(popup) : void 0;
+        const card = source?.card ?? (event.target instanceof Element ? event.target.closest(".jellyseerr-card") : null);
+        const resultItem = source?.item ?? export26(card?.querySelector(".jellyseerr-request-button")?.dataset.searchResultItem);
         const title = titleFor(card, resultItem, mediaType === "tv" ? "this show" : "this movie");
         if (mediaType === "tv") {
-          popup?.remove();
+          closeFourKPopup(popup);
           void ui.showSeasonSelectionModal?.(tmdbId, "tv", title, resultItem, true);
           return;
         }
         if (api.shouldShowAdvanced()) {
-          popup?.remove();
+          closeFourKPopup(popup);
           void ui.showMovieRequestModal?.(tmdbId, title, resultItem, true);
           return;
         }
@@ -887,7 +869,7 @@
           if (!origin.current()) return;
           console.debug(`${LOG} Seerr 4K request response:`, response);
           JE.toast?.("4K request submitted successfully!", 3e3);
-          popup?.remove();
+          closeFourKPopup(popup);
           const query = hashQuery(window2.location);
           if (query) {
             window2.setTimeout(() => {

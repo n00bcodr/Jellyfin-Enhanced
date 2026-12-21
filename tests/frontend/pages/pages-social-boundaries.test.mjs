@@ -32,16 +32,19 @@ test('SPR1-03: successful empty mode replaces failure text from prior mode',asyn
  let bad=true;const h=setup(t,{jf:async p=>{if(p==='/Users/Me')return {Policy:{IsAdministrator:false}};if(bad)throw Error('old movie failure');return {Items:[]};}});await h.render();bad=false;
  h.document.querySelector('[data-mode="Series"]').click();await tick();assert.equal(h.main.querySelector('.je-catchup-empty').textContent,'Nothing more to show here.');
 });
-test('SPR1-04: newer refresh owns the limit after older load-more completes',async t=>{
- const pending=deferred();let loads=0;const h=setup(t,{plugin:async p=>{loads++;if(loads===2)return pending.promise;return {items:Array.from({length:p.includes('100')?100:50},(_,n)=>row(n))};}});
- await h.JE.activityPage.renderForCustomTab(h.main);h.document.querySelector('.je-activity-more').click();h.document.querySelector('.je-activity-refresh-btn').click();await tick();pending.resolve({items:Array.from({length:100},(_,n)=>row(n))});await tick();
- h.document.querySelector('.je-activity-more').click();await tick();assert.deepEqual(h.calls.filter(p=>p.startsWith('/activity')),['/activity','/activity?limit=100','/activity?limit=100','/activity?limit=150']);
+// Upstream c930a60b reads the whole feed (the server's cap of 200) once and pages it here: Show more sends no request,
+// and the rows a section shows survive a refresh, which reads the feed again.
+test('SPR1-04: Show more pages locally and a refresh keeps the rows shown',async t=>{
+ const pending=deferred();let loads=0;const h=setup(t,{plugin:async()=>{loads++;if(loads===2)return pending.promise;return {items:Array.from({length:50},(_,n)=>row(n))};}});
+ await h.JE.activityPage.renderForCustomTab(h.main);h.document.querySelector('.je-activity-more button').click();assert.equal(h.document.querySelectorAll('.je-activity-row').length,40);
+ h.document.querySelector('.je-page-refresh').click();await tick();pending.resolve({items:Array.from({length:50},(_,n)=>row(n))});await tick();
+ assert.equal(h.document.querySelectorAll('.je-activity-row').length,40);assert.deepEqual(h.calls.filter(p=>p.startsWith('/activity')),['/activity?limit=200','/activity?limit=200']);
 });
-test('bounded expansion reaches 200 and hides Load more; denial differs from malformed streams',async t=>{
+test('paging reaches the 200-row feed and hides Show more; denial differs from malformed streams',async t=>{
  let denied=true;const h=setup(t,{plugin:async p=>{if(p.includes('sessions')){if(denied)throw Object.assign(Error('forbidden'),{status:403});return {}; }return {items:Array.from({length:Number(p.split('=')[1]||50)},(_,n)=>row(n))};}});
  Object.assign(h.JE.pluginConfig,{ActiveStreamsEnabled:true,ActivityFeedShowActiveStreams:true});await h.JE.activityPage.renderForCustomTab(h.main);assert.equal(h.document.querySelectorAll('.je-activity-section').length,1);
- for(let n=0;n<3;n++){h.document.querySelector('.je-activity-more').click();await tick();}assert.equal(h.document.querySelectorAll('.je-activity-row').length,200);assert.equal(h.document.querySelector('.je-activity-more').hidden,true);
- denied=false;await h.JE.activityPage.renderForCustomTab(h.main);assert.equal(h.document.querySelectorAll('.je-activity-section').length,2);assert.ok(h.document.querySelector('.je-activity-error'));
+ for(let n=0;n<9;n++)h.document.querySelector('.je-activity-more button').click();assert.equal(h.document.querySelectorAll('.je-activity-row').length,200);assert.equal(h.document.querySelector('.je-activity-more'),null);
+ denied=false;await h.JE.activityPage.renderForCustomTab(h.main);assert.equal(h.document.querySelectorAll('.je-activity-section').length,2);assert.ok(h.document.querySelector('.je-page-state[role="alert"]'));
 });
 test('real emitted API facade reconciles uncertain watched and watchlist writes without undo or duplicate POST',async t=>{
  let played=false,liked=false;const writes=[],toasts=[];
@@ -53,16 +56,17 @@ test('real emitted API facade reconciles uncertain watched and watchlist writes 
  h.document.querySelector('.je-catchup-buttons .r').click();for(let i=0;i<4;i++)await tick();assert.equal(played,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,0);assert.equal(h.document.querySelector('.je-catchup-card:not(.back)').item.Id,'b');
  h.document.querySelector('.je-catchup-buttons .u').click();for(let i=0;i<4;i++)await tick();assert.equal(liked,true);assert.equal(h.JE.internals.catchUp.state.undoStack.length,0);assert.equal(writes.filter(p=>!p.endsWith('/catchup/event')).length,2);assert.equal(toasts.length,2);
 });
-test('SPR1-04 preserves pagination with actual API GET deduplication',async t=>{
- const pending=deferred();const requests=[];let first100=true;
- const h=createHarness({html:'<main></main>',globals:{AbortController,AbortSignal},JE:{pluginConfig:{ActivityFeedEnabled:true,ActivityFeedShowWatched:true},t:()=>'',core:{ui:{skeletonGridHtml:()=>''}}},fetch:async url=>{requests.push(url);if(url.includes('limit=100')&&first100){first100=false;await pending.promise;}return new Response(JSON.stringify({items:Array.from({length:Number(url.split('=')[1]||50)},(_,n)=>row(n))}));}});t.after(()=>h.close());h.load('core/api-client.js');h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.document.querySelector('main'));
- h.document.querySelector('.je-activity-more').click();h.document.querySelector('.je-activity-refresh-btn').click();pending.resolve();for(let i=0;i<5;i++)await tick();h.document.querySelector('.je-activity-more').click();for(let i=0;i<5;i++)await tick();assert.equal(requests.filter(p=>p.includes('limit=100')).length,1);assert.equal(requests.some(p=>p.includes('limit=150')),true);
+test('SPR1-04: through the real API facade a refresh reads the feed again and Show more reads nothing',async t=>{
+ const requests=[];
+ const h=createHarness({html:'<main></main>',globals:{AbortController,AbortSignal},JE:{pluginConfig:{ActivityFeedEnabled:true,ActivityFeedShowWatched:true},t:()=>'',core:{ui:{skeletonGridHtml:()=>''}}},fetch:async url=>{requests.push(url);return new Response(JSON.stringify({items:Array.from({length:50},(_,n)=>row(n))}));}});t.after(()=>h.close());h.load('core/api-client.js');h.load('extras/activity-page.js');await h.JE.activityPage.renderForCustomTab(h.document.querySelector('main'));
+ h.document.querySelector('.je-activity-more button').click();assert.equal(requests.length,1);assert.equal(h.document.querySelectorAll('.je-activity-row').length,40);
+ h.document.querySelector('.je-page-refresh').click();for(let i=0;i<5;i++)await tick();assert.equal(requests.filter(p=>p.includes('/activity?limit=200')).length,2);
 });
 
 for(const path of ['#/home','#!/home','#/home.html']) test('ACT-ROUTE-001: Activity header alias preserves mounted feed at '+path,async t=>{
  const h=setup(t);h.window.history.replaceState(null,'',path+'?tab=2');
  await h.JE.activityPage.renderForCustomTab(h.main);
- const before=h.main.querySelector('.je-activity-feed'), refresh=h.main.querySelector('.je-activity-refresh-btn');
+ const before=h.main.querySelector('.je-activity-feed'), refresh=h.main.querySelector('.je-page-refresh');
  h.window.history.replaceState(null,'',path+'?tab=2&jeTab=activity');
  h.window.dispatchEvent(new h.window.HashChangeEvent('hashchange'));await tick();
  assert.equal(h.main.querySelector('.je-activity-feed'),before);assert.equal(refresh.isConnected,true);

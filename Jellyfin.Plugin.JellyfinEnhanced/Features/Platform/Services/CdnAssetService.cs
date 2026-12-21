@@ -180,6 +180,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             ("selfhst", "svg/radarr-light-hybrid-light.svg"),
             ("selfhst", "svg/bazarr.svg"),
             ("selfhst", "svg/seerr.svg"),
+            ("selfhst", "svg/jellyfin.svg"),
             ("selfhst", "svg/letterboxd.svg"),
             ("selfhst", "png/youtube.png"),
             ("selfhst", "svg/shoko-server.svg"),

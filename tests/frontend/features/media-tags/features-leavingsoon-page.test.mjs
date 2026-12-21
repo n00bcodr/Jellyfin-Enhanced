@@ -224,3 +224,48 @@ test('the native Home tab is registered only when the page uses it', async t => 
   off.load('tags/tag-item-menu.js');
   assert.deepEqual(none, []);
 });
+
+// Upstream c930a60b: the five-minute poll never redraws over an Approve form someone opened (it would wipe the note
+// and the date), not even when the poll's read was already on its way, and it reads nothing while the tab is hidden.
+test('the poll leaves an open Approve form alone and skips a hidden tab', async t => {
+  const h = setup(t, list({
+    admin: true, actions: true, graceDays: 0,
+    requests: [{ id: 7, title: '12th Fail', year: 2023, mediaType: 'movie', requestedBy: 'sam_user', jellyfinUser: 'Sam', jellyfinUserId: 'd'.repeat(32), itemId: 'e'.repeat(32), status: 'pending', createdAt: '2026-11-16T10:00:00Z' }],
+  }));
+  let poll = null;
+  h.window.setInterval = (fn) => { poll = fn; return 1; };
+  h.window.clearInterval = () => { poll = null; };
+  const reads = () => h.calls.filter(c => c.path === 'leaving-soon/list').length;
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  assert.equal(typeof poll, 'function');
+  h.$('.je-ls-icon-btn.approve').click();
+  h.$('.je-ls-reqactions input[type="text"]').value = 'half-typed note';
+  poll();
+  await h.settle();
+  assert.equal(reads(), 1, 'no read while the form is open');
+  assert.equal(h.$('.je-ls-reqactions input[type="text"]')?.value, 'half-typed note');
+
+  // A poll whose read started before the form opened does not draw over it either.
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  const started = reads();
+  poll();
+  h.$('.je-ls-icon-btn.approve').click();
+  h.$('.je-ls-reqactions input[type="text"]').value = 'typed while loading';
+  await h.settle();
+  assert.equal(reads(), started + 1);
+  assert.equal(h.$('.je-ls-reqactions input[type="text"]')?.value, 'typed while loading');
+
+  // A change made on the page or from the item menu still redraws.
+  h.window.dispatchEvent(new h.window.CustomEvent('je-leaving-soon-changed'));
+  await h.settle();
+  assert.equal(h.$('.je-ls-confirm'), null);
+
+  Object.defineProperty(h.document, 'visibilityState', { value: 'hidden', configurable: true });
+  const hidden = reads();
+  poll();
+  await h.settle();
+  assert.equal(reads(), hidden, 'a hidden tab is not polled');
+  h.JE.leavingSoonPage.stopPolling();
+});

@@ -5,6 +5,7 @@
 // offers), the bin beside one deletes it (with Undo), and a field saves what is set now under a name.
 import type { DiscoveryApiClient, SeerrDiscoveryHost } from '../host-discovery';
 import { filterTokens } from './filter-groups';
+import { fieldsStartLocked } from './menu-remote';
 import type { FilterId, FilterScope, GroupHandle, MenuGroup, ProfilesHost, Say } from './types';
 
 /** One saved set: its id, its name, and its filters in the address form (`jeType=movies&jeScore=7..`). */
@@ -152,6 +153,7 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
                 field.autocomplete = 'off';
                 field.placeholder = say('discovery_filter_profile_name', 'Name these filters');
                 field.setAttribute('aria-label', field.placeholder);
+                field.readOnly = fieldsStartLocked();
                 const saveButton = document.createElement('button');
                 saveButton.type = 'button';
                 saveButton.className = 'jellyseerr-menu-profile-save emby-button raised';

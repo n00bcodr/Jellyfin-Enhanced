@@ -8,13 +8,15 @@ async function until(fn) {
   assert.ok(fn(), 'native tab reconciliation did not finish');
 }
 const home = `<div class="page" id="home"><div class="tabContent pageTabContent is-active" data-index="0"></div><div class="tabContent pageTabContent" data-index="1"></div></div>`;
-function setup(t, { count = 0, hash = '#/home', configRequest, appBack, canGoBack = false } = {}) {
+function setup(t, { count = 0, hash = '#/home', configRequest, appBack, canGoBack = false, tv = false, nav } = {}) {
   const h = createHarness({ url: `http://jellyfin.test/web/index.html${hash}`, html: `<div is="emby-tabs"><div class="emby-tabs-slider"><button class="emby-tab-button emby-tab-button-active" data-index="0"></button><button class="emby-tab-button" data-index="1"></button></div></div>${home}`,
     JE: { pluginConfig: {}, hasCustomTabs: count > 0 || !!configRequest }, apiClient: { fetch: configRequest || (async () => Array(count).fill({})) } });
   t.after(() => h.close());
   Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
   // The Android app's shell: Back calls NavigationHelper.goBack(), which exits when the router cannot go back.
   if (appBack) { h.window.NavigationHelper = { goBack: appBack }; h.window.Emby = { Page: { canGoBack: () => canGoBack } }; }
+  if (tv) h.document.documentElement.classList.add('layout-tv');
+  if (nav) h.window.NavigationHelper = nav;
   for (const file of ['core/navigation.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'enhanced/helpers.js', 'enhanced/native-tabs.js']) h.load(file);
   const tabs = h.document.querySelector('[is="emby-tabs"]');
   let refreshes = 0, selections = 0;
@@ -132,6 +134,79 @@ test('user selection consumes deep link so later mutations do not steal the chos
   assert.equal(h.tabs.selectedIndex(), 1); assert.equal(h.selections, 2);
 });
 
+// Back on Home, where Jellyfin would exit the app: on one of our tabs, or with the Recommendations category page open.
+async function backSetup(t, { open = '', ownTab = true, ...options } = {}) {
+  const h = setup(t, { hash: '#/home?tab=2&jeTab=requests', ...options }); h.register();
+  await until(() => h.panel()?.classList.contains('is-active'));
+  if (!ownTab) {
+    h.panel().classList.remove('is-active');
+    h.document.querySelector('.tabContent[data-index="0"]').classList.add('is-active');
+  }
+  h.document.body.insertAdjacentHTML('beforeend', open);
+  const clicks = [];
+  h.document.addEventListener('click', e => clicks.push(e.target.id || `tab ${e.target.dataset.index}`));
+  const back = () => h.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  return { ...h, clicks, back };
+}
+const CATEGORY = '<div id="je-recommendations-category-page"><button id="je-recommendations-category-back"></button></div>';
+
+test('on the TV layout Back on one of our tabs selects Home, and on an open category page closes it, instead of leaving the app', async t => {
+  let h = await backSetup(t, { tv: true });
+  assert.equal(h.back(), false, 'Jellyfin does not see the key');
+  assert.deepEqual(h.clicks, ['tab 0']);
+  h = await backSetup(t, { tv: true, open: CATEGORY, ownTab: false });
+  assert.equal(h.back(), false);
+  assert.deepEqual(h.clicks, ['je-recommendations-category-back']);
+});
+
+test("on the TV layout Back is left to Jellyfin on its own tabs, where it can go back, and to windows that handle it", async t => {
+  const cases = [
+    { ownTab: false },
+    { open: CATEGORY.replace('category-page"', 'category-page" class="hide"'), ownTab: false },
+    { open: '<div class="je-more-info-modal"></div>' },
+    { open: '<div class="dialogContainer"></div>' },
+    { open: '<div id="jellyfin-enhanced-panel"></div>' },
+    { open: '<div class="je-hide-confirm-overlay"></div>' },
+    { open: '<div class="je-catchup"><div class="je-catchup-activity open"></div></div>' },
+    { seerrDialog: true },
+    { canGoBack: true },
+    { handled: true }
+  ];
+  for (const { canGoBack, handled, seerrDialog, ...options } of cases) {
+    const h = await backSetup(t, { tv: true, ...options });
+    if (seerrDialog) h.document.body.classList.add('jellyseerr-modal-is-open');
+    if (canGoBack) h.window.Emby = { Page: { canGoBack: () => true } };
+    if (handled) h.document.body.addEventListener('keydown', e => e.preventDefault());
+    assert.equal(h.back(), !handled, JSON.stringify(options));
+    assert.deepEqual(h.clicks, []);
+  }
+  const docked = await backSetup(t, { tv: true, open: '<div class="je-catchup docked"><div class="je-catchup-activity open"></div></div>' });
+  docked.back();
+  assert.deepEqual(docked.clicks, ['tab 0'], 'a docked Catch Up panel is not a window over the page');
+  const h = await backSetup(t);
+  assert.equal(h.back(), true, 'other layouts unchanged');
+  assert.deepEqual(h.clicks, []);
+});
+
+test("the Android app's Back selects Home from our tabs, closes our windows, and is the app's own elsewhere", async t => {
+  let calls = 0;
+  const nav = () => ({ goBack() { calls++; } });
+  let h = await backSetup(t, { nav: nav() });
+  h.window.NavigationHelper.goBack();
+  assert.deepEqual(h.clicks, ['tab 0']);
+  h = await backSetup(t, { nav: nav(), open: CATEGORY });
+  h.window.NavigationHelper.goBack();
+  assert.deepEqual(h.clicks, ['je-recommendations-category-back']);
+  h = await backSetup(t, { nav: nav(), open: '<div class="je-more-info-modal"></div>' });
+  let backs = 0; h.window.history.back = () => backs++;
+  h.window.NavigationHelper.goBack();
+  assert.equal(backs, 1); assert.deepEqual(h.clicks, []);
+  assert.equal(calls, 0);
+  h = await backSetup(t, { nav: nav(), ownTab: false });
+  h.window.NavigationHelper.goBack();
+  assert.equal(calls, 1); assert.deepEqual(h.clicks, []);
+});
+
 test('unregister removes button, panel and allows a clean future mount', async t => {
   const h = setup(t); h.register(); await until(() => h.panel());
   h.JE.nativeTabs.unregister('requests');
@@ -204,26 +279,28 @@ test("the Android app's Back on a JE tab selects the Home tab instead of exiting
   assert.equal(exits, 1); assert.equal(homeClicks, 1);
 });
 
-test("the Android app's Back closes an open category page or More Info modal through history, and is left alone when the router can go back", async t => {
+test("the Android app's Back closes an open category page by its back arrow and a More Info modal through history", async t => {
   let exits = 0;
   const h = setup(t, { appBack: () => { exits++; } }); h.register();
   await until(() => h.panel());
-  let backs = 0;
+  let backs = 0, arrows = 0;
   h.window.history.back = () => { backs++; };
   const category = h.document.createElement('div');
   category.id = 'je-recommendations-category-page'; category.className = 'hide';
+  category.innerHTML = '<button id="je-recommendations-category-back"></button>';
+  category.firstChild.addEventListener('click', () => arrows++);
   h.document.body.appendChild(category);
   h.window.NavigationHelper.goBack();
-  assert.deepEqual([backs, exits], [0, 1], 'a hidden category page is not an overlay');
+  assert.deepEqual([backs, arrows, exits], [0, 0, 1], 'a hidden category page is not an overlay');
   category.classList.remove('hide');
   h.window.NavigationHelper.goBack();
-  assert.deepEqual([backs, exits], [1, 1]);
+  assert.deepEqual([backs, arrows, exits], [0, 1, 1], 'upstream d1c2e104: its own back arrow, which returns to the tab on a page its address opened');
   category.remove();
   const modal = h.document.createElement('div');
   modal.className = 'je-more-info-modal';
   h.document.body.appendChild(modal);
   h.window.NavigationHelper.goBack();
-  assert.deepEqual([backs, exits], [2, 1]);
+  assert.deepEqual([backs, arrows, exits], [1, 1, 1]);
 });
 
 test("the Android app's Back goes through the router when it can go back, even on a JE tab", async t => {

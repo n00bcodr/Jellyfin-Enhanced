@@ -43,7 +43,7 @@ export interface HiddenHost {
  hiddenContentPage: Pick<PageSurface,'showPage'|'hidePage'|'renderForCustomTab'|'renderPage'|'injectStyles'> & {initialize():void};
  initializeHiddenContentPage?:()=>void;
  pluginConfig?:{HiddenContentEnabled?:boolean;HiddenContentAdmin?:boolean;JellyseerrEnabled?:boolean;HiddenContentUsePluginPages?:boolean;HiddenContentUseCustomTabs?:boolean;HiddenContentUseNativeTab?:boolean};
- core:{api:{fetch(url:string):Promise<unknown>};ui:{skeletonGridHtml(count:number,options:{minWidth:string;height:string;label:string}):string}};
+ core:{api:{fetch(url:string):Promise<unknown>};ui:{skeletonGridHtml(count:number,options:{minWidth:string;height:string;label:string}):string;swallowTvBack?():void}};
  nativeTabs:{register(id:string,title:string,mount:(panel:HTMLElement)=>void,icon:string):void};
  currentSettings:{removeContinueWatchingEnabled?:boolean};
  state:{removeContext:{itemId:string;surface:string|null;card?:HTMLElement;ts:number}|null};

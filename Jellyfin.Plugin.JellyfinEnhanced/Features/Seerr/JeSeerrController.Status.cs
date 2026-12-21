@@ -331,7 +331,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 string.IsNullOrEmpty(config.JellyseerrUrls))
                 return StatusCode(503, "Seerr integration is not configured or enabled.");
 
-            var jellyfinUsers = _userManager.GetAllUsers()
+            var jellyfinUsers = _userManager.GetUsers()
                 .GroupBy(u => u.Id)
                 .Select(g => g.First())
                 .ToList();

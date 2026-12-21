@@ -8,7 +8,7 @@ import type { AdminConfig } from '../domain/config';
 export type DisplayCardsDeps = Pick<PageModules, 'context' | 'actions'>;
 
 export function createDisplayCards(m: DisplayCardsDeps) {
-    const { lifecycle } = m.context;
+    const { JEAdmin, lifecycle } = m.context;
 
         // ==================== End Multi-Instance Arr Management ====================
 
@@ -243,14 +243,14 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             var arrows = MDBLIST_SOURCES_LIST_IDS.map(function (id) {
                 return '#' + id + ' .je-cat-up, #' + id + ' .je-cat-down';
             }).join(', ');
-            document.addEventListener('change', function (e) {
+            JEAdmin.onDocument('change', function (e) {
                 var box = e.target;
                 if (!(box instanceof HTMLInputElement && box.classList.contains('je-mdblist-source-toggle'))
                     && !(box instanceof HTMLSelectElement && box.classList.contains('je-mdblist-source-scale'))) return;
                 var list = box.closest(lists);
                 if (list) syncMdblistSources(list);
-            }, { signal: lifecycle.signal });
-            document.addEventListener('click', function (e) {
+            }, lifecycle.signal);
+            JEAdmin.onDocument('click', function (e) {
                 var btn = closestTo(e, arrows);
                 if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
                 e.preventDefault();
@@ -266,7 +266,7 @@ export function createDisplayCards(m: DisplayCardsDeps) {
                     refreshQualityCatAdminArrows(parent);
                     syncMdblistSources(parent);
                 }
-            }, { signal: lifecycle.signal });
+            }, lifecycle.signal);
         })();
     }
 

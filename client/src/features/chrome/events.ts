@@ -26,7 +26,7 @@ export interface EventsBridge {
     isVideoPage(): boolean;
     showEnhancedPanel?(): void;
     cycleAspect?(): void; togglePlaybackInfo?(): void;
-    cycleSubtitleTrack?(): void; cycleAudioTrack?(): void;
+    cycleSubtitleTrack?(): void; cycleAudioTrack?(): void; openTrackMenu?(selector: string, missingKey: string): void;
     resetPlaybackSpeed?(): void; adjustPlaybackSpeed?(direction: 'increase' | 'decrease'): void;
     skipIntroOutro?(): void; frameStep?(direction: 'back' | 'forward'): void;
     adjustSubtitleOffset?(deltaSeconds: number): void;
@@ -117,11 +117,11 @@ export function createEvents(ctx: EventsContext) {
                     document.querySelector('.dialogBackdrop.dialogBackdropOpened')?.remove();
                     document.querySelector('.dialogContainer')?.remove();
                 } else {
-                    document.querySelector<HTMLElement>('button.btnSubtitles')?.click();
+                    JE.openTrackMenu?.('button.btnSubtitles', 'toast_no_subtitles_found');
                 }
             }],
             // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
-            ['AudioMenu', () => { if (!document.querySelector('.actionSheet')) document.querySelector<HTMLElement>('button.btnAudio')?.click(); }],
+            ['AudioMenu', () => { if (!document.querySelector('.actionSheet')) JE.openTrackMenu?.('button.btnAudio', 'toast_no_audio_tracks_found'); }],
             // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
             ['CycleSubtitleTracks', () => { if (!event.repeat) JE.cycleSubtitleTrack?.(); }],
             ['CycleAudioTracks', () => { if (!event.repeat) JE.cycleAudioTrack?.(); }],

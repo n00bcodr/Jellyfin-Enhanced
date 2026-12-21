@@ -66,4 +66,45 @@ public class IntegrationAnilistReviewsTests
         using var down = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 503)));
         await Assert.ThrowsAsync<HttpRequestException>(() => new AnilistReviewsService(down, env.Logger).GetReviewsAsync(1, default));
     }
+
+    // Upstream 79b9f611: one AniList request is shared by everyone asking for the same id at once.
+    [Fact]
+    public async Task ConcurrentLookupsOfOneIdShareOneRequest()
+    {
+        using var env = new IntegrationEnvironment();
+        var release = new TaskCompletionSource();
+        using var transport = new IntegrationTransport(async (_, _) =>
+        {
+            await release.Task;
+            return IntegrationTransport.Response(Media());
+        });
+        var service = new AnilistReviewsService(transport, env.Logger);
+        var first = service.GetReviewsAsync(7, default);
+        var second = service.GetReviewsAsync(7, default);
+        release.SetResult();
+        Assert.Same(await first, await second);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    [Fact]
+    public async Task OneCallerCancellingDoesNotFailTheSharedLookup()
+    {
+        using var env = new IntegrationEnvironment();
+        var release = new TaskCompletionSource();
+        using var transport = new IntegrationTransport(async (_, _) =>
+        {
+            await release.Task;
+            return IntegrationTransport.Response(Media());
+        });
+        var service = new AnilistReviewsService(transport, env.Logger);
+        using var leaving = new CancellationTokenSource();
+        var cancelled = service.GetReviewsAsync(8, leaving.Token);
+        var staying = service.GetReviewsAsync(8, default);
+        leaving.Cancel();
+        // (Bounded: a caller held by the shared lookup would otherwise wait for the release below, which comes after.)
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+        release.SetResult();
+        Assert.Single((await staying).Reviews);
+        Assert.Equal(1, transport.Calls);
+    }
 }

@@ -45,6 +45,7 @@ GET /JellyfinEnhanced/bootstrap
 GET /JellyfinEnhanced/boxset/{boxsetId}
 GET /JellyfinEnhanced/bundle.js
 GET /JellyfinEnhanced/bundle.js.map
+GET /JellyfinEnhanced/cache-key
 POST /JellyfinEnhanced/catchup/event
 GET /JellyfinEnhanced/catchup/events
 GET /JellyfinEnhanced/catchup/summary
@@ -139,9 +140,15 @@ GET /JellyfinEnhanced/person/{personId}
 GET /JellyfinEnhanced/private-config
 GET /JellyfinEnhanced/proxy/avatar
 GET /JellyfinEnhanced/public-config
+GET /JellyfinEnhanced/quality-tag-image/{slug}
+GET /JellyfinEnhanced/quality-tag-images
+DELETE /JellyfinEnhanced/quality-tag-images/{slug}
+POST /JellyfinEnhanced/quality-tag-images/{slug}
 POST /JellyfinEnhanced/reclaimerr/import-users
 GET /JellyfinEnhanced/reclaimerr/item/{itemId}
+GET /JellyfinEnhanced/reclaimerr/item/{itemId}/copies
 POST /JellyfinEnhanced/reclaimerr/mark
+GET /JellyfinEnhanced/reclaimerr/overview
 POST /JellyfinEnhanced/reclaimerr/postpone
 POST /JellyfinEnhanced/reclaimerr/request
 POST /JellyfinEnhanced/reclaimerr/requests/{requestId:int}/approve

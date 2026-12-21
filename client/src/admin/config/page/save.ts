@@ -1,7 +1,7 @@
 import type { PageModules } from './modules';
 import { isAbortError } from '../domain/http';
 import type { WriteScope } from '../domain/write-scope';
-import { autoMovieTrigger, clampedInt, httpUrls, lines, maintenanceAction } from '../domain/config-values';
+import { autoMovieTrigger, clampedInt, httpUrls, lines, maintenanceAction, maintenanceUserIds } from '../domain/config-values';
 import { asObject, stringList, text } from '../domain/config';
 import { shortcutsToJson } from '../domain/shortcuts';
 import { asControl, asHtml, asInput, eventDetail, needControl, needHtml, needInput } from './dom';
@@ -21,12 +21,51 @@ export function createSave(m: SaveDeps) {
         /** Whether maintenance mode was on in the configuration the last build read, before the form's value. */
         let maintenanceWasOn = false;
 
+        /** A save refused because the server would read the choice as its opposite; the message says what to change. */
+        class SaveRefusal extends Error {}
+
+        // "Nothing ticked" is stored the same as "everything", so such a choice is not saved: the administrator is told
+        // what to change.
+        function refuseSave(message: string): never {
+            throw new SaveRefusal(message);
+        }
+
+        /** The message of a refused save, for the alert that reports it. */
+        function refusalOf(error: unknown): string | undefined {
+            return error instanceof SaveRefusal ? error.message : undefined;
+        }
+
+        // Until the user list has loaded there are no boxes to read, and "[]" would mean every non-admin user.
+        function chosenMaintenanceUsers(stored: string): string {
+            const mode = (asControl(document.querySelector('input[name="maintenanceModeUsers"]:checked')) || {}).value || 'all';
+            if (mode === 'all') return 'all';
+            if (!m.maintenance.usersLoaded || !document.querySelector('.je-mm-user-cb')) {
+                // The user list is still loading, failed or is empty: keep the stored selection, if there is one.
+                if (maintenanceUserIds(stored).length) return stored;
+                refuseSave('Maintenance Mode is set to selected users, but there are none to tick: the list has not loaded, or there are no non-admin users. Choose All users, or try again once the list shows.');
+            }
+            const checked = Array.from(document.querySelectorAll<HTMLInputElement>('.je-mm-user-cb:checked')).map(cb => cb.value);
+            if (!checked.length) refuseSave('No users are ticked for Maintenance Mode. Tick at least one, or choose All users, then save again.');
+            return JSON.stringify(checked);
+        }
+
+        function chosenRatingSources(stored: string): string {
+            if (!document.querySelector('#mdblistRatingsSourcesAdmin .je-mdblist-source-toggle')) return stored;
+            const chosen = m.displayCards.computeMdblistRatingsSources();
+            if (chosen) return chosen;
+            if (needInput(document.querySelector('#mdblistRatingsEnabled')).checked) refuseSave('No MDBList rating sources are ticked. Tick at least one, or turn MDBList Ratings off, then save again.');
+            return stored;
+        }
+
         async function buildConfigFromForm(scope: WriteScope) : Promise<AdminConfig> {
             if (!m.load.configLoaded) throw new Error('the saved settings have not been read');
             scope.throwIfStale();
             const config = await ApiClient.getPluginConfiguration(pluginId);
             scope.throwIfStale();
             const stored = { ...config };
+            // Checked before anything is changed, so a refused save leaves the page as it was.
+            const affectedUsers = chosenMaintenanceUsers(text(config.MaintenanceModeAffectedUsers));
+            const ratingSources = chosenRatingSources(text(config.MdblistRatingsSources));
             maintenanceWasOn = config.MaintenanceModeEnabled === true;
             const finalShortcuts = [...m.shortcuts.defaultShortcuts];
             m.shortcuts.shortcutOverrides.forEach(override => {
@@ -62,15 +101,7 @@ export function createSave(m: SaveDeps) {
             const mmAccounts = needInput(document.getElementById('mmAction_accounts')).checked;
             const mmRemote   = needInput(document.getElementById('mmAction_remote')).checked;
             config.MaintenanceModeAction = maintenanceAction(mmAccounts, mmRemote);
-            const mmUsersMode = (asControl(document.querySelector('input[name="maintenanceModeUsers"]:checked')) || {}).value || 'all';
-            // Until the user list has loaded there are no boxes to read, and "[]" would mean every non-admin
-            // user: the fresh read above then keeps the stored selection.
-            if (mmUsersMode === 'all') {
-                config.MaintenanceModeAffectedUsers = 'all';
-            } else if (m.maintenance.usersLoaded) {
-                const checked = Array.from(document.querySelectorAll<HTMLInputElement>('.je-mm-user-cb:checked')).map(cb => cb.value);
-                config.MaintenanceModeAffectedUsers = JSON.stringify(checked);
-            }
+            config.MaintenanceModeAffectedUsers = affectedUsers;
             config.TMDB_API_KEY = needControl(document.querySelector('#TMDB_API_KEY')).value;
             config.DEFAULT_REGION = needControl(document.querySelector('#DEFAULT_REGION')).value;
             // Media Tags settings are saved by the Media Tags tab, one field at a time: the
@@ -86,7 +117,7 @@ export function createSave(m: SaveDeps) {
             config.MdblistCriticRatingSource = needControl(document.querySelector('#mdblistCriticRatingSource')).value;
             config.MdblistCommunityRatingFallbackSource = needControl(document.querySelector('#mdblistCommunityRatingFallbackSource')).value;
             config.MdblistCriticRatingFallbackSource = needControl(document.querySelector('#mdblistCriticRatingFallbackSource')).value;
-            config.MdblistRatingsSources = m.displayCards.computeMdblistRatingsSources();
+            config.MdblistRatingsSources = ratingSources;
             config.MdblistRatingsSourceScales = m.displayCards.computeMdblistRatingsSourceScales();
             config.MdblistRatingsShowPercentSymbol = needInput(document.querySelector('#mdblistRatingsShowPercentSymbol')).checked;
             config.MdblistRatingsScale = needControl(document.querySelector('#mdblistRatingsScale')).value;
@@ -402,19 +433,21 @@ export function createSave(m: SaveDeps) {
          * @param {Event} e
          * @returns {Promise<boolean>}
          */
-        function saveConfig(e: Event): Promise<void> {
+        /** Save the page; resolves with whether the configuration was written. */
+        function saveConfig(e: Event): Promise<boolean> {
             e.preventDefault();
             return m.mediaTagsTab.jeHoldMediaTags((scope) => saveConfigNow(e, scope));
         }
 
-        async function saveConfigNow(e: Event, scope: WriteScope) : Promise<void> {
+        async function saveConfigNow(e: Event, scope: WriteScope) : Promise<boolean> {
             e.preventDefault();
-            if (_jeSaveInFlight) return;
+            if (_jeSaveInFlight) return false;
             if (!m.load.configLoaded) {
                 Dashboard.alert({ title: 'Settings not loaded', message: 'The saved settings could not be read, so nothing was saved. Retry from the banner at the top of this page, or reload it.' });
-                return;
+                return false;
             }
             _jeSaveInFlight = true;
+            let saved = false;
             m.gatedHelp.enforceTabExclusivity();
             Dashboard.showLoadingMsg();
             var saveBtns = document.querySelectorAll<HTMLButtonElement>('.je-save-dock-btn');
@@ -425,6 +458,7 @@ export function createSave(m: SaveDeps) {
                 const wasOn = maintenanceWasOn;
                 scope.throwIfStale();
                 const result = await writeFormConfig(config);
+                saved = true;
                 scope.throwIfStale();
                 // After JE config is persisted, sync any managed Custom Tabs entries.
                 // We surface non-OK results to the admin via Dashboard.alert so a
@@ -509,13 +543,14 @@ export function createSave(m: SaveDeps) {
                 try {
                     Dashboard.alert({
                         title: 'Save failed',
-                        message: 'Could not save Jellyfin Enhanced settings. Check the browser console and server logs, then try again.'
+                        message: refusalOf(saveErr) || 'Could not save Jellyfin Enhanced settings. Check the browser console and server logs, then try again.'
                     });
                 } catch (alertErr) { console.warn('[JE] Dashboard.alert threw:', alertErr); }
             } finally {
                 _jeSaveInFlight = false;
                 saveBtns.forEach(function(b) { b.disabled = false; });
             }
+            return saved;
         }
 
         /** The form's submit and the save dock. A caller that continues after saving uses saveConfig. */
@@ -567,7 +602,7 @@ export function createSave(m: SaveDeps) {
                     console.error('Failed to save and apply settings:', e);
                     Dashboard.alert({
                         title: 'Error',
-                        message: 'Failed to save and apply settings to all users. Check server logs for details.'
+                        message: refusalOf(e) || 'Failed to save and apply settings to all users. Check server logs for details.'
                     });
                 }
             }
@@ -576,7 +611,7 @@ export function createSave(m: SaveDeps) {
     /** Runs this module's start-up work, in the page's original order. */
     function wire(): void {
         // Apply only the changed per-user settings to every user (backend copies just those properties).
-        document.addEventListener('jea-apply-selected', (e) => m.mediaTagsTab.jeRunHeldWrite(async (scope) => {
+        JEAdmin.onDocument('jea-apply-selected', (e) => m.mediaTagsTab.jeRunHeldWrite(async (scope) => {
             const detail = eventDetail(e);
             const props = stringList(detail.props);
             const labels = stringList(detail.labels);
@@ -611,9 +646,9 @@ export function createSave(m: SaveDeps) {
                 Dashboard.hideLoadingMsg();
                 if (isAbortError(err)) throw err;
                 console.error('[JE] apply-user-settings failed:', err);
-                Dashboard.alert({ title: 'Error', message: 'Could not apply the settings to all users. Check the server logs for details.' });
+                Dashboard.alert({ title: 'Error', message: refusalOf(err) || 'Could not apply the settings to all users. Check the server logs for details.' });
             }
-        }), { signal: lifecycle.signal });
+        }), lifecycle.signal);
     }
 
     return {

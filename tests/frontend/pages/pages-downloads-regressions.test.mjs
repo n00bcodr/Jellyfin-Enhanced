@@ -67,13 +67,13 @@ test('an issue reporter avatar is downloaded with the session through the avatar
  // Jellyfin's ApiClient.getUrl returns an absolute address with the query appended.
  const h=setup(t,{realHelpers:true});const downloads=[];
  h.window.ApiClient.getUrl=(path,query)=>'http://jellyfin.test'+path+(query?'?'+new h.window.URLSearchParams(query):'');
- h.window.fetch=async(url,options)=>{downloads.push({url,token:options?.headers?.['X-MediaBrowser-Token']});return new Response('image');};
+ h.window.fetch=async(url,options)=>{downloads.push({url,auth:options?.headers?.Authorization});return new Response('image');};
  h.window.URL.createObjectURL=()=>'blob:reporter';
  h.P.state.issues=[{id:9,status:1,issueType:1,createdBy:{displayName:'Reporter',avatar:'/avatar/abc'}}];h.P.renderPage();
  for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));
  const avatar=h.document.querySelector('.je-issue-card img.je-request-avatar');
  assert.ok(avatar);assert.equal(avatar.getAttribute('src'),'blob:reporter');assert.notEqual(avatar.style.display,'none');
- assert.deepEqual(downloads,[{url:'http://jellyfin.test/JellyfinEnhanced/proxy/avatar?path=%2Favatar%2Fabc',token:'test-token'}]);
+ assert.deepEqual(downloads,[{url:'http://jellyfin.test/JellyfinEnhanced/proxy/avatar?path=%2Favatar%2Fabc',auth:'MediaBrowser Token="test-token"'}]);
 });
 const pending=(id,title)=>({id,title,type:'movie',requestStatus:1,mediaStatus:'Pending'});
 function polled(t,lists){

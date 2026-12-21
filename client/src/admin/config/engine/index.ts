@@ -49,10 +49,51 @@ function syncCollapse(): void {
     });
 }
 
+/** Blank or not a number gives the default; anything else is held to the field's min and max. */
+function clampNumber(raw: string | number | null | undefined, min: string | number | undefined, max: string | number | undefined, fallback: number): number {
+    const n = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max !== undefined && max !== '' ? Number(max) : Infinity, Math.max(min !== undefined && min !== '' ? Number(min) : -Infinity, n));
+}
+
+function rangeText(input: HTMLInputElement): string {
+    if (input.min !== '' && input.max !== '') return `Allowed: ${input.min} to ${input.max}`;
+    return input.min !== '' ? `Minimum: ${input.min}` : `Maximum: ${input.max}`;
+}
+
+/**
+ * Every number box on the page (schema or manual) flags a value outside its min/max while typing and is put back in
+ * range when it is committed, so what it shows is what gets saved.
+ */
+function checkNumber(input: HTMLInputElement, commit: boolean): void {
+    if (input.min === '' && input.max === '') return;
+    const bad = input.validity.badInput;
+    if (commit && input.value !== '') input.value = String(clampNumber(input.value, input.min, input.max, Number(input.value)));
+    else if (commit && bad) input.value = '';
+    const invalid = bad && !commit ? true : (input.value !== '' && clampNumber(input.value, input.min, input.max, NaN) !== Number(input.value));
+    input.classList.toggle('jea-invalid', invalid);
+    if (invalid) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    const anchor = input.closest('.jea-row') ?? input;
+    const next = anchor.nextElementSibling;
+    let hint = next instanceof HTMLElement && next.classList.contains('jea-num-hint') ? next : null;
+    if (invalid && !hint) {
+        hint = document.createElement('div');
+        hint.className = 'jea-num-hint';
+        hint.setAttribute('role', 'status');
+        anchor.insertAdjacentElement('afterend', hint);
+    }
+    if (hint) { hint.textContent = rangeText(input); hint.hidden = !invalid; }
+}
+
 function syncPos(): void {
     document.querySelectorAll<HTMLElement>('.jea-pos').forEach(group => {
         const select = controlOf(group.dataset.for ?? '');
-        group.querySelectorAll<HTMLElement>('.jea-pos-cell').forEach(cell => cell.classList.toggle('on', !!select && select.value === cell.dataset.pos));
+        group.querySelectorAll<HTMLElement>('.jea-pos-cell').forEach(cell => {
+            const on = !!select && select.value === cell.dataset.pos;
+            cell.classList.toggle('on', on);
+            // (Only when it changes: a page observer would take a same-value write as a change and refresh again.)
+            if (cell.getAttribute('aria-pressed') !== String(on)) cell.setAttribute('aria-pressed', String(on));
+        });
     });
 }
 
@@ -148,6 +189,13 @@ export function createEngine(): AdminEngine {
             select.dispatchEvent(new Event('change', { bubbles: true }));
             syncPos();
         }, { signal });
+        // Capture phase, so a value is corrected before the page's own change handlers read the form.
+        const numberEvent = (commit: boolean) => (event: Event): void => {
+            const target = event.target;
+            if (target instanceof HTMLInputElement && target.type === 'number' && target.closest('#JellyfinEnhancedPage')) checkNumber(target, commit);
+        };
+        document.addEventListener('input', numberEvent(false), { signal, capture: true });
+        document.addEventListener('change', numberEvent(true), { signal, capture: true });
         mountShell(lifecycle);
         wireMirrors(lifecycle);
         initMasonry(lifecycle);
@@ -165,7 +213,21 @@ export function createEngine(): AdminEngine {
         });
     }
 
+    /** A copy of the page; jeParked holds its content while another copy is the live one (startup.ts). */
+    type PageCopy = HTMLElement & { jeParked?: unknown };
+
+    // A listener on document outlives its copy of the settings page (until jellyfin-web destroys that view), and
+    // jellyfin-web may hold several copies. It acts only while the copy that added it is the live one, so one click is
+    // never handled once per visit. The engine's own listeners need none of this: a mount disposes the one before it.
+    function onDocument(type: string, listener: (event: Event) => void, signal?: AbortSignal): void {
+        const copy = document.getElementById('JellyfinEnhancedPage') as PageCopy | null;
+        // Without a signal the listener lasts as long as the document, as a plain one does.
+        const until = signal ?? new AbortController().signal;
+        document.addEventListener(type, event => { if (!copy || (copy.isConnected && !copy.jeParked)) listener(event); }, { signal: until });
+    }
+
     const engine: AdminEngine = {
+        onDocument,
         sections,
         mountShell() {
             mountShell(new MountLifecycle());
@@ -233,7 +295,7 @@ export function createEngine(): AdminEngine {
                     const value = isChecked(control);
                     config[field.prop] = field.toConfig ? field.toConfig(value, config) : value;
                 } else if (field.type === 'number') {
-                    const value = control.value === '' ? (field.default !== undefined ? field.default : 0) : Number(control.value);
+                    const value = clampNumber(control.value, field.min, field.max, field.default !== undefined ? field.default : 0);
                     config[field.prop] = field.toConfig ? field.toConfig(value, config) : value;
                 } else {
                     const value = control.value || (field.default !== undefined ? field.default : '');

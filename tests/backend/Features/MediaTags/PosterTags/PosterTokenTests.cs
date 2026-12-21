@@ -28,7 +28,7 @@ public class PosterTokenTests : IDisposable
         const string version10Digest = "5c28225fcda7dccf";
         const string version11Digest = "223695b6d0444ff8";
         var settings = PosterTagSettings.FromSettingsJson("{\"LanguageTagsEnabled\":true,\"LanguageTagsShowSubtitles\":true,\"LanguageTagsStyle\":\"codes\"}", new());
-        Assert.Equal("43", PosterTagSettings.ResolverVersion);
+        Assert.Equal("44", PosterTagSettings.ResolverVersion);
         Assert.Equal("9.7", PosterTagComposer.PixelVersion);
         var service = Tokens();
         var old = service.Mint(user, item, version10Digest, "7.1", PosterTagVariantFlags.None, "abcdef");

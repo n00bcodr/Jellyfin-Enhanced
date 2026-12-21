@@ -1,4 +1,14 @@
 import type { Theme, Themer, ThemeBridge } from './host';
+import { EXTRA_THEMES } from './themer-themes';
+
+/** One name or a list of names, as a list. */
+const names = (value: string | readonly string[] | null | undefined): readonly string[] => value == null ? [] : typeof value === 'string' ? [value] : value;
+/** Whether a computed style has a usable value for this custom property. */
+const hasValue = (rootStyle: CSSStyleDeclaration, name: string) => { const v = rootStyle.getPropertyValue(name).trim(); return v !== '' && v !== 'none'; };
+/** Own keys only: a theme key such as `__proto__` is data, never the table's prototype. */
+function defineTheme(table: Record<string, Theme>, key: string, theme: Theme) {
+    Object.defineProperty(table, key, {value: theme, enumerable: true, writable: true, configurable: true});
+}
 export function createThemer(JE: ThemeBridge) {
 
 
@@ -26,10 +36,10 @@ export function createThemer(JE: ThemeBridge) {
                 }
             },
 
-            // ElegantFin Theme
+            // ElegantFin Theme (GlassFin, NeutralFin and NetFin keep its variable names, so they land here too)
             elegantfin: {
                 name: 'ElegantFin',
-                uniqueIdentifier: '--elegantFinFooterText',
+                uniqueIdentifier: ['--elegantFinFooterText', '--FooterTextGlassFin'],
                 variables: {
                     panelBg: '--headerColor',
                     panelBgFallback: 'rgba(30, 40, 54, 0.9)',
@@ -42,7 +52,7 @@ export function createThemer(JE: ThemeBridge) {
                     altAccent: '--selectorBackgroundColor',
                     altAccentFallback: 'rgb(55, 65, 81)',
                     blur: '--blurDefault',
-                    blurFallback: 'blur(5px)',
+                    blurFallback: '5px',
                     logo: null, // ElegantFin doesn't use a separate CSS variable for logo
                     logoFallback: ''
                 }
@@ -79,9 +89,9 @@ export function createThemer(JE: ThemeBridge) {
                     panelBgFallback: 'linear-gradient(135deg, rgba(0,0,0,0.95), rgba(20,20,20,0.95))',
                     secondaryBg: null,
                     secondaryBgFallback: 'rgba(0,0,0,0.2)',
-                    primaryAccent: null,
+                    primaryAccent: '--jf-palette-primary-main', // Jellyfin 12's own palette
                     primaryAccentFallback: '#00A4DC',
-                    textColor: null,
+                    textColor: null, // not the palette's: Jellyfin 12's light schemes make it dark, on JE's dark panels
                     textColorFallback: '#FFFFFF',
                     altAccent: null,
                     altAccentFallback: 'rgba(255,255,255,0.1)',
@@ -94,6 +104,7 @@ export function createThemer(JE: ThemeBridge) {
         },
 
         activeTheme: null,
+        lastDetectedAt: 0,
 
         /**
          * Detect the currently active theme
@@ -101,25 +112,32 @@ export function createThemer(JE: ThemeBridge) {
          */
         detectActiveTheme() {
             const rootStyle = getComputedStyle(document.documentElement);
+            let found: (Theme & {key: string}) | null = null;
 
-            // Check each theme by its unique identifier
+            // Check each theme by its unique identifier (one name or a list of names)
             for (const [themeKey, theme] of Object.entries(this.supportedThemes)) {
-                // Skip if no identifier is found and fallback to default theme
-                if (!theme.uniqueIdentifier) continue;
-
-                const identifierValue = rootStyle.getPropertyValue(theme.uniqueIdentifier).trim();
-
-                // If the unique identifier exists and is not empty use the variables from the theme
-                if (identifierValue && identifierValue !== '' && identifierValue !== 'none') {
-                    console.log(`🪼 Jellyfin Enhanced: Detected ${theme.name} theme`);
-                    this.activeTheme = { key: themeKey, ...theme };
-                    return this.activeTheme;
+                if (names(theme.uniqueIdentifier).some((id) => hasValue(rootStyle, id))) {
+                    found = { key: themeKey, ...theme };
+                    break;
                 }
             }
-
             // Default fallback
-            console.log('🪼 Jellyfin Enhanced: Using default theme (no specific theme detected)');
-            this.activeTheme = { key: 'default', ...fallback() };
+            if (!found) found = { key: 'default', ...fallback() };
+
+            if (!this.activeTheme || this.activeTheme.key !== found.key) {
+                console.log(`🪼 Jellyfin Enhanced: Detected ${found.name} theme`);
+            }
+            this.activeTheme = found;
+            this.lastDetectedAt = Date.now();
+            return found;
+        },
+
+        /**
+         * Skins can be switched at runtime (a theme picker, a CSS injector loading late), so the answer is looked up
+         * again when the last one is more than a second old.
+         */
+        ensureTheme() {
+            if (!this.activeTheme || Date.now() - this.lastDetectedAt > 1000) return this.detectActiveTheme();
             return this.activeTheme;
         },
 
@@ -129,24 +147,32 @@ export function createThemer(JE: ThemeBridge) {
          * @returns {string} The CSS value or fallback value
          */
         getThemeVariable(variableKey: string) {
-            if (!this.activeTheme) {
-                this.detectActiveTheme();
-            }
+            const theme = this.ensureTheme();
+            const cssVariables = names(theme.variables[variableKey]);
+            const fallbackEntry = theme.variables[variableKey + 'Fallback'];
+            const fallbackValue = typeof fallbackEntry === 'string' ? fallbackEntry : '';
 
-            const theme = this.activeTheme || this.detectActiveTheme();
-            const cssVariable = theme.variables[variableKey];
-            const fallbackValue = theme.variables[variableKey + 'Fallback'];
-
-            if (!cssVariable) {
+            if (!cssVariables.length) {
                 return fallbackValue || '';
             }
 
             const rootStyle = getComputedStyle(document.documentElement);
-            const value = rootStyle.getPropertyValue(cssVariable).trim();
+            let value = '';
+            for (const name of cssVariables) {
+                value = rootStyle.getPropertyValue(name).trim();
+                if (value) break;
+            }
 
             // Special handling for logo variable (URL extraction)
             if (variableKey === 'logo' && value) {
                 return value.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
+            }
+
+            // Consumers write blur(<value>) themselves, so hand them the length only
+            if (variableKey === 'blur' && value) {
+                const m = /blur\(\s*([^)]+?)\s*\)/i.exec(value);
+                if (m && m[1]) value = m[1];
+                if (!/^(-?[\d.]+(px|em|rem|vw|vh)|0)$/i.test(value)) value = '';
             }
 
             // A theme's stylesheet sets these, and they go into HTML: a <style> element, style attributes and handlers.
@@ -168,12 +194,10 @@ export function createThemer(JE: ThemeBridge) {
          * @returns {Object} Object with all theme variable values
          */
         getThemeVariables() {
-            if (!this.activeTheme) {
-                this.detectActiveTheme();
-            }
+            const theme = this.ensureTheme();
 
             const variables: Record<string, string> = {};
-            const variableKeys = Object.keys((this.activeTheme || this.detectActiveTheme()).variables).filter(key => !key.endsWith('Fallback'));
+            const variableKeys = Object.keys(theme.variables).filter(key => !key.endsWith('Fallback'));
 
             for (const key of variableKeys) {
                 variables[key] = this.getThemeVariable(key);
@@ -188,8 +212,20 @@ export function createThemer(JE: ThemeBridge) {
          * @param {Object} themeConfig - Theme configuration object with uniqueIdentifier and variables
          */
         registerTheme(themeKey: string, themeConfig: Theme) {
-            Object.defineProperty(this.supportedThemes, themeKey, {value: themeConfig, enumerable: true, writable: true, configurable: true});
-            console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${themeConfig.uniqueIdentifier})`);
+            this.registerThemes({ [themeKey]: themeConfig });
+            console.log(`🪼 Jellyfin Enhanced: Registered theme - ${themeConfig.name} (identifier: ${names(themeConfig.uniqueIdentifier).join(', ')})`);
+        },
+
+        /** Register several themes at once, ahead of the default one. */
+        registerThemes(map: Record<string, Theme>) {
+            const table: Record<string, Theme> = {};
+            // A registered `default` replaces the fallback; it stays last either way.
+            const nextDefault = Object.prototype.hasOwnProperty.call(map, 'default') ? map['default'] : undefined;
+            for (const [key, theme] of Object.entries(this.supportedThemes)) if (key !== 'default') defineTheme(table, key, theme);
+            for (const [key, theme] of Object.entries(map)) if (key !== 'default') defineTheme(table, key, theme);
+            defineTheme(table, 'default', nextDefault || fallback());
+            this.supportedThemes = table;
+            this.lastDetectedAt = 0;
         },
 
         /**
@@ -203,6 +239,8 @@ export function createThemer(JE: ThemeBridge) {
 
 const defaultTheme = themer.supportedThemes.default;
 if (!defaultTheme) throw new Error('Missing default theme');
+// The extra community themes (upstream 40984c1e's on-demand themer-themes group), after these and before the default.
+themer.registerThemes(EXTRA_THEMES);
 function fallback(): Theme { const theme = themer.supportedThemes.default || defaultTheme; if (!theme) throw new Error('Missing default theme'); return theme; }
 return themer;
 }

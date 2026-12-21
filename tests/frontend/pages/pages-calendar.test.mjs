@@ -95,6 +95,18 @@ test('calendar events, instance errors and failures from before an account switc
   await h.P.fetchCalendarEvents(start,end);
   late[1].reject(new Error('offline')); assert.equal(await lateFailure,null);
   assert.deepEqual(plain(h.P.state.events).map(x=>x.id),['b-event']);
+  assert.equal(h.P.state.error,null);
+});
+
+// Upstream 87c20b8c (its loadError flag): this tree's state.error, shown with Try again, says the load failed.
+test('a failed calendar load is flagged for the page and cleared by the next good load', async t => {
+  let fail=true;
+  const h=setup(t,{core:{api:{plugin:async()=>{if(fail)throw new Error('offline');return {events:[]};}}}});
+  h.expectConsoleError('Calendar Page: Failed to fetch calendar events: Error: offline');
+  await h.P.fetchCalendarEvents(new Date('2026-02-01'),new Date('2026-02-28'));
+  assert.equal(h.P.state.error,'calendar_load_failed');
+  fail=false; await h.P.fetchCalendarEvents(new Date('2026-02-01'),new Date('2026-02-28'));
+  assert.equal(h.P.state.error,null);
 });
 
 for (const outcome of ['resolve','reject']) {

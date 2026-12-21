@@ -389,3 +389,17 @@ test('a refresh keeps a change this tab has not saved yet', async t => {
   await h.timers.advance(1000);
   assert.deepEqual(keys(h.api.stored), ['a', 'b', 'c']);
 });
+
+test('the hide confirmation closes on a TV remote Back key as well as Escape', async t => {
+  for (const init of [{ key: 'Escape' }, { key: 'Unidentified', keyCode: 10009 }]) {
+    const h = setup(t, { loadedList: list('a'), stored: list('a') });
+    h.window.localStorage.removeItem('je_hide_confirm_suppressed_until:user-a');
+    h.hc.confirmAndHide(item('other'), () => {});
+    assert.ok(h.document.querySelector('.je-hide-confirm-overlay'), 'asked');
+    h.load('core/ui-kit.js');
+    const e = new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    h.document.dispatchEvent(e);
+    assert.equal(h.document.querySelector('.je-hide-confirm-overlay'), null, JSON.stringify(init));
+    assert.equal(e.defaultPrevented, true);
+  }
+});

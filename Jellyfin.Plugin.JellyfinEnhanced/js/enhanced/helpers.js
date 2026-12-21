@@ -105,8 +105,7 @@
     function getAvatarAuthHeaders() {
       const token = api().accessToken?.() || "";
       return {
-        "Authorization": 'MediaBrowser Token="' + token + '"',
-        "X-MediaBrowser-Token": token
+        "Authorization": 'MediaBrowser Token="' + token + '"'
       };
     }
     function isSafeAvatarUrl(url) {

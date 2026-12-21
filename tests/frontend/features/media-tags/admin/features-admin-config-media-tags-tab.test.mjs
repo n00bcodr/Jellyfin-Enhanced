@@ -23,6 +23,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SEARCH_DEBOUNCE = 300;
 
 /**
+ * Closes the page when the test ends. node:test keeps every hook until the file ends, and a hook made inside boot()
+ * would share boot's scope (the window, the document, the tab), keeping each test's whole page in memory; this one
+ * holds only the harness, and lets it go once closed.
+ */
+function closeAfter(t, h) {
+  t.after(() => {
+    const page = h;
+    h = null;
+    const ctx = page.JE.adminTags?.current?.();
+    if (ctx) ctx.dispose();
+    page.close();
+  });
+}
+
+/**
  * Boot the configuration page with the Media Tags tab available.
  * @param {import('node:test').TestContext} t
  * @param {{url?: string, config?: object, patch?: Function, put?: Function, lazy?: boolean, session?: Object<string, string>, whatsNew?: object}} [options]
@@ -87,7 +102,7 @@ function boot(t, { url = PAGE_URL, config: extra = {}, patch, put, lazy = false,
       Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, processPluginConfigurationUpdateResult() {}, alert() {}, confirm() {}, navigate() {} },
     },
   });
-  t.after(() => { const ctx = h.JE.adminTags?.current?.(); if (ctx) ctx.dispose(); h.close(); });
+  closeAfter(t, h);
   const { window, document } = h;
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   window.scrollTo = () => {};
@@ -180,6 +195,19 @@ test('the tab: after the form, between Display and Elsewhere in the sidebar with
   h.tabButton('media-tags').click();
   await h.settle(40);
   assert.equal(h.root.dataset.tab, 'colours');
+});
+
+test('the tab: modules loaded before a plugin update ask for a page reload instead of drawing the old editor (#1150)', async (t) => {
+  const h = boot(t);
+  h.expectConsoleError(/the Media Tags tab failed to load/);
+  // The modules are in memory, loaded under another build's key.
+  h.window.jeAdminTagsKey = '12.18.0.0-1';
+  h.window.jeCssVersion = '12.19.0.0-2';
+  h.tabButton('media-tags').click();
+  await h.until(() => h.root.querySelector('[role=alert]'), 'the tab said it is outdated');
+  assert.match(h.root.querySelector('[role=alert]').textContent, /was updated since this browser tab was opened/);
+  assert.equal(h.root.querySelector('[data-je-mt-retry]').textContent, 'Reload');
+  assert.equal(h.root.querySelector('.je-ta-tabs'), null);
 });
 
 test('addresses open the tab at their section: the tab\'s own, older jeSection ids, and tab= for any tab', async (t) => {

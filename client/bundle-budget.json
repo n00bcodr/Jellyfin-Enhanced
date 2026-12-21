@@ -1,8 +1,8 @@
 {
   "description": "Budget for the served component bundle, GET /JellyfinEnhanced/bundle.js (Features/Platform/Services/ClientScriptBundle.cs), as an identity (uncompressed) body. rawBytes: its length. gzipBytes: its length after gzip at level 9 (zlib level 9; `gzip -9 -n`, .NET CompressionLevel.SmallestSize). Checked by tests/backend/Api/BundleBudgetTests.cs (gate T) and `scripts/restructure-gates.sh size`. It is a ratchet: lowering a limit needs no reason; a history entry that raises either limit must give one. `limits` is always the last history entry's.",
   "limits": {
-    "rawBytes": 2792305,
-    "gzipBytes": 767774
+    "rawBytes": 2841048,
+    "gzipBytes": 783676
   },
   "history": [
     {
@@ -225,6 +225,19 @@
         "gzipBytes": 767774
       },
       "reason": "Raw and gzip-9 raised by exactly what the ports add, so the headroom left before them stays as it was (11,903 raw, 31 gzip-9 bytes); the raw headroom no longer covered them. The bundle carries the bitrate quality tag (resolver, editor, preview) and the details-page bitrate chip with its settings-panel toggle, the optional Picture-in-Picture and Jump to Last Position player buttons, the Seerr issue comment, close and reopen controls of the report modal, the Leaving soon page's storage total, release dates kept on their day in the user's region, the MDBList rating scales per source and on posters, Spoiler Guard's descriptions-only hiding and clear-thumbnail option, the unassigned Audio Menu shortcut, the panel's typed-key containment and the Seerr recommendation feeds sorted as a whole. Measured with BundleBudgetTests (gate T's own measure): 2,760,915 raw / 762,384 gzip-9 bytes on ee12f6b29 (the base; the same plugin and client files as fcf24a826, measured by the previous sync), 2,780,402 / 767,743 with the ports (+19,487 / +5,359), the raw from the test's own failure message on 0e11c95b6 and the gzip with the gzip limit set to 1 for one run."
+    },
+    {
+      "date": "2026-12-21",
+      "change": "upstream sync: ports of upstream fd63ab32 to 7e9612ee, branch sync/auto-20261221-1056",
+      "measured": {
+        "rawBytes": 2829145,
+        "gzipBytes": 783645
+      },
+      "limits": {
+        "rawBytes": 2841048,
+        "gzipBytes": 783676
+      },
+      "reason": "Raw and gzip-9 raised by exactly what the ports add, so the headroom left before them stays as it was (11,903 raw, 31 gzip-9 bytes). The bundle carries the custom quality tag images (the web chip and lookup, and the Media Tags admin card folded into the Colours tab's module), the card-shape look editors of the Media Tags defaults, the Seerr three-way search toggle with its library-only mode and branding icon, Reclaimerr's single-season actions, copy choice, holds and recent removals, the TV layout's QR links for ratings and external sites (the QR encoder folded into more-info-modal-init.js), the themer's ten extra theme families (folded into themer.js, see below), Coming Soon until the digital release, the 4K request and download states, the Seerr tag exclusions, the TV-remote fixes of the recommendations, Filters, tabs and season list, the configuration page's one-live-copy, cache-key and save fixes, the polished Activity, Catch Up, Requests and Leaving Soon pages and the content warnings that start closed. Measured with BundleBudgetTests (gate T's own measure): 2,780,402 raw / 767,743 gzip-9 bytes on 2fd2dd06e (the base; the same plugin and client files as 0e11c95b6, measured by the previous landing), 2,829,145 / 783,645 with the ports (+48,743 / +15,902), the raw from the test's own failure message on 9b117ba7d and the gzip with the gzip limit set to 1 for one run."
     }
   ]
 }

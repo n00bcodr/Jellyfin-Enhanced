@@ -57,7 +57,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public bool IsHidden => !IsFeatureEnabled(JellyfinEnhanced.Instance?.Configuration);
 
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
 
         public bool IsLogged => true;
 
@@ -116,7 +116,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var blockedIds = JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
             var usersById = new Dictionary<string, Jellyfin.Database.Implementations.Entities.User>(StringComparer.OrdinalIgnoreCase);
-            foreach (var user in _userManager.GetAllUsers())
+            foreach (var user in _userManager.GetUsers())
             {
                 var id = user.Id.ToString("N");
                 if (blockedIds.Contains(id, StringComparer.OrdinalIgnoreCase)) continue;

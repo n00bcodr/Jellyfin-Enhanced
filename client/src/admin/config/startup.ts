@@ -1,14 +1,30 @@
 import {
-    apiClient, engine, publishAssetVersion, publishCdnRoute, publishStartup, pluginVersion, startup,
-    type AdminStartup,
+    apiClient, discardEngine, engine, engineKey, publishAssetVersion, publishCdnRoute, publishEngineKey, publishStartup,
+    pluginVersion, startup, type AdminApiClient, type AdminStartup,
 } from '../../host/admin-config-host';
 import type { AdminEngine } from './engine/api';
 
 /** How long the engine may take before the page reports it could not load. */
 export const ENGINE_LOAD_TIMEOUT_MS = 30000;
 
-function versionQuery(version: string | null): { v: string } | undefined {
-    return version ? { v: version } : undefined;
+/** A cache key as the server sends it: a proxy or sign-in page can answer 200 with HTML. */
+const CACHE_KEY = /^[\w.-]{1,64}$/;
+
+/**
+ * The ?v= of the page's immutable assets (jeAdmin.css/.js, the icon font, the Media Tags files): the key of the
+ * build the server runs now. The script tag in index.html keeps the key from when this browser tab loaded, so after
+ * an update it names the old copies, which do not match this page (#1150). Asked without blocking (the page never
+ * makes a synchronous request); the tag, or a one-off value, is used only when the server cannot say.
+ */
+async function runningCacheKey(client: AdminApiClient): Promise<string> {
+    try {
+        const response = await fetch(client.getUrl('/JellyfinEnhanced/cache-key'), { cache: 'no-store' });
+        const key = response.status === 200 ? (await response.text()).trim() : '';
+        if (CACHE_KEY.test(key)) return key;
+    } catch (error) {
+        console.warn('🪼 Jellyfin Enhanced: could not read the asset cache key', error);
+    }
+    return pluginVersion() || String(Date.now());
 }
 
 /** Whether a loaded script really was the settings engine with its sections. */
@@ -16,10 +32,14 @@ function usable(candidate: AdminEngine | undefined): candidate is AdminEngine {
     return !!candidate && typeof candidate.mount === 'function' && Object.keys(candidate.sections).length > 0;
 }
 
-/** Load jeAdmin.js with a script element; resolves only once it has defined the engine and its sections. */
-function loadEngine(url: string): Promise<AdminEngine> {
+/**
+ * Load jeAdmin.js with a script element; resolves only once it has defined the engine and its sections. An engine
+ * already in memory is used only when it was loaded under the same key: one from before an update is replaced.
+ */
+function loadEngine(url: string, key: string): Promise<AdminEngine> {
     const running = engine();
-    if (usable(running)) return Promise.resolve(running);
+    if (usable(running) && engineKey() === key) return Promise.resolve(running);
+    if (running) discardEngine();
     return new Promise((resolve, reject) => {
         const script = document.createElement('script');
         const timer = window.setTimeout(() => {
@@ -31,7 +51,10 @@ function loadEngine(url: string): Promise<AdminEngine> {
         script.onload = () => {
             window.clearTimeout(timer);
             const loaded = engine();
-            if (usable(loaded)) resolve(loaded);
+            if (usable(loaded)) {
+                publishEngineKey(key);
+                resolve(loaded);
+            }
             else reject(new Error('the settings engine script defined no sections'));
         };
         script.onerror = () => {
@@ -43,47 +66,86 @@ function loadEngine(url: string): Promise<AdminEngine> {
     });
 }
 
-function addOnce(id: string, create: () => HTMLElement): void {
-    if (document.getElementById(id)) return;
+/** Add the element, or keep an earlier visit's copy only if it is the same: the head outlives the page. */
+function addCurrent(id: string, create: () => HTMLElement): void {
     const element = create();
     element.id = id;
+    const earlier = document.getElementById(id);
+    if (earlier && earlier.outerHTML === element.outerHTML) return;
+    earlier?.remove();
     document.head.appendChild(element);
 }
 
+/** A copy of this page, holding its content aside while another copy is the live one. */
+type PageCopy = HTMLElement & { jeParked?: DocumentFragment | null };
+
 /**
- * The page's first script: stylesheet, CDN route, icon font, and the start of the engine load. The page
- * script waits for that load, so nothing here blocks the main thread while the view is being inserted.
+ * jellyfin-web keeps up to three views, so an earlier copy of this page can still be in the document (opening it at a
+ * second address does that). Every id would then exist twice and lookups would hit the hidden copy: no new layout,
+ * and Save did nothing. Only one copy keeps its content; the others are set aside until jellyfin-web shows them
+ * again. The page elements themselves stay, as jellyfin-web removes them itself. The held content is kept on the
+ * element, so the script of whichever copy is shown can bring its own back.
+ */
+function keepOneLiveCopy(): void {
+    const copies = document.querySelectorAll<PageCopy>('[data-je-config-page]');
+    const mine = copies[copies.length - 1];
+    if (!mine) return;
+    const park = (copy: PageCopy): void => {
+        if (copy.jeParked) return;
+        const held = document.createDocumentFragment();
+        while (copy.firstChild) held.appendChild(copy.firstChild);
+        copy.jeParked = held;
+        copy.removeAttribute('id');
+    };
+    const show = (): void => {
+        document.querySelectorAll<PageCopy>('[data-je-config-page]').forEach(copy => { if (copy !== mine) park(copy); });
+        if (!mine.jeParked) return;
+        mine.id = 'JellyfinEnhancedPage';
+        mine.appendChild(mine.jeParked);
+        mine.jeParked = null;
+    };
+    show();
+    mine.addEventListener('viewbeforeshow', show);
+}
+
+/**
+ * The page's first script: one live copy of the page, CDN route, the asset cache key, then stylesheet, icon font and the start of the engine
+ * load. The page script waits for that load, so nothing here blocks the main thread while the view is being inserted.
  */
 export function beginStartup(): void {
+    keepOneLiveCopy();
     const client = apiClient();
-    const version = pluginVersion();
-    publishAssetVersion(version);
-    const query = versionQuery(version);
-
-    addOnce('jeAdminCss', () => {
-        const css = document.createElement('link');
-        css.rel = 'stylesheet';
-        css.href = client.getUrl('/JellyfinEnhanced/Configuration/jeAdmin.css', query);
-        return css;
-    });
 
     // Every external CDN asset this page used to load directly is served from the plugin's own route.
     publishCdnRoute(subpath => client.getUrl('/JellyfinEnhanced/cdn/' + subpath));
 
-    // JE's icon subset, under a private family name so a theme's own 'Material Symbols Rounded' is never shadowed.
-    addOnce('jeAdminIconFont', () => {
-        const style = document.createElement('style');
-        style.textContent = "@font-face{font-family:'JE Material Symbols Rounded';font-style:normal;font-weight:100 700;font-display:block;src:url("
-            + client.getUrl('/JellyfinEnhanced/fonts/materialsymbolsrounded-subset.woff2', query) + ") format('woff2');}";
-        return style;
-    });
+    const assets = runningCacheKey(client).then(version => {
+        publishAssetVersion(version);
+        const query = { v: version };
 
-    const engineUrl = client.getUrl('/JellyfinEnhanced/Configuration/jeAdmin.js', query);
+        addCurrent('jeAdminCss', () => {
+            const css = document.createElement('link');
+            css.rel = 'stylesheet';
+            css.href = client.getUrl('/JellyfinEnhanced/Configuration/jeAdmin.css', query);
+            return css;
+        });
+
+        // JE's icon subset, under a private family name so a theme's own 'Material Symbols Rounded' is never shadowed.
+        addCurrent('jeAdminIconFont', () => {
+            const style = document.createElement('style');
+            style.textContent = "@font-face{font-family:'JE Material Symbols Rounded';font-style:normal;font-weight:100 700;font-display:block;src:url("
+                + client.getUrl('/JellyfinEnhanced/fonts/materialsymbolsrounded-subset.woff2', query) + ") format('woff2');}";
+            return style;
+        });
+
+        return { version, engineUrl: client.getUrl('/JellyfinEnhanced/Configuration/jeAdmin.js', query) };
+    });
+    const load = () => assets.then(({ version, engineUrl }) => loadEngine(engineUrl, version));
     const state: AdminStartup = {
-        engine: loadEngine(engineUrl),
+        engine: load(),
         pageShown: false,
         retry() {
-            state.engine = loadEngine(engineUrl);
+            state.engine = load();
             return state.engine;
         },
     };

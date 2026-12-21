@@ -256,7 +256,7 @@
       arrow.addEventListener("click", (event) => {
         event.stopPropagation();
         if (!isViewCurrent(host, arrow)) return;
-        if (state.active4KPopup && state.active4KPopup.parentElement === group) internals.hide4KPopup?.();
+        if (state.active4KPopup && internals.fourKSources?.get(state.active4KPopup)?.group === group) internals.hide4KPopup?.();
         else internals.show4KPopup?.(group, item);
       });
       return arrow;

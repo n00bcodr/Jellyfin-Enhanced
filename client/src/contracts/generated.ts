@@ -288,6 +288,7 @@ export interface BootstrapPublicConfig {
   "QualityHdrDisplayMode": string;
   "QualityHideSdr": boolean;
   "QualityMinimumResolution": string;
+  "QualityTagImages": Record<string, BootstrapQualityTagImage> | null;
   "QualityTagsAudioLanguageFromUser": boolean;
   "QualityTagsEnabled": boolean;
   "QualityTagsPosition": string;
@@ -422,6 +423,13 @@ export interface BootstrapPublicConfig {
   "WatchProgressTimeFormat": string;
 }
 
+export interface BootstrapQualityTagImage {
+  "Height": number;
+  "Slug": string;
+  "Version": string;
+  "Width": number;
+}
+
 export interface BootstrapResponse {
   "ComponentGroups": Array<BootstrapComponentGroup> | null;
   "ComponentScripts": Array<string> | null;
@@ -453,6 +461,7 @@ export interface BootstrapSettings {
   "BitrateTagOrder": number | null;
   "CalendarDefaultViewMode": string;
   "CalendarDisplayMode": string;
+  "ContentWarningsExpanded": boolean;
   "CustomSubtitleBgColor": string;
   "CustomSubtitleTextColor": string;
   "CustomTagsEnabled": boolean;
@@ -648,6 +657,7 @@ export interface JellyfinEnhancedUserSettings {
   "BitrateTagOrder": number | null;
   "CalendarDefaultViewMode": string;
   "CalendarDisplayMode": string;
+  "ContentWarningsExpanded": boolean;
   "CustomSubtitleBgColor": string;
   "CustomSubtitleTextColor": string;
   "CustomTagsEnabled": boolean;

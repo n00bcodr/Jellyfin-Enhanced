@@ -6,8 +6,8 @@ export function installAspect(context: PlayerContext, cycleAspectInMenu: () => v
  const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
     // ── DOM-free aspect ratio cycling ────────────────────────────────────────
     //
-    // Mirrors jellyfin-web's htmlVideoPlayer.setAspectRatio (identical in 10.11
-    // and 12): the mode lives in the native appSettings localStorage key
+    // Mirrors jellyfin-web's htmlVideoPlayer.setAspectRatio:
+    // the mode lives in the native appSettings localStorage key
     // `aspectRatio` (unprefixed — AppSettings.set only prefixes user-scoped
     // keys), and applying it is `object-fit` on the media element ('auto'
     // removes the property; the PGS graphical-subtitle canvas maps 'auto' to

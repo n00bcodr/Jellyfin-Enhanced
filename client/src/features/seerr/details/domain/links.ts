@@ -11,6 +11,25 @@ export function safeHttpUrl(value: unknown): string | null {
     }
 }
 
+/**
+ * A trailer's page on an external site, checked without rewriting it (signed paths, queries and fragments stay as
+ * sent): http(s), no credentials, port-less host or a port, no control characters or broken escapes, and a public DNS
+ * name rather than a literal address or a local alias.
+ */
+export function isExternalTrailerUrl(value: unknown): value is string {
+    if (typeof value !== 'string' || !/^https?:\/\/[^/?#]+/i.test(value)
+        || /[\s\x00-\x1f\x7f\\<>"`]|%(?![\da-f]{2})/i.test(value)) return false;
+    const authority = value.split(/[/?#]/)[2] ?? '';
+    if (/[@%]|:$/.test(authority)) return false;
+    try {
+        const { hostname } = new URL(value);
+        return hostname.length <= 253 && !/\.(?:localhost|local|internal|lan|\d+)$/.test(hostname)
+            && hostname.includes('.') && hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+    } catch {
+        return false;
+    }
+}
+
 /** Paths land inside CSS url('…') as well as attributes; quoting cannot end either. */
 function urlSafePath(path: string): string {
     return path.replace(/[\s'"()\\<>]/g, character => encodeURIComponent(character).replace(/[()']/g,

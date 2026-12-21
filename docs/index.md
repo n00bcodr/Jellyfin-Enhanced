@@ -19,7 +19,7 @@ hide:
 <p class="je-badges">
   <img src="https://img.shields.io/github/last-commit/n00bcodr/Jellyfin-Enhanced/main?logo=semantic-release&amp;logoColor=white&amp;label=Last%20Updated&amp;labelColor=black&amp;color=8E44AD&amp;cacheSeconds=3600" alt="Last updated" height="20">
   <img src="https://img.shields.io/github/commit-activity/w/n00bcodr/Jellyfin-Enhanced?logo=git&amp;label=Commit%20Activity&amp;labelColor=black&amp;color=0079AB&amp;cacheSeconds=600" alt="Commit activity" height="20">
-  <img src="https://img.shields.io/badge/Jellyfin-10.11%20%7C%2012.x-8E44AD?logo=jellyfin&amp;logoColor=00A4DC&amp;labelColor=black" alt="Jellyfin 10.11 | 12.x" height="20">
+  <img src="https://img.shields.io/badge/Jellyfin-12.x-8E44AD?logo=jellyfin&amp;logoColor=00A4DC&amp;labelColor=black" alt="Jellyfin 12.x" height="20">
 </p>
 
 </div>
@@ -34,7 +34,7 @@ hide:
 
 <div class="je-panel__body je-rows" markdown>
 
-- [:material-download-outline: **Installation** <span class="je-desc">Install the matching build and restart Jellyfin.</span>](installation/installation.md)
+- [:material-download-outline: **Installation** <span class="je-desc">Install the plugin and restart Jellyfin.</span>](installation/installation.md)
 - [:material-lightning-bolt-outline: **Quick start** <span class="je-desc">Choose your first features and personal settings.</span>](getting-started/index.md)
 - [:material-tune-variant: **Settings overview** <span class="je-desc">Find admin controls, personal preferences, storage and backups.</span>](getting-started/settings-overview.md)
 - [:material-devices: **Compatibility** <span class="je-desc">Check server versions, clients and optional dependencies.</span>](getting-started/compatibility.md)
@@ -135,8 +135,7 @@ hide:
 
 <div class="je-status" markdown>
 
-- :material-check-circle: **Jellyfin 12.x** Supported, with its own build
-- :material-check-circle: **Jellyfin 10.11.x** Supported, with its own build
+- :material-check-circle: **Jellyfin 12.x** Supported
 - :material-web: **Web features** Need your server's web interface
 - :material-play-circle-outline: **Playback tools** Need your server's web player
 

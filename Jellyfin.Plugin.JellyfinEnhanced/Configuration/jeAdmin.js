@@ -18,6 +18,12 @@
   function publishEngine(value) {
     window.JEAdmin = value;
   }
+  function pluginVersion() {
+    return document.querySelector('script[plugin="Jellyfin Enhanced"]')?.getAttribute("version") ?? null;
+  }
+  function assetVersion() {
+    return globals().jeCssVersion ?? null;
+  }
 
   // client/src/admin/config/engine/address.ts
   var PAGE_NAME = "Jellyfin Enhanced";
@@ -93,32 +99,33 @@
     return html.replace(/([.!?])\s+(?=[A-Z])/g, (match, end, offset, text) => /(e\.g|i\.e|etc|vs|cf)\.$/i.test(text.slice(Math.max(0, offset - 5), offset + 1)) ? match : end + "<br>");
   }
   function descriptionHtml(field) {
-    return field.desc ? `<div class="je-setting-description" data-desc-for="${field.id}"${attributes(field.descAttrs)}><div class="fieldDescription${field.descClass ? " " + field.descClass : ""}">${breakLines(field.desc)}</div></div>` : "";
+    return field.desc ? `<div class="je-setting-description" id="${esc(field.id)}-desc" data-desc-for="${field.id}"${attributes(field.descAttrs)}><div class="fieldDescription${field.descClass ? " " + field.descClass : ""}">${breakLines(field.desc)}</div></div>` : "";
   }
   function optionsHtml(options) {
     return options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("");
   }
   function fieldHtml(field, perUserProps) {
     const desc = descriptionHtml(field);
+    const by = field.desc ? ` aria-describedby="${esc(field.id)}-desc"` : "";
     const label = field.label ?? "";
     const perUser = isPerUser(field, perUserProps);
     if (field.type === "toggle") {
-      return `<div class="checkboxContainer jea-row${field.main ? " je-main-feature" : ""}${field.rowClass ? " " + field.rowClass : ""}"${attributes(field.rowAttrs)}><label class="jea-toggle"><input id="${field.id}" type="checkbox" class="jea-switch"${attributes(field.attrs)}/><span>${esc(label)}</span>${perUser ? BADGE : ""}</label></div>${desc}`;
+      return `<div class="checkboxContainer jea-row${field.main ? " je-main-feature" : ""}${field.rowClass ? " " + field.rowClass : ""}"${attributes(field.rowAttrs)}><label class="jea-toggle"><input id="${field.id}" type="checkbox" class="jea-switch"${by}${attributes(field.attrs)}/><span>${esc(label)}</span>${perUser ? BADGE : ""}</label></div>${desc}`;
     }
     if (field.type === "position") {
-      const cells = ["top-left", "top-right", "bottom-left", "bottom-right"].map((p) => `<button type="button" class="jea-pos-cell" data-pos="${p}" title="${p.replace("-", " ")}" aria-label="${p.replace("-", " ")}"></button>`).join("");
-      return `<div class="checkboxContainer jea-row jea-pos-row${field.rowClass ? " " + field.rowClass : ""}"${attributes(field.rowAttrs)}><label class="jea-pos-label" for="${field.id}">${esc(label || "Position")}</label><div class="jea-pos" role="group" aria-label="${esc(label || "Position")}" data-for="${field.id}">${cells}</div><select id="${field.id}" name="${field.id}" hidden${attributes(field.attrs)}>${optionsHtml(field.options)}</select></div>${desc}`;
+      const cells = ["top-left", "top-right", "bottom-left", "bottom-right"].map((p) => `<button type="button" class="jea-pos-cell" data-pos="${p}" title="${p.replace("-", " ")}" aria-label="${p.replace("-", " ")}" aria-pressed="false"></button>`).join("");
+      return `<div class="checkboxContainer jea-row jea-pos-row${field.rowClass ? " " + field.rowClass : ""}"${attributes(field.rowAttrs)}><label class="jea-pos-label" for="${field.id}">${esc(label || "Position")}</label><div class="jea-pos" role="group" aria-label="${esc(label || "Position")}"${by} data-for="${field.id}">${cells}</div><select id="${field.id}" name="${field.id}" hidden${attributes(field.attrs)}>${optionsHtml(field.options)}</select></div>${desc}`;
     }
     const labelHtml = `<label class="inputLabel" for="${field.id}">${esc(label)}${perUser ? BADGE : ""}</label>`;
     let control;
     if (field.type === "select") {
-      control = `<select id="${field.id}" name="${field.id}" class="jea-input"${attributes(field.attrs)}>${optionsHtml(field.options)}</select>`;
+      control = `<select id="${field.id}" name="${field.id}" class="jea-input"${by}${attributes(field.attrs)}>${optionsHtml(field.options)}</select>`;
     } else if (field.type === "textarea") {
-      control = `<textarea id="${field.id}" name="${field.id}" class="jea-input"${attributes(field.attrs)} rows="${field.rows || 3}" placeholder="${esc(field.placeholder || "")}"></textarea>`;
+      control = `<textarea id="${field.id}" name="${field.id}" class="jea-input"${by}${attributes(field.attrs)} rows="${field.rows || 3}" placeholder="${esc(field.placeholder || "")}"></textarea>`;
     } else if (field.type === "number") {
-      control = `<input id="${field.id}" name="${field.id}" type="number" class="jea-input"${attributes(field.attrs)} ${field.min !== void 0 ? `min="${field.min}"` : ""} ${field.max !== void 0 ? `max="${field.max}"` : ""} ${field.step !== void 0 ? `step="${field.step}"` : ""} placeholder="${esc(field.placeholder || "")}"/>`;
+      control = `<input id="${field.id}" name="${field.id}" type="number" class="jea-input"${by}${attributes(field.attrs)} ${field.min !== void 0 ? `min="${field.min}"` : ""} ${field.max !== void 0 ? `max="${field.max}"` : ""} ${field.step !== void 0 ? `step="${field.step}"` : ""} placeholder="${esc(field.placeholder || "")}"/>`;
     } else {
-      control = `<input id="${field.id}" name="${field.id}" type="${field.type === "password" ? "password" : "text"}" class="jea-input"${attributes(field.attrs)} autocomplete="off" placeholder="${esc(field.placeholder || "")}"/>`;
+      control = `<input id="${field.id}" name="${field.id}" type="${field.type === "password" ? "password" : "text"}" class="jea-input"${by}${attributes(field.attrs)} autocomplete="off" placeholder="${esc(field.placeholder || "")}"/>`;
     }
     const inline = field.type === "number" || field.type === "select";
     return `<div class="inputContainer jea-row${inline ? " jea-inline" : ""}${field.rowClass ? " " + field.rowClass : ""}"${attributes(field.rowAttrs)}>${labelHtml}${control}</div>${desc}`;
@@ -589,9 +596,9 @@
     toggle.innerHTML = '<i class="material-icons" aria-hidden="true">menu</i><span class="jea-nav-current"></span>';
     const main = document.createElement("div");
     main.className = "jea-main";
-    const version = document.querySelector('script[plugin="Jellyfin Enhanced"]')?.getAttribute("version");
+    const version = assetVersion() || pluginVersion();
     const title = header.querySelector("h2.sectionTitle");
-    if (version && title && !title.querySelector(".jea-ver")) {
+    if (version && version.includes(".") && title && !title.querySelector(".jea-ver")) {
       const chip = document.createElement("span");
       chip.className = "jea-ver";
       chip.textContent = "v" + version.split("-")[0];
@@ -706,10 +713,46 @@
       section.classList.toggle("jea-off", !!main && !main.checked);
     });
   }
+  function clampNumber(raw, min, max, fallback) {
+    const n = raw === "" || raw === null || raw === void 0 ? NaN : Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max !== void 0 && max !== "" ? Number(max) : Infinity, Math.max(min !== void 0 && min !== "" ? Number(min) : -Infinity, n));
+  }
+  function rangeText(input) {
+    if (input.min !== "" && input.max !== "") return `Allowed: ${input.min} to ${input.max}`;
+    return input.min !== "" ? `Minimum: ${input.min}` : `Maximum: ${input.max}`;
+  }
+  function checkNumber(input, commit) {
+    if (input.min === "" && input.max === "") return;
+    const bad = input.validity.badInput;
+    if (commit && input.value !== "") input.value = String(clampNumber(input.value, input.min, input.max, Number(input.value)));
+    else if (commit && bad) input.value = "";
+    const invalid = bad && !commit ? true : input.value !== "" && clampNumber(input.value, input.min, input.max, NaN) !== Number(input.value);
+    input.classList.toggle("jea-invalid", invalid);
+    if (invalid) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+    const anchor = input.closest(".jea-row") ?? input;
+    const next = anchor.nextElementSibling;
+    let hint = next instanceof HTMLElement && next.classList.contains("jea-num-hint") ? next : null;
+    if (invalid && !hint) {
+      hint = document.createElement("div");
+      hint.className = "jea-num-hint";
+      hint.setAttribute("role", "status");
+      anchor.insertAdjacentElement("afterend", hint);
+    }
+    if (hint) {
+      hint.textContent = rangeText(input);
+      hint.hidden = !invalid;
+    }
+  }
   function syncPos() {
     document.querySelectorAll(".jea-pos").forEach((group) => {
       const select = controlOf(group.dataset.for ?? "");
-      group.querySelectorAll(".jea-pos-cell").forEach((cell) => cell.classList.toggle("on", !!select && select.value === cell.dataset.pos));
+      group.querySelectorAll(".jea-pos-cell").forEach((cell) => {
+        const on = !!select && select.value === cell.dataset.pos;
+        cell.classList.toggle("on", on);
+        if (cell.getAttribute("aria-pressed") !== String(on)) cell.setAttribute("aria-pressed", String(on));
+      });
     });
   }
   var conditionOf = (showIf) => typeof showIf === "string" ? { id: showIf } : showIf;
@@ -787,6 +830,12 @@
         select.dispatchEvent(new Event("change", { bubbles: true }));
         syncPos();
       }, { signal });
+      const numberEvent = (commit) => (event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement && target.type === "number" && target.closest("#JellyfinEnhancedPage")) checkNumber(target, commit);
+      };
+      document.addEventListener("input", numberEvent(false), { signal, capture: true });
+      document.addEventListener("change", numberEvent(true), { signal, capture: true });
       mountShell(lifecycle);
       wireMirrors(lifecycle);
       initMasonry(lifecycle);
@@ -801,7 +850,15 @@
         }, { signal });
       });
     }
+    function onDocument(type, listener, signal) {
+      const copy = document.getElementById("JellyfinEnhancedPage");
+      const until = signal ?? new AbortController().signal;
+      document.addEventListener(type, (event) => {
+        if (!copy || copy.isConnected && !copy.jeParked) listener(event);
+      }, { signal: until });
+    }
     const engine2 = {
+      onDocument,
       sections,
       mountShell() {
         mountShell(new MountLifecycle());
@@ -869,7 +926,7 @@
             const value = isChecked(control);
             config[field.prop] = field.toConfig ? field.toConfig(value, config) : value;
           } else if (field.type === "number") {
-            const value = control.value === "" ? field.default !== void 0 ? field.default : 0 : Number(control.value);
+            const value = clampNumber(control.value, field.min, field.max, field.default !== void 0 ? field.default : 0);
             config[field.prop] = field.toConfig ? field.toConfig(value, config) : value;
           } else {
             const value = control.value || (field.default !== void 0 ? field.default : "");

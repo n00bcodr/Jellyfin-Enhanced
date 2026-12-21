@@ -283,6 +283,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 list = list.Select(t => t is QualityTag q && settings.Texts.Of(TagStyleKeys.Quality, TagHiddenRules.QualityLabel(q)) is { } text ? q with { DisplayText = text } : t).ToList();
             }
 
+            // Quality tag images (#958): the administrator's image is drawn instead of the chip's text, in every density.
+            if (group == PosterTagGroup.Quality && settings.QualityImages.Any)
+            {
+                list = list.Select(t => t is QualityTag q && settings.QualityImages.Of(TagHiddenRules.QualityLabel(q)) is { } image ? q with { Image = image.Key } : t).ToList();
+            }
+
             var cap = settings.CapOf(group);
             if (cap > 0 && list.Count > cap) list.RemoveRange(cap, list.Count - cap);
             return new PosterTagGroupLayout(group, PosterTagSettings.CornerOf(settings.PositionOf(group)), list);

@@ -22,6 +22,8 @@ export function install(deps: Dependencies) {
   let requestsOwner: Lease | undefined;
   /** Whether this account's data has been loaded once; until then a load shows the loading state. */
   let loaded = false;
+  /** Whether this account's remembered Requests and Issues filters were read (once per sign-in, upstream c930a60b). */
+  let viewRestored = false;
   const state: State = {
     downloads: [],
     requests: [],
@@ -73,6 +75,10 @@ export function install(deps: Dependencies) {
     state.historyPage = 1;
     state.historyTotalPages = 1;
     issueMediaCache.clear();
+    // The Requests and Issues filters are per user too: the new user's are read on the next load.
+    state.requestsFilter = "all";
+    state.issuesFilter = "open";
+    viewRestored = false;
     state.downloadsError=false;state.requestsError=false;state.historyError=false;
     for(const node of document.querySelectorAll('#je-downloads-container, #je-downloads-container-tab'))node.replaceChildren();
     // Keep an existing poll lifetime: its next tick uses the new account.
@@ -415,12 +421,39 @@ export function install(deps: Dependencies) {
     }
   }
 
+  const REQUEST_FILTERS = ["all", "pending", "processing", "comingsoon", "available"];
+  const ISSUE_FILTERS = ["open", "resolved"];
+  const viewKey = () => `je-requests-view:${host.ApiClient?.getCurrentUserId?.() || ""}`;
+
+  /**
+   * Restores the signed-in user's last Requests and Issues filter once per sign-in. The Downloads tab is not kept:
+   * the queue changes too fast for last visit's status to still be there.
+   */
+  function restoreView() {
+    if (viewRestored) return;
+    viewRestored = true;
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(viewKey()) || "{}");
+      if (!record(saved)) return;
+      if (typeof saved.requestsFilter === "string" && REQUEST_FILTERS.includes(saved.requestsFilter)) state.requestsFilter = saved.requestsFilter;
+      if (typeof saved.issuesFilter === "string" && ISSUE_FILTERS.includes(saved.issuesFilter)) state.issuesFilter = saved.issuesFilter;
+    } catch (_) { /* storage blocked or unreadable: keep the defaults */ }
+  }
+
+  /** Remembers the current Requests and Issues filter for the signed-in user. */
+  function saveView() {
+    try {
+      localStorage.setItem(viewKey(), JSON.stringify({ requestsFilter: state.requestsFilter, issuesFilter: state.issuesFilter }));
+    } catch (_) { /* storage blocked: the filter just resets next visit */ }
+  }
+
   /**
    * Load all data
    */
   async function loadAllData() {
     const lease=life.capture("load");
     if(!lease.current())return;
+    restoreView();
     state.isLoading = true;
     // A poll or refresh keeps the cards on screen; only a page with nothing loaded yet shows the loading state.
     if (!loaded) renderPage();
@@ -467,7 +500,7 @@ export function install(deps: Dependencies) {
       console.error(`${logPrefix} Failed to ${action} request ${requestId}:`, err);
       life.mutations.set(mutationKey,record(err) && typeof err.status==='number' && err.status>=400 && err.status<500 ? 'failed' : 'uncertain');
       if(!lease.current() || !btn.isConnected)return;
-      JE.toast?.('Request action failed. Refresh to check its current status.');
+      JE.toast?.(JE.escapeHtml((action === 'approve' ? JE.t?.('requests_approve_failed') : JE.t?.('requests_decline_failed')) || 'Could not update the request'), 4000);
       btn.disabled = false;
       if (icon) icon.textContent = action === 'approve' ? 'check' : 'close';
     }
@@ -552,6 +585,7 @@ export function install(deps: Dependencies) {
   P.getIssueMediaType = getIssueMediaType;
   P.getIssueTmdbId = getIssueTmdbId;
   P.loadAllData = loadAllData;
+  P.saveView = saveView;
   P.handleRequestAction = handleRequestAction;
   P.handleRemoveRequest = handleRemoveRequest;
 

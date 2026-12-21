@@ -605,7 +605,7 @@ See what is about to be removed from the library, and when, without leaving Jell
 
 - Filter **Movies** or **Shows**; click a poster or title to open it.
 - With Reclaimerr, a regular user also sees **their own removal requests** and whether each is waiting, approved or denied. Requests are made from an item's ⋮ menu (**Request removal**).
-- Administrators get **Keep** and **Change removal date** on each card, and with Reclaimerr the waiting requests as cards with **Approve** and **Deny**. Approving asks you to confirm and when to delete: after Reclaimerr's grace period (none by default, so at once), now, or on a day you pick.
+- Administrators get **Keep** and **Change removal date** on each card, and with Reclaimerr the waiting requests as cards with **Approve** and **Deny**. Approving asks you to confirm and when to delete: after Reclaimerr's grace period (none by default, so at once), now, or on a day you pick. They also see **On hold** (what Reclaimerr is holding back and why, including blocked or failed scheduled deletions) and **Recently removed** (the last 30 days).
 
 Open it through the configured Home tab, Plugin Pages entry or Custom Tabs entry. Placement and options are in [Enhanced settings](enhanced-settings.md#leaving-soon).
 
@@ -896,7 +896,7 @@ Choose a Jellyfish color variant from the **Theme** row in Jellyfin user prefere
 **How to use:**
 
 1. After an administrator enables the selector, open Jellyfin user preferences.
-2. Select a variant. Selection fades and reloads the page. **Default** removes the variant override.
+2. Select a variant. Selection fades and reloads the page. **Default** removes the variant override. Your own **Custom CSS code** is kept: the selector only adds, replaces or removes its `@import` line.
 3. To enable **Daily**, click the shuffle button titled **Random daily theme**.
 
 | Setting | Default | What it does |

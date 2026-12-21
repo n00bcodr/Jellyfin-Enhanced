@@ -74,7 +74,7 @@ export function breakLines(html: string | null | undefined): string | null | und
 
 function descriptionHtml(field: FieldSpec): string {
     return field.desc
-        ? `<div class="je-setting-description" data-desc-for="${field.id}"${attributes(field.descAttrs)}><div class="fieldDescription${field.descClass ? ' ' + field.descClass : ''}">${breakLines(field.desc)}</div></div>`
+        ? `<div class="je-setting-description" id="${esc(field.id)}-desc" data-desc-for="${field.id}"${attributes(field.descAttrs)}><div class="fieldDescription${field.descClass ? ' ' + field.descClass : ''}">${breakLines(field.desc)}</div></div>`
         : '';
 }
 
@@ -84,26 +84,28 @@ function optionsHtml(options: ReadonlyArray<readonly [string, string]>): string 
 
 function fieldHtml(field: FieldSpec, perUserProps: ReadonlySet<string>): string {
     const desc = descriptionHtml(field);
+    // The control points at its description for screen readers.
+    const by = field.desc ? ` aria-describedby="${esc(field.id)}-desc"` : '';
     const label = field.label ?? '';
     const perUser = isPerUser(field, perUserProps);
     if (field.type === 'toggle') {
-        return `<div class="checkboxContainer jea-row${field.main ? ' je-main-feature' : ''}${field.rowClass ? ' ' + field.rowClass : ''}"${attributes(field.rowAttrs)}><label class="jea-toggle"><input id="${field.id}" type="checkbox" class="jea-switch"${attributes(field.attrs)}/><span>${esc(label)}</span>${perUser ? BADGE : ''}</label></div>${desc}`;
+        return `<div class="checkboxContainer jea-row${field.main ? ' je-main-feature' : ''}${field.rowClass ? ' ' + field.rowClass : ''}"${attributes(field.rowAttrs)}><label class="jea-toggle"><input id="${field.id}" type="checkbox" class="jea-switch"${by}${attributes(field.attrs)}/><span>${esc(label)}</span>${perUser ? BADGE : ''}</label></div>${desc}`;
     }
     if (field.type === 'position') {
         // Same 2x2 corner picker as the Enhanced panel. A hidden <select> with the same id keeps load/save working.
-        const cells = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(p => `<button type="button" class="jea-pos-cell" data-pos="${p}" title="${p.replace('-', ' ')}" aria-label="${p.replace('-', ' ')}"></button>`).join('');
-        return `<div class="checkboxContainer jea-row jea-pos-row${field.rowClass ? ' ' + field.rowClass : ''}"${attributes(field.rowAttrs)}><label class="jea-pos-label" for="${field.id}">${esc(label || 'Position')}</label><div class="jea-pos" role="group" aria-label="${esc(label || 'Position')}" data-for="${field.id}">${cells}</div><select id="${field.id}" name="${field.id}" hidden${attributes(field.attrs)}>${optionsHtml(field.options)}</select></div>${desc}`;
+        const cells = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(p => `<button type="button" class="jea-pos-cell" data-pos="${p}" title="${p.replace('-', ' ')}" aria-label="${p.replace('-', ' ')}" aria-pressed="false"></button>`).join('');
+        return `<div class="checkboxContainer jea-row jea-pos-row${field.rowClass ? ' ' + field.rowClass : ''}"${attributes(field.rowAttrs)}><label class="jea-pos-label" for="${field.id}">${esc(label || 'Position')}</label><div class="jea-pos" role="group" aria-label="${esc(label || 'Position')}"${by} data-for="${field.id}">${cells}</div><select id="${field.id}" name="${field.id}" hidden${attributes(field.attrs)}>${optionsHtml(field.options)}</select></div>${desc}`;
     }
     const labelHtml = `<label class="inputLabel" for="${field.id}">${esc(label)}${perUser ? BADGE : ''}</label>`;
     let control: string;
     if (field.type === 'select') {
-        control = `<select id="${field.id}" name="${field.id}" class="jea-input"${attributes(field.attrs)}>${optionsHtml(field.options)}</select>`;
+        control = `<select id="${field.id}" name="${field.id}" class="jea-input"${by}${attributes(field.attrs)}>${optionsHtml(field.options)}</select>`;
     } else if (field.type === 'textarea') {
-        control = `<textarea id="${field.id}" name="${field.id}" class="jea-input"${attributes(field.attrs)} rows="${field.rows || 3}" placeholder="${esc(field.placeholder || '')}"></textarea>`;
+        control = `<textarea id="${field.id}" name="${field.id}" class="jea-input"${by}${attributes(field.attrs)} rows="${field.rows || 3}" placeholder="${esc(field.placeholder || '')}"></textarea>`;
     } else if (field.type === 'number') {
-        control = `<input id="${field.id}" name="${field.id}" type="number" class="jea-input"${attributes(field.attrs)} ${field.min !== undefined ? `min="${field.min}"` : ''} ${field.max !== undefined ? `max="${field.max}"` : ''} ${field.step !== undefined ? `step="${field.step}"` : ''} placeholder="${esc(field.placeholder || '')}"/>`;
+        control = `<input id="${field.id}" name="${field.id}" type="number" class="jea-input"${by}${attributes(field.attrs)} ${field.min !== undefined ? `min="${field.min}"` : ''} ${field.max !== undefined ? `max="${field.max}"` : ''} ${field.step !== undefined ? `step="${field.step}"` : ''} placeholder="${esc(field.placeholder || '')}"/>`;
     } else {
-        control = `<input id="${field.id}" name="${field.id}" type="${field.type === 'password' ? 'password' : 'text'}" class="jea-input"${attributes(field.attrs)} autocomplete="off" placeholder="${esc(field.placeholder || '')}"/>`;
+        control = `<input id="${field.id}" name="${field.id}" type="${field.type === 'password' ? 'password' : 'text'}" class="jea-input"${by}${attributes(field.attrs)} autocomplete="off" placeholder="${esc(field.placeholder || '')}"/>`;
     }
     const inline = field.type === 'number' || field.type === 'select';
     return `<div class="inputContainer jea-row${inline ? ' jea-inline' : ''}${field.rowClass ? ' ' + field.rowClass : ''}"${attributes(field.rowAttrs)}>${labelHtml}${control}</div>${desc}`;

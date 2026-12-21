@@ -265,7 +265,7 @@
       return html;
     }
     function renderCalendar() {
-      if (state.error && !state.events.length || state.requestError && (state.settings.forceOnlyRequested || state.activeFilters.has("Requests"))) return `<div class="je-calendar-error" role="alert">${JE.escapeHtml(state.error || state.requestError || "")}<button onclick="window.JellyfinEnhanced.calendarPage.refresh()">${JE.t("calendar_retry")}</button></div>`;
+      if (state.error && !state.events.length || state.requestError && (state.settings.forceOnlyRequested || state.activeFilters.has("Requests"))) return `<div class="je-calendar-error" role="alert">${JE.escapeHtml(state.error || state.requestError || "")}<button type="button" class="je-calendar-nav-btn je-calendar-nav-today" onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();">${JE.t("calendar_retry")}</button></div>`;
       if (state.viewMode === "week") return renderWeekView();
       if (state.viewMode === "agenda") return renderAgendaView();
       if (state.viewMode === "day") return renderDayView();
@@ -302,7 +302,7 @@
       </div>`;
       const filterControls = `
       <div class="je-calendar-filter-controls">
-        <div class="je-calendar-filter-toggle ${hasTwoFilters ? "" : "is-disabled"}" role="group" aria-label="Filter mode">
+        <div class="je-calendar-filter-toggle ${hasTwoFilters ? "" : "is-disabled"}" role="group" aria-label="${JE.escapeHtml(JE.t("calendar_filter_mode"))}">
           <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === "any" ? "active" : ""}" data-filter-mode="any" ${hasTwoFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_any")}</button>
           <button type="button" class="je-calendar-filter-btn ${state.filterMatchMode === "all" ? "active" : ""}" data-filter-mode="all" ${hasTwoFilters ? "" : 'disabled aria-disabled="true"'}>${JE.t("calendar_filter_all")}</button>
         </div>
@@ -405,14 +405,14 @@
             <button class="je-calendar-view-btn ${state.viewMode === "week" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('week'); event.stopPropagation();">${JE.t("calendar_week")}</button>
             <button class="je-calendar-view-btn ${state.viewMode === "month" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('month'); event.stopPropagation();">${JE.t("calendar_month")}</button>
             <button class="je-calendar-view-btn ${state.viewMode === "agenda" ? "active" : ""}" onclick="window.JellyfinEnhanced.calendarPage.setViewMode('agenda'); event.stopPropagation();">${JE.t("calendar_agenda")}</button>
-            <div class="je-calendar-mode-toggle ${state.viewMode === "agenda" ? "is-disabled" : ""}" role="group" aria-label="Display mode">
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "list" ? "active" : ""}" title="List" aria-label="List" data-mode="list" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+            <div class="je-calendar-mode-toggle ${state.viewMode === "agenda" ? "is-disabled" : ""}" role="group" aria-label="${JE.escapeHtml(JE.t("calendar_display_mode"))}">
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "list" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_list"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_list"))}" data-mode="list" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
                 <span class="material-icons">view_list</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "backdrop" ? "active" : ""}" title="Backdrop" aria-label="Backdrop" data-mode="backdrop" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "backdrop" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_backdrop"))}" data-mode="backdrop" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
                 <span class="material-icons">image</span>
               </button>
-              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "cards" ? "active" : ""}" title="Cards" aria-label="Cards" data-mode="cards" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
+              <button type="button" class="je-calendar-mode-btn ${state.settings.displayMode === "cards" ? "active" : ""}" title="${JE.escapeHtml(JE.t("calendar_display_cards"))}" aria-label="${JE.escapeHtml(JE.t("calendar_display_cards"))}" data-mode="cards" ${state.viewMode === "agenda" ? 'disabled aria-disabled="true"' : ""}>
                 <span class="material-icons">view_module</span>
               </button>
             </div>

@@ -180,3 +180,17 @@ test('CHR-STREAMS-5 active streams: a stale user-data announcement for a replace
   await settle();
   assert.equal(h.$('#je-active-streams'), null);
 });
+
+// Upstream 51064707: a direct stream (remuxed, video copied) is labelled as one instead of as direct play.
+test('active streams: a direct stream is labelled Direct Stream, direct play stays Direct Play', async t => {
+  const direct = method => playing({ PlayState: { IsPaused: false, PositionTicks: 300000000, PlayMethod: method }, TranscodingInfo: null });
+  const h = streams(t, { api: async () => [direct('DirectStream'), { ...direct('DirectPlay'), UserId: 'u3' }] });
+  h.JE.activeStreams.initialize(); await settle();
+  h.open(); await settle();
+  const [stream, play] = [...h.document.querySelectorAll('.je-as-card')];
+  const first = card => card.querySelector('.je-as-badge');
+  assert.equal(first(stream).textContent, 'Direct Stream');
+  assert.ok(first(stream).classList.contains('je-as-badge-stream'));
+  assert.equal(first(play).textContent, 'Direct Play');
+  assert.ok(first(play).classList.contains('je-as-badge-direct'));
+});

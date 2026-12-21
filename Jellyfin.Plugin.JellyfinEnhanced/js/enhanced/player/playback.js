@@ -825,6 +825,10 @@
   }
 
   // client/src/features/player/track-controls.ts
+  var NO_TRACKS_TOASTS = {
+    toast_no_subtitles_found: "toast_no_subtitles_found",
+    toast_no_audio_tracks_found: "toast_no_audio_tracks_found"
+  };
   function installTrackControls(context2, cycleTrackMenu) {
     const { JE: JE2, ApiClient: ApiClient2, lifetime: lifetime2, getVideo: getVideo2, getCurrentVideoItemId: getCurrentVideoItemId2, tWithFallback: tWithFallback2 } = context2;
     const TRACK_COMMAND_MEMORY_MS = 1e4;
@@ -894,10 +898,7 @@
       if (press.idless && !surfaceUnchanged()) return true;
       const type = kind === "subtitle" ? "Subtitle" : "Audio";
       const streams = (session.NowPlayingItem && session.NowPlayingItem.MediaStreams || []).filter((s) => s.Type === type && typeof s.Index === "number");
-      if (streams.length === 0) {
-        JE2.toast(JE2.t(kind === "subtitle" ? "toast_no_subtitles_found" : "toast_no_audio_tracks_found"));
-        return true;
-      }
+      if (streams.length === 0) return false;
       const candidates = kind === "subtitle" ? [-1].concat(streams.map((s) => s.Index)) : streams.map((s) => s.Index);
       if (candidates.length < 2) {
         JE2.toast(JE2.t("toast_audio", { audio: JE2.escapeHtml(trackDisplayName(streams[0])) }));
@@ -990,6 +991,20 @@
     }
     JE2.cycleSubtitleTrack = () => cycleTrack("subtitle");
     JE2.cycleAudioTrack = () => cycleTrack("audio");
+    JE2.openTrackMenu = (selector, missingKey) => {
+      const button = [...document.querySelectorAll(selector)].find((el) => getComputedStyle(el).display !== "none");
+      if (!button) {
+        const key = NO_TRACKS_TOASTS[missingKey];
+        if (key) JE2.toast(JE2.t(key));
+        return;
+      }
+      const osd = button.closest(".videoOsdBottom");
+      const hidden = ["hide", "videoOsdBottom-hidden"].filter((name) => osd?.classList.contains(name));
+      if (!osd || !hidden.length) return button.click();
+      osd.classList.remove(...hidden);
+      button.click();
+      void JE2.core.dom.waitForElement(".actionSheet", { timeout: 3e3, quiet: true }).then(() => osd.classList.add(...hidden));
+    };
     let offsetPanel = null;
     let offsetPanelTimer = null;
     const hideOffsetPanel = () => {

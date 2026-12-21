@@ -43,6 +43,7 @@ export interface LayoutDocument {
     LanguageTagsPosition?: unknown;
     LogoTagsMaxLogos?: unknown;
     LogoTagsPosition?: unknown;
+    QualityTagImages?: unknown;
     QualityTagsPosition?: unknown;
     RatingTagsPosition?: unknown;
     StatusTagsPosition?: unknown;

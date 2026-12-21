@@ -212,7 +212,7 @@ let subtitleObserver: import('./host').Subscription | null = null;
 
     /**
      * Directly modifies the inline style of a subtitle element to ensure overrides.
-     * This function is the core of the fix for Jellyfin 10.11+.
+     * This function is the core of the fix for subtitle styling.
      */
     function forceApplyInlineStyles(element: HTMLElement) {
         if (!element || JE.currentSettings.disableCustomSubtitleStyles) return;

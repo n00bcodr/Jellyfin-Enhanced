@@ -550,11 +550,7 @@ public class ApiMediaTagsPageTests
     {
         using var f = new ApiPluginFixture();
         var users = new Mock<IUserManager>();
-#if NET9_0
-        users.SetupGet(x => x.Users).Returns(Array.Empty<Jellyfin.Database.Implementations.Entities.User>());
-#else
         users.Setup(x => x.GetUsers()).Returns(Array.Empty<Jellyfin.Database.Implementations.Entities.User>());
-#endif
         var sessions = new Mock<MediaBrowser.Controller.Session.ISessionManager>();
         sessions.SetupGet(x => x.Sessions).Returns(Array.Empty<MediaBrowser.Controller.Session.SessionInfo>());
         var maintenance = new MaintenanceModeService(users.Object, sessions.Object, f.Core.Paths.Object, f.Core.Logger);

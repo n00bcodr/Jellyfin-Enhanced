@@ -11,7 +11,7 @@ You can choose tags for your own account. If you administer the server, you can 
 
 **How to use — personal preferences:**
 
-1. Open the **Jellyfin Enhanced** panel from the user profile menu on Jellyfin 12 or the sidebar on 10.11. You can also press ++question++.
+1. Open the **Jellyfin Enhanced** panel from the user profile menu, or from the sidebar in the Legacy layout. You can also press ++question++.
 2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server.
 3. Refresh another open client to load changes you made elsewhere.
 
@@ -38,7 +38,7 @@ Sections of the tab:
 | Tab | What it holds |
 |---|---|
 | **Overview** | Which tag groups new users start with (select one to open it), the default look, the server tag cache (items cached, last change, **Rebuild cache**), Native Poster Tags and tag colours at a glance |
-| **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, **Size and opacity per tag** (each kind of tag's opacity and size for users who have not set their own), each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows, **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
+| **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, **Size and opacity per tag** (each kind of tag's opacity and size for users who have not set their own), each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows (each with its own look, edited with **Edit look**), **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
 | **Groups** | The **Tag groups** card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users; **Edit** opens its server settings (Quality's display and audio-language options under **Display behaviour** and **Audio language defaults**) |
 | **Rules** | The default [tag look rules](tags-layouts.md#rules-and-locked-items): a list with **Edit**, the same add/edit form as each user's own **Rules & locks** (one to five conditions, then the look), and **Edit as JSON**; and the [server-wide item looks](tags-layouts.md#one-items-look) with **Edit** and remove; **How user-locked looks work** explains users' own locks |
 | **Colours** | The [Tag Styles](tags-server.md#tag-styles-and-css) editor |

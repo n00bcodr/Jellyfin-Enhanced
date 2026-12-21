@@ -57,7 +57,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public bool IsHidden => !IsFeatureEnabled(JellyfinEnhanced.Instance?.Configuration);
 
-        public bool IsEnabled => true;
+        public bool IsEnabled => !IsHidden;
 
         public bool IsLogged => true;
 
@@ -158,7 +158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             // so blocked users don't get watchlist sync.
             var blockedIds = Shared.Seerr.JellyseerrUserImportHelper
                 .GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
-            var allUsers = _userManager.GetAllUsers().ToList();
+            var allUsers = _userManager.GetUsers().ToList();
             var jellyfinUsers = allUsers
                 .Where(u => !blockedIds.Contains(u.Id.ToString().Replace("-", ""), StringComparer.OrdinalIgnoreCase))
                 .ToList();

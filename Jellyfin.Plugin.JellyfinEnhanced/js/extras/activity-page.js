@@ -69,10 +69,12 @@
     const v = object(value);
     return { ...readItem(v), SeasonNumber: optionalNumber(v.ParentIndexNumber), EpisodeNumber: optionalNumber(v.IndexNumber) };
   }
+  var label = (value) => typeof value === "string" && value ? value : void 0;
   function readSessions(value) {
     return array(value, object).filter((v) => v.NowPlayingItem != null).map((v) => {
       const ps = v.PlayState == null ? {} : object(v.PlayState);
-      return { UserId: string(v.UserId), UserName: string(v.UserName), UserHasPrimaryImage: optionalBoolean(v.UserHasPrimaryImage), NowPlayingItem: readSessionItem(v.NowPlayingItem), PlayState: { IsPaused: optionalBoolean(ps.IsPaused), PositionTicks: optionalNumber(ps.PositionTicks) } };
+      const tx = record(v.TranscodingInfo) ? v.TranscodingInfo : null;
+      return { UserId: string(v.UserId), UserName: string(v.UserName), UserHasPrimaryImage: optionalBoolean(v.UserHasPrimaryImage), Client: label(v.Client), DeviceName: label(v.DeviceName), NowPlayingItem: readSessionItem(v.NowPlayingItem), PlayState: { IsPaused: optionalBoolean(ps.IsPaused), PositionTicks: optionalNumber(ps.PositionTicks), PlayMethod: label(ps.PlayMethod) }, TranscodingInfo: tx ? { IsVideoDirect: typeof tx.IsVideoDirect === "boolean" ? tx.IsVideoDirect : void 0 } : null };
     });
   }
 
@@ -92,6 +94,177 @@
       facades: ["activityPage", "initializeActivityIcons", "stopActivityIconsMonitoring"]
     });
     return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
+  }
+
+  // client/src/features/shared/page-chrome.ts
+  var CSS_ID = "je-page-chrome-css";
+  var CSS = `
+.je-page-topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.je-page-title { font-size: 24px; font-weight: 700; }
+.je-page-refresh { background: none; border: 0; cursor: pointer; color: inherit; opacity: 0.75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.je-page-refresh:hover:not(:disabled), .je-page-refresh:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+.je-page-refresh:disabled { cursor: default; }
+.je-page-refresh .material-icons { font-size: 22px; }
+.je-page-refresh.je-page-refresh-spin .material-icons { animation: je-page-spin 0.8s linear infinite; }
+@keyframes je-page-spin { to { transform: rotate(360deg); } }
+.je-page-state { text-align: center; padding: 32px 16px; font-size: 15px; opacity: 0.7; }
+.je-page-state button { margin-top: 12px; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 6px 16px; cursor: pointer; font: inherit; }
+.je-page-state button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 600px) { .je-page-topbar { margin-bottom: 14px; } .je-page-title { font-size: 20px; } }
+@media (prefers-reduced-motion: reduce) { .je-page-refresh.je-page-refresh-spin .material-icons { animation: none; } }
+`;
+  function escapeText(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+  function ensurePageChromeCss() {
+    if (document.getElementById(CSS_ID)) return;
+    const style = document.createElement("style");
+    style.id = CSS_ID;
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+  function pageHeader({ title, refreshLabel, onRefresh }) {
+    ensurePageChromeCss();
+    const el = document.createElement("div");
+    el.className = "je-page-topbar";
+    const titleEl = document.createElement("div");
+    titleEl.className = "je-page-title";
+    titleEl.textContent = title;
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "je-page-refresh";
+    refreshBtn.title = refreshLabel;
+    refreshBtn.setAttribute("aria-label", refreshLabel);
+    const icon = document.createElement("i");
+    icon.className = "material-icons";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "refresh";
+    refreshBtn.appendChild(icon);
+    refreshBtn.addEventListener("click", () => {
+      if (refreshBtn.disabled) return;
+      refreshBtn.disabled = true;
+      refreshBtn.classList.add("je-page-refresh-spin");
+      let pending;
+      try {
+        pending = onRefresh?.();
+      } catch (_) {
+      }
+      Promise.resolve(pending).catch(() => {
+      }).finally(() => {
+        refreshBtn.disabled = false;
+        refreshBtn.classList.remove("je-page-refresh-spin");
+      });
+    });
+    el.append(titleEl, refreshBtn);
+    return { el, refreshBtn };
+  }
+  function emptyStateHtml(text) {
+    ensurePageChromeCss();
+    return `<div class="je-page-state">${escapeText(text)}</div>`;
+  }
+  function errorStateHtml(text, retryLabel, retryAttrs = "") {
+    ensurePageChromeCss();
+    const button = retryLabel ? `<div><button type="button" ${retryAttrs}>${escapeText(retryLabel)}</button></div>` : "";
+    return `<div class="je-page-state" role="alert">${escapeText(text)}${button}</div>`;
+  }
+
+  // client/src/features/activity/activity-feed-sections.ts
+  var PAGE_SIZE = 20;
+  var FEED_LIMIT = 200;
+  function pagedSection(body, rowFn) {
+    return { body, items: [], rowFn, shown: PAGE_SIZE, lastDay: "" };
+  }
+  function formatDay(date) {
+    const month = new Intl.DateTimeFormat(void 0, { month: "short" }).format(date).replace(/\.$/, "");
+    return `${String(date.getDate()).padStart(2, "0")}-${month}-${date.getFullYear()}`;
+  }
+  function dayLabel(timestamp, t) {
+    const date = new Date(timestamp);
+    const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((startOf(/* @__PURE__ */ new Date()) - startOf(date)) / 864e5);
+    if (days === 0) return t("calendar_today", "Today");
+    if (days === 1) return t("calendar_yesterday", "Yesterday");
+    return formatDay(date);
+  }
+  function paintSection(section, emptyText, t) {
+    section.body.textContent = "";
+    if (!section.items.length) {
+      section.body.innerHTML = emptyStateHtml(emptyText);
+      return;
+    }
+    section.lastDay = "";
+    appendRows(section, 0, t);
+  }
+  function appendRows(section, from, t) {
+    const { body, items, rowFn } = section;
+    let firstNew = null;
+    for (const item of items.slice(from, section.shown)) {
+      const day = dayLabel(item.Timestamp, t);
+      if (day !== section.lastDay) {
+        section.lastDay = day;
+        const heading = document.createElement("div");
+        heading.className = "je-activity-day";
+        heading.textContent = day;
+        body.appendChild(heading);
+        firstNew = firstNew || heading;
+      }
+      const row = rowFn(item);
+      body.appendChild(row);
+      firstNew = firstNew || row;
+    }
+    if (items.length > section.shown) {
+      const more = document.createElement("div");
+      more.className = "je-activity-more";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = t("common_show_more", "Show more");
+      button.addEventListener("click", () => {
+        const had = section.shown;
+        more.remove();
+        section.shown += PAGE_SIZE;
+        const next = appendRows(section, had, t);
+        if (next) {
+          next.tabIndex = -1;
+          next.focus({ preventScroll: true });
+        }
+      });
+      more.appendChild(button);
+      body.appendChild(more);
+    }
+    return firstNew;
+  }
+  function addExpander(content, body, t) {
+    const nextFrame = typeof window.requestAnimationFrame === "function" ? (fn) => window.requestAnimationFrame(fn) : (fn) => setTimeout(fn, 0);
+    nextFrame(() => {
+      if (!content.isConnected || content.scrollHeight <= content.clientHeight + 1) return;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "je-activity-toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.textContent = t("common_show_more", "Show more");
+      toggle.addEventListener("click", () => {
+        const open = content.classList.toggle("je-expanded");
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.textContent = open ? t("common_show_less", "Show less") : t("common_show_more", "Show more");
+      });
+      body.appendChild(toggle);
+    });
+  }
+  function streamMeta(session, t) {
+    const ps = session.PlayState;
+    const transcoding = session.TranscodingInfo?.IsVideoDirect === false || ps.PlayMethod === "Transcode";
+    const parts = [
+      transcoding ? t("pi_transcoding", "Transcoding") : ps.PlayMethod === "DirectStream" ? t("activity_direct_stream", "Direct Stream") : t("activity_direct_play", "Direct Play"),
+      [session.Client, session.DeviceName].filter(Boolean).join(" · ")
+    ];
+    const dur = session.NowPlayingItem.RunTimeTicks || 0;
+    const pos = ps.PositionTicks || 0;
+    if (dur > pos) {
+      const minutes = Math.max(1, Math.round((dur - pos) / 6e8));
+      const left = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m` : `${minutes}m`;
+      parts.push(t("arr_search_time_remaining", "{time} left").replace("{time}", left));
+    }
+    return parts.filter(Boolean).join(" · ");
   }
 
   // client/src/features/activity/activity-page.ts
@@ -141,20 +314,6 @@
       style.id = "je-activity-feed-styles";
       style.textContent = `
 .je-activity-feed { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
-.je-activity-topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 20px;
-}
-.je-activity-title { font-size: 24px; font-weight: 700; color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn {
-  background: none; border: none; cursor: pointer;
-  color: rgba(255,255,255,0.75); padding: 8px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-}
-.je-activity-refresh-btn:hover { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.95); }
-.je-activity-refresh-btn .material-icons { font-size: 22px; transition: transform 0.5s ease; }
-.je-activity-refresh-btn.je-activity-refresh-spin .material-icons { transform: rotate(360deg); }
-.je-activity-filter, .je-activity-more { color: inherit; background: rgba(128,128,128,.15); border: 1px solid rgba(128,128,128,.5); border-radius: 5px; padding: 8px; font: inherit; }
 .je-activity-section { margin-bottom: 32px; }
 .je-activity-section-header {
   display: flex; align-items: center; gap: 10px;
@@ -210,16 +369,38 @@
 }
 .je-activity-thumb.je-thumb-landscape { width: 120px; height: 68px; }
 .je-activity-thumb.je-thumb-portrait { width: 56px; height: 84px; }
-.je-activity-empty, .je-activity-error { opacity: 0.7; text-align: center; padding: 32px 16px; font-size: 15px; }
+.je-activity-content.je-expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.je-activity-toggle {
+  background: none; border: 0; padding: 2px 0; margin-top: 2px; cursor: pointer;
+  color: var(--je-activity-accent, #00a4dc); font: inherit; font-size: 13px;
+}
+.je-activity-toggle:hover, .je-activity-toggle:focus-visible { text-decoration: underline; }
+.je-activity-meta { font-size: 13px; opacity: 0.65; margin-top: 4px; }
+.je-activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.je-activity-filter, .je-activity-type-filter {
+  background: color-mix(in srgb, currentColor 8%, transparent); color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
+  padding: 6px 10px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
+}
+.je-activity-filter[hidden] { display: none; }
+.je-activity-filter option, .je-activity-type-filter option { color: #000; }
+.je-activity-day {
+  font-size: 13px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.65;
+  padding: 14px 6px 4px;
+}
+.je-activity-more { display: flex; justify-content: center; padding: 14px 0 0; }
+.je-activity-more button {
+  background: none; color: inherit; font: inherit; cursor: pointer; padding: 6px 18px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.je-activity-more button:hover, .je-activity-more button:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 @media (min-width: 900px) {
   .je-activity-row { padding: 16px 10px; }
 }
 @media (max-width: 600px) {
   .je-activity-feed { padding: 14px 0px 32px; }
-  .je-activity-topbar { margin-bottom: 14px; }
-  .je-activity-title { font-size: 20px; }
-  .je-activity-filter, .je-activity-more { color: inherit; background: rgba(128,128,128,.15); border: 1px solid rgba(128,128,128,.5); border-radius: 5px; padding: 8px; font: inherit; }
-.je-activity-section { margin-bottom: 22px; }
+  .je-activity-feed .je-page-topbar { padding: 0 8px; }
+  .je-activity-section { margin-bottom: 22px; }
   .je-activity-section-header { font-size: 17px; padding: 0 2px 8px; }
   .je-activity-row { padding: 10px 2px; gap: 10px; }
   .je-activity-avatar, .je-activity-icon { width: 40px; height: 40px; font-size: 20px; }
@@ -320,6 +501,7 @@
           content.className = "je-activity-content";
           content.textContent = entry.Content;
           body.appendChild(content);
+          addExpander(content, body, translate);
         }
       }
       row.appendChild(body);
@@ -420,6 +602,10 @@
       body.appendChild(line);
       const dur = item.RunTimeTicks || 0;
       const pos = ps.PositionTicks || 0;
+      const meta = document.createElement("div");
+      meta.className = "je-activity-meta";
+      meta.textContent = streamMeta(session, translate);
+      body.appendChild(meta);
       if (dur > 0) {
         const bar = document.createElement("div");
         bar.className = "je-activity-progress";
@@ -484,10 +670,10 @@
       parent.appendChild(section);
       return { section, body };
     }
-    function fillSection(body, items, rowFn, emptyText) {
+    function fillRows(body, items, rowFn, emptyText) {
       body.textContent = "";
       if (!items || items.length === 0) {
-        body.innerHTML = `<div class="je-activity-empty">${emptyText}</div>`;
+        body.innerHTML = emptyStateHtml(emptyText);
         return;
       }
       for (const item of items) body.appendChild(rowFn(item));
@@ -520,15 +706,11 @@
         const sessions = readSessions(await JE.core.api.plugin("/active-streams/sessions", { skipCache: true }));
         if (generation !== pollGeneration || request !== streamsRequest || !section.isConnected || !activeIdentity()) return;
         const active = (sessions || []).filter((s) => s.NowPlayingItem);
-        fillSection(body, active, renderSessionRow, JE.t("active_streams_none") || "No Active Streams");
+        fillRows(body, active, renderSessionRow, JE.t("active_streams_none") || "No Active Streams");
       } catch (e) {
         if (generation !== pollGeneration || request !== streamsRequest || !section.isConnected || !activeIdentity()) return;
         if (!record(e) || e.status !== 403 && e.status !== 404 && e.status !== 401) {
-          body.replaceChildren();
-          const message = document.createElement("div");
-          message.className = "je-activity-error";
-          message.textContent = JE.t("activity_error") || "Failed to load recent activity.";
-          body.append(message);
+          body.innerHTML = errorStateHtml(translate("activity_error", "Failed to load recent activity."));
           return;
         }
         if (activeStreamsPollTimer) {
@@ -575,38 +757,33 @@
       });
       disconnectObserver.observe(document.body, { childList: true, subtree: true });
       const config = JE.pluginConfig || {};
-      const topBar = document.createElement("div");
-      topBar.className = "je-activity-topbar";
-      const titleEl = document.createElement("div");
-      titleEl.className = "je-activity-title";
-      titleEl.textContent = JE.t("activity_title") || "Activity";
-      const refreshBtn = document.createElement("button");
-      refreshBtn.type = "button";
-      refreshBtn.className = "je-activity-refresh-btn";
-      refreshBtn.title = "Refresh";
-      refreshBtn.setAttribute("aria-label", "Refresh");
-      refreshBtn.innerHTML = '<i class="material-icons">refresh</i>';
-      topBar.appendChild(titleEl);
-      topBar.appendChild(refreshBtn);
-      container.appendChild(topBar);
+      const header = pageHeader({
+        title: translate("activity_title", "Activity"),
+        refreshLabel: translate("common_refresh", "Refresh"),
+        onRefresh: () => loadAll()
+      });
+      container.appendChild(header.el);
+      const userSelect = document.createElement("select");
+      userSelect.className = "je-activity-filter";
+      userSelect.hidden = true;
+      userSelect.setAttribute("aria-label", translate("activity_all_users", "All users"));
       const filters = document.createElement("select");
-      filters.className = "je-activity-filter";
+      filters.className = "je-activity-type-filter";
       filters.setAttribute("aria-label", translate("activity_filter", "Activity type"));
-      for (const [value, label] of [["", translate("activity_filter_all", "All activity")], ["Watched", translate("activity_section_watch_history", "Watch history")], ["Reviewed", translate("panel_settings_spoiler_guard_override_reviews", "Reviews")], ["Favorited", translate("activity_filter_favorites", "Favorites")]]) {
+      for (const [value, label2] of [["", translate("activity_filter_all", "All activity")], ["Watched", translate("activity_section_watch_history", "Watch history")], ["Reviewed", translate("panel_settings_spoiler_guard_override_reviews", "Reviews")], ["Favorited", translate("activity_filter_favorites", "Favorites")]]) {
         const option = document.createElement("option");
         option.value = value || "";
-        option.textContent = label || "";
+        option.textContent = label2 || "";
         filters.append(option);
       }
-      topBar.append(filters);
+      const actions = document.createElement("div");
+      actions.className = "je-activity-actions";
+      actions.append(userSelect, filters, header.refreshBtn);
+      header.el.appendChild(actions);
+      let userFilter = "";
       let feed = [];
-      let limit = 50;
       let feedRequest = 0;
       let feedError = false;
-      const more = document.createElement("button");
-      more.className = "je-activity-more";
-      more.textContent = translate("activity_load_more", "Load more");
-      more.hidden = true;
       let activeSection = null;
       if (config.ActiveStreamsEnabled && config.ActivityFeedShowActiveStreams) {
         activeSection = renderSection(
@@ -627,34 +804,44 @@
           "rate_review"
         );
       }
-      container.append(more);
+      const emptyText = translate("activity_empty", "No recent activity yet.");
+      const watchRows = watch ? pagedSection(watch.body, renderWatchRow) : null;
+      const reviewRows = reviews ? pagedSection(reviews.body, renderRow) : null;
+      function syncUserFilter() {
+        const users = /* @__PURE__ */ new Map();
+        for (const entry of feed) if (!users.has(entry.UserId)) users.set(entry.UserId, entry.UserName);
+        if (userFilter && !users.has(userFilter)) userFilter = "";
+        userSelect.textContent = "";
+        userSelect.appendChild(new Option(translate("activity_all_users", "All users"), ""));
+        [...users].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, name]) => userSelect.appendChild(new Option(name, id)));
+        userSelect.value = userFilter;
+        userSelect.hidden = users.size < 2;
+      }
       function paintFeed() {
         const selected = filters.value;
-        if (watch) {
+        const mine = feed.filter((i) => !userFilter || i.UserId === userFilter);
+        if (watch && watchRows) {
           watch.section.hidden = !!selected && selected !== "Watched";
-          fillSection(watch.body, feed.filter((i) => i.ActivityType === "Watched"), renderWatchRow, JE.t("activity_empty") || "No recent activity yet.");
+          watchRows.items = mine.filter((i) => i.ActivityType === "Watched");
+          paintSection(watchRows, emptyText, translate);
         }
-        if (reviews) {
+        if (reviews && reviewRows) {
           reviews.section.hidden = selected === "Watched";
-          fillSection(reviews.body, feed.filter((i) => (i.ActivityType === "Reviewed" || i.ActivityType === "Favorited") && (!selected || i.ActivityType === selected)).sort((a, b) => b.Timestamp - a.Timestamp), renderRow, JE.t("activity_empty") || "No recent activity yet.");
+          reviewRows.items = mine.filter((i) => (i.ActivityType === "Reviewed" || i.ActivityType === "Favorited") && (!selected || i.ActivityType === selected)).sort((a, b) => b.Timestamp - a.Timestamp);
+          paintSection(reviewRows, emptyText, translate);
         }
-        more.hidden = feed.length < limit || limit >= 200;
       }
-      filters.onchange = () => {
-        if (current() && !feedError) paintFeed();
-      };
-      more.onclick = async () => {
-        if (more.disabled || !current()) return;
-        more.disabled = true;
-        const previous = limit;
-        limit = Math.min(200, limit + 50);
-        const request = feedRequest + 1;
-        try {
-          if (!await loadAll() && request === feedRequest) limit = previous;
-        } finally {
-          if (current()) more.disabled = false;
-        }
-      };
+      function repaintFromStart() {
+        if (!current() || feedError) return;
+        if (watchRows) watchRows.shown = PAGE_SIZE;
+        if (reviewRows) reviewRows.shown = PAGE_SIZE;
+        paintFeed();
+      }
+      userSelect.addEventListener("change", () => {
+        userFilter = userSelect.value;
+        repaintFromStart();
+      });
+      filters.onchange = repaintFromStart;
       async function loadAll() {
         if (!current()) return false;
         const request = ++feedRequest;
@@ -666,35 +853,27 @@
         if (watch || reviews) {
           tasks.push((async () => {
             try {
-              const data = await JE.core.api.plugin(limit === 50 ? "/activity" : `/activity?limit=${limit}`, { skipCache: true });
+              const data = await JE.core.api.plugin(`/activity?limit=${FEED_LIMIT}`, { skipCache: true });
               const items = readFeed(data);
               if (!current() || request !== feedRequest) return;
               feedError = false;
               feed = items;
+              syncUserFilter();
               paintFeed();
             } catch (e) {
               if (!current() || request !== feedRequest) return;
               succeeded = false;
               feedError = true;
               console.warn(`${LOG} Failed to load activity feed`, e);
-              const errorText = JE.t("activity_error") || "Failed to load recent activity.";
-              if (watch) watch.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
-              if (reviews) reviews.body.innerHTML = `<div class="je-activity-error">${errorText}</div>`;
+              const errorHtml = errorStateHtml(translate("activity_error", "Failed to load recent activity."));
+              if (watch) watch.body.innerHTML = errorHtml;
+              if (reviews) reviews.body.innerHTML = errorHtml;
             }
           })());
         }
         await Promise.all(tasks);
         return succeeded && current() && request === feedRequest;
       }
-      refreshBtn.addEventListener("click", () => {
-        if (refreshBtn.disabled) return;
-        refreshBtn.disabled = true;
-        refreshBtn.classList.add("je-activity-refresh-spin");
-        loadAll().finally(() => {
-          refreshBtn.disabled = false;
-          refreshBtn.classList.remove("je-activity-refresh-spin");
-        });
-      });
       await loadAll();
       if (!current()) return;
       if (activeSection?.section.isConnected) {

@@ -1,0 +1,50 @@
+name: Inventory sync
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inventory-sync
+
+jobs:
+  # Commits a regenerated inventory when a push to main left it stale.
+  inventory-sync:
+    if: github.repository == 'n00bcodr/Jellyfin-Enhanced'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Generate bot token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+      - name: Regenerate and commit if stale
+        run: |
+          git config user.name 'jellyfin-enhanced-bot[bot]'
+          git config user.email '340227967+jellyfin-enhanced-bot[bot]@users.noreply.github.com'
+          # Regenerate against the latest main and retry if another push lands first.
+          for attempt in 1 2 3; do
+            git fetch -q --depth=1 origin main
+            git reset -q --hard FETCH_HEAD
+            python3 tests/inventory/generate.py
+            git add tests/docs/production-inventory.json
+            if git diff --cached --quiet; then
+              echo 'Production inventory is current.'
+              exit 0
+            fi
+            git commit -q -m 'chore(tests): regenerate production inventory'
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          exit 1

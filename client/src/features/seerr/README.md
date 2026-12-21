@@ -60,6 +60,7 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: `jellyseerrAPI`, `jellyseerrUI`, `jellyseerrMoreInfo`, `requestManager`, `discoveryFilter`, `seamlessScroll`, and, from `discovery/discovery-filter-utils.ts` before `discoveryFilter` (upstream ships each as a script of its own), the discovery section's parts `discoveryStyles`, `discoveryBusy`, `discoveryMenu`, `discoveryRoles`, `discoverySection` and `discoveryFilters`, and after it `discoveryAddress` (the filters in a page's address, upstream's `discovery-address.js`).
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `jellyseerrUi`, `moreInfoModal`, `recommendationsPage`.
+- Upstream ships its QR encoder for the TV layout's phone links as a script of its own (`js/jellyseerr/moreinfo/more-info-qr.js`, setting `JE.internals.moreInfoModal.qrcode`). Here it is `details/moreinfo/qr-code.ts`, bundled into `more-info-modal-init.js`, which sets the same slot.
 
 ## Settings / admin UI
 
@@ -68,7 +69,7 @@ None in this folder. Any toggles are in the settings-panel shell (`settings-pane
 ## Tests
 
 ```bash
-node --test tests/frontend/pages/pages-seerr-*.test.mjs tests/frontend/pages/pages-{moreinfo,scroll}.test.mjs tests/frontend/pages/pages-{discovery,recommendations}*.test.mjs tests/frontend/requests/*.test.mjs tests/frontend/features/spoiler-guard/features-seerr-spoiler-guard.test.mjs
+node --test tests/frontend/pages/pages-seerr-*.test.mjs tests/frontend/pages/pages-{moreinfo,scroll}.test.mjs tests/frontend/pages/pages-tv-qr*.test.mjs tests/frontend/pages/pages-{discovery,recommendations}*.test.mjs tests/frontend/requests/*.test.mjs tests/frontend/features/spoiler-guard/features-seerr-spoiler-guard.test.mjs
 ```
 
 [`docs/feature-map.json`](../../../../docs/feature-map.json) lists this feature's test folders. `npm test` runs them all.

@@ -122,3 +122,20 @@ for (const action of ['DecreaseSubtitleOffset', 'IncreaseSubtitleOffset']) {
     assert.equal(h.JE.state.activeShortcuts[action], 'Q'); assert.equal(h.saves.length, 1);
   });
 }
+
+test('a set key leaves Waiting although the panel keeps focus inside it, and ? is never bound (upstream 44800bff)', async t => {
+  const h = setup(t); const help = h.document.getElementById('help'); help.tabIndex = -1;
+  // The panel's focus guard (ui-panel.ts): focus that leaves the panel for nothing returns to the key.
+  const guard = e => { if (!help.contains(e.relatedTarget)) queueMicrotask(() => h.key.focus()); };
+  help.addEventListener('focusout', guard); t.after(() => help.removeEventListener('focusout', guard));
+  const settle = () => new Promise(done => setTimeout(done, 0));
+  for (const modifiers of [{}, { shiftKey: true }]) {
+    h.key.focus(); h.press(h.key, '?', modifiers);
+    assert.equal(h.saves.length, 0); assert.ok(h.key.classList.contains('shake-error'));
+  }
+  h.press(h.key, 'q'); await settle();
+  assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, 'Q');
+  assert.equal(h.key.textContent, 'Q'); assert.notEqual(h.document.activeElement, h.key);
+  h.key.focus(); h.press(h.key, 'Delete'); await settle();
+  assert.equal(h.key.textContent, 'panel_shortcuts_disabled'); assert.notEqual(h.document.activeElement, h.key);
+});

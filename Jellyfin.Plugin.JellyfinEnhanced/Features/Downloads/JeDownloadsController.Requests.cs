@@ -193,9 +193,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                         var requestedBy = req["requestedBy"] as JObject;
 
                         int? reqStatus = req["status"]?.Value<int>();
-                        int? mediaStatusVal = media?["status"]?.Value<int>();
-                        bool hasActiveDownload = (media?["downloadStatus"] as JArray)?.Count > 0
-                            || (media?["downloadStatus4k"] as JArray)?.Count > 0;
+                        // Seerr tracks the 4K copy in its own media fields; the plain ones describe the HD copy only,
+                        // so a finished 4K request read from them has no availability and no library item.
+                        var is4k = req["is4k"]?.Value<bool?>() ?? false;
+                        int? mediaStatusVal = media?[is4k ? "status4k" : "status"]?.Value<int>();
+                        string? libraryItemId = media?[is4k ? "jellyfinMediaId4k" : "jellyfinMediaId"]?.Value<string>();
+                        bool hasActiveDownload = (media?[is4k ? "downloadStatus4k" : "downloadStatus"] as JArray)?.Count > 0;
                         string mediaStatus = GetMediaStatus(reqStatus, mediaStatusVal, hasActiveDownload);
 
                         string? type = req["type"]?.Value<string>();
@@ -284,13 +287,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                                 : createdAtToken.ToString();
                         }
 
+                        // Approving an old request restarts the wait for Radarr/Sonarr, so the grace period
+                        // counts from the later of createdAt and updatedAt (Seerr bumps updatedAt on approval).
+                        string? updatedAtStr = null;
+                        var updatedAtToken = req["updatedAt"];
+                        if (updatedAtToken != null)
+                        {
+                            updatedAtStr = updatedAtToken.Type == Newtonsoft.Json.Linq.JTokenType.Date
+                                ? updatedAtToken.Value<DateTime>().ToString("o")
+                                : updatedAtToken.ToString();
+                        }
+
                         var tvdbId = media?["tvdbId"]?.Value<int?>();
                         if (type == "tv" && tvdbId is int sonarrId && sonarrNextAiring.TryGetValue(sonarrId, out var airsAt))
                         {
                             nextAirDate = airsAt.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
                         }
 
-                        var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr)
+                        var isOrphaned = IsOrphanedRequest(mediaStatus, createdAtStr, updatedAtStr)
                             && await IsMissingFromArrAsync(type, tmdbId, tvdbId, requestAborted);
 
                         // Worked out before the dates go, as the Coming Soon filter reads it.
@@ -334,7 +348,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                             requestedBy = displayName ?? username ?? "Unknown",
                             requestedByAvatar = avatarUrl,
                             createdAt = createdAtStr,
-                            jellyfinMediaId = media?["jellyfinMediaId"]?.Value<string>(),
+                            jellyfinMediaId = libraryItemId,
                             digitalReleaseDate = digitalReleaseDate,
                             theatricalReleaseDate = theatricalReleaseDate,
                             initialAirDate = initialAirDate,
@@ -452,12 +466,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             return missing;
         }
 
-        // Approved, not yet available, and older than the grace period (10 min) for Radarr to pick it up.
-        private static bool IsOrphanedRequest(string? mediaStatus, string? createdAt)
+        // Approved, not yet available, and past the grace period (10 min) for Radarr to pick it up. The
+        // period counts from the later of createdAt and updatedAt, so a just-approved old request is not
+        // looked up (and a "missing" answer cached) before Seerr has sent it on.
+        private static bool IsOrphanedRequest(string? mediaStatus, string? createdAt, string? updatedAt)
         {
             if (mediaStatus != "Approved" && mediaStatus != "Processing") return false;
-            return DateTimeOffset.TryParse(createdAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var created)
-                && created < DateTimeOffset.UtcNow.AddMinutes(-10);
+            var style = System.Globalization.DateTimeStyles.None;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            if (!DateTimeOffset.TryParse(createdAt, culture, style, out var since)) return false;
+            if (DateTimeOffset.TryParse(updatedAt, culture, style, out var updated) && updated > since) since = updated;
+            return since < DateTimeOffset.UtcNow.AddMinutes(-10);
         }
 
         // Coming soon: approved or processing with a future release date. Processing lists the rest.
@@ -474,7 +493,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             }
 
             if (normalized != "processing" && normalized != "approved") return false;
-            return IsFuture(digitalReleaseDate, today) || IsFuture(theatricalReleaseDate, today);
+            if (IsFuture(digitalReleaseDate, today) || IsFuture(theatricalReleaseDate, today)) return true;
+            // In cinemas already but no digital date yet: still coming soon until the digital release.
+            return string.IsNullOrEmpty(digitalReleaseDate) && !string.IsNullOrEmpty(theatricalReleaseDate);
         }
 
         [HttpPost("arr/requests/{requestId}/approve")]

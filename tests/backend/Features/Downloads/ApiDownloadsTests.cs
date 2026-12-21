@@ -94,6 +94,35 @@ public class ApiDownloadsTests
         Assert.Equal(2, f.Calls.Count(c => c.Path.StartsWith("/api/v1/request?")));
     }
 
+    // Seerr bumps updatedAt when it approves a request: an old request approved a minute ago is still inside the
+    // grace period, so it is not looked up in Sonarr (and a "missing" answer cached) before Seerr has sent it on
+    // (upstream 9b9bff21, #1144). Ids are unique per case: the lookup cache is shared.
+    [Theory]
+    [InlineData(914401, -1, false)]
+    [InlineData(914402, -60, true)]
+    [InlineData(914403, null, true)]
+    public async Task TheOrphanGracePeriodCountsFromApproval(int tvdbId, int? updatedMinutesAgo, bool lookedUp)
+    {
+        using var f = GuardedSeerr(out _);
+        var updatedAt = updatedMinutesAgo is int minutes
+            ? ",\"updatedAt\":\"" + DateTime.UtcNow.AddMinutes(minutes).ToString("o") + "\""
+            : string.Empty;
+        var requests = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":1,\"type\":\"tv\",\"status\":2,\"createdAt\":\"2026-01-01T00:00:00Z\"" + updatedAt
+            + ",\"media\":{\"tmdbId\":" + (tvdbId + 1) + ",\"tvdbId\":" + tvdbId + ",\"status\":3},\"requestedBy\":{\"displayName\":\"A\"}}]}";
+        f.Reply = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/request" => IntegrationTransport.Response(requests),
+            "/api/v3/series" => IntegrationTransport.Response("[]"),
+            _ => IntegrationTransport.Response("{\"name\":\"Show\",\"firstAirDate\":\"2005-02-06\"}"),
+        };
+        f.SetUser(f.UserId, admin: true);
+
+        var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
+
+        Assert.Equal(lookedUp, f.Calls.Any(c => c.Path.StartsWith("/api/v3/series?tvdbId=", StringComparison.Ordinal)));
+        Assert.Equal(lookedUp, row.GetProperty("isOrphaned").GetBoolean());
+    }
+
     [Fact]
     public async Task RequestRowsHideGuardedDatesWhileComingSoonStillWorks()
     {
@@ -169,6 +198,26 @@ public class ApiDownloadsTests
 
     private static async Task<string?> DigitalDate(SeerrFixture f) =>
         Rows(await f.Downloads().GetRequests(), "requests")[0].GetProperty("digitalReleaseDate").GetString();
+
+    // An approved movie already in cinemas with no digital date yet stays Coming Soon until its digital release
+    // (upstream 04a56b8f, #1145); a past digital date ends it.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AMovieInCinemasStaysComingSoonUntilItsDigitalRelease(bool digitalOut, bool comingSoon)
+    {
+        using var f = GuardedSeerr(out _);
+        f.Plugin.Plugin.Configuration.DEFAULT_REGION = "US";
+        var dates = digitalOut ? new[] { (3, "2025-12-01"), (4, "2026-01-15") } : new[] { (3, "2025-12-01") };
+        var movie = "{\"title\":\"Film\",\"releaseDate\":\"2025-12-01\",\"releases\":{\"results\":[" + Country("US", dates) + "]}}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/movie/603" ? movie : MovieRequest);
+        f.SetUser(f.OtherUserId, admin: true);
+
+        var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
+
+        Assert.Equal("2025-12-01", row.GetProperty("theatricalReleaseDate").GetString());
+        Assert.Equal(comingSoon, row.GetProperty("isComingSoon").GetBoolean());
+    }
 
     // FR comes first and is earliest, so neither TMDB's order nor "earliest anywhere" can pass for the region order.
     [Theory]
@@ -350,5 +399,24 @@ public class ApiDownloadsTests
         var rows = Rows(await f.Downloads().GetRequests(), "requests").EnumerateArray().ToList();
         Assert.Equal(own, rows.Single(r => r.GetProperty("id").GetInt32() == 5).GetProperty("canRemove").GetBoolean());
         Assert.Equal(others, rows.Single(r => r.GetProperty("id").GetInt32() == 6).GetProperty("canRemove").GetBoolean());
+    }
+
+    // Upstream 83b32f50: Seerr keeps the 4K copy's state and library item apart from the HD copy's.
+    [Theory]
+    [InlineData(true, "\"status\":1,\"status4k\":5,\"jellyfinMediaId4k\":\"uhd\"", "Available", "uhd")]
+    [InlineData(true, "\"status\":5,\"status4k\":1,\"jellyfinMediaId\":\"hd\"", "Completed", null)]
+    [InlineData(false, "\"status\":1,\"status4k\":5,\"jellyfinMediaId4k\":\"uhd\"", "Completed", null)]
+    [InlineData(false, "\"status\":5,\"status4k\":1,\"jellyfinMediaId\":\"hd\"", "Available", "hd")]
+    public async Task RequestRowsReadTheStateOfTheRequestedQuality(bool is4k, string media, string status, string? item)
+    {
+        using var f = GuardedSeerr(out _);
+        var requests = "{\"pageInfo\":{\"results\":1},\"results\":[{\"id\":5,\"type\":\"movie\",\"status\":5,\"is4k\":"
+            + (is4k ? "true" : "false") + ",\"media\":{\"tmdbId\":603," + media + "},\"requestedBy\":{\"id\":27}}]}";
+        const string Film = "{\"id\":603,\"title\":\"Film\",\"overview\":\"Secret plot\"}";
+        f.Reply = request => IntegrationTransport.Response(request.RequestUri!.AbsolutePath == "/api/v1/request" ? requests : Film);
+        f.SetUser(f.UserId, admin: true);
+        var row = Rows(await f.Downloads().GetRequests(), "requests")[0];
+        Assert.Equal(status, row.GetProperty("mediaStatus").GetString());
+        Assert.Equal(item, row.GetProperty("jellyfinMediaId").GetString());
     }
 }

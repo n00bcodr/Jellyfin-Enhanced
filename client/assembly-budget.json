@@ -1,7 +1,7 @@
 {
   "description": "Budget for what the plugin assembly, Jellyfin.Plugin.JellyfinEnhanced.dll, embeds (client assets, pages, tag assets). embeddedBytes: the summed length of its manifest resources as embedded (a packed one at its packed length). The DLL is these plus about 3.1 MB of code. The budget counts the resources, not the DLL file, because gate T runs with coverage and the file on disk is then the instrumented copy (0.65 MB longer); the resources are the same bytes either way. Checked by tests/backend/Api/PackedResourcesTests.cs (gate T). It is a ratchet: lowering the limit needs no reason; a history entry that raises it must give one. `limits` is always the last history entry's.",
   "limits": {
-    "embeddedBytes": 12665886
+    "embeddedBytes": 12863591
   },
   "history": [
     {
@@ -180,6 +180,17 @@
         "embeddedBytes": 12665886
       },
       "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Most of it is the locale files: four Weblate updates (6234fbec, b4476284, 95ba301f, 2c7f5dcb, 5bc9adfa) add 302,527 bytes of JSON before packing, much of it the translations of upstream's deferred item-menu arr search, which wait unused until that port lands; the rest is the built scripts and maps of the ports (the minified twins alone +38,284 bytes). Measured with PackedResourcesTests: 12,535,253 bytes on ee12f6b29 (the base; the same embedded resources as fcf24a826, measured by the previous sync), 12,664,384 with the ports (+129,131), from the test's own failure message on 0e11c95b6."
+    },
+    {
+      "date": "2026-12-21",
+      "change": "upstream sync: ports of upstream fd63ab32 to 7e9612ee, branch sync/auto-20261221-1056",
+      "measured": {
+        "embeddedBytes": 12862089
+      },
+      "limits": {
+        "embeddedBytes": 12863591
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Before packing, the locale files grow 168,245 bytes (five Weblate updates: deb535d6, c358aca2, 257be104, 312f09c3 and 1991000f, part of it translations of deferred ports that wait unused), the built scripts 111,607 bytes and their maps 250,252, the minified twins 48,743 and their maps 59,320, and Configuration/configPage.html 21,131 bytes (mostly the configuration page fixes 841a50c3, 1f77b54b and 89b776d1, less 5,391 for the dropped Jellyfin 10.11 leftovers). Measured with PackedResourcesTests: 12,664,384 bytes on 2fd2dd06e (the base; the same embedded resources as 0e11c95b6, measured by the previous landing), 12,862,089 with the ports (+197,705), from the test's own failure message on 9b117ba7d."
     }
   ]
 }

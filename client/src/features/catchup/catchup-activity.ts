@@ -1,6 +1,7 @@
 import {readAdmin, readEvents, readSummary} from './model';
 import { catchupHost } from './host';
 import { errorMessage, currentLease } from '../shared/wire';
+import { isTvBackKey } from '../../core/ui/tv-back';
 /**
  * @file Catch Up admin activity panel: a feed and a summary of who swiped what.
  * Docked next to the deck on wide screens, a full-screen dialog otherwise. Only shown to
@@ -184,7 +185,10 @@ import { errorMessage, currentLease } from '../shared/wire';
     aside.addEventListener('click', (e) => { if (e.target === aside && !root.classList.contains('docked')) close(); });
     userSel.onchange = load;
     let debounce: ReturnType<typeof setTimeout> | undefined; search.oninput = () => { clearTimeout(debounce); debounce = setTimeout(load, 300); };
-    const onKey=(e: KeyboardEvent)=>{if(e.key==='Escape' && isOpen() && !root.classList.contains('docked'))close();};
+    const onKey=(e: KeyboardEvent)=>{
+      if(!isTvBackKey(e) || !isOpen() || root.classList.contains('docked'))return;
+      e.preventDefault(); close(); JE.core.ui?.swallowTvBack?.();
+    };
     document.addEventListener('keydown',onKey);
     const observer=new MutationObserver(()=>{if(!current())disposeThis();});
     observer.observe(document.body,{childList:true,subtree:true});

@@ -165,6 +165,26 @@
     };
   }
 
+  // client/src/features/media-tags/pipeline/tag-images.ts
+  function createTagImages(plugin, url) {
+    return {
+      of(label) {
+        const map = plugin()?.QualityTagImages;
+        if (!isRecord(map) || label === null || label === void 0) return null;
+        const entry = own(map, String(label));
+        if (!isRecord(entry) || typeof entry.Slug !== "string" || !/^[a-z0-9-]+$/.test(entry.Slug)) return null;
+        const width = Number(entry.Width) || 0;
+        const height = Number(entry.Height) || 0;
+        if (width <= 0 || height <= 0) return null;
+        const path = `JellyfinEnhanced/quality-tag-image/${entry.Slug}`;
+        const query = { v: typeof entry.Version === "string" ? entry.Version : "" };
+        const getUrl = url();
+        const src = getUrl ? getUrl(path, query) : `/${path}?v=${encodeURIComponent(query.v)}`;
+        return { src, width, height };
+      }
+    };
+  }
+
   // client/src/features/media-tags/pipeline/scopes.ts
   var SCOPE_IDS = ["movies", "series", "seasons", "episodes", "continueWatching", "nextUp"];
   var SCOPED_GROUPS = ["quality", "genre", "language", "ageRating", "status", "awards", "logos", "custom"];
@@ -923,6 +943,7 @@
   createTagRenderer(JE);
   JE.core.tagHidden = createTagHidden(() => JE.pluginConfig);
   JE.core.tagText = createTagText(() => JE.pluginConfig);
+  JE.core.tagImages = createTagImages(() => JE.pluginConfig, () => hasApiClient() ? (path, query) => apiClient().getUrl(path, query) : null);
 })();
 })();
 //# sourceMappingURL=tag-renderer-base.js.map

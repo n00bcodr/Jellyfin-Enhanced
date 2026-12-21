@@ -142,6 +142,7 @@ export interface DisplaySettings {
     showWatchProgress?: boolean; showFileSizes?: boolean; showItemBitrate?: boolean; itemBitrateMode?: string; showAudioLanguages?: boolean;
     peopleTagsEnabled?: boolean; watchProgressMode?: string; watchProgressTimeFormat?: string;
     reviewsExpandedByDefault?: boolean;
+    contentWarningsExpanded?: boolean;
 }
 /** Visit handles are opaque to the chip modules: they only compare identity. */
 export type VisitHandle = object;
@@ -290,7 +291,9 @@ export interface DddBridge {
     t: Translate;
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink?: ExternalLinkFactory };
+    currentSettings?: DisplaySettings;
     saveUserSettings(file: 'ddd-triggers.json', settings: { Triggers: number[] }, options?: SaveOptions): unknown;
+    saveUserSettings(file: 'settings.json', settings: DisplaySettings): unknown;
     initializeDoesTheDogDieScript?: () => void;
 }
 

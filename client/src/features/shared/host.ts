@@ -31,14 +31,19 @@ export interface IconsBridge {
  IconName?: ReturnType<typeof createIcons>['IconName'];
  icons?: ReturnType<typeof createIcons>['icons'];
 }
-export interface Theme {name: string; uniqueIdentifier: string | null; variables: Record<string, string | null>}
+/** A theme names one marker variable or a list of them, and each variable one CSS custom property or candidates in order. */
+export interface Theme {name: string; uniqueIdentifier: string | readonly string[] | null; variables: Record<string, string | readonly string[] | null>}
 export interface Themer {
  supportedThemes: Record<string, Theme>;
  activeTheme: (Theme & {key: string}) | null;
+ /** When the active theme was last looked up (0 forces the next read to look again). */
+ lastDetectedAt: number;
  detectActiveTheme(): Theme & {key: string};
+ ensureTheme(): Theme & {key: string};
  getThemeVariable(key: string): string;
  getThemeVariables(): Record<string,string>;
  registerTheme(key: string, theme: Theme): void;
+ registerThemes(map: Record<string, Theme>): void;
  init(): void;
 }
 export interface ThemeBridge {cdn: {url(source: string, path: string): string}; themer?: Themer}

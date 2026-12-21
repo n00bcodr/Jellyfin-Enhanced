@@ -49,7 +49,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
     // tags group: upstream's leavingsoon-page group has no module here.
     { group: 'tags', flag: 'LeavingSoonPageEnabled', delivery: 'LeavingSoonPage', tab: ['leavingsoon', 'leavingsoon_title', 'Leaving Soon', 'auto_delete'], marker: 'jellyfinenhanced leavingsoon', pluginPage: 'leavingsoonpage' },
     // Last: the Bookmarks library registers its tab from a timer once its data is ready, after the others.
-    { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', null, 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage' }
+    { group: 'bookmarks-library', flag: 'BookmarksEnabled', delivery: 'Bookmarks', tab: ['bookmarks', 'bookmarks_library_title', 'Bookmarks', 'location_on'], marker: 'sections bookmarks', routes: ['bookmarks'], pluginPage: 'bookmarkspage' }
 ];
 export const markerSelector = (page: FeaturePage): string => `.${page.marker.split(' ').join('.')}`;
 
@@ -156,7 +156,7 @@ export function createGroupRules(JE: LoaderNamespace) {
             needed: playerWanted,
             // The player shortcuts (enhanced/events.js): one pressed while the group is still arriving is
             // carried out when it has.
-            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
+            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'openTrackMenu', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
                 'skipIntroOutro', 'frameStep', 'adjustSubtitleOffset', 'jumpToLastPosition', 'jumpToPercentage', 'toggleSubtitleSync']
         },
         // Listens for the first "playing" event, which can come before the video page.

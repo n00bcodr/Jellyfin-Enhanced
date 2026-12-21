@@ -2,6 +2,7 @@ import { KIND_LOOKS_ATTR, qualityKindOf } from './kind-looks';
 import { compactQualityLabel, revealSettings } from './layout-fitting';
 import { DEFAULT_ORDER, ENABLED_SETTING, type Group, type LayoutSettings, normalizeGroup, SLOT_TO_POSITION } from './layout-rules';
 import type { CardController, LayoutHost } from './layout-runtime-types';
+import { applyQualityImages } from './quality-images';
 import { childrenOf, cloneElement, type LayoutFns, type LayoutState } from './state';
 
 const PILL_MAX_FACTS = 3;
@@ -73,6 +74,8 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             }
         }
         applyTextOverrides(group, node);
+        // Quality tag images (#958): after the hide, compact and text rules, before the limit.
+        if (group === 'quality') applyQualityImages(node, JE.core.tagImages, !!JE.pluginConfig?.QualityTagImages);
         const cap = conf.caps[group];
         if (cap > 0) {
             while (node.children.length > cap)

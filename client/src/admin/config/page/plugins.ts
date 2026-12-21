@@ -21,15 +21,6 @@ export function createPlugins(m: PluginsDeps) {
 
         var hasCustomTabs: boolean | null = null;
 
-        var isJellyfin12 = (function() {
-            try {
-                var version = ApiClient.serverVersion && ApiClient.serverVersion();
-                return parseInt((version || '').split('.')[0] ?? '', 10) >= 12;
-            } catch (e) {
-                return false;
-            }
-        })();
-
         var hasIntroSkipper: boolean | null = null;
         var hasTheIntroDb: boolean | null = null;
 
@@ -243,7 +234,6 @@ export function createPlugins(m: PluginsDeps) {
         set hasKefinTweaks(value) { hasKefinTweaks = value; },
         get hasPluginPages() { return hasPluginPages; },
         set hasPluginPages(value) { hasPluginPages = value; },
-        isJellyfin12,
         setProbeWarning,
     };
 }

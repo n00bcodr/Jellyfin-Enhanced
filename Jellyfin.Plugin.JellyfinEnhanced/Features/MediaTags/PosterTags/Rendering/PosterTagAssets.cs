@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using SkiaSharp;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Rendering;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering
@@ -59,6 +60,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
         internal static bool HasLogo(string logoPath) => LogoSource == DefaultLogoSource
             ? TagLogoService.Instance?.IsCached(TagLogoService.DefaultSize, logoPath.TrimStart('/')) == true
             : LogoSource(logoPath) is { Length: > 0 };
+
+        private readonly ConcurrentDictionary<string, SKImage> _qualityImages = new(StringComparer.Ordinal);
+
+        /// <summary>Decoded quality tag images kept at most (every version of every catalog label fits many times).</summary>
+        internal const int MaxCachedQualityImages = 256;
+
+        /// <summary>
+        /// Where quality tag image bytes come from (#958): the administrator's stored file of that exact key
+        /// (slug@version), null when replaced or removed since. Tests point it at synthetic images.
+        /// </summary>
+        internal static Func<string, byte[]?> QualityImageSource { get; set; } = QualityTagImageStore.ReadBytes;
 
         /// <summary>The proxy's cached w92 image of a TMDB logo path.</summary>
         internal static byte[]? DefaultLogoSource(string logoPath) =>
@@ -258,6 +270,62 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             return winner.Image;
         }
 
+        /// <summary>
+        /// The decoded quality tag image of a key (slug@version), or null when it is gone or does not decode. A key
+        /// names one exact file, so a decoded image is never stale; replacing an image gives it a new key. The image is
+        /// owned by this instance; callers must not dispose it.
+        /// </summary>
+        /// <param name="key">The tag's image key.</param>
+        /// <returns>The image, or null.</returns>
+        public SKImage? GetQualityImage(string key)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_qualityImages.TryGetValue(key, out var cached)) return cached;
+            if (_qualityImages.Count >= MaxCachedQualityImages) return null;
+            byte[]? bytes;
+            try
+            {
+                bytes = QualityImageSource(key);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+
+            if (bytes is null || bytes.Length == 0) return null;
+            using var data = SKData.CreateCopy(bytes);
+            using var codec = SKCodec.Create(data);
+            if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
+            // One known pixel format, so concurrent draws share an immutable raster the scaler can read.
+            var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var bitmap = SKBitmap.Decode(codec, info);
+            if (bitmap is null) return null;
+            var image = SKImage.FromPixelCopy(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes);
+            if (image is null) return null;
+            var retained = false;
+            try
+            {
+                retained = _qualityImages.TryAdd(key, image);
+                if (retained) ForgetOtherVersions(key);
+                return retained ? image : _qualityImages.TryGetValue(key, out var winner) ? winner : null;
+            }
+            finally
+            {
+                if (!retained) image.Dispose();
+            }
+        }
+
+        // A replaced image's old version is never asked for again, so only one version per slug is kept and the
+        // cache stays bounded by the label count. Not disposed: a render in flight may still be drawing it.
+        private void ForgetOtherVersions(string key)
+        {
+            var slug = key.AsSpan(0, key.IndexOf('@', StringComparison.Ordinal) + 1);
+            foreach (var other in _qualityImages.Keys)
+            {
+                if (other != key && other.AsSpan().StartsWith(slug, StringComparison.Ordinal)) _qualityImages.TryRemove(other, out _);
+            }
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -272,6 +340,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             }
 
             _logos.Clear();
+            foreach (var image in _qualityImages.Values)
+            {
+                image.Dispose();
+            }
+
+            _qualityImages.Clear();
 
             foreach (var lazy in _flags.Values)
             {

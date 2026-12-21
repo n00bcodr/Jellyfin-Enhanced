@@ -47,6 +47,7 @@ export function loadSettings(JE: SettingsBridge): SettingsDocument {
             seriesQualityAggregation: 'representative',
             showRatingInPlayer: true,
             reviewsExpandedByDefault: false,
+            contentWarningsExpanded: false,
             displayLanguage: '',
             calendarDisplayMode: 'list',
             calendarDefaultViewMode: 'agenda',

@@ -1,6 +1,8 @@
 const { test, expect } = require('@playwright/test');
 const path = require('node:path');
 const core = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js/core');
+// The account token travels only in `Authorization: MediaBrowser Token="…"` (X-Emby-Token went with upstream 7e106f04).
+const tokenOf = request => /Token="([^"]*)"/.exec(request.headers().authorization || '')?.[1];
 
 async function prepare(page) {
     await page.route('**/core-boundary-fixture', route => route.fulfill({ contentType: 'text/html',
@@ -53,7 +55,7 @@ test('switching accounts cancels native fetch and queued writes before they can 
     await prepare(page);
     const requests = [];
     let heldRoute;
-    await page.route('**/boundary-private', route => { requests.push(route.request().headers()['x-emby-token']); heldRoute = route; });
+    await page.route('**/boundary-private', route => { requests.push(tokenOf(route.request())); heldRoute = route; });
     await page.route('**/boundary-write', route => { requests.push('write'); return route.fulfill({ body: '{}' }); });
     await page.evaluate(() => {
         const api = window.JellyfinEnhanced.core.api;
@@ -70,7 +72,7 @@ test('switching accounts cancels native fetch and queued writes before they can 
     expect(await page.evaluate(async () => [await window.oldRead, await window.oldWrite])).toEqual(['AbortError', 'AbortError']);
     await heldRoute.fulfill({ contentType: 'application/json', body: '{"owner":"a"}' });
     await page.route('**/boundary-fresh', route => route.fulfill({ contentType: 'application/json',
-        body: JSON.stringify({ token: route.request().headers()['x-emby-token'] }) }));
+        body: JSON.stringify({ token: tokenOf(route.request()) }) }));
     expect(await page.evaluate(() => window.JellyfinEnhanced.core.api.jf('/boundary-fresh'))).toEqual({ token: 'b-token' });
     expect(await page.evaluate(() => window.JellyfinEnhanced.core.api.manager.getCached('private'))).toBeNull();
     await expect(page.locator('#private')).toBeEmpty();
