@@ -78,6 +78,26 @@
      * @param {'all'|'seerr'|'library'} searchMode - Which results are shown.
      * @param {function} onToggleFilter - The function to call to move to the next mode.
      */
+    // The icon for library-only mode: the plugin's custom branding icon when an admin
+    // uploaded one, else the Jellyfin logo from the icon pack. The branding routes need
+    // the auth header, so the image is loaded once and shown from a blob URL.
+    const BRANDING_ICON = 'icon-transparent.png';
+    let libraryIconSrc = null;
+    let libraryIconLoading = false;
+
+    async function loadLibraryIcon() {
+        const fallback = JE.cdn.selfhst('svg/jellyfin.svg');
+        try {
+            const headers = { Authorization: `MediaBrowser Token="${ApiClient.accessToken()}"` };
+            const status = await (await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingStatus'), { headers })).json();
+            if (!status?.[BRANDING_ICON]) return fallback;
+            const image = await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingImage', { fileName: BRANDING_ICON }), { headers });
+            return image.ok ? URL.createObjectURL(await image.blob()) : fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
     ui.updateJellyseerrIcon = function(isJellyseerrActive, jellyseerrUserFound, searchMode, onToggleFilter) {
         const anchor = document.querySelector('.searchFields .inputContainer') ||
                        document.querySelector('#searchPage .searchFields') ||
@@ -122,7 +142,15 @@
         }
 
         const libraryOnly = searchMode === 'library';
-        const source = JE.cdn.selfhst(libraryOnly ? 'svg/jellyfin.svg' : 'svg/seerr.svg');
+        if (!libraryIconSrc && !libraryIconLoading) {
+            libraryIconLoading = true;
+            loadLibraryIcon().then(src => {
+                libraryIconSrc = src;
+                const current = document.getElementById('jellyseerr-search-icon');
+                if (current?.alt === 'Jellyfin') current.src = src;
+            });
+        }
+        const source = libraryOnly ? (libraryIconSrc || JE.cdn.selfhst('svg/jellyfin.svg')) : JE.cdn.selfhst('svg/seerr.svg');
         if (icon.getAttribute('src') !== source) icon.src = source;
         icon.alt = libraryOnly ? 'Jellyfin' : 'Seerr';
 

@@ -41,7 +41,7 @@ Seerr adds movies and series you can request alongside Jellyfin's own search res
   <figcaption>The demonstration stops before submission.</figcaption>
 </figure>
 
-Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to the Jellyfin logo. With the icon focused, ++enter++ or ++space++ does the same. A new search returns to mixed results. You need a linked account.
+Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to your server's custom branding icon (Media branding upload), or the Jellyfin logo when none is set. With the icon focused, ++enter++ or ++space++ does the same. A new search returns to mixed results. You need a linked account.
 
 To narrow results by year, search for `Title (YYYY)`, including the closing parenthesis.
 
