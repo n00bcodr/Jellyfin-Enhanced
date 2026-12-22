@@ -353,3 +353,70 @@
                 }
             });
         })();
+
+        // ── Trusted users checklist ──────────────────────────────
+
+        // True once the checklist rendered. If the user list failed to load, saving must keep the stored list.
+        let _trustedUsersLoaded = false;
+
+        /** Updates the count shown in the Trusted users summary. */
+        function updateTrustedUsersCount() {
+            const total = document.querySelectorAll('.trustedUserCheckbox:checked').length;
+            const countEl = document.getElementById('trustedUsersCount');
+            if (countEl) countEl.textContent = total > 0 ? '(' + total + ' allowed)' : '(none)';
+        }
+
+        /**
+         * Renders one checkbox per non-admin user, ticking the ones in the saved list.
+         * @param {string} idsString - Comma-separated dashless user IDs to pre-select.
+         */
+        async function loadTrustedUsersList(idsString) {
+            const container = document.getElementById('trustedUsersContainer');
+            if (!container) return;
+            const allowed = new Set(
+                (idsString || '').split(/[,\r\n]+/).map(id => id.trim().replace(/-/g, '').toLowerCase()).filter(Boolean)
+            );
+            _trustedUsersLoaded = false;
+            try {
+                const users = (await ApiClient.getUsers()).filter(u => !(u.Policy && u.Policy.IsAdministrator));
+                container.textContent = '';
+                users.sort((a, b) => a.Name.localeCompare(b.Name));
+                if (!users.length) {
+                    container.textContent = 'No non-admin users found.';
+                }
+                users.forEach(user => {
+                    const normalizedId = user.Id.replace(/-/g, '').toLowerCase();
+                    const div = document.createElement('div');
+                    div.className = 'checkboxContainer';
+                    div.style.marginBottom = '0.3em';
+                    const label = document.createElement('label');
+                    label.className = 'jea-toggle';
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.className = 'trustedUserCheckbox jea-switch';
+                    checkbox.dataset.userid = normalizedId;
+                    checkbox.checked = allowed.has(normalizedId);
+                    checkbox.addEventListener('change', updateTrustedUsersCount);
+                    const span = document.createElement('span');
+                    span.textContent = user.Name;
+                    label.appendChild(checkbox);
+                    label.appendChild(span);
+                    div.appendChild(label);
+                    container.appendChild(div);
+                });
+                updateTrustedUsersCount();
+                _trustedUsersLoaded = users.length > 0;
+                jeListArrived('TrustedUsers');
+            } catch (e) {
+                container.textContent = 'Could not load users.';
+                console.error('Failed to load users for trusted users:', e);
+                _trustedUsersLoaded = false;
+            }
+        }
+
+        /** Copies the ticked users into the hidden input the save reads; kept as stored when the list never loaded. */
+        function syncTrustedUsersToHiddenInput() {
+            if (!_trustedUsersLoaded) return;
+            const ids = Array.from(document.querySelectorAll('.trustedUserCheckbox:checked')).map(cb => cb.dataset.userid);
+            document.querySelector('#trustedUsers').value = ids.join(',');
+        }

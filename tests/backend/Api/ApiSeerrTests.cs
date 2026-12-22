@@ -1829,6 +1829,7 @@ public class ApiSeerrTests
     [InlineData("admin")]
     [InlineData("filter-off")]
     [InlineData("history-admin-only")]
+    [InlineData("history-trusted")]
     [InlineData("unlinked")]
     [InlineData("seerr-off")]
     public async Task DownloadsGatesStillDecideBeforeTheRequestList(string gate)
@@ -1837,17 +1838,20 @@ public class ApiSeerrTests
         var config = f.Plugin.Plugin.Configuration;
         var user = gate == "unlinked" ? Guid.NewGuid() : f.UserId;
         if (gate == "filter-off") config.DownloadsFilterByUserRequests = false;
-        if (gate == "history-admin-only") config.DownloadsHistoryAdminOnly = true;
+        if (gate is "history-admin-only" or "history-trusted") config.DownloadsHistoryAdminOnly = true;
+        // The list names the same user the history-admin-only case locks out: only the list differs.
+        if (gate == "history-trusted") config.TrustedUsers = user.ToString("N");
         if (gate == "seerr-off") config.JellyseerrEnabled = false;
-        string?[] expectedQueue = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : gate == "history-admin-only" ? ["Mine"] : [];
-        string?[] expectedHistory = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : [];
+        string?[] expectedQueue = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : gate is "history-admin-only" or "history-trusted" ? ["Mine"] : [];
+        // A trusted user passes the admin-only gate, then the same own-requests filter as any non-admin.
+        string?[] expectedHistory = gate is "admin" or "filter-off" ? ["Mine", "Theirs"] : gate == "history-trusted" ? ["Mine"] : [];
 
         Assert.Equal(expectedQueue, Titles(await f.NewController(user, admin: gate == "admin").GetDownloadQueue()));
         var history = await f.NewController(user, admin: gate == "admin").GetDownloadHistory();
         Assert.Equal(expectedHistory, Titles(history));
         Assert.Equal(gate != "history-admin-only", Rows(history, "visible").GetBoolean());
         // Only the queue asks for the list when history is admin-only; history answers before it.
-        string?[] expectedLists = gate == "history-admin-only" ? ["27"] : [];
+        string?[] expectedLists = gate == "history-admin-only" ? ["27"] : gate == "history-trusted" ? ["27", "27"] : [];
         Assert.Equal(expectedLists, RequestListUsers(f));
     }
 }

@@ -2219,8 +2219,11 @@
             JE.userConfig = buildUserConfigFromBootstrap(bootstrap.UserSettings);
             applyUserPublicConfig(bootstrap.PublicConfig);
             applyPrivateConfig(bootstrap.PrivateConfig);
+            JE.activeStreamsAllowed = bootstrap.ActiveStreamsAllowed === true;
             return true;
         }
+        // No bootstrap answer: the per-user Active Streams flag stays false (hidden), the safe side.
+        JE.activeStreamsAllowed = false;
         const [userConfig] = await Promise.all([fetchUserScopedConfig(userId), loadUserPublicConfig(isCurrent)]);
         if (!isCurrent()) return false;
         JE.userConfig = userConfig;
@@ -2285,6 +2288,8 @@
             applyUserPublicConfig(null);
             // Untaken startup answers belong to the previous user.
             prefetched = null;
+            // Whether the previous user was on the trusted list says nothing about this one.
+            JE.activeStreamsAllowed = false;
         });
 
         // Async re-bootstrap: after a switch to a signed-in user, reload that
@@ -2404,7 +2409,11 @@
             if (bootstrap) {
                 JE.pluginConfig = bootstrap.PublicConfig;
                 JE.pluginVersion = bootstrap.Version || 'unknown';
+                // Per-user: may this user see Active Streams (the admin's trusted list)?
+                JE.activeStreamsAllowed = bootstrap.ActiveStreamsAllowed === true;
             } else {
+                // Without the bootstrap there is no per-user answer: hidden, the safe side.
+                JE.activeStreamsAllowed = false;
                 const [config, version] = await loadPluginData();
                 JE.pluginConfig = config && typeof config === 'object' ? config : {};
                 JE.pluginVersion = version || 'unknown';

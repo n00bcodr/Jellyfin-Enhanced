@@ -561,7 +561,7 @@ JEAdmin.define({
                 T('downloadsShowHistory', 'DownloadsShowHistory', 'Show Download History Section',
                     'Shows a bounded history of recently imported (or failed-to-import) Sonarr/Radarr downloads beneath Requests, so items that vanish from the active queue after finishing are still visible.', { default: true }),
                 T('downloadsHistoryAdminOnly', 'DownloadsHistoryAdminOnly', 'Restrict Download History to Admins',
-                    'When enabled, only Jellyfin administrators see the Download History section. Regular users won\'t see it at all.', { showIf: 'downloadsShowHistory' }),
+                    'When enabled, only Jellyfin administrators and Trusted users see the Download History section. Other users won\'t see it at all.', { showIf: 'downloadsShowHistory' }),
                 T('downloadsPagePollingEnabled', 'DownloadsPagePollingEnabled', 'Enable Auto-Refresh',
                     'Periodically refresh the Requests page so download progress updates without manual reload.', { default: true }),
                 { id: 'downloadsPollIntervalSeconds', prop: 'DownloadsPollIntervalSeconds', type: 'number', min: 30, max: 300, default: 30, label: 'Poll Interval (seconds)',
@@ -624,7 +624,7 @@ JEAdmin.define({
                     ]
                 },
                 T('activityFeedOwnOnlyForNonAdmins', 'ActivityFeedOwnOnlyForNonAdmins', 'Non-admins only see their own activity',
-                    'When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators still see everyone.')
+                    'When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators and Trusted users still see everyone.')
             ]
         },
         'pages-leaving-soon': {
@@ -681,6 +681,26 @@ JEAdmin.define({
                 { id: 'activeStreamsEnabled', prop: 'ActiveStreamsEnabled', type: 'toggle', main: true, label: 'Active Streams Header Widget',
                   desc: 'Adds a live stream counter to the header. Click it to open a panel showing who is currently playing, what they\'re watching, playback state, progress, and transcoding details. By default the widget is only visible to admin accounts.' },
                 { id: 'activeStreamsAllUsers', prop: 'ActiveStreamsAllUsers', type: 'toggle', label: 'Show widget to non-admins' }
+            ]
+        },
+        'extras-trusted': {
+            title: 'Trusted Users', icon: 'verified_user',
+            items: [
+                { type: 'custom', html:
+                  '<details id="trustedUsersDetails" class="jea-group" open>' +
+                    '<summary>Trusted users <span id="trustedUsersCount">(none)</span></summary>' +
+                    '<div class="jea-group-body">' +
+                      '<div class="fieldDescription" style="margin-bottom: 0.8em;">Non-admin users you trust with what is otherwise admin-only, without making them administrators. A trusted user gets:' +
+                      '<ul style="margin: 0.5em 0 0.5em 1.2em; padding: 0;">' +
+                        '<li><strong>Active Streams:</strong> the header widget and live sessions, even with <em>Show widget to non-admins</em> off.</li>' +
+                        '<li><strong>Activity Feed:</strong> everyone\'s activity, even with <em>Non-admins only see their own activity</em> on.</li>' +
+                        '<li><strong>Download History:</strong> the History section, even with <em>Restrict Download History to Admins</em> on.</li>' +
+                      '</ul>' +
+                      'Everything else stays admin-only.</div>' +
+                      '<div id="trustedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div>' +
+                    '</div>' +
+                  '</details>' +
+                  '<input id="trustedUsers" type="hidden" value=""/>' }
             ]
         },
         'extras-links': {

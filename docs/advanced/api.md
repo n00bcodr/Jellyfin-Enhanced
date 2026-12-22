@@ -1972,10 +1972,11 @@ Read now-playing sessions or send an administrator message to sessions with usab
 |---|---|---|
 | **Active Streams Header Widget** | `false` | `ActiveStreamsEnabled`; disabled sessions/broadcast return `503`. |
 | **Show widget to non-admins** | `false` | `ActiveStreamsAllUsers`; allows viewer session reads, otherwise `403`. |
+| **Trusted users** | `""` | `TrustedUsers`, comma-separated user ids (dashes optional). A listed non-admin may read `active-streams/sessions`, sees everyone's Activity Feed entries when `ActivityFeedOwnOnlyForNonAdmins` is on, and gets Download History when `DownloadsHistoryAdminOnly` is on; other non-admins still get `403` or the restricted view. The list is never sent to browsers: the bootstrap carries only `ActiveStreamsAllowed` for the signed-in user. |
 
 | Method | Path | Access | Contract |
 |---|---|---|---|
-| GET | `active-streams/sessions` | Administrator, or authenticated with viewer setting enabled | Bare now-playing session array. |
+| GET | `active-streams/sessions` | Administrator, a user on the Trusted users list, or any authenticated user when the viewer setting is enabled | Bare now-playing session array. |
 | POST | `active-streams/broadcast` | Administrator | `{Header,Text,TimeoutMs}` → `{sent,skipped,errors}`. |
 | GET | `proxy/avatar` | Authenticated | Query `path` → cached raster image bytes. |
 | GET | `items/by-providers` | Authenticated | Query provider dictionary and optional `types` → one matching GUID the caller can see. |

@@ -543,7 +543,8 @@ Administrator settings under **Pages** (the final two controls are under **Extra
 | **Use Custom Tabs** | Off | External tab delivery (`ActivityFeedUseCustomTabs`); requires Custom Tabs. |
 | **Add the Custom Tabs entry for me** | Off | Entry management (`ActivityFeedAutoCreateCustomTab`). |
 | **Active Streams Header Widget** | Off | Enables the active-session data gate (`ActiveStreamsEnabled`). |
-| **Show widget to non-admins** | Off | Additionally required for non-admin session access (`ActiveStreamsAllUsers`). |
+| **Show widget to non-admins** | Off | Lets every non-admin read sessions (`ActiveStreamsAllUsers`). |
+| **Trusted users** | None | Non-admin users who also get Active Streams without it being open to everyone, everyone's entries in the Activity Feed when it is limited to each user's own, and Download History when it is restricted to admins (`TrustedUsers`). |
 
 `ActivityFeedCustomTabJeOwned=false` is internal ownership bookkeeping. The feed's session section shares the endpoint's gates even when the header widget itself is not mounted.
 

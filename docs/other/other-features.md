@@ -84,7 +84,7 @@ Customize the dashboard, login screen, and user-preferences menu with these opti
 
     The user Activity Feed is a separate feature under [**Pages** → **Activity Feed**](../open-in-jellyfin.md?tab=pages&card=activity-feed). See [Enhanced Features](../enhanced/enhanced-features.md) and [Enhanced Settings](../enhanced/enhanced-settings.md) for its watch, favorite, review, and page-delivery controls. Dashboard icon coloring does not change that feed.
 
-    Its Active Streams section needs the stream-widget switch and, for non-admins, the viewer-access switch. It polls every 15 seconds while its container and document are visible. The header widget described below refreshes on demand.
+    Its Active Streams section needs the stream-widget switch and, for non-admins, the viewer-access switch or a place on the Trusted users list. It polls every 15 seconds while its container and document are visible. The header widget described below refreshes on demand.
 
 ### Colored Activity Icons
 
@@ -260,7 +260,7 @@ Every option and default is in [Other settings → Active Streams Widget](other-
 
 !!! note "Non-admin session visibility"
 
-    **Show widget to non-admins** exposes other users' current titles, names, clients, devices, and playback information. It does not apply the historical Activity Feed's library-access filtering. IP addresses and broadcasting remain admin-only.
+    **Show widget to non-admins**, and a place on the **Trusted users** list for the users named there, expose other users' current titles, names, clients, devices, and playback information. It does not apply the historical Activity Feed's library-access filtering. IP addresses and broadcasting remain admin-only.
 
 #### Broadcast messages
 

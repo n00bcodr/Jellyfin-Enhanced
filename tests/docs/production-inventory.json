@@ -7599,6 +7599,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "TrustedUsers",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": "string.Empty",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "ActivityFeedEnabled",
       "type": "bool",
       "initializer": null,
@@ -11691,7 +11699,7 @@
   "counts": {
     "files": 574,
     "routes": 248,
-    "configuration_properties": 816,
+    "configuration_properties": 817,
     "storage_references": 93,
     "scheduled_tasks": 17,
     "locales": 33

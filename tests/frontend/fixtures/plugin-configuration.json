@@ -511,6 +511,7 @@
   "CustomPluginLinks": "",
   "ActiveStreamsEnabled": false,
   "ActiveStreamsAllUsers": false,
+  "TrustedUsers": "",
   "ActivityFeedEnabled": false,
   "ActivityFeedShowWatched": true,
   "ActivityFeedShowFavorited": true,

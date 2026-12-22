@@ -106,6 +106,8 @@
                 }
                 document.querySelector('#jellyseerrImportBlockedUsers').value = config.JellyseerrImportBlockedUsers || '';
                 loadBlockedUsersList(config.JellyseerrImportBlockedUsers || '');
+                document.querySelector('#trustedUsers').value = config.TrustedUsers || '';
+                loadTrustedUsersList(config.TrustedUsers || '');
                 document.querySelector('#watchlistMemoryRetentionDays').value = config.WatchlistMemoryRetentionDays || 365;
                 document.querySelector('#seerrScanDebounceSeconds').value = config.SeerrScanDebounceSeconds || 60;
                 document.querySelector('#bookmarksUsePluginPages').checked = config.BookmarksUsePluginPages === true;

@@ -488,11 +488,13 @@
     };
 
     // ── Visibility check ─────────────────────────────────────────────────────
-    // Admins always see it. Non-admins only if ActiveStreamsAllUsers is enabled.
+    // Admins always see it. Non-admins see it when ActiveStreamsAllUsers is on, or
+    // when the server's per-user answer (bootstrap ActiveStreamsAllowed, from the
+    // admin's allow list) says they may.
     const isVisible = () => {
         const isAdmin = JE?.helpers?.isAdmin() === true;
         if (isAdmin) return true;
-        return JE?.pluginConfig?.ActiveStreamsAllUsers === true;
+        return JE?.pluginConfig?.ActiveStreamsAllUsers === true || JE?.activeStreamsAllowed === true;
     };
 
     // The page-load bootstrap's copy of the session list is used for the first

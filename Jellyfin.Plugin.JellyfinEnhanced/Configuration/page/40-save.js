@@ -161,6 +161,8 @@
             saveAutoMovieChoice(config);
             syncBlockedUsersToHiddenInput();
             config.JellyseerrImportBlockedUsers = document.querySelector('#jellyseerrImportBlockedUsers').value || '';
+            syncTrustedUsersToHiddenInput();
+            config.TrustedUsers = document.querySelector('#trustedUsers').value || '';
             const retentionDays = parseInt(document.querySelector('#watchlistMemoryRetentionDays').value);
             config.WatchlistMemoryRetentionDays = isNaN(retentionDays) || retentionDays < 1 ? 365 : Math.min(retentionDays, 3650);
             const seerrScanDebounce = parseInt(document.querySelector('#seerrScanDebounceSeconds').value);

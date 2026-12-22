@@ -579,7 +579,7 @@ See recently watched, favorited, and reviewed titles across the server, with an 
 
 Admin [**Pages → Activity Feed**](../open-in-jellyfin.md?tab=pages&card=activity-feed); every option and default is in [Enhanced settings → Activity Feed](enhanced-settings.md#activity-feed).
 
-The live section also requires admin [**Extras → Active Streams → Active Streams Header Widget**](../open-in-jellyfin.md?tab=extras&card=active-streams). Non-admins need **Show widget to non-admins**.
+The live section also requires admin [**Extras → Active Streams → Active Streams Header Widget**](../open-in-jellyfin.md?tab=extras&card=active-streams). Non-admins need **Show widget to non-admins** or a place on the **Trusted users** list.
 
 ??? info "Activity collection, access, and refresh"
 

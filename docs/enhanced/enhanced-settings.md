@@ -660,7 +660,7 @@ All settings below are admin server settings, with no personal-panel counterpart
 | **Show recently watched** | On | Collects and shows qualifying stopped or completed playback. |
 | **Show recently favorited** | On | Collects and shows favorites. Unfavoriting removes the saved entry. |
 | **Show recently reviewed** | On | Includes reviews from the current User Reviews store. |
-| **Non-admins only see their own activity** | Off | Regular users only see their own watched, favorited and reviewed entries; administrators still see everyone. |
+| **Non-admins only see their own activity** | Off | Regular users only see their own watched, favorited and reviewed entries; administrators and Trusted users still see everyone. |
 | **Show Active Streams section** | On | Adds live sessions when the separate Active Streams feature and viewer permissions allow them. |
 | **Add Activity as a native Home tab** | Off | Adds the built-in Activity Home tab. |
 | **Use Plugin Pages** | Off | Exposes Activity through Plugin Pages. |
@@ -673,6 +673,7 @@ For the live section, also configure these admin server settings under [**Extras
 | --- | --- | --- |
 | **Active Streams Header Widget** | Off | Enables the header widget and live-session data used by the feed. |
 | **Show widget to non-admins** | Off | Permits authenticated non-admins to read live sessions. |
+| **Trusted users** | None | Non-admin users who also get Active Streams without it being open to everyone, everyone's entries in the Activity Feed when it is limited to each user's own, and Download History when it is restricted to admins (`TrustedUsers`). |
 
 Stored watched/favorite/review entries respect viewer library access. Active Streams has separate access rules and can show sessions for items outside a viewer's library access. See [Other settings](../other/other-settings.md) for the widget's full behavior.
 

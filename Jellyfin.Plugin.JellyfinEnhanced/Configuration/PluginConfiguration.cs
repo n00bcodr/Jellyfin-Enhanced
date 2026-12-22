@@ -407,6 +407,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             CustomPluginLinks = "";
             ActiveStreamsEnabled = false;
             ActiveStreamsAllUsers = false;
+            TrustedUsers = string.Empty;
             ActivityFeedEnabled = false;
             ActivityFeedShowWatched = true;
             ActivityFeedShowFavorited = true;
@@ -1322,6 +1323,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string CustomPluginLinks { get; set; }
         public bool ActiveStreamsEnabled { get; set; }
         public bool ActiveStreamsAllUsers { get; set; }
+
+        /// <summary>
+        /// Non-admin users the admin trusts with what is otherwise admin-only, without making them
+        /// administrators: comma-separated Jellyfin user ids (dashes optional), the same shape as
+        /// <see cref="JellyseerrImportBlockedUsers"/>. Read through <see cref="IsTrustedUser"/>.
+        /// Today: Active Streams, everyone's Activity Feed entries, Download History.
+        /// </summary>
+        public string TrustedUsers { get; set; } = string.Empty;
+
+        /// <summary>Whether <paramref name="userId"/> is on the <see cref="TrustedUsers"/> list.</summary>
+        public bool IsTrustedUser(Guid userId)
+            => userId != Guid.Empty
+               && Helpers.Jellyseerr.JellyseerrUserImportHelper.GetBlockedUserIds(TrustedUsers).Contains(userId.ToString("N"));
 
         // Activity Feed Settings -- server-wide "recent activity" tab (recently
         // watched, favorited, reviewed). Each entry is filtered per-viewer by

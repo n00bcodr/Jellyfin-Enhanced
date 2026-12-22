@@ -346,7 +346,7 @@ These are admin (server) settings:
 | **Filter Downloads by User Requests** | On | Filters non-admin queue/history results to titles they requested through Seerr. Administrators bypass it. |
 | **Show Seerr Issues Section** | Off | Adds Issues when Seerr is enabled. |
 | **Show Download History Section** | On | Shows recent import/failure results. |
-| **Restrict Download History to Admins** | Off | Hides History from non-admins, enforced on the server. |
+| **Restrict Download History to Admins** | Off | Hides History from non-admins other than Trusted users, enforced on the server. |
 | **Add Requests as a native Home tab** | Off | Adds a Home tab without a companion plugin. |
 | **Use Plugin Pages for Requests** | Off | Uses the installed Plugin Pages integration. |
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |

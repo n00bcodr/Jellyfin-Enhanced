@@ -4994,6 +4994,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 UserId = authorizedUserId,
                 PublicConfig = BuildPublicConfig(config),
                 PrivateConfig = isAdmin ? BuildPrivateConfig(config) : null,
+                // Per-user answer the anonymous public config cannot carry: whether this
+                // user may read active-streams/sessions (the allow list is never sent).
+                ActiveStreamsAllowed = CanReadActiveSessions(config, isAdmin, userId.Value),
                 // Same name checks the client used to run against GET /Plugins.
                 HasCustomTabs = IsPluginInstalled("Custom Tabs"),
                 HasPluginPages = IsPluginInstalled("Plugin Pages"),
@@ -5026,7 +5029,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         ///   SpoilerBlurSeries    — GET spoiler-blur/series (the caller's own state)
         ///   SeerrUserStatus      — GET jellyseerr/user-status, when no Seerr lookup is needed
         ///   SeerrStatus          — GET jellyseerr/status, from the 30-second probe cache only
-        ///   ActiveStreamSessions — GET active-streams/sessions, admins or ActiveStreamsAllUsers
+        ///   ActiveStreamSessions — GET active-streams/sessions, admins, ActiveStreamsAllUsers or TrustedUsers
         ///   TagStripRevision     — the StripRevision POST tag-data answers carry (no endpoint of its
         ///                          own), null when the Spoiler Guard state could not be read
         /// </summary>
@@ -5066,7 +5069,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 }
             }
 
-            if (CanReadActiveSessions(config, isAdmin))
+            if (CanReadActiveSessions(config, isAdmin, userId))
             {
                 try
                 {
@@ -12614,8 +12617,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (config == null || !config.ActiveStreamsEnabled)
                 return StatusCode(503, "Active Streams is not enabled.");
 
-            // Non-admins only allowed if ActiveStreamsAllUsers is on
-            if (!IsAdminUser() && !config.ActiveStreamsAllUsers)
+            // Non-admins need ActiveStreamsAllUsers or a place on the allow list
+            if (!CanReadActiveSessions(config, IsAdminUser(), UserHelper.GetCurrentUserId(User) ?? Guid.Empty))
                 return Forbid();
 
             try
@@ -12631,11 +12634,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         /// <summary>
         /// Whether the caller may read the active-streams session list: the feature
-        /// is on and the caller is an admin or ActiveStreamsAllUsers is set. The same
-        /// gate GetActiveSessions applies, for the bootstrap payload.
+        /// is on and the caller is an admin, ActiveStreamsAllUsers is set, or the caller
+        /// is on TrustedUsers. The same gate GetActiveSessions applies,
+        /// for the bootstrap payload.
         /// </summary>
-        private static bool CanReadActiveSessions(Configuration.PluginConfiguration config, bool isAdmin)
-            => config.ActiveStreamsEnabled && (isAdmin || config.ActiveStreamsAllUsers);
+        private static bool CanReadActiveSessions(Configuration.PluginConfiguration config, bool isAdmin, Guid userId)
+            => config.ActiveStreamsEnabled
+               && (isAdmin || config.ActiveStreamsAllUsers || config.IsTrustedUser(userId));
 
         /// <summary>
         /// The now-playing sessions as GET active-streams/sessions returns them
@@ -13330,7 +13335,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             if (!config.DownloadsShowHistory)
                 return Ok(new { items = new List<object>(), totalPages = 0, visible = false });
 
-            if (config.DownloadsHistoryAdminOnly && !IsAdminUser())
+            if (config.DownloadsHistoryAdminOnly && !IsAdminUser()
+                && !config.IsTrustedUser(UserHelper.GetCurrentUserId(User) ?? Guid.Empty))
                 return Ok(new { items = new List<object>(), totalPages = 0, visible = false });
 
             var (blocked, allowedRequests) = await GetAllowedRequestsForCurrentUserAsync(config);

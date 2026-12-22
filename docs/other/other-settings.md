@@ -117,7 +117,7 @@ Use the user Activity Feed to see activity separately from dashboard icon colori
 
 !!! note "Active Streams section requirements"
 
-    Enable **Enable Activity Feed**, **Show Active Streams section**, and **Active Streams Header Widget**. Non-admin viewers also need **Show widget to non-admins**.
+    Enable **Enable Activity Feed**, **Show Active Streams section**, and **Active Streams Header Widget**. Non-admin viewers also need **Show widget to non-admins** or a place on **Trusted users**.
 
 ??? info "How it works"
 
@@ -135,6 +135,7 @@ See who is watching and open their current session details from Jellyfin's heade
 |---|---|---|
 | **Active Streams Header Widget** | Off | Adds a header counter and a sessions panel. Administrators have access by default. |
 | **Show widget to non-admins** | Off | Allows signed-in non-admin users to read current sessions when the widget is enabled. |
+| **Trusted users** | None | Non-admin users who also get Active Streams without it being open to everyone, everyone's entries in the Activity Feed when it is limited to each user's own, and Download History when it is restricted to admins (`TrustedUsers`). |
 
 !!! note "What non-admin viewers can see"
 
