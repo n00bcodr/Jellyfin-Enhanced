@@ -434,6 +434,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             DownloadsFilterByUserRequests = true;
             DownloadsShowHistory = true;
             DownloadsHistoryAdminOnly = false;
+            DownloadsTabBadgeEnabled = false;
+            DownloadsTabBadgeAccent = false;
 
             // Calendar Page Settings (Sonarr/Radarr Releases)
             CalendarPageEnabled = false;
@@ -1393,6 +1395,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ShowDownloadsInRequests { get; set; }
         public bool DownloadsFilterByUserRequests { get; set; }
         public bool DownloadsShowHistory { get; set; }
+        /// <summary>Shows the number of requests waiting for approval on the Requests tab, to people who can approve (#1181).</summary>
+        public bool DownloadsTabBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsTabBadgeAccent { get; set; }
         public bool DownloadsHistoryAdminOnly { get; set; }
 
         // Calendar Page Settings (Sonarr/Radarr Releases)

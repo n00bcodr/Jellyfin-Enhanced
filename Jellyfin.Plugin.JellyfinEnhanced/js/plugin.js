@@ -1577,6 +1577,15 @@
         'recommendations': { needed: pageRule('recommendations') },
         'requests-page-entry': { needed: entryRule('requests-page') },
         'requests-page': { needed: pageRule('requests-page') },
+        // Counts waiting requests on the Home tab strip before the tab is opened, so it loads at boot,
+        // and only while the admin has turned it on for a Requests tab that exists.
+        'requests-tab-badge': {
+            needed: () => {
+                const c = JE.pluginConfig || {};
+                return c.DownloadsPageEnabled === true && c.DownloadsTabBadgeEnabled === true
+                    && (c.DownloadsUseNativeTab === true || c.DownloadsUseCustomTabs === true);
+            }
+        },
         'calendar-page-entry': { needed: entryRule('calendar-page') },
         'calendar-page': { needed: pageRule('calendar-page') },
         // Only ever pulled in by the pages that name it in "after" (js/component-groups.json).

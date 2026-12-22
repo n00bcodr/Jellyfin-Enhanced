@@ -347,6 +347,8 @@ These are admin (server) settings:
 | **Show Seerr Issues Section** | Off | Adds Issues when Seerr is enabled. |
 | **Show Download History Section** | On | Shows recent import/failure results. |
 | **Restrict Download History to Admins** | Off | Hides History from non-admins other than Trusted users, enforced on the server. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when **Filter Downloads by User Requests** is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
 | **Add Requests as a native Home tab** | Off | Adds a Home tab without a companion plugin. |
 | **Use Plugin Pages for Requests** | Off | Uses the installed Plugin Pages integration. |
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |

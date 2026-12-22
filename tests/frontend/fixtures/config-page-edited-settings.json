@@ -98,6 +98,8 @@
   "DownloadsPageShowIssues",
   "DownloadsPollIntervalSeconds",
   "DownloadsShowHistory",
+  "DownloadsTabBadgeAccent",
+  "DownloadsTabBadgeEnabled",
   "DownloadsUseNativeTab",
   "DownloadsUsePluginPages",
   "ElsewhereCustomBrandingImageUrl",

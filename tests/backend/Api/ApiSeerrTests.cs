@@ -1854,4 +1854,97 @@ public class ApiSeerrTests
         string?[] expectedLists = gate == "history-admin-only" ? ["27"] : gate == "history-trusted" ? ["27", "27"] : [];
         Assert.Equal(expectedLists, RequestListUsers(f));
     }
+
+    // #1181: the Requests tab badge. Only people who can approve get a number, from Seerr's own count.
+    private static SeerrFixture PendingCountSeerr(JellyseerrPermission permissions, Func<HttpResponseMessage>? count = null)
+    {
+        JellyfinEnhancedController.ClearUserCaches();
+        var f = new SeerrFixture { Permissions = permissions };
+        f.Plugin.Plugin.Configuration.DownloadsPageEnabled = true;
+        f.Plugin.Plugin.Configuration.DownloadsTabBadgeEnabled = true;
+        f.Plugin.Plugin.Configuration.DownloadsFilterByUserRequests = false;
+        f.Reply = request => request.RequestUri!.AbsolutePath == "/api/v1/request/count"
+            ? (count?.Invoke() ?? IntegrationTransport.Response("{\"total\":40,\"pending\":7,\"approved\":3}"))
+            : IntegrationTransport.Response("{}", 404);
+        return f;
+    }
+
+    private static (bool? CanApprove, int? Count) PendingCount(IActionResult result)
+    {
+        var json = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+        var count = json.GetProperty("count");
+        var can = json.GetProperty("canApprove");
+        return (can.ValueKind == JsonValueKind.Null ? null : can.GetBoolean(), count.ValueKind == JsonValueKind.Null ? null : count.GetInt32());
+    }
+
+    // A manager who is not a Jellyfin admin only gets the number while the Requests page would list every request for them.
+    [Theory]
+    [InlineData(JellyseerrPermission.MANAGE_REQUESTS, false, false, true, 7)]
+    [InlineData(JellyseerrPermission.ADMIN, false, false, true, 7)]
+    [InlineData(JellyseerrPermission.REQUEST, true, true, true, 7)]
+    [InlineData(JellyseerrPermission.MANAGE_REQUESTS, false, true, false, 0)]
+    [InlineData(JellyseerrPermission.REQUEST, false, false, false, 0)]
+    [InlineData(JellyseerrPermission.REQUEST_VIEW, false, false, false, 0)]
+    public async Task PendingCountIsOnlyForPeopleWhoCanApprove(JellyseerrPermission permissions, bool jellyfinAdmin, bool filterByUserRequests, bool canApprove, int count)
+    {
+        using var f = PendingCountSeerr(permissions);
+        f.Plugin.Plugin.Configuration.DownloadsFilterByUserRequests = filterByUserRequests;
+        Assert.Equal(((bool?)canApprove, (int?)count), PendingCount(await f.NewController(f.UserId, admin: jellyfinAdmin).GetPendingRequestCount()));
+        // Someone who cannot approve costs Seerr nothing.
+        Assert.Equal(canApprove ? 1 : 0, f.Calls.Count(c => c.Path == "/api/v1/request/count"));
+    }
+
+    [Fact]
+    public async Task PendingCountIsOffUnlessTheAdminTurnedItOn()
+    {
+        using var f = PendingCountSeerr(JellyseerrPermission.MANAGE_REQUESTS);
+        f.Plugin.Plugin.Configuration.DownloadsTabBadgeEnabled = false;
+        Assert.Equal(((bool?)false, (int?)0), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+        Assert.DoesNotContain(f.Calls, c => c.Path == "/api/v1/request/count");
+    }
+
+    [Fact]
+    public async Task PendingCountIsUnknownNotZeroWhenSeerrIsDown()
+    {
+        using var f = PendingCountSeerr(JellyseerrPermission.MANAGE_REQUESTS, () => IntegrationTransport.Response("{\"message\":\"down\"}", 500));
+        Assert.Equal(((bool?)true, (int?)null), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+    }
+
+    [Fact]
+    public async Task PendingCountIsKeptBrieflyForEveryApproverAndDroppedWithTheUserCaches()
+    {
+        var pending = 7;
+        using var f = PendingCountSeerr(JellyseerrPermission.MANAGE_REQUESTS, () => IntegrationTransport.Response("{\"pending\":" + pending + "}"));
+        Assert.Equal(((bool?)true, (int?)7), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+        pending = 9;
+        Assert.Equal(((bool?)true, (int?)7), PendingCount(await f.NewController(f.OtherUserId).GetPendingRequestCount()));
+        Assert.Single(f.Calls, c => c.Path == "/api/v1/request/count");
+        JellyfinEnhancedController.ClearUserCaches();
+        Assert.Equal(((bool?)true, (int?)9), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+    }
+
+    [Fact]
+    public async Task PendingCountIsUnknownNotNoWhenTheSeerrUserCannotBeFound()
+    {
+        using var f = PendingCountSeerr(JellyseerrPermission.MANAGE_REQUESTS);
+        Assert.Equal(((bool?)null, (int?)0), PendingCount(await f.NewController(Guid.NewGuid()).GetPendingRequestCount()));
+        Assert.DoesNotContain(f.Calls, c => c.Path == "/api/v1/request/count");
+    }
+
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("decline")]
+    public async Task ApprovingOrDecliningDropsTheKeptCountSoTheBadgeRecountsAtOnce(string action)
+    {
+        var pending = 7;
+        using var f = PendingCountSeerr(JellyseerrPermission.MANAGE_REQUESTS, () => IntegrationTransport.Response("{\"pending\":" + pending + "}"));
+        var baseReply = f.Reply;
+        f.Reply = request => request.RequestUri!.AbsolutePath == $"/api/v1/request/5/{action}" ? IntegrationTransport.Response("{}") : baseReply(request);
+        Assert.Equal(((bool?)true, (int?)7), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+        pending = 6;
+        var controller = f.NewController(f.UserId);
+        controller.Request.Path = $"/JellyfinEnhanced/arr/requests/5/{action}";
+        Assert.Equal(200, Status(await controller.ActOnRequest(5)));
+        Assert.Equal(((bool?)true, (int?)6), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
+    }
 }

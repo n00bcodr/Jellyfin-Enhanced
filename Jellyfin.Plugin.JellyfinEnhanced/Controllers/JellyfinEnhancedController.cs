@@ -914,6 +914,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 _userCache.Clear();
             }
 
+            // A changed Seerr address or key must not keep answering with the old server's count.
+            InvalidatePendingRequestCount();
+
             lock (_userIdCacheLock)
             {
                 _userIdCache.Clear();
@@ -4830,6 +4833,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.DownloadsFilterByUserRequests,
                 config.DownloadsShowHistory,
                 config.DownloadsHistoryAdminOnly,
+                config.DownloadsTabBadgeEnabled,
+                config.DownloadsTabBadgeAccent,
 
                 // Calendar Page Settings
                 config.CalendarPageEnabled,
@@ -13535,6 +13540,120 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             };
         }
 
+        // Seerr's pending count is the same for everyone who may see it, so one short-lived copy
+        // serves every approver's badge poll instead of one upstream call each.
+        private static (int Count, DateTime At)? _pendingRequestCountCache;
+        private static readonly object _pendingRequestCountLock = new();
+        private static long _pendingRequestCountGeneration;
+
+        /// <summary>Drops the kept pending count, so the next badge poll asks Seerr again.</summary>
+        private static void InvalidatePendingRequestCount()
+        {
+            lock (_pendingRequestCountLock)
+            {
+                Interlocked.Increment(ref _pendingRequestCountGeneration);
+                _pendingRequestCountCache = null;
+            }
+        }
+        private static readonly TimeSpan _pendingRequestCountTtl = TimeSpan.FromSeconds(20);
+
+        /// <summary>
+        /// Number of requests waiting for approval, for the badge on the Requests tab (#1181).
+        /// Only people who can approve (Jellyfin admins, Seerr Admin or Manage Requests) get a
+        /// number; everyone else gets <c>canApprove: false</c> with 0, so the client stops asking.
+        /// A Seerr that cannot be reached answers <c>count: null</c>, which the badge treats as
+        /// "unknown" and leaves as it was.
+        /// </summary>
+        [HttpGet("arr/requests/pending-count")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [Authorize]
+        public async Task<IActionResult> GetPendingRequestCount()
+        {
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null)
+                return StatusCode(500, "Plugin configuration not available");
+
+            if (!config.DownloadsPageEnabled || !config.DownloadsTabBadgeEnabled
+                || string.IsNullOrWhiteSpace(config.JellyseerrUrls) || string.IsNullOrWhiteSpace(config.JellyseerrApiKey))
+            {
+                return Ok(new { canApprove = (bool?)false, count = 0 });
+            }
+
+            var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString();
+            if (string.IsNullOrEmpty(jellyfinUserId))
+                return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
+
+            var jellyseerrUser = await GetJellyseerrUser(jellyfinUserId, allowAutoImport: false);
+            // No Seerr user: not linked, or the lookup failed just now. Unknown, so the client may try again a few times.
+            if (jellyseerrUser == null)
+                return Ok(new { canApprove = (bool?)null, count = 0 });
+            var canApprove = IsAdminUser() || JellyseerrPermissionHelper.HasAnyPermission(
+                jellyseerrUser.Permissions,
+                JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_REQUESTS);
+            // The number is Seerr's total. The Requests page shows a manager only what their view permission and
+            // the Downloads filter allow, and drops what a rating limit hides: for those users the total would
+            // not match the list and would reveal what the limit hides, so they get no badge.
+            if (canApprove && !IsAdminUser())
+            {
+                var seesAll = !config.DownloadsFilterByUserRequests && JellyseerrPermissionHelper.HasAnyPermission(
+                    jellyseerrUser.Permissions,
+                    JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_REQUESTS | JellyseerrPermission.REQUEST_VIEW);
+                if (!seesAll || _parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _, _requestUsers.Get))
+                    canApprove = false;
+            }
+            if (!canApprove)
+                return Ok(new { canApprove = (bool?)false, count = 0 });
+
+            lock (_pendingRequestCountLock)
+            {
+                if (_pendingRequestCountCache is { } hit && DateTime.UtcNow - hit.At < _pendingRequestCountTtl)
+                    return Ok(new { canApprove = (bool?)true, count = (int?)hit.Count });
+            }
+
+            // A config save during the call clears the cache: the old server's number must not be stored after it.
+            var generation = Interlocked.Read(ref _pendingRequestCountGeneration);
+            var client = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(u => u.Trim().TrimEnd('/'))
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+            foreach (var url in urls)
+            {
+                var uri = $"{url}/api/v1/request/count";
+                try
+                {
+                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, config.JellyseerrApiKey);
+                    using var response = await client.SendAsync(request, HttpContext.RequestAborted);
+                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, uri);
+                    if (error != null || json == null)
+                    {
+                        _logger.Warning($"Seerr request count failed at {url}: status={error?.HttpStatus} - {error?.Message}");
+                        continue;
+                    }
+                    var pending = JObject.Parse(json)["pending"]?.Value<int?>();
+                    if (pending == null)
+                        continue;
+                    var count = Math.Max(0, pending.Value);
+                    lock (_pendingRequestCountLock)
+                    {
+                        if (Interlocked.Read(ref _pendingRequestCountGeneration) == generation)
+                            _pendingRequestCountCache = (count, DateTime.UtcNow);
+                    }
+                    return Ok(new { canApprove = (bool?)true, count = (int?)count });
+                }
+                catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"Seerr request count threw at {url}: {ex.Message}");
+                }
+            }
+
+            return Ok(new { canApprove = (bool?)true, count = (int?)null });
+        }
+
         [HttpGet("arr/requests")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]
@@ -14298,6 +14417,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     IsAdminUser() ? error.ToAdminResponseShape() : error.ToResponseShape());
             }
 
+            InvalidatePendingRequestCount();
             return Ok(new { success = true });
         }
 
@@ -14419,6 +14539,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             }
 
             _logger.Info($"[Request-Removal] Request {requestId} removed by {ResolveUserDisplay(jellyfinUserId)} ({(isOwner ? "owner" : "manager")})");
+            InvalidatePendingRequestCount();
             return Ok(new { success = true });
         }
 

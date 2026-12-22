@@ -561,6 +561,10 @@ Admin settings under [**Pages** → **Requests Page**](../open-in-jellyfin.md?ta
 
     Polling stops when you leave the standalone page or switch away from its native Home or Custom Tabs tab. With Plugin Pages, it can continue after navigation until you reload or close the browser page. Hidden browser tabs are skipped. An issue-read HTTP 403 suppresses repeated issue polling while the permission-denied state persists. Updates refresh sections in place; cached upstream state can still be stale.
 
+### Pending count badge
+
+With **Show Pending Count on the Requests Tab** on, people who can approve requests see how many are waiting as a number on the Requests tab (and on its header link, or inside the header's More menu with a dot on More when the header is full). **Colour the Requests Tab While Requests Are Waiting** also tints the tab. It disappears at zero. See [Seerr settings](seerr-settings.md#show-downloads-section) for who sees it.
+
 ### Usage
 
 #### Access Requests Page

@@ -470,6 +470,13 @@
             ]
         },
         {
+            "id": "requests-tab-badge",
+            "note": "The pending-approval count on the Requests tab. It has to run on Home before the tab is opened, so it loads at boot, only while the admin has switched it on.",
+            "modules": [
+                "arr/requests/requests-tab-badge.js"
+            ]
+        },
+        {
             "id": "calendar-page-entry",
             "note": "The Calendar page's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
             "modules": [

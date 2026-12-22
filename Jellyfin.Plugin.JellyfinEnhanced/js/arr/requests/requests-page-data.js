@@ -241,6 +241,8 @@
       state.requestsTotalPages = data.totalPages || 1;
       state.canApproveRequests = data.canApproveRequests === true;
       state.requestsError = false;
+      // The Requests tab badge counts the same pending list; let it recount after any change here.
+      document.dispatchEvent(new CustomEvent('je:requests-changed'));
 
       return data;
     } catch (error) {

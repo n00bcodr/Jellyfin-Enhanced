@@ -1271,6 +1271,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-tab-badge.js",
+      "category": "js"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/search/arr-search-core.js",
       "category": "js"
     },
@@ -4258,6 +4262,16 @@
       "method": "GetDownloadHistory",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
       "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/pending-count",
+      "method": "GetPendingRequestCount",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
         "Authorize"
       ]
     },
@@ -7787,6 +7801,22 @@
       "type": "bool",
       "initializer": null,
       "constructor_assignment": "true",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -11697,9 +11727,9 @@
     }
   ],
   "counts": {
-    "files": 574,
-    "routes": 248,
-    "configuration_properties": 817,
+    "files": 575,
+    "routes": 249,
+    "configuration_properties": 819,
     "storage_references": 93,
     "scheduled_tasks": 17,
     "locales": 33

@@ -488,6 +488,8 @@
     "leavingsoon_tomorrow": "Leaves tomorrow",
     "leavingsoon_in_days": "Leaves in {days}d",
     "leavingsoon_one_version": "Version",
+    "requests_pending_badge_label": "{count} pending requests",
+    "requests_pending_badge_label_one": "{count} pending request",
     "leavingsoon_requests_title": "Removal requests waiting ({count})",
     "leavingsoon_my_requests": "Your removal requests",
     "leavingsoon_requested_by": "Requested by {name}",
