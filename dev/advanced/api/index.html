@@ -7069,6 +7069,11 @@ filter's shape, or not offered on that page.</p>
 <td><code>false</code></td>
 <td><code>ActiveStreamsAllUsers</code>; allows viewer session reads, otherwise <code>403</code>.</td>
 </tr>
+<tr>
+<td><strong>Trusted users</strong></td>
+<td><code>""</code></td>
+<td><code>TrustedUsers</code>, comma-separated user ids (dashes optional). A listed non-admin may read <code>active-streams/sessions</code>, sees everyone's Activity Feed entries when <code>ActivityFeedOwnOnlyForNonAdmins</code> is on, and gets Download History when <code>DownloadsHistoryAdminOnly</code> is on; other non-admins still get <code>403</code> or the restricted view. The list is never sent to browsers: the bootstrap carries only <code>ActiveStreamsAllowed</code> for the signed-in user.</td>
+</tr>
 </tbody>
 </table>
 <table>
@@ -7084,7 +7089,7 @@ filter's shape, or not offered on that page.</p>
 <tr>
 <td>GET</td>
 <td><code>active-streams/sessions</code></td>
-<td>Administrator, or authenticated with viewer setting enabled</td>
+<td>Administrator, a user on the Trusted users list, or any authenticated user when the viewer setting is enabled</td>
 <td>Bare now-playing session array.</td>
 </tr>
 <tr>
