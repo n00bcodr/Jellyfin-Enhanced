@@ -102,13 +102,15 @@
 
   <!--
     Older TV engines (LG webOS 6 and older, Tizen 5.5; issue #931) cannot parse ES2020+ syntax in the client
-    scripts. When Node and the npm dev dependencies are installed (npm ci at the repository root), the build
-    lowers js/ with scripts/lower-client-js.mjs and embeds the result under the original resource names, line for
-    line. Without them the original scripts are embedded, as before, with a warning.
-    JeLowerClientScripts=false skips it; =required fails the build instead of warning (release builds).
+    scripts. In Release builds, when Node and the npm dev dependencies are installed (npm ci at the repository
+    root), the build lowers js/ with scripts/lower-client-js.mjs and embeds the result under the original resource
+    names, line for line. Without them the original scripts are embedded, as before, with a warning. Debug builds
+    embed the scripts as written. JeLowerClientScripts=true lowers in any configuration, =false never,
+    =required lowers or fails the build (use it for releases).
   -->
   <PropertyGroup>
-    <JeLowerClientScripts Condition="'$(JeLowerClientScripts)' == ''">auto</JeLowerClientScripts>
+    <JeLowerClientScripts Condition="'$(JeLowerClientScripts)' == '' and '$(Configuration)' == 'Release'">auto</JeLowerClientScripts>
+    <JeLowerClientScripts Condition="'$(JeLowerClientScripts)' == ''">false</JeLowerClientScripts>
     <JeRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/..'))/</JeRepositoryRoot>
   </PropertyGroup>
 
@@ -117,8 +119,8 @@
       <Output TaskParameter="ExitCode" PropertyName="_JeNodeExitCode" />
     </Exec>
     <PropertyGroup>
-      <JeLoweredScriptsDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)lowered-js/</JeLoweredScriptsDir>
-      <_JeCanLower Condition="'$(_JeNodeExitCode)' == '0' and Exists('$(JeRepositoryRoot)node_modules/@babel/preset-env/package.json')">true</_JeCanLower>
+      <JeLoweredScriptsDir>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(IntermediateOutputPath), lowered-js))</JeLoweredScriptsDir>
+      <_JeCanLower Condition="'$(_JeNodeExitCode)' == '0' and Exists('$(JeRepositoryRoot)node_modules/@babel/plugin-transform-optional-chaining/package.json')">true</_JeCanLower>
     </PropertyGroup>
     <Error Condition="'$(_JeCanLower)' != 'true' and '$(JeLowerClientScripts)' == 'required'" Text="JeLowerClientScripts=required, but Node or the npm dev dependencies are missing (run npm ci at the repository root)." />
     <Warning Condition="'$(_JeCanLower)' != 'true'" Text="Client scripts are not lowered for older TV engines (no Node or npm dev dependencies; run npm ci at the repository root). They will not load on LG webOS 6 and older." />

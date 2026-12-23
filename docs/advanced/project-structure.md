@@ -757,7 +757,7 @@ Repository-root files support development, documentation and release metadata:
 | `README.md`, `CONTRIBUTING.md` | Project overview and contribution/build/check guidance. |
 | `mkdocs.yml`, `docs/` | Navigation, enabled extensions and site content. The docs are built with Zensical, which reads `mkdocs.yml`, so the file keeps its name. Documentation is separate from embedded plugin resources. |
 | `manifest.json` | Release/plugin catalog metadata; distinct from the component manifest and generated-asset manifest. |
-| `package.json`, `package-lock.json` | Test tooling/dependencies; production client bundling is performed by C#, without an npm bundler. |
+| `package.json`, `package-lock.json` | Test tooling/dependencies, plus the four Babel plugins Release builds use to lower the client scripts for older TV engines (`scripts/lower-client-js.mjs`, line for line). Production client bundling is still performed by C#, without an npm bundler. |
 | `css/ratings.css`, `images/mdblist-logos/` | Rating color-table input and MDBList logo sources. |
 | `LICENSE`, `SECURITY.md` | License and security-reporting policy. |
 | `.gitattributes`, `.gitignore`, `.pre-commit-config.yaml`, `.vscode/settings.json` | Repository/editor conventions and local checks. |

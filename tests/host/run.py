@@ -131,7 +131,9 @@ def run(output, browser=False):
             report["resolved_image"] = pull(IMAGE)
             print("Building the plugin", flush=True)
             result = subprocess.run(["dotnet", "build", str(ROOT / "Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj"),
-                "-c", "Release", "--artifacts-path", str(temp / "build")],
+                "-c", "Release", "--artifacts-path", str(temp / "build"),
+                # Old-engine lowering must run here, so the host checks exercise what a release ships.
+                "-p:JeLowerClientScripts=required"],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             (output / "build.log").write_text(result.stdout)
             assert result.returncode == 0, f"Build failed: {output / 'build.log'}"

@@ -2,7 +2,7 @@
 // LG webOS 6 (Chromium 79) and Tizen 5.5 (Chromium 69). They cannot parse ES2020+ syntax (`?.`, `??`,
 // `??=`, numeric separators), and one such token stops a whole file from running (issue #931).
 //
-// Babel rewrites only that syntax (preset-env, targets below) with retainLines, so every statement
+// Babel rewrites only that syntax (four plugins, listed below) with retainLines, so every statement
 // stays on its original line. The bundle's line-identity source map (Services/ClientScriptBundle.cs)
 // and stack traces therefore still point at the right line of the original file. Each output is
 // checked: it parses as ES2019, it has the original line count, and every string literal and
@@ -20,7 +20,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Oldest engine the lowered scripts must parse in (Tizen 5.5). */
+/** Oldest engine the lowered scripts are meant for (Tizen 5.5); ES2019 syntax parses from Chromium 66 on. */
 export const TARGET_CHROME = '69';
 
 /** Folders that hold no client code. Same list as tests/frontend/core-no-regexp-lookbehind.test.mjs. */
@@ -69,7 +69,14 @@ function lineIdentityError(acorn, code, lowered) {
 export function lowerClientScripts(srcDir, outDir) {
     const babel = require('@babel/core');
     const acorn = require('acorn');
-    const presetEnv = require.resolve('@babel/preset-env');
+    // Only the ES2020+ syntax this code base uses (preset-env would pull in browser data with licenses
+    // outside dependency-review's allow list). Anything else ES2020+ fails the ES2019 check below.
+    const plugins = [
+        '@babel/plugin-transform-optional-chaining',
+        '@babel/plugin-transform-nullish-coalescing-operator',
+        '@babel/plugin-transform-logical-assignment-operators',
+        '@babel/plugin-transform-numeric-separator',
+    ].map((name) => require.resolve(name));
     const failures = [];
     let lowered = 0;
     const files = scripts(srcDir);
@@ -82,7 +89,9 @@ export function lowerClientScripts(srcDir, outDir) {
                 filename: rel, babelrc: false, configFile: false, sourceType: 'script',
                 retainLines: true, comments: true, compact: false,
                 generatorOpts: { jsescOption: { minimal: true } },   // keep "…", "★" as written
-                presets: [[presetEnv, { targets: { chrome: TARGET_CHROME }, modules: false, bugfixes: true }]],
+                plugins,
+                // `x == null` instead of `x === null || x === void 0`: only document.all tells them apart.
+                assumptions: { noDocumentAll: true },
             }).code;
             out = out.replace(/\n*$/, '') + code.match(/\n*$/)[0];   // Babel normalises the trailing newlines
             lowered++;
