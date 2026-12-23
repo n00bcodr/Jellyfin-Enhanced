@@ -1814,5 +1814,7 @@
     "tv_clip_next": "تریلر بعدی",
     "tv_clip_auto_next": "بعدی خودکار",
     "tv_clip_pause": "توقف",
-    "tv_clip_other": "انتخاب تریلر دیگر"
+    "tv_clip_other": "انتخاب تریلر دیگر",
+    "requests_pending_badge_label": "{count} درخواست در انتظار",
+    "requests_pending_badge_label_one": "{count} درخواست در انتظار"
 }

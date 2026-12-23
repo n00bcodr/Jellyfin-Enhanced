@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Bande-annonce suivante",
     "tv_clip_auto_next": "Suivant auto",
     "tv_clip_pause": "Pause",
-    "tv_clip_other": "Sélectionner une autre bande-annonce"
+    "tv_clip_other": "Sélectionner une autre bande-annonce",
+    "requests_pending_badge_label": "{count} demandes en attente",
+    "requests_pending_badge_label_one": "{count} demande en attente"
 }

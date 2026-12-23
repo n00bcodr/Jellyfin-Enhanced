@@ -1814,5 +1814,7 @@
     "tv_clip_previous": "Előző előzetes",
     "tv_clip_next": "Következő előzetes",
     "tv_clip_auto_next": "Automatikus továbblépés",
-    "tv_clip_other": "Válassz másik előzetest"
+    "tv_clip_other": "Válassz másik előzetest",
+    "requests_pending_badge_label": "{count} függőben lévő kérés",
+    "requests_pending_badge_label_one": "{count} függőben lévő kérés"
 }

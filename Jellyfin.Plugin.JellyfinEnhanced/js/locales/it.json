@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Trailer successivo",
     "tv_clip_auto_next": "Successivo automatico",
     "tv_clip_pause": "Pausa",
-    "tv_clip_other": "Seleziona un altro trailer"
+    "tv_clip_other": "Seleziona un altro trailer",
+    "requests_pending_badge_label": "{count} richieste in sospeso",
+    "requests_pending_badge_label_one": "{count} richiesta in sospeso"
 }

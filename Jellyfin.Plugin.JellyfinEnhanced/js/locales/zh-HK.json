@@ -1814,5 +1814,7 @@
     "tv_clip_next": "下一則預告片",
     "tv_clip_auto_next": "自動播放下一個",
     "tv_clip_pause": "暫停",
-    "tv_clip_other": "選擇另一則預告片"
+    "tv_clip_other": "選擇另一則預告片",
+    "requests_pending_badge_label": "{count} 個待處理請求",
+    "requests_pending_badge_label_one": "{count} 個待處理請求"
 }

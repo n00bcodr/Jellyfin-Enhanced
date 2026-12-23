@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Nästa trailer",
     "tv_clip_auto_next": "Automatiskt nästa",
     "tv_clip_pause": "Pausa",
-    "tv_clip_other": "Välj en annan trailer"
+    "tv_clip_other": "Välj en annan trailer",
+    "requests_pending_badge_label": "{count} väntande förfrågningar",
+    "requests_pending_badge_label_one": "{count} väntande förfrågan"
 }
