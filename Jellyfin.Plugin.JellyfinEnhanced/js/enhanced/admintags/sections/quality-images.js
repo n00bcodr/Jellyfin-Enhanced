@@ -7,7 +7,8 @@
  * administrator only); nothing here is a configuration field. Replacing or
  * removing an image can be undone from the bar at the bottom. The tags are
  * grouped by the category the server gives them (resolution, dynamic range,
- * video codec ...), each group collapsible; until the administrator asks for
+ * video codec ...), each group
+ * collapsed until it is opened or a search finds something in it; until the administrator asks for
  * all of them, only the common tags and those with an image show. The filter
  * always searches every tag.
  */
@@ -43,15 +44,15 @@
 
     /**
      * Each page view's state: the labels the server listed (null until it answers), a filter, whether every tag
-     * shows and which groups are collapsed.
-     * @type {WeakMap<Object, {labels: Array<{Label: string, Slug: string, Category?: string, Rank?: number|null, Version: string|null, Width: number|null, Height: number|null}>|null, failed: boolean, filter: string, limits: Object|null, busy: Set<string>, showAll: boolean, closed: Set<string>}>}
+     * shows and which groups were opened.
+     * @type {WeakMap<Object, {labels: Array<{Label: string, Slug: string, Category?: string, Rank?: number|null, Version: string|null, Width: number|null, Height: number|null}>|null, failed: boolean, filter: string, limits: Object|null, busy: Set<string>, showAll: boolean, opened: Set<string>}>}
      */
     const states = new WeakMap();
 
     /** @param {Object} ctx @returns {ReturnType<typeof states.get> & {}} */
     const stateOf = (ctx) => {
         let state = states.get(ctx);
-        if (!state) states.set(ctx, state = { labels: null, failed: false, filter: '', limits: null, busy: new Set(), showAll: false, closed: new Set() });
+        if (!state) states.set(ctx, state = { labels: null, failed: false, filter: '', limits: null, busy: new Set(), showAll: false, opened: new Set() });
         return state;
     };
 
@@ -336,11 +337,11 @@
             details.className = 'je-qti-group';
             details.dataset.qtiGroup = group.key;
             // A search opens every group it found something in.
-            details.open = !!filter || !state.closed.has(group.key);
+            details.open = !!filter || state.opened.has(group.key);
             details.addEventListener('toggle', () => {
                 if (filter) return;
-                if (details.open) state.closed.delete(group.key);
-                else state.closed.add(group.key);
+                if (details.open) state.opened.add(group.key);
+                else state.opened.delete(group.key);
             });
             const summary = document.createElement('summary');
             summary.className = 'je-qti-group-toggle';

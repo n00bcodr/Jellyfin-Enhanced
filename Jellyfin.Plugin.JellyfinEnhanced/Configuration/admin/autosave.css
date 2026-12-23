@@ -14,10 +14,10 @@
 }
 .je-changes-icon.material-icons {
     flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 18px;
-    background: rgba(74, 222, 128, 0.16); color: #4ade80;
+    background: rgba(74, 222, 128, 0.16); color: var(--je-good-text, #4ade80);
 }
 .je-changes-warn { border-color: rgba(251, 191, 36, 0.45); }
-.je-changes-warn .je-changes-icon.material-icons { background: rgba(251, 191, 36, 0.16); color: #fbbf24; }
+.je-changes-warn .je-changes-icon.material-icons { background: rgba(251, 191, 36, 0.16); color: var(--je-warn-text, #fbbf24); }
 .je-changes-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; overflow-wrap: anywhere; }
 .je-changes-text span { font-size: 0.85em; opacity: 0.7; }
 .je-changes-warn .je-changes-text span { opacity: 1; }
@@ -26,7 +26,7 @@
     border: 2px solid var(--primary-accent-color, #00a4dc);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-accent-color, #00a4dc) 18%, transparent), 0 14px 36px rgba(0, 0, 0, 0.65);
 }
-.je-changes-stack .je-changes-card.je-changes-warn { border-color: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.18), 0 14px 36px rgba(0, 0, 0, 0.65); }
+.je-changes-stack .je-changes-card.je-changes-warn { border-color: var(--je-warn-text, #fbbf24); box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.18), 0 14px 36px rgba(0, 0, 0, 0.65); }
 /* The time left before the card shrinks. */
 .je-changes-timing::after {
     content: ''; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 3px; border-radius: 2px;
@@ -43,7 +43,7 @@
 
 .je-changes-btn {
     flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    font: inherit; font-weight: 600; color: var(--primary-accent-color, #00a4dc);
+    font: inherit; font-weight: 600; color: var(--je-link-color);
     background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 6px 11px; cursor: pointer;
 }
 .je-changes-btn:hover, .je-changes-btn:focus-visible { background: rgba(127, 127, 127, 0.18); }
@@ -67,7 +67,7 @@
 .je-changes-panel > footer > span { opacity: 0.6; }
 #jePanelHeld .je-changes-text { flex: 1 1 calc(100% - 45px); }
 #jePanelHeld > .je-changes-card { flex-wrap: wrap; justify-content: flex-end; max-width: none; margin: 10px; box-shadow: none; background: rgba(251, 191, 36, 0.08); }
-#jePanelProblem { margin: 10px 14px 0; color: #fbbf24; }
+#jePanelProblem { margin: 10px 14px 0; color: var(--je-warn-text, #fbbf24); }
 #jeChangesList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .je-changes-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 10px; padding: 10px 14px; }
 .je-changes-row:hover, .je-changes-row:focus-within { background: rgba(127, 127, 127, 0.1); }

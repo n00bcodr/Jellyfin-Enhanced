@@ -8,7 +8,10 @@
             _jeSaveTimer = null;
             _jeShown = null;
             checkInstalledPlugins();
-            return ApiClient.getPluginConfiguration(pluginId).then(async (config) => {
+            return ApiClient.getPluginConfiguration(pluginId).then(async (stored) => {
+                // Changes left waiting for Apply are shown over what is stored.
+                const kept = jeKept();
+                const config = kept ? { ...stored, ...kept.values } : stored;
                 CUSTOM_TAB_MANAGED_ENTRIES.forEach(function(entry) {
                     _jeCustomTabOwnedCache[entry.ownedKey] = config[entry.ownedKey] === true;
                 });
@@ -23,7 +26,7 @@
 
                 // Load all other settings
                 document.querySelector('#maintenanceModeEnabled').checked = config.MaintenanceModeEnabled || false;
-                document.querySelector('#maintenanceModeEnabled').dataset.jeLoaded = String(config.MaintenanceModeEnabled === true);
+                document.querySelector('#maintenanceModeEnabled').dataset.jeLoaded = String(stored.MaintenanceModeEnabled === true);
                 document.querySelector('#maintenanceModeMessage').value = config.MaintenanceModeMessage || '';
                 document.querySelector('#maintenanceModeNotificationMessage').value = config.MaintenanceModeNotificationMessage || '';
                 document.querySelector('#maintenanceModeDurationMinutes').value = config.MaintenanceModeDurationMinutes || 0;
@@ -374,7 +377,7 @@
 
                 Dashboard.hideLoadingMsg();
                 // Lists still loading keep their stored values, so this is already what the page would save.
-                await jeBaseline(config);
+                await jeBaseline(stored, kept);
             }).catch((err) => {
                 console.error('[JE] Could not load the settings:', err);
                 Dashboard.hideLoadingMsg();

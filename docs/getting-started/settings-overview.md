@@ -20,7 +20,7 @@ There is no Save button. Switches and lists save as soon as you change them, and
 - **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
 - If someone else changed the same setting in the meantime, you are asked before it is overwritten.
 
-Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list.
+Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list. If you follow a link to another page while something is waiting, you are asked first. If you leave another way, such as with the Back button, the changes are still waiting when you return, until you close or reload Jellyfin.
 
 The list is forgotten when the page is reloaded. Undo restores the setting only: anything the change already caused, such as a request sent or a file written, stays.
 

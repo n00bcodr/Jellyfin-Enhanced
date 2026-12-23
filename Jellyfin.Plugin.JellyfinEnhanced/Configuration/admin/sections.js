@@ -701,7 +701,7 @@ JEAdmin.define({
                         '<li><strong>Download History:</strong> the History section, even with <em>Restrict Download History to Admins</em> on.</li>' +
                       '</ul>' +
                       'Everything else stays admin-only.</div>' +
-                      '<div id="trustedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div>' +
+                      '<div id="trustedUsersContainer" class="je-user-grid"><span class="je-loading-text">Loading users...</span></div>' +
                     '</div>' +
                   '</details>' +
                   '<input id="trustedUsers" type="hidden" value=""/>' }
@@ -773,7 +773,7 @@ JEAdmin.define({
                   desc: 'Disables all keyboard shortcuts, and hides the "Shortcuts" tab in the Enhanced Panel.' },
                 { type: 'note', html: '<strong>Users can customize their own settings from the Enhanced Panel:</strong> press <code>?</code> (default shortcut), long-press the profile picture in the top-right corner, use the "Jellyfin Enhanced" link in the sidebar, or open it from the playback controls menu (mobile only).' },
                 { type: 'html', html: '<div class="fieldDescription je-sc-help">Click a key, then press the new key combination (for example <kbd>Shift+A</kbd>). <b>Delete</b> disables the shortcut for every user, <b>Backspace</b> restores its default. Users can still change their own keys from their Enhanced Panel.</div>'
-                    + '<div id="shortcut-error-comment" style="display: none; color: #ff6b6b; margin-top:5px;"></div>'
+                    + '<div id="shortcut-error-comment" style="display: none; color: var(--je-bad-text); margin-top:5px;"></div>'
                     + '<div id="shortcut-grid"></div>' }
             ]
         }
@@ -1066,9 +1066,9 @@ JEAdmin.define({
         items: [
             { type: 'note', html: 'Automated TV show collection management and monitoring. Add one instance per Sonarr server.' },
             { type: 'custom', html: '<div id="sonarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addSonarrInstance" class="jea-btn" type="button">+ Add Sonarr instance</button>'
-                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addSonarrInstance" class="jea-btn je-arr-add" type="button">+ Add Sonarr instance</button>'
+                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="sonarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="sonarrMappingsValidationResult"></div>' }
         ]
@@ -1078,9 +1078,9 @@ JEAdmin.define({
         items: [
             { type: 'note', html: 'Automated movie collection management and monitoring. Add one instance per Radarr server.' },
             { type: 'custom', html: '<div id="radarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addRadarrInstance" class="jea-btn" type="button">+ Add Radarr instance</button>'
-                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addRadarrInstance" class="jea-btn je-arr-add" type="button">+ Add Radarr instance</button>'
+                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="radarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="radarrMappingsValidationResult"></div>' }
         ]

@@ -264,7 +264,7 @@
             var summaryDisabledSpan = createEl('span', {
                 className: 'arr-instance-summary-disabled',
                 textContent: '(disabled)',
-                style: 'color: #e5a00d; font-size: 0.85em; margin-right: 0.5em; display: ' + (initiallyEnabled ? 'none' : 'inline')
+                style: 'color: var(--je-warn-text); font-size: 0.85em; margin-right: 0.5em; display: ' + (initiallyEnabled ? 'none' : 'inline')
             });
             var summaryNameSpan = createEl('span', { className: 'arr-instance-summary-name', textContent: instance.Name || defaultName });
             var summaryUrlSpan = createEl('span', { className: 'arr-instance-summary-url', textContent: instance.Url || '' });
@@ -312,7 +312,7 @@
             var pathMappingsTextarea = createEl('textarea', { className: 'arr-instance-pathmappings jea-input', style: 'display:block; min-height: 4em; margin-top: 0.25em;', placeholder: 'jellyfin_path|arr_path (one per line)', 'aria-label': serviceName + ' path mappings' });
             pathMappingsTextarea.value = instance.PathMappings || '';
             var pathMappingsDesc = createEl('div', { className: 'fieldDescription', textContent: 'Only needed when Jellyfin sees this instance\'s media under different folders than ' + serviceName + ' does. Format: jellyfin_path|arr_path, one per line, for example ' + (type === 'sonarr' ? '/media/tv|/data/tv' : '/media/movies|/data/movies') + '. Used by download progress and import pickup (Search & Manage).' });
-            var pathMappingsError = createEl('div', { className: 'fieldDescription arr-instance-pathmappings-error', style: 'color: #e5a00d; white-space: pre-line; display: none;', 'aria-live': 'polite' });
+            var pathMappingsError = createEl('div', { className: 'fieldDescription arr-instance-pathmappings-error', style: 'color: var(--je-warn-text); white-space: pre-line; display: none;', 'aria-live': 'polite' });
             var pathMappingsContainer = createEl('div', { className: 'inputContainer', style: 'margin-top: 0.5em;' }, [pathMappingsLabel, pathMappingsTextarea, pathMappingsDesc, pathMappingsError]);
             function showPathMappingProblems() {
                 var problems = pathMappingProblems(pathMappingsTextarea.value);
@@ -828,7 +828,7 @@
                         }
                     } catch (parseErr) { /* not JSON, use default message */ }
                     picker.innerHTML = '';
-                    picker.appendChild(createEl('div', { className: 'fieldDescription', style: 'color:#ff6b6b;', textContent: message }));
+                    picker.appendChild(createEl('div', { className: 'fieldDescription', style: 'color:var(--je-bad-text);', textContent: message }));
                     console.warn('[JE] Seerr ' + type + ' settings import failed:', err);
                 });
             });

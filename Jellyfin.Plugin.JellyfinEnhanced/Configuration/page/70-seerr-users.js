@@ -388,7 +388,6 @@
                     const normalizedId = user.Id.replace(/-/g, '').toLowerCase();
                     const div = document.createElement('div');
                     div.className = 'checkboxContainer';
-                    div.style.marginBottom = '0.3em';
                     const label = document.createElement('label');
                     label.className = 'jea-toggle';
                     const checkbox = document.createElement('input');

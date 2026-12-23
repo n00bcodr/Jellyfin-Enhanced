@@ -499,7 +499,7 @@
             }
         })();
 
-        page.addEventListener('pageshow', jeReload);
+        page.addEventListener('pageshow', () => jeReload());
         // Enter in a field saves like leaving it does.
         form.addEventListener('submit', (e) => { e.preventDefault(); jeAutosave(); });
         resetAllUserSettingsBtn.addEventListener('click', resetAllUserSettings);

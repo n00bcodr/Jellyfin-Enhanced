@@ -402,13 +402,18 @@
             }
         };
         const setOpen = (open) => {
+            const was = nav.classList.contains('jea-open');
+            const inside = bar.contains(document.activeElement);
             nav.classList.toggle('jea-open', open);
             toggle.setAttribute('aria-expanded', String(open));
             lock(open);
+            if (open && !was) (bar.querySelector('.jellyfin-tab-button.active') || head.querySelector('button')).focus();
+            // The menu is hidden now, which would leave the keyboard nowhere.
+            else if (!open && was && inside) toggle.focus({ preventScroll: true });
         };
         backdrop.addEventListener('click', () => setOpen(false));
         head.querySelector('.jea-drawer-close').addEventListener('click', () => setOpen(false));
-        onDocument('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('jea-open')) setOpen(false); });
+        onDocument('keydown', (e) => { if (!nav.classList.contains('jea-open') || document.querySelector('.jea-dialog')) return; if (e.key === 'Escape') setOpen(false); else trapTab(e, bar); });
         // Leaving the phone layout (rotate, resize) must not leave the page locked.
         window.addEventListener('resize', () => { if (window.innerWidth > 900 && nav.classList.contains('jea-open')) setOpen(false); });
 
@@ -503,6 +508,19 @@
             .replace(/\r?\n/g, '<br>');
     }
 
+    // Keep Tab inside `root` while it covers the page.
+    function trapTab(e, root) {
+        if (e.key !== 'Tab') return;
+        const stops = [...root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+            .filter((el) => !el.disabled && el.tabIndex >= 0 && (!el.checkVisibility || el.checkVisibility()));
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement);
+        const edge = e.shiftKey ? 0 : stops.length - 1;
+        if (at !== edge && root.contains(document.activeElement)) return;
+        e.preventDefault();
+        stops[e.shiftKey ? stops.length - 1 : 0].focus();
+    }
+
     function dialog({ title, message, confirmLabel, cancelLabel, danger }) {
         return new Promise((resolve) => {
             const prev = document.activeElement;
@@ -514,7 +532,7 @@
                 + `<div class="jea-dialog-actions">${cancelLabel ? `<button type="button" class="jea-btn" data-r="0">${esc(cancelLabel)}</button>` : ''}`
                 + `<button type="button" class="jea-btn ${danger ? 'jea-btn-danger' : 'jea-btn-primary'}" data-r="1">${esc(confirmLabel || 'OK')}</button></div></div>`;
             const done = (v) => { document.removeEventListener('keydown', onKey, true); wrap.remove(); if (prev && prev.focus) prev.focus(); resolve(v); };
-            const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+            const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } else trapTab(e, wrap); };
             wrap.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-r]');
                 if (b) done(b.dataset.r === '1');
@@ -530,7 +548,7 @@
         const opts = typeof o === 'string' ? { message: o } : (o || {});
         return dialog({ title: opts.title, message: opts.message || opts.text }).then(() => { if (typeof opts.callback === 'function') opts.callback(); });
     };
-    const confirmBox = (message, title, danger) => dialog({ title: title || 'Please confirm', message, confirmLabel: 'Confirm', cancelLabel: 'Cancel', danger: !!danger });
+    const confirmBox = (message, title, danger, labels) => dialog({ title: title || 'Please confirm', message, confirmLabel: labels ? labels.yes : 'Confirm', cancelLabel: labels ? labels.no : 'Cancel', danger: !!danger });
 
     // ---- Packed columns that stay put ----
     // Each card is given a column once (shortest column first, when a tab is shown, resized, or leaves search/focus mode) and keeps it.

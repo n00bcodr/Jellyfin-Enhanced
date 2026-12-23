@@ -40,13 +40,70 @@
             form.addEventListener('change', () => { jeMarkSaved(); jeScheduleSave(); });
             setInterval(jeWatchForm, 1000);
 
+            /** Saving, waiting for Apply, refused, or still in a box that has not been left. */
+            function jeUnsaved() {
+                if (!form.isConnected || _jeSavedSnapshot === null) return false;
+                return !!_jeBusy || !!_jeHeld.length || !!_jeSaveTimer || !!_jeProblem || jeSnapshotFormState() !== _jeSavedSnapshot;
+            }
+
             window.addEventListener('beforeunload', (e) => {
-                if (!form.isConnected || _jeSavedSnapshot === null) return;
-                // Saving, waiting for Apply, refused, or still in a box that has not been left.
-                if (!_jeBusy && !_jeHeld.length && !_jeSaveTimer && !_jeProblem && jeSnapshotFormState() === _jeSavedSnapshot) return;
+                if (!jeUnsaved() && !jeKept()) return;
                 e.preventDefault();
                 e.returnValue = '';
             });
+
+            // Links to other pages of Jellyfin do not unload the document, so they are asked about here.
+            function jeLeavesPage(link) {
+                const url = new URL(link.href, location.href);
+                if (url.origin !== location.origin || url.pathname !== location.pathname || !url.hash.startsWith('#/')) return false;
+                const place = (hash) => { const [path, query] = hash.split('?'); return path + '?' + (new URLSearchParams(query).get('name') || ''); };
+                return place(url.hash) !== place(location.hash);
+            }
+
+            let _jeLeaving = '';      // 'asking' while a link waits for the answer, 'yes' while it is followed
+            async function jeLeave(link) {
+                const { hash } = new URL(link.href, location.href);
+                _jeLeaving = 'asking';
+                try {
+                    const saved = await jeAutosave();
+                    if (!saved || _jeHeld.length) {
+                        const lost = [_jeProblem]
+                            .concat(_jeHeld.length ? 'Not applied yet:<ul>' + _jeHeld.map((name) => '<li>' + jeLabel(name) + '</li>').join('') + '</ul>' : '')
+                            .filter(Boolean).join('<br>');
+                        if (!await JEAdmin.confirm(lost + 'Leaving discards this.', 'Leave without applying?', true, { yes: 'Leave', no: 'Stay' })) return;
+                        jeKeep([]);
+                        _jeHeld = [];
+                        _jeProblem = '';
+                        jeMarkSaved();
+                        jeRenderChanges();
+                    }
+                    _jeLeaving = 'yes';
+                    // jellyfin-web may have drawn the menu again while the question was open.
+                    if (link.isConnected) link.click();
+                    else location.hash = hash;
+                } finally {
+                    _jeLeaving = '';
+                }
+            }
+            JEAdmin.onDocument('click', (e) => {
+                const link = e.target.closest && e.target.closest('a[href]');
+                if (!link || _jeLeaving === 'yes' || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                if ((link.target && link.target !== '_self') || page.classList.contains('hide') || !jeLeavesPage(link)) return;
+                if (!_jeLeaving && !jeUnsaved()) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (!_jeLeaving) jeLeave(link);
+            }, true);
+
+            // Left by a button, a shortcut or Back, which cannot be asked about: say that the changes still wait.
+            let _jeAway = true;
+            setInterval(() => {
+                const away = !form.isConnected || page.classList.contains('hide');
+                if (away && !_jeAway && jeKept() && !document.querySelector('[data-je-config-page]:not(.hide)')) {
+                    window.Dashboard.alert('Jellyfin Enhanced: your changes are not applied yet. Open its settings again to apply or discard them.');
+                }
+                _jeAway = away;
+            }, 1000);
 
         const defaultShortcuts = [
             { Name: "OpenSearch", Key: "/", Label: "Open Search", Category: "Global" },
@@ -158,7 +215,7 @@
                         toggle.type = 'button';
                         toggle.className = 'je-sc-btn';
                         toggle.title = isDisabled ? 'Enable (restore default key)' : 'Disable for every user';
-                        toggle.innerHTML = '<span class="material-icons"' + (isDisabled ? ' style="color: #ff6b6b;"' : '') + '>block</span>';
+                        toggle.innerHTML = '<span class="material-icons"' + (isDisabled ? ' style="color: var(--je-bad-text);"' : '') + '>block</span>';
                         toggle.addEventListener('click', () => setShortcutOverride(def, isDisabled ? def.Key : ''));
                         left.appendChild(toggle);
                     }

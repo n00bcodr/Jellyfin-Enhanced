@@ -33,7 +33,7 @@ test('the list is grouped by category in stacking order, showing the common tags
   assert.deepEqual(shown[1].labels, ['Dolby Vision', 'HDR10+', 'HDR10', 'HDR', 'SDR']);
   assert.ok(shown.find((g) => g.key === 'audioInfo').labels.includes('DTS-HD HRA'), 'a tag with an image always shows');
   assert.ok(!slots().includes('8K') && !slots().includes('XVID') && !slots().includes('Rogue Cut'), 'rare tags wait for Show all');
-  assert.ok(shown.every((g) => g.open), 'groups start open');
+  assert.ok(shown.every((g) => !g.open), 'groups start collapsed');
   assert.match(shown[0].count, /^12 tags, 4 shown$/);
   assert.match(shown.find((g) => g.key === 'audioInfo').count, /^16 tags, 1 with an image, \d+ shown$/);
   assert.ok(slots().length < 40, `a short list: ${slots().length}`);
@@ -54,17 +54,18 @@ test('Show all lists every tag, and Show only common tags goes back', async t =>
   assert.ok(slots().length < 40);
 });
 
-test('a group folds and stays folded through a redraw; a search opens what it finds', async t => {
+test('groups are collapsed until opened, and an opened one stays open through a redraw; a search opens what it finds', async t => {
   const { h, card, groups, filter, all } = await open(t);
   const resolution = card().querySelector('[data-qti-group="resolution"]');
-  resolution.open = false;
+  resolution.open = true;
   resolution.dispatchEvent(new h.window.Event('toggle'));
   all().click();
-  assert.equal(groups().find((g) => g.key === 'resolution').open, false, 'still folded after Show all');
+  assert.equal(groups().find((g) => g.key === 'resolution').open, true, 'still open after Show all');
+  assert.equal(groups().filter((g) => g.open).length, 1, 'the others stay collapsed');
   filter('480');
   assert.deepEqual(groups().map((g) => [g.key, g.open, g.labels]), [['resolution', true, ['480p', '480i']]], 'the search covers every tag and opens its group');
   filter('');
-  assert.equal(groups().find((g) => g.key === 'resolution').open, false, 'the fold comes back with the full list');
+  assert.deepEqual(groups().filter((g) => g.open).map((g) => g.key), ['resolution'], 'what was open comes back with the full list');
 });
 
 test('the filter searches every tag, not only the common ones, and says when nothing matches', async t => {

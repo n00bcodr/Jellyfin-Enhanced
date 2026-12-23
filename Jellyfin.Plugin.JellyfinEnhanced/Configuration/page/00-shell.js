@@ -65,12 +65,61 @@
                     page.classList.add('je-dark-theme');
                 }
             }
+            // Dialogs, the history and the phone menu need a solid colour, but themes often give their menu a translucent
+            // one: lay it over the page's background. Not every theme names its accent as Jellyfin does either.
+            function _jeFollowTheme() {
+                _jeDetectTheme();
+                try {
+                    const root = getComputedStyle(document.documentElement);
+                    const own = root.getPropertyValue('--primary-accent-color').trim();
+                    const accent = ['--accentColor', '--jf-palette-primary-main'].find((name) => root.getPropertyValue(name).trim());
+                    if (!own && accent) page.style.setProperty('--primary-accent-color', 'var(' + accent + ')');
+                    else page.style.removeProperty('--primary-accent-color');
+
+                    const rgba = (color) => { const n = (color.match(/^rgba?\(([^)]+)\)/) || ['', ''])[1].split(/[ ,/]+/).map(Number); return n.length >= 3 && n.every(Number.isFinite) ? n : null; };
+                    const menu = document.querySelector('.MuiDrawer-paper');
+                    const over = menu && rgba(getComputedStyle(menu).backgroundColor);
+                    const under = rgba(root.backgroundColor);
+                    page.style.removeProperty('--jea-panel');
+                    if (!over || !under || over[3] === 0) return;
+                    const alpha = over[3] === undefined ? 1 : over[3];
+                    const solid = [0, 1, 2].map((i) => Math.round(over[i] * alpha + under[i] * (1 - alpha)));
+                    // Only when the panel's text stays readable on it.
+                    const sum = solid[0] + solid[1] + solid[2];
+                    if (page.classList.contains('je-light-theme') ? sum > 600 : sum < 240) page.style.setProperty('--jea-panel', 'rgb(' + solid.join(', ') + ')');
+                } catch (e) {
+                    console.warn('[JE] could not read the theme colours:', e);
+                }
+            }
+
+            // Where Jellyfin's fixed app bar ends and how tall this page's own header is: what sticks goes below them.
+            function _jeFollowBars() {
+                if (!page || !page.isConnected || page.classList.contains('hide')) return;
+                let bottom = 0;
+                document.querySelectorAll('.skinHeader, .MuiAppBar-root').forEach((bar) => {
+                    const box = bar.getBoundingClientRect();
+                    if (/fixed|sticky/.test(getComputedStyle(bar).position) && box.height > 0 && box.top <= 0) bottom = Math.max(bottom, Math.round(box.bottom));
+                });
+                const header = page.querySelector('.je-sticky-header');
+                page.style.setProperty('--jea-bar', bottom + 'px');
+                if (!header) return;
+                const box = header.getBoundingClientRect();
+                page.style.setProperty('--jea-head', Math.round(box.height) + 'px');
+                // From the header to Jellyfin's menu on one side and the window's edge on the other.
+                const menu = Array.from(document.querySelectorAll('.MuiDrawer-paper')).map((el) => el.getBoundingClientRect())
+                    .find((el) => el.width > 0 && el.left <= 0 && el.right > 0 && el.right <= box.left + 1);
+                page.style.setProperty('--jea-edge-left', Math.max(0, box.left - (menu ? menu.right : 0)) + 'px');
+                page.style.setProperty('--jea-edge-right', Math.max(0, document.documentElement.clientWidth - box.right) + 'px');
+            }
+            window.addEventListener('resize', _jeFollowBars);
+            page.addEventListener('pageshow', () => { _jeFollowTheme(); _jeFollowBars(); });
+
             // Next frame, before it paints (the page's first frame already has
             // the right theme classes): reading the computed background here, in
             // the middle of the page's insertion, forced an extra style pass.
-            requestAnimationFrame(_jeDetectTheme);
-            window.addEventListener('load', _jeDetectTheme);
-            setTimeout(_jeDetectTheme, 600);
+            requestAnimationFrame(() => { _jeFollowTheme(); _jeFollowBars(); });
+            window.addEventListener('load', _jeFollowTheme);
+            setTimeout(() => { _jeFollowTheme(); _jeFollowBars(); }, 600);
             const resetAllUserSettingsBtn = document.querySelector('#resetAllUserSettingsBtn');
 
             const shortcutGrid = document.getElementById('shortcut-grid');
@@ -247,7 +296,7 @@
                                 if (!parent) return;
                                 var fb = document.createElement('div');
                                 fb.className = 'je-docs-fallback';
-                                fb.style.cssText = 'padding: 24px; text-align: center; color: #ccc; font-size: 0.95em;';
+                                fb.style.cssText = 'padding: 24px; text-align: center; font-size: 0.95em;';
                                 var msg = document.createElement('div');
                                 msg.textContent = "Couldn't load the embedded documentation. Open it in a new tab instead:";
                                 msg.style.marginBottom = '12px';
@@ -326,7 +375,9 @@
             /** Scrolls a fieldset's top just below .je-sticky-header (sticky title/search/tab bar). */
             function jeScrollFieldsetIntoView(fieldset) {
                 const headerEl = document.querySelector('.je-sticky-header');
-                const offset = (headerEl ? headerEl.offsetHeight : 0) + 12;
+                // Desktop: the header is pinned below Jellyfin's app bar. On phones it scrolls away.
+                const pinned = headerEl && getComputedStyle(headerEl).position === 'sticky' ? parseFloat(getComputedStyle(headerEl).top) || 0 : 0;
+                const offset = pinned + (headerEl ? headerEl.offsetHeight : 0) + 12;
                 const targetY = window.scrollY + fieldset.getBoundingClientRect().top - offset;
                 window.scrollTo({ top: Math.max(0, targetY), behavior: 'smooth' });
             }
