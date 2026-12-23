@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Ďalší trailer",
     "tv_clip_auto_next": "Automaticky ďalší",
     "tv_clip_pause": "Pozastaviť",
-    "tv_clip_other": "Vyberte iný trailer"
+    "tv_clip_other": "Vyberte iný trailer",
+    "requests_pending_badge_label": "{count} čakajúcich žiadostí",
+    "requests_pending_badge_label_one": "{count} čakajúca žiadosť"
 }

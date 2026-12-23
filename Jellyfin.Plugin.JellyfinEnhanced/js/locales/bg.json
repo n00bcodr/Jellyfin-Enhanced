@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Следващ трейлър",
     "tv_clip_auto_next": "Автоматично следващ",
     "tv_clip_pause": "Пауза",
-    "tv_clip_other": "Изберете друг трейлър"
+    "tv_clip_other": "Изберете друг трейлър",
+    "requests_pending_badge_label": "{count} чакащи заявки",
+    "requests_pending_badge_label_one": "{count} чакаща заявка"
 }

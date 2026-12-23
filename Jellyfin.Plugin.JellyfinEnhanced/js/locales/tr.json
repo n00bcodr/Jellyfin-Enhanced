@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Sonraki fragman",
     "tv_clip_auto_next": "Otomatik sonraki",
     "tv_clip_pause": "Duraklat",
-    "tv_clip_other": "Başka bir fragman seçin"
+    "tv_clip_other": "Başka bir fragman seçin",
+    "requests_pending_badge_label": "{count} bekleyen istek",
+    "requests_pending_badge_label_one": "{count} bekleyen istek"
 }

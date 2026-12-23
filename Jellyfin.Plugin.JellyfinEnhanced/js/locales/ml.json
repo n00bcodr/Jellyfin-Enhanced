@@ -1814,5 +1814,7 @@
     "tv_clip_next": "അടുത്ത ട്രെയിലർ",
     "tv_clip_auto_next": "സ്വയം അടുത്തത്",
     "tv_clip_pause": "താൽക്കാലികമായി നിർത്തുക",
-    "tv_clip_other": "മറ്റൊരു ട്രെയിലർ തിരഞ്ഞെടുക്കുക"
+    "tv_clip_other": "മറ്റൊരു ട്രെയിലർ തിരഞ്ഞെടുക്കുക",
+    "requests_pending_badge_label": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥനകൾ",
+    "requests_pending_badge_label_one": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥന"
 }

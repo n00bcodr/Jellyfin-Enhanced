@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Volgende trailer",
     "tv_clip_auto_next": "Automatisch volgende",
     "tv_clip_pause": "Pauzeren",
-    "tv_clip_other": "Kies een andere trailer"
+    "tv_clip_other": "Kies een andere trailer",
+    "requests_pending_badge_label": "{count} openstaande verzoeken",
+    "requests_pending_badge_label_one": "{count} openstaand verzoek"
 }

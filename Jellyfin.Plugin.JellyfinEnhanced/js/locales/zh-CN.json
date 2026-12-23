@@ -1814,5 +1814,7 @@
     "tv_clip_next": "下一个预告片",
     "tv_clip_auto_next": "自动播放下一个",
     "tv_clip_pause": "暂停",
-    "tv_clip_other": "选择其他预告片"
+    "tv_clip_other": "选择其他预告片",
+    "requests_pending_badge_label": "{count} 个待处理请求",
+    "requests_pending_badge_label_one": "{count} 个待处理请求"
 }

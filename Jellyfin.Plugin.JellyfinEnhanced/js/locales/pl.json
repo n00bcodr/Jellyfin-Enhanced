@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Następny zwiastun",
     "tv_clip_auto_next": "Automatycznie dalej",
     "tv_clip_pause": "Pauza",
-    "tv_clip_other": "Wybierz inny zwiastun"
+    "tv_clip_other": "Wybierz inny zwiastun",
+    "requests_pending_badge_label": "{count} oczekujących próśb",
+    "requests_pending_badge_label_one": "{count} oczekująca prośba"
 }

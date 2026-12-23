@@ -1814,5 +1814,7 @@
     "tv_clip_next": "Järgmine treiler",
     "tv_clip_auto_next": "Automaatne järgmine",
     "tv_clip_pause": "Peata",
-    "tv_clip_other": "Vali teine treiler"
+    "tv_clip_other": "Vali teine treiler",
+    "requests_pending_badge_label": "{count} ootel taotlust",
+    "requests_pending_badge_label_one": "{count} ootel taotlus"
 }

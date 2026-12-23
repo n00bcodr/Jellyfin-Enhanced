@@ -1814,5 +1814,7 @@
     "tv_clip_next": "다음 예고편",
     "tv_clip_auto_next": "자동 다음",
     "tv_clip_pause": "일시정지",
-    "tv_clip_other": "다른 예고편 선택"
+    "tv_clip_other": "다른 예고편 선택",
+    "requests_pending_badge_label": "{count}개의 대기 중인 요청",
+    "requests_pending_badge_label_one": "{count}개의 대기 중인 요청"
 }

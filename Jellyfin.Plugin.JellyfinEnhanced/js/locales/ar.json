@@ -1814,5 +1814,7 @@
     "tv_clip_next": "المقطع الدعائي التالي",
     "tv_clip_auto_next": "التالي تلقائيًا",
     "tv_clip_pause": "إيقاف مؤقت",
-    "tv_clip_other": "اختر مقطعًا دعائيًا آخر"
+    "tv_clip_other": "اختر مقطعًا دعائيًا آخر",
+    "requests_pending_badge_label": "{count} طلبات قيد الانتظار",
+    "requests_pending_badge_label_one": "{count} طلب قيد الانتظار"
 }
