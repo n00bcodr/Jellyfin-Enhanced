@@ -47,7 +47,7 @@ const groupModules = id => rawGroups().find(group => group.id === id).modules;
 const manifest = manifestModules();
 const inManifestOrder = files => [...files].sort((a, b) => manifest.indexOf(a) - manifest.indexOf(b));
 /** The core modules the pages' start-up uses: navigation, session, lifecycle, the body observer, the UI kit, helpers. */
-const CORE = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'enhanced/helpers.js'];
+const CORE = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'core/page-chrome.js', 'enhanced/helpers.js'];
 const TITLES = { calendar_title: 'Kalender', requests_requests: 'Anfragen', hidden_content_manage_title: 'Versteckt', recommendations_title: 'Empfehlungen', bookmarks_library_title: 'Lesezeichen' };
 /** The other JE links already in the drawer: Hidden Content goes after Calendar, the Bookmarks library after Hidden Content. */
 const DRAWER = '<div class="mainDrawer-scrollContainer"><div class="jellyfinEnhancedSection"><h3 class="sidebarHeader">Jellyfin Enhanced</h3>'
@@ -162,7 +162,7 @@ test('stock Bookmarks: the library\'s CSS and stand-in load at boot, the library
   await until(() => boot.document.querySelector('.je-nav-bookmarks-item'), 'no Bookmarks link');
   click(boot, '.je-nav-bookmarks-item');
   await until(() => shows(boot).length === 1, 'the library did not show');
-  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry', 'bookmarks,bookmarks-library']);
+  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry', 'page-chrome,bookmarks,bookmarks-library']);
   assert.deepEqual(shows(boot), ['show:bookmarks']);
   // Loaded: the link opens it at once.
   click(boot, '.je-nav-bookmarks-item');
@@ -212,7 +212,7 @@ test('Recommendations: the stand-in loads at boot without the Seerr group; the l
   await until(() => boot.document.querySelector('.je-nav-recommendations-item'), 'no Recommendations link');
   click(boot, '.je-nav-recommendations-item');
   await until(() => shows(boot).length === 1, 'the page did not show');
-  assert.deepEqual(boot.asked.slice(1), ['seerr,seerr-discovery,recommendations']);
+  assert.deepEqual(boot.asked.slice(1), ['page-chrome,seerr,seerr-discovery,recommendations']);
 });
 
 test('a page delivered by Plugin Pages loads at boot and its stand-in adds nothing', async t => {
@@ -220,7 +220,7 @@ test('a page delivered by Plugin Pages loads at boot and its stand-in adds nothi
     data: id => ({ UserId: id, Version: '1.2.3', PublicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: true }, PrivateConfig: null,
       HasCustomTabs: false, HasPluginPages: true, UserSettings: { Settings: {} }, ComponentScripts: manifest, ComponentGroups: rawGroups() }) });
   await boot.booted();
-  assert.deepEqual(boot.asked, ['core,calendar-page-entry,calendar-page']);
+  assert.deepEqual(boot.asked, ['core,page-chrome,calendar-page-entry,calendar-page']);
   assert.deepEqual(boot.log.filter(entry => entry.startsWith('init:')), ['init:calendar']);
   assert.equal(boot.document.querySelector('.je-nav-calendar-item'), null, 'the stand-in did not add a link (the simulated page adds none)');
   assert.equal(boot.document.getElementById('je-calendar-styles'), null, 'nor the CSS (the page\'s own start-up does)');
@@ -237,7 +237,7 @@ test('a Bookmarks placeholder that becomes active (a Custom Tabs tab made by han
   assert.deepEqual(boot.asked, ['core,bookmarks-library-entry'], 'an inactive placeholder loads nothing');
   page.firstElementChild.classList.add('is-active');
   await until(() => boot.asked.length === 2, 'the active placeholder did not load the library');
-  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry', 'bookmarks,bookmarks-library']);
+  assert.deepEqual(boot.asked, ['core,bookmarks-library-entry', 'page-chrome,bookmarks,bookmarks-library']);
   assert.deepEqual(shows(boot), []);
   assert.deepEqual(plain(boot.plugin.loader.state()['bookmarks-library']), 'ready');
 });
@@ -268,7 +268,7 @@ test('Recommendations standalone: the Seerr group\'s stylesheets still load at b
   await until(() => boot.document.querySelector('.je-nav-recommendations-item'), 'no Recommendations link');
   click(boot, '.je-nav-recommendations-item');
   await until(() => shows(boot).length === 1, 'the page did not show');
-  assert.deepEqual(boot.asked.slice(1), ['seerr,seerr-discovery,recommendations']);
+  assert.deepEqual(boot.asked.slice(1), ['page-chrome,seerr,seerr-discovery,recommendations']);
   assert.deepEqual(styleIds(boot).filter(id => atBoot.includes(id)), atBoot);
   assert.equal(boot.document.querySelectorAll('#je-more-info-modal-styles').length, 1);
 });
@@ -292,7 +292,7 @@ test('Recommendations with the Plugin Pages plugin installed loads at boot with 
       HasCustomTabs: false, HasPluginPages: true, UserSettings: { Settings: {} }, ComponentScripts: manifest, ComponentGroups: rawGroups() }) });
   await boot.booted();
   // Recommendations is after seerr-discovery (#2's split), which the whole Seerr group held before.
-  assert.deepEqual(boot.asked, ['core,seerr-api,seerr-styles,seerr,seerr-discovery,recommendations-entry,recommendations']);
+  assert.deepEqual(boot.asked, ['core,page-chrome,seerr-api,seerr-styles,seerr,seerr-discovery,recommendations-entry,recommendations']);
   assert.ok(boot.plugin.recommendationsPage, 'the page is there for the Plugin Pages wrapper');
   assert.equal(boot.document.querySelector('.je-nav-recommendations-item'), null, 'the stand-in did not add a link (the simulated page adds none)');
 });

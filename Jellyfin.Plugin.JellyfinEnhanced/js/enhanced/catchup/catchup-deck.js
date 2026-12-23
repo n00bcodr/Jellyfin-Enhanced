@@ -231,7 +231,10 @@
   function mount(root, main) {
     const head = h('div', 'je-catchup-head');
     const headActions = h('div', 'je-catchup-headbtns');
-    head.append(h('div', 'je-catchup-title', tt('catchup_title', 'Catch Up')), headActions);
+    // The title every JE page shares (icon and name), above this page's narrow deck.
+    const title = JE.core.ui.pageTitle({ title: tt('catchup_title', 'Catch Up'), icon: 'style' });
+    title.classList.add('je-catchup-title');
+    head.append(title, headActions);
 
     const tabs = h('div', 'je-catchup-tabs');
     [['Movie', tt('catchup_tab_movies', 'Movies')], ['Series', tt('catchup_tab_shows', 'Shows')]].forEach(([mode, label]) => {

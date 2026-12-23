@@ -23,15 +23,15 @@
         "maxGzipBytes": 218000
       }
     },
-    "coreMaxRawBytes": 491000,
+    "coreMaxRawBytes": 492000,
     "allFeaturesOnMaxShareOfManifestRaw": 0.45,
     "groupMaxRawBytes": 279000
   },
   "measured": {
     "manifest": {
-      "modules": 214,
-      "rawBytes": 5891472,
-      "gzipBytes": 1417438
+      "modules": 216,
+      "rawBytes": 5986190,
+      "gzipBytes": 1443069
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -47,8 +47,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 2063324,
-        "gzipBytes": 520489
+        "rawBytes": 2077716,
+        "gzipBytes": 524612
       },
       "defaults": {
         "groups": [
@@ -56,8 +56,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 26,
-        "rawBytes": 517254,
-        "gzipBytes": 139380
+        "rawBytes": 518512,
+        "gzipBytes": 139702
       },
       "tagsOnly": {
         "groups": [
@@ -66,8 +66,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 46,
-        "rawBytes": 1633664,
-        "gzipBytes": 421091
+        "rawBytes": 1643981,
+        "gzipBytes": 423805
       },
       "standalonePages": {
         "groups": [
@@ -82,16 +82,16 @@
           "calendar-page-entry"
         ],
         "modules": 47,
-        "rawBytes": 918277,
-        "gzipBytes": 216710
+        "rawBytes": 922198,
+        "gzipBytes": 217737
       }
     },
-    "coreRawBytes": 490032,
+    "coreRawBytes": 491124,
     "largestOtherGroup": {
       "id": "player",
-      "rawBytes": 270878
+      "rawBytes": 271784
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3502
+    "allFeaturesOnShareOfManifestRaw": 0.3471
   },
   "history": [
     {
@@ -930,6 +930,104 @@
         "groupMaxRawBytes": 279000
       },
       "reason": "Core grows 2,628 bytes (487,404 -> 490,032) because the themer now looks themes up again when the skin changes at runtime, takes lists of candidate variables and loads the extra table on demand; the ceiling goes from 488,000 to 491,000 (about 0.2% headroom). The theme table itself is a group that no scenario loads, so no scenario limit changes."
+    },
+    {
+      "date": "2026-12-23",
+      "change": "native-tabs.js: a JE page reached by a reload keeps the borrowed library backdrop in front of the one Jellyfin painted for Home, so every JE page shows the same picture",
+      "measured": {
+        "manifest": {
+          "modules": 216,
+          "rawBytes": 5986190,
+          "gzipBytes": 1443069
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2077716,
+            "gzipBytes": 524612
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 518512,
+            "gzipBytes": 139702
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1643981,
+            "gzipBytes": 423805
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 922198,
+            "gzipBytes": 217737
+          }
+        },
+        "coreRawBytes": 491124,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 271784
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3471
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 519000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 218000
+          }
+        },
+        "coreMaxRawBytes": 492000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 279000
+      },
+      "reason": "Core grows 1,092 bytes (490,032 -> 491,124) over the last entry: earlier commits on main plus about 600 bytes in enhanced/native-tabs.js (lowerJellyfinBackdrops and a second observed node), which runs on Home for the native tabs and so stays in core. The ceiling goes from 491,000 to 492,000 (about 0.2% headroom, as before); every other limit is unchanged."
     }
   ]
 }

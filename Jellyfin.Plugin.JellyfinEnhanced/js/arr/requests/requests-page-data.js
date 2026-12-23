@@ -38,6 +38,8 @@
     historyPage: 1,
     historyTotalPages: 1,
     isLoading: false,
+    // A reload asked for with the title row's refresh button is running (drawn as a busy button).
+    refreshing: false,
     pollTimer: null,
     pageVisible: false,
     previousPage: null,

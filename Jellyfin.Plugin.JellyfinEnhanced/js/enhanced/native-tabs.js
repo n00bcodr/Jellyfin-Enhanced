@@ -666,6 +666,20 @@
      * While one of our pages is the active tab, borrow a random library
      * backdrop; take it away again once it no longer is.
      */
+    // A reload onto our page keeps Home's backdrop, whose z-index shows it over ours; lower it while we show.
+    function lowerJellyfinBackdrops(holder, lower) {
+        holder.querySelectorAll('.backdropImage:not(.je-backdrop)').forEach(function (el) {
+            var old = el.getAttribute('data-je-z');
+            if (lower && el.style.zIndex !== 'auto') {
+                if (old === null) el.setAttribute('data-je-z', el.style.zIndex);
+                el.style.zIndex = 'auto';
+            } else if (!lower && old !== null) {
+                el.style.zIndex = old;
+                el.removeAttribute('data-je-z');
+            }
+        });
+    }
+
     function syncBackdrop() {
         var bg = document.querySelector('.backgroundContainer');
         var holder = document.querySelector('.backdropContainer');
@@ -675,6 +689,7 @@
         // hidden Home page jellyfin-web keeps, on every DOM change there.
         var onOurPage = isOnHomePage() &&
             !!document.querySelector('#indexPage .tabContent.is-active .jellyfinenhanced, #indexPage .tabContent.is-active .sections.bookmarks');
+        lowerJellyfinBackdrops(holder, onOurPage);
         if (!onOurPage) {
             if (mine) {
                 mine.remove();
@@ -689,7 +704,9 @@
         // behind with its image gone, so withBackdrop alone says whether it shows.
         if (!backdropWatched) {
             backdropWatched = true;
-            new MutationObserver(syncBackdrop).observe(bg, { attributes: true, attributeFilter: ['class'] });
+            var mo = new MutationObserver(syncBackdrop);
+            mo.observe(bg, { attributes: true, attributeFilter: ['class'] });
+            mo.observe(holder, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
         }
         if (bg.classList.contains('withBackdrop')) return;
         var apply = function () {

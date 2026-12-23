@@ -9,7 +9,7 @@ function cards(t, { page = false } = {}) {
   const h = createHarness({ html: '<main id="out"></main><main id="je-downloads-container"></main>',
     JE: { pluginConfig: { ShowDownloadsInRequests: true, JellyseerrEnabled: false }, t: key => 'T:' + key, internals: { requestsPage: P }, cdn: { selfhst: p => '/fixtures/' + p } } });
   t.after(() => h.close());
-  h.load('core/ui-kit.js');
+  h.load('core/ui-kit.js'); h.load('core/page-chrome.js');
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.load('arr/requests/requests-page-render-helpers.js');
   h.load('arr/requests/requests-page-render-cards.js');

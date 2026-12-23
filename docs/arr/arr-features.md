@@ -518,7 +518,7 @@ Seerr request-list and issue permissions remain separate. For differences caused
 
 ### Refresh behavior
 
-Requests loads data when you open it, even with auto-refresh off. Use the refresh icon beside **Downloads** to reload all enabled sections.
+Requests loads data when you open it, even with auto-refresh off. Use the refresh button at the right of the **Requests** title to reload all enabled sections.
 
 ??? info "Polling and caching"
     Polling stops when you leave the standalone page or switch away from its native Home or Custom Tabs tab. With Plugin Pages, it can keep refreshing after you navigate away, until you reload or close the browser page. Hidden browser tabs are always skipped.

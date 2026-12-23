@@ -12,7 +12,7 @@ function cards(t) {
     JE: { pluginConfig: { JellyseerrEnabled: true, ShowDownloadsInRequests: false },
       internals: { requestsPage: P }, cdn: { selfhst: p => '/fixtures/' + p } } });
   t.after(() => h.close());
-  h.load('core/ui-kit.js');
+  h.load('core/ui-kit.js'); h.load('core/page-chrome.js');
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.load('arr/requests/requests-page-render-helpers.js');
   h.load('arr/requests/requests-page-render-cards.js');

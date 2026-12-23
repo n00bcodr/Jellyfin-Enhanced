@@ -50,7 +50,7 @@ test('the discovery sections are their own group, after seerr; the More Info mod
   const byId = new Map(groups.map(group => [group.id, group]));
   assert.deepEqual(byId.get('seerr-discovery').after, ['seerr']);
   assert.deepEqual(byId.get('seerr-more-info').after, ['seerr']);
-  assert.deepEqual(byId.get('recommendations').after, ['seerr', 'seerr-discovery', 'recommendations-entry']);
+  assert.deepEqual(byId.get('recommendations').after, ['page-chrome', 'seerr', 'seerr-discovery', 'recommendations-entry']);
 });
 
 test('a Movie details page, search and a plain list load seerr alone: no discovery sections, no More Info modal yet', async t => {

@@ -42,7 +42,7 @@ function setup(t, data, overview) {
     },
   });
   t.after(() => h.close());
-  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'extras/leavingsoon-page.js']) h.load(file);
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/page-chrome.js', 'extras/leavingsoon-page.js']) h.load(file);
   const settle = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   const $ = (sel) => h.document.querySelector(sel);
   const $$ = (sel) => Array.from(h.document.querySelectorAll(sel));

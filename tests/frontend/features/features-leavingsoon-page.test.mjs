@@ -25,7 +25,7 @@ function setup(t, data, { enabled = true } = {}) {
     },
   });
   t.after(() => h.close());
-  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'extras/leavingsoon-page.js']) h.load(file);
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/page-chrome.js', 'extras/leavingsoon-page.js']) h.load(file);
   const settle = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   const $ = (sel) => h.document.querySelector(sel);
   const $$ = (sel) => Array.from(h.document.querySelectorAll(sel));
@@ -54,7 +54,7 @@ test('the page lists what is leaving with a days-left chip and filters movies an
   assert.equal(chips[0], 'leavingsoon_in_days:5');
   assert.equal(chips[1], 'leavingsoon_tomorrow');
   assert.equal(chips[2], 'leavingsoon_soon');
-  assert.equal(h.$('.je-ls-count').textContent, '3 leavingsoon_items');
+  assert.equal(h.$('.je-page-count').textContent, '3 leavingsoon_items');
   assert.equal(h.$$('.je-ls-actions').length, 0, 'no admin actions for a user');
 
   const pill = (label) => h.$$('.je-ls-pill').find(b => b.textContent === label);
@@ -73,7 +73,7 @@ test('the header totals what will be freed, counting a season listed beside its 
   const h = setup(t, data);
   h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
   await h.settle();
-  assert.equal(h.$('.je-ls-count').textContent, '3 leavingsoon_items · leavingsoon_to_free:1.07 TB');
+  assert.equal(h.$('.je-page-count').textContent, '3 leavingsoon_items · leavingsoon_to_free:1.07 TB');
 });
 
 test('an empty list says nothing is leaving, and a page that is off registers nothing', async t => {

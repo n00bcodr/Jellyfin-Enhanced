@@ -82,20 +82,12 @@
         style.id = 'je-leavingsoon-styles';
         // Greys are rgba(128,128,128) so the page reads on dark and light themes alike; text inherits the theme's colour.
         style.textContent = `
-.je-ls { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
-.je-ls-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
-.je-ls-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.6em; font-weight: 500; }
-.je-ls-heading { display: inline-flex; align-items: baseline; gap: 10px; }
-.je-ls-count { opacity: .65; font-size: .55em; font-weight: 400; }
-.je-ls-spacer { flex: 1; }
+.je-ls { width: 100%; box-sizing: border-box; padding: 12px 3vw 48px; }
 .je-ls-pills { display: flex; gap: 8px; }
 .je-ls-pill, .je-ls-btn { border: 1px solid rgba(128,128,128,.4); background: rgba(128,128,128,.16); color: inherit; border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit; font-size: .9em; }
 .je-ls-btn { border-radius: 6px; padding: 5px 10px; font-size: .85em; }
 .je-ls-pill:hover, .je-ls-btn:hover, .je-ls-pill:focus-visible, .je-ls-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }
-.je-ls-refresh { background: none; border: none; cursor: pointer; color: inherit; opacity: .75; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
-.je-ls-refresh:hover, .je-ls-refresh:focus-visible { background: rgba(128,128,128,.2); opacity: 1; outline: none; }
-.je-ls-refresh .material-icons { font-size: 22px; }
-.je-ls-refresh.spin .material-icons { animation: je-ls-spin .6s ease; }
+.je-ls .je-page-refresh.je-ls-spin .material-icons { animation: je-ls-spin .6s ease; }
 @keyframes je-ls-spin { to { transform: rotate(360deg); } }
 .je-ls-icon-btn { width: 36px; height: 36px; box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; background: rgba(128,128,128,.16); padding: 0; flex: none; transition: background .15s, border-color .15s, color .15s; }
 .je-ls-icon-btn:hover, .je-ls-icon-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }
@@ -149,11 +141,6 @@
 .je-ls-notice { padding: 10px 12px; border-radius: 8px; background: rgba(199,124,10,.18); font-size: .9em; margin-top: 24px; }
 .je-ls-empty { opacity: .7; padding: 40px 0; text-align: center; }
 @media (max-width: 600px) {
-  .je-ls-top { gap: 10px; }
-  .je-ls-title { flex: 1 0 100%; }
-  .je-ls-pills { order: 1; }
-  .je-ls-spacer { order: 2; }
-  .je-ls-refresh { order: 3; }
   .je-ls-grid { grid-template-columns: minmax(0, 1fr); gap: .8em; }
   .je-ls-card { padding: .8em; gap: .8em; }
   .je-ls-poster { width: 72px; height: 108px; }
@@ -489,9 +476,14 @@
         // Everything listed, whatever the filter shows, like the count beside it.
         const total = formatSize(items.reduce((sum, i) => sum + (i.within ? 0 : i.size || 0), 0));
         const summary = [`${items.length} ${t(items.length === 1 ? 'leavingsoon_item' : 'leavingsoon_items')}`, total ? t('leavingsoon_to_free', { size: total }) : ''].filter(Boolean).join(' · ');
-        root.innerHTML = `<div class="je-ls-top"><h2 class="je-ls-title"><span class="material-icons" aria-hidden="true">auto_delete</span><span class="je-ls-heading">${esc(t('leavingsoon_title'))}`
-            + `<span class="je-ls-count">${esc(summary)}</span></span></h2><span class="je-ls-spacer"></span>`
-            + `<div class="je-ls-pills"></div><button type="button" class="je-ls-refresh${Date.now() < spinUntil ? ' spin' : ''}" data-refresh title="${esc(t('leavingsoon_refresh'))}" aria-label="${esc(t('leavingsoon_refresh'))}"><i class="material-icons" aria-hidden="true">refresh</i></button></div>`;
+        // The title row every JE page shares, with this page's filter pills and refresh on its right.
+        root.innerHTML = JE.core.ui.pageHeaderHtml({
+            title: t('leavingsoon_title'),
+            icon: 'auto_delete',
+            count: summary,
+            actionsHtml: '<div class="je-ls-pills"></div>' + JE.core.ui.refreshButtonHtml(t('leavingsoon_refresh'), 'data-refresh'),
+        });
+        if (Date.now() < spinUntil) root.querySelector('[data-refresh]')?.classList.add('je-ls-spin');
         const pills = root.querySelector('.je-ls-pills');
         if (items.length) {
             for (const [key, label] of [['all', 'leavingsoon_all'], ['movies', 'leavingsoon_movies'], ['shows', 'leavingsoon_shows']]) {

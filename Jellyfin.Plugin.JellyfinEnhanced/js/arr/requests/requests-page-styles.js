@@ -483,10 +483,6 @@
           margin-right: 0.25em;
           text-transform: lowercase;
         }
-        .je-refresh-btn:hover {
-          opacity: 1 !important;
-          background: rgba(255,255,255,0.1) !important;
-        }
         .je-downloads-controls {
           display: flex;
           flex-direction: column;

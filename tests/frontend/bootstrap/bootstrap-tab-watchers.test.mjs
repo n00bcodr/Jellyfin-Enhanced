@@ -7,7 +7,7 @@ import { createHarness } from '../helpers/harness.mjs';
 // placeholders once per flush; a callback that asks for it (passMatches) is handed that query instead of making
 // its own. The page loader's own watcher (plugin.js) is covered in bootstrap-loader-groups.test.mjs.
 
-const WATCHER_MODULES = ['core/navigation.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'enhanced/helpers.js'];
+const WATCHER_MODULES = ['core/navigation.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'core/page-chrome.js', 'enhanced/helpers.js'];
 const homePage = marker => `<div class="mainAnimatedPages"><div class="page" id="indexPage">`
   + `<div class="tabContent pageTabContent is-active" data-index="0"></div>`
   + `<div class="tabContent pageTabContent" data-index="2"><div class="${marker}"></div></div></div></div>`;
@@ -242,4 +242,20 @@ test('off Home, a DOM change does not look for a JE page on the hidden Home page
   assert.equal(pageQueries(), 0);
   await h.returnHome();
   assert.ok(pageQueries() >= 1, 'on Home it still does');
+});
+
+test('a Jellyfin backdrop left from Home drops behind the borrowed one on a JE page and gets its z-index back off it', async t => {
+  const h = await bootBackdrop(t);
+  const native = h.document.createElement('div');
+  native.className = 'backdropImage displayingBackdropImage';
+  native.style.zIndex = '1';
+  native.style.backgroundImage = 'url("http://jellyfin.test/Items/home/Images/Backdrop")';
+  h.document.querySelector('.backdropContainer').prepend(native);
+  await until(() => native.style.zIndex === 'auto', 'on a JE page it is lowered');
+  assert.ok(native.compareDocumentPosition(h.borrowed()) & h.window.Node.DOCUMENT_POSITION_FOLLOWING, 'the borrowed one comes after it, so it paints on top');
+  // Jellyfin's own image still shows, so withBackdrop stays: leave Home without leaveHome's check for it.
+  h.window.location.hash = '#/details?id=1';
+  await until(() => !h.borrowed() && native.style.zIndex === '1', 'off it Jellyfin\'s own z-index is back');
+  assert.ok(h.document.querySelector('.backgroundContainer').classList.contains('withBackdrop'));
+  assert.equal(native.hasAttribute('data-je-z'), false);
 });

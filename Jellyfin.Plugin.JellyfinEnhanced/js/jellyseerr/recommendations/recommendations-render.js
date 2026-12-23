@@ -561,15 +561,9 @@
 
     const bar = document.createElement('div');
     bar.className = 'je-recommendations-title je-reco-header je-pad-left je-pad-right';
-    const heading = document.createElement('h1');
-    heading.className = 'je-reco-heading';
-    const logo = document.createElement('img');
-    logo.className = 'je-reco-logo';
-    logo.alt = '';
-    logo.src = JE.cdn.selfhst('svg/seerr.svg');
-    const titleText = document.createElement('span');
-    titleText.textContent = JE.t('recommendations_title');
-    heading.append(logo, titleText);
+    // The title every JE page shares, inside this page's sticky bar.
+    const heading = JE.core.ui.pageTitle({ title: JE.t('recommendations_title'), image: JE.cdn.selfhst('svg/seerr.svg') });
+    heading.classList.add('je-reco-heading');
     const tools = document.createElement('div');
     tools.className = 'je-reco-tools';
     bar.append(heading, tools);

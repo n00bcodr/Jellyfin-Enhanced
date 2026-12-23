@@ -347,6 +347,7 @@ test('delete-all runs after queued mutations and restores them when its save fai
 async function renderLibrary(h){
   h.JE.helpers={getItemCached:async id=>({Id:id,Name:'Movie',Type:'Movie'}),isActiveTabContainer:()=>false};
   h.window.ApiClient.getImageUrl=()=>'';h.window.confirm=()=>true;
+  if(!h.JE.core?.ui?.pageHeaderHtml){const toast=h.JE.toast;h.load('core/ui-kit.js');h.load('core/page-chrome.js');h.JE.toast=toast;}
   h.load('enhanced/bookmarks/bookmarks-library-render.js');h.load('enhanced/bookmarks/bookmarks-library-items.js');
   const container=h.document.createElement('div');container.className='sections bookmarks';h.document.body.append(container);
   await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);

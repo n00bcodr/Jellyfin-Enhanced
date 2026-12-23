@@ -362,7 +362,7 @@ These are admin (server) settings:
 !!! warning "Turning off ownership filtering shares download titles"
     Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction.
 
-Opening the page loads data independently of polling. Use the Downloads refresh icon to reload enabled sections.
+Opening the page loads data independently of polling. Use the refresh button at the right of the Requests title to reload enabled sections.
 
 ??? info "Ownership, refresh behavior, and History limits"
     Ownership matches use TMDB ID and media type. History retains at most 200 merged cards before user filtering and pagination.

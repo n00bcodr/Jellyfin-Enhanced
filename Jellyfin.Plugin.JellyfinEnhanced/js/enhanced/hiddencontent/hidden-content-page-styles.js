@@ -22,29 +22,6 @@
       z-index: 1;
     }
 
-    .je-hidden-content-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 2em;
-      padding-top: 2em;
-      flex-wrap: wrap;
-      gap: 1em;
-    }
-
-    .je-hidden-content-title {
-      font-size: 2em;
-      font-weight: 600;
-      margin: 0;
-    }
-
-    .je-hidden-content-count {
-      font-size: 0.5em;
-      font-weight: 400;
-      opacity: 0.6;
-      margin-left: 0.5em;
-    }
-
     .je-hidden-content-toolbar {
       display: flex;
       align-items: center;
@@ -482,14 +459,6 @@
     @media (max-width: 768px) {
       .je-hidden-content-page {
         padding: 0.5em;
-      }
-
-      .je-hidden-content-header {
-        padding-top: 1em;
-      }
-
-      .je-hidden-content-title {
-        font-size: 1.3em;
       }
 
       .je-hidden-content-toolbar {

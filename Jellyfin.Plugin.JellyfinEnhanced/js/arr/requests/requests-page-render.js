@@ -272,23 +272,23 @@
       if (!container) return;
     }
 
-    let html = "";
+    // The page's title row, the same on every JE page; its refresh reloads every section.
+    let html = JE.core.ui.pageHeaderHtml({
+      title: JE.t?.("requests_requests") || "Requests",
+      icon: "download",
+      // Busy comes from state, not the button: a reload re-renders the page and replaces the button.
+      actionsHtml: JE.core.ui.refreshButtonHtml(JE.t?.("common_refresh") || "Refresh",
+        state.refreshing ? 'aria-busy="true"' : ''),
+    });
 
     // Active Downloads Section - only shows if ShowDownloadsInRequests is enabled
     const showDownloads = JE.pluginConfig?.ShowDownloadsInRequests !== false;
 
     if (showDownloads) {
-      html += `<div class="je-downloads-section je-active-downloads-section" style="margin-top: 2em;">`;
+      html += `<div class="je-downloads-section je-active-downloads-section">`;
       const labelActiveDownloads = (JE.t && JE.t('requests_downloads')) || 'Downloads';
 
-    html += `
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1em;">
-        <h2 style="margin: 0.5em 0 0 0;"><span class="je-msym-rounded je-section-icon" aria-hidden="true">download</span>${labelActiveDownloads}</h2>
-        <button class="je-refresh-btn emby-button" style="background: transparent; border: 1px solid rgba(255,255,255,0.3); color: inherit; padding: 0.5em; border-radius: 10px; cursor: pointer; display: flex; align-items: center; gap: 0.5em; opacity: 0.8; transition: all 0.2s;">
-          <span class="material-icons" style="font-size: 18px;">refresh</span>
-        </button>
-      </div>
-    `;
+    html += `<h2><span class="je-msym-rounded je-section-icon" aria-hidden="true">download</span>${labelActiveDownloads}</h2>`;
 
     // Controls first, whatever the queue looks like: a picked status keeps All and its own tab on screen
     // (also while loading or empty), and an open search keeps its toggle so it can be closed.
@@ -398,7 +398,8 @@
     // never by its position: a download appearing above would otherwise hand focus to another request's
     // Approve or Decline. If it is gone, focus stays where the browser leaves it.
     const focusables = 'button, a[href], input, select';
-    const keyOf = (el) => el.tagName + '|' + el.className + '|' + [...el.attributes]
+    // Classes that only show a passing state (the refresh spinner) are left out of the key.
+    const keyOf = (el) => el.tagName + '|' + el.className.replace(/\bje-page-refresh-spin\b/, '').trim() + '|' + [...el.attributes]
       .filter((a) => /^(data-|aria-label$|href$|title$)/.test(a.name)).map((a) => a.name + '=' + a.value).join('&');
     const focusedKey = container.contains(document.activeElement) && document.activeElement.matches(focusables)
       ? keyOf(document.activeElement) : null;
@@ -413,22 +414,19 @@
       if (next && !next.matches('.je-downloads-search-input')) next.focus({ preventScroll: true });
     }
 
-    // Add event listener for refresh button
-    const refreshBtn = container.querySelector('.je-refresh-btn');
+    // The title row's refresh button: busy (aria-busy, spinning) until the reload settles. The state
+    // lives in state.refreshing, so every render on the way draws it, and the button is never disabled,
+    // so keyboard focus stays on it. Clicks while busy do nothing.
+    const refreshBtn = container.querySelector('.je-page-topbar .je-page-refresh');
     if (refreshBtn) {
       refreshBtn.addEventListener('click', (e) => {
         e.preventDefault();
-
-        // Add visual feedback
-        const icon = refreshBtn.querySelector('.material-icons');
-        if (icon) {
-          icon.style.animation = 'spin 1s linear';
-          setTimeout(() => {
-            icon.style.animation = '';
-          }, 1000);
-        }
-
-        loadAllData();
+        if (state.refreshing) return;
+        state.refreshing = true;
+        Promise.resolve(loadAllData()).catch(() => { /* each section shows its own error */ }).finally(() => {
+          state.refreshing = false;
+          renderPage();
+        });
       });
     }
 

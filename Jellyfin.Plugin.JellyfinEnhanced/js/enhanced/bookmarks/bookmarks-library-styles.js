@@ -25,6 +25,12 @@
       width: 100%;
     }
 
+    /* The shared title row, inset like the list below it. */
+    .je-bookmarks-wrapper > .je-page-topbar {
+      padding: 12px 3vw 0;
+      margin-bottom: 0;
+    }
+
     .je-bookmark-tabs {
       display: flex;
       justify-content: center;
