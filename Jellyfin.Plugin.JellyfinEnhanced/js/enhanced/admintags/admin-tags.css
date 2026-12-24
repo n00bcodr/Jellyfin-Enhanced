@@ -478,8 +478,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-offered-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Undo snackbar and the not-ready notice. */
-.je-ta-snack { position: fixed; left: 50%; bottom: 24px; z-index: 1000; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 10px 12px 10px 16px; border-radius: 8px; background: #2b2f36; color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); font-size: 14px; }
-.je-ta-snack .je-ta-button { min-height: 32px; color: #7fd3ff; border-color: transparent; background: transparent; }
+.je-ta-snack { position: fixed; left: 50%; bottom: 24px; z-index: 1000; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 10px 12px 10px 16px; border-radius: 12px; background: var(--jea-panel, #2b2f36); color: var(--jea-panel-text, #fff); border: 1px solid var(--je-border, rgba(255, 255, 255, 0.14)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); font-size: 14px; }
+.je-ta-snack .je-ta-button { min-height: 32px; color: var(--je-ta-accent, #7fd3ff); border-color: transparent; background: transparent; }
 .je-ta-wait { padding: 40px 0; color: var(--je-ta-muted); }
 .je-ta-load-error p { margin: 0 0 12px; color: var(--je-ta-text); }
 .je-ta-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
