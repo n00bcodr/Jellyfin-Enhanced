@@ -117,12 +117,16 @@
                 const link = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('[data-je-colours-group]'));
                 if (link && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ''));
             }, { signal: ctx.signal });
+            // Cards drawn elsewhere on this tab (the quality tag image slots) show a tag's chip in its current colours.
+            A.chipColour = (label) => editor?.colourOf?.('quality', label) || null;
+            const colourMoved = () => ctx.root.dispatchEvent(new CustomEvent('je-tag-colours'));
             /** Save the editor's document when an edit changed it. */
             const changed = () => {
                 const now = editor.snapshot();
                 if (now === last) return;
                 last = now;
                 ctx.setMany({ TagStyleOverrides: editor.serialize(), TagStylePreset: editor.settings().preset }, { redraw: false });
+                colourMoved();
             };
             const editorEl = /** @type {HTMLElement} */ (body.querySelector('#tagStyleEditor'));
             editorEl.addEventListener('click', changed);
@@ -134,10 +138,12 @@
                 editor.load('', 'default');
                 last = editor.snapshot();
                 ctx.setMany({ TagStyleOverrides: '', TagStylePreset: 'default' }, { redraw: false });
+                colourMoved();
                 ctx.snack(A.fmt('All colours reset'), () => {
                     editor.load(before.json, before.preset);
                     last = editor.snapshot();
                     ctx.setMany({ TagStyleOverrides: before.json, TagStylePreset: before.preset }, { redraw: false });
+                    colourMoved();
                 });
             });
             this.load(ctx);
@@ -147,6 +153,7 @@
             if (!editor) return;
             editor.load(ctx.config.TagStyleOverrides, ctx.config.TagStylePreset);
             last = editor.snapshot();
+            ctx.root.dispatchEvent(new CustomEvent('je-tag-colours'));
         },
         refresh(ctx, body) {
             // The editor stays open with tag colours off: its tag list is also where tags are hidden.

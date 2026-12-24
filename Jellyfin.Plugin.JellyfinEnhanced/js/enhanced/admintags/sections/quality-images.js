@@ -231,9 +231,21 @@
             if (entry.Width && entry.Height) { img.width = entry.Width; img.height = entry.Height; }
             preview.appendChild(img);
         } else {
+            // The chip as it looks now: the colours the editor above shows, the text an administrator set, dimmed when hidden.
             const chip = document.createElement('span');
             chip.className = 'je-qti-text';
-            chip.textContent = entry.Label;
+            chip.textContent = (typeof JE.core?.tagText?.of === 'function' && JE.core.tagText.of('quality', entry.Label)) || entry.Label;
+            const colours = A.chipColour?.(entry.Label);
+            if (colours) {
+                chip.classList.add('je-qti-text--coloured');
+                if (colours.background) chip.style.background = colours.background;
+                if (colours.text) chip.style.color = colours.text;
+                if (colours.border) chip.style.borderColor = colours.border;
+            }
+            if (JE.core?.tagHidden?.hides?.('quality', entry.Label)) {
+                chip.classList.add('je-qti-text--hidden');
+                chip.title = A.fmt('Hidden for everyone');
+            }
             preview.appendChild(chip);
         }
 
@@ -391,6 +403,8 @@
                 state.showAll = !state.showAll;
                 draw(ctx);
             });
+            // A colour edit above redraws the chips of the slots without an image.
+            ctx.root.addEventListener('je-tag-colours', () => { if (ctx.isCurrent()) draw(ctx); }, { signal: ctx.signal });
             draw(ctx);
             ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl(API), dataType: 'json' }).then((list) => {
                 if (!ctx.isCurrent()) return;

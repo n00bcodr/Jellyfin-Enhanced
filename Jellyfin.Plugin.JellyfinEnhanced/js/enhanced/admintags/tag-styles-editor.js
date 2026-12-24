@@ -1605,6 +1605,8 @@
                     cat = c;
                     if (legacy) { const l = legacy; legacy = null; migrateLoaded(l.json, l.doc); }
                     render();
+                    // The colours exist from here: other cards that show a tag's chip (quality tag images) draw it again.
+                    root.dispatchEvent(new CustomEvent('je-tag-colours'));
                 }).catch(() => {
                     if (!isCurrent()) return;
                     root.querySelector('#tagStylePresets').textContent = T('Could not load the tag list.');
@@ -1654,6 +1656,8 @@
         const settings = () => ({ preset: state.preset });
 
         return { load, serialize, settings, snapshot,
+            /** The colours a label's chip has now (preset, group and label overrides), or null. @param {string} group @param {string} key */
+            colourOf(group, key) { try { return effective(group, key); } catch { return null; } },
             /** Redraw after the hidden lists changed elsewhere (another administrator, an import, Undo). */
             refreshHidden() { if (cat) refreshHiddenViews(); },
             /** Say, beside the colour rows, that tag colours are off (null hides the note). @param {string|null} text */

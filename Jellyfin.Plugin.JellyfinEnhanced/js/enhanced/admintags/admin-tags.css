@@ -1074,6 +1074,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-qti-preview { display: flex; align-items: center; justify-content: center; height: 44px; border-radius: 8px; background: var(--je-ta-sunken); overflow: hidden; }
 .je-qti-preview img { display: block; height: 28px; width: auto; max-width: 100%; object-fit: contain; }
 .je-qti-text { font-weight: 700; font-size: 12px; font-variant-caps: small-caps; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--je-ta-border-strong); color: var(--je-ta-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.je-qti-text--coloured { font-weight: 700; }
+.je-qti-text--hidden { opacity: 0.45; text-decoration: line-through; }
 .je-qti-name { font-weight: 600; font-size: 14px; color: var(--je-ta-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .je-qti-size { font-size: 12px; color: var(--je-ta-muted); }
 .je-qti-actions { display: flex; flex-wrap: wrap; gap: 6px; }
