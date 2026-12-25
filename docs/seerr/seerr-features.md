@@ -242,6 +242,8 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 
     More Info shows metadata, content rating, overview, requester names/avatars, and normal/4K status. Depending on upstream data, it includes download bars, cast/crew, trailers, keywords, collection membership, external links, and TV seasons with availability badges that link to the library when a Jellyfin season ID is resolved.
 
+    Movies list their cinema, digital, and physical release dates, each for your streaming country (your Seerr region when followed, else your Elsewhere region, else the server default) and otherwise for the US. Hover over a date to see its type and country. Festival premieres are left out. **Read More** under **Studios** lists the rest when there are more than three.
+
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
     On TV layouts, YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default); supported external links open QR codes that can be scanned with a phone.

@@ -580,7 +580,10 @@ function showModal(data, mediaType) {
             e.preventDefault();
             e.stopPropagation();
             openClip(modal, tile);
+            return;
         }
+        const studios = e.target.closest?.('.je-more-info-studios-toggle');
+        if (studios) internal.toggleStudios(studios);
     });
     // Add event listeners
     modal.addEventListener('click', (e) => {
