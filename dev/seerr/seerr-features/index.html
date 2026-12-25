@@ -1710,6 +1710,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#request-updates-badge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Request updates badge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#usage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3532,6 +3543,16 @@ Blocked tags, rating limits, unrated rules, and Jellyfin library access still ap
 </details>
 <h3 id="pending-count-badge">Pending count badge<a class="headerlink" href="#pending-count-badge" title="Permanent link">&para;</a></h3>
 <p>With <strong>Show Pending Count on the Requests Tab</strong> on, people who can approve requests see how many are waiting as a number on the Requests tab (and on its header link, or inside the header's More menu with a dot on More when the header is full). <strong>Colour the Requests Tab While Requests Are Waiting</strong> also tints the tab. It disappears at zero. See <a href="../seerr-settings/#show-downloads-section">Seerr settings</a> for who sees it.</p>
+<h3 id="request-updates-badge">Request updates badge<a class="headerlink" href="#request-updates-badge" title="Permanent link">&para;</a></h3>
+<p>With <strong>Show Request Updates on the Requests Tab</strong> on, people see how many of their own requests changed since they last opened the Requests page, in the same places as the pending count. Opening the page clears it. Page visits are only recorded while the setting is on, so after turning it off and on again the first number can include changes from in between.</p>
+<ul>
+<li>Approved, declined and available count. A request that was approved and then arrived counts once. For a show, available means every requested season is in.</li>
+<li>Downloading, partly available, failed and deleted do not count, nor does anything the user did themselves, such as an auto-approved request.</li>
+<li>People who see the pending count keep that number, also while it is zero.</li>
+<li>The first time the badge runs for a user it only records where their requests stand, so old requests are not counted.</li>
+<li>It covers the 100 most recently changed requests of that user, leaves out what a rating limit hides, and keeps its last number while Seerr cannot be reached.</li>
+<li>Users can turn it off for themselves with <strong>Show Request Updates</strong> under <strong>UI Settings</strong> in the Enhanced panel. <strong>Colour the Requests Tab While There Are Updates</strong> also tints the tab.</li>
+</ul>
 <h3 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h3>
 <h4 id="access-requests-page">Access Requests Page<a class="headerlink" href="#access-requests-page" title="Permanent link">&para;</a></h4>
 <p>Open the page to check your requests.</p>

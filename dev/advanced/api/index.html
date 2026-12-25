@@ -3121,7 +3121,7 @@
 <h1 id="jellyfin-enhanceds-api">Jellyfin Enhanced's API<a class="headerlink" href="#jellyfin-enhanceds-api" title="Permanent link">&para;</a></h1>
 <p>Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal settings, retrieve metadata, and work with integrations through HTTP(S) requests. Install and enable the plugin on your server first.</p>
 <p>To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.</p>
-<p>This reference covers the 249 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
+<p>This reference covers the 251 method/path entries in plugin version <strong>12.14.0.0</strong>. Use the endpoint tables to check access requirements, inputs, responses, and limits.</p>
 <p>Paths in endpoint tables are relative to <code>/JellyfinEnhanced/</code>. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.</p>
 <details class="note">
 <summary>Which IDs to use</summary>
@@ -3899,6 +3899,11 @@
 <td><code>ShowItemBitrate</code></td>
 <td>Boolean</td>
 <td><code>false</code></td>
+</tr>
+<tr>
+<td><code>RequestsStatusBadgeEnabled</code></td>
+<td>Boolean</td>
+<td><code>true</code></td>
 </tr>
 <tr>
 <td><code>ItemBitrateMode</code></td>
@@ -6319,7 +6324,7 @@ filter's shape, or not offered on that page.</p>
 <td>Boolean</td>
 </tr>
 <tr>
-<td><code>DownloadsUseCustomTabs</code>, <code>DownloadsUseNativeTab</code>, <code>DownloadsPagePollingEnabled</code>, <code>DownloadsFilterByUserRequests</code>, <code>DownloadsShowHistory</code>, <code>DownloadsHistoryAdminOnly</code>, <code>DownloadsTabBadgeEnabled</code>, <code>DownloadsTabBadgeAccent</code>, <code>CalendarPageEnabled</code>, <code>CalendarUseCustomTabs</code></td>
+<td><code>DownloadsUseCustomTabs</code>, <code>DownloadsUseNativeTab</code>, <code>DownloadsPagePollingEnabled</code>, <code>DownloadsFilterByUserRequests</code>, <code>DownloadsShowHistory</code>, <code>DownloadsHistoryAdminOnly</code>, <code>DownloadsTabBadgeEnabled</code>, <code>DownloadsTabBadgeAccent</code>, <code>DownloadsStatusBadgeEnabled</code>, <code>DownloadsStatusBadgeAccent</code>, <code>CalendarPageEnabled</code>, <code>CalendarUseCustomTabs</code></td>
 <td>Boolean</td>
 </tr>
 <tr>
@@ -6575,6 +6580,16 @@ filter's shape, or not offered on that page.</p>
 <td><code>DownloadsTabBadgeAccent</code>; colours the tab while that number is above zero.</td>
 </tr>
 <tr>
+<td><strong>Show Request Updates on the Requests Tab</strong></td>
+<td><code>false</code></td>
+<td><code>DownloadsStatusBadgeEnabled</code>; the number of the user's own requests that changed status since they last opened the page.</td>
+</tr>
+<tr>
+<td><strong>Colour the Requests Tab While There Are Updates</strong></td>
+<td><code>false</code></td>
+<td><code>DownloadsStatusBadgeAccent</code>; colours the tab while that number is above zero.</td>
+</tr>
+<tr>
 <td><strong>Poll Interval (seconds)</strong></td>
 <td><code>30</code></td>
 <td><code>DownloadsPollIntervalSeconds</code>; also cache TTL, clamped <code>5..300</code> seconds.</td>
@@ -6609,6 +6624,16 @@ filter's shape, or not offered on that page.</p>
 <td>GET</td>
 <td><code>arr/requests/pending-count</code></td>
 <td>No parameters. Needs the Requests page and <strong>Show Pending Count on the Requests Tab</strong> on. Approvers (administrators; Seerr Admin or Manage Requests when the Requests page would list every request for them and they have no rating limit) get <code>{canApprove:true,count}</code> from Seerr's request count, cached 20 s and dropped by approve, decline and remove; <code>count</code> is <code>null</code> when Seerr cannot be reached. Everyone else gets <code>{canApprove:false,count:0}</code>; <code>canApprove:null</code> means no Seerr user was found (not linked, or the lookup failed), and the client asks up to three times.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>arr/requests/status-changes</code></td>
+<td>No parameters. Needs the Requests page and <strong>Show Request Updates on the Requests Tab</strong> on. <code>{tracked:true,count}</code>: how many of the caller's own requests were approved, declined or became available since they last opened the page. The first call records the current statuses and answers 0. <code>count</code> is <code>null</code> when Seerr cannot be reached. <code>{tracked:false,count:0}</code> when off; <code>tracked:null</code> means no Seerr user was found.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>arr/requests/status-changes/seen</code></td>
+<td>No body. Records the caller's own requests as seen (<code>requests-seen.json</code>) → the same shape with <code>count:0</code>, or <code>count:null</code> when Seerr could not be reached and nothing was recorded.</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -7347,7 +7372,7 @@ filter's shape, or not offered on that page.</p>
 <p>The authenticated HTML catch-all recognizes exact names <code>calendarPage</code>, <code>downloadsPage</code>, <code>bookmarksPage</code>, <code>hiddenContentPage</code>, <code>recommendationsPage</code>, <code>activityPage</code>, <code>catchUpPage</code>.</p>
 <p>These are resource URLs, separate from Jellyfin web hash navigation or placement in Plugin Pages/Custom Tabs. Unknown names/missing resources return <code>404</code>; absent plugin instance <code>400</code>. See <a href="../../getting-started/pages-and-tabs/">JE Pages &amp; Tabs</a> for placement options.</p>
 <h2 id="full-endpoint-index">Full Endpoint Index<a class="headerlink" href="#full-endpoint-index" title="Permanent link">&para;</a></h2>
-<p>The endpoint tables above enumerate all 249 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
+<p>The endpoint tables above enumerate all 251 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.</p>
 <p>For implementation details, <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs">JellyfinEnhancedController.cs</a> implements all indexed routes except <code>catchup/*</code>, which is in <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs">CatchUpController.cs</a>. These upstream source links may advance beyond this versioned reference.</p>
 <h3 id="awards-tag-settings-and-refresh">Awards tag settings and refresh<a class="headerlink" href="#awards-tag-settings-and-refresh" title="Permanent link">&para;</a></h3>
 <p>Admin <code>AwardsTagsEnabled</code> (false) gates enrichment and seeds the per-user <code>AwardsTagsEnabled</code> default. Both settings and <code>AwardsTagsPosition</code> (<code>top-left</code>) follow new-user and reset-all defaults. <code>TagGroupCaps.Awards</code> defaults to 2, supports 0–10 (0 means all), and <code>awards</code> is a valid group in layout profiles, priority order, shape profiles and locked looks.</p>
