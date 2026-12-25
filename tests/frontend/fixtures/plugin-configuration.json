@@ -486,6 +486,7 @@
   "AutoMovieRequestCustomProfileId": 0,
   "AutoMovieRequestCustomRootFolder": "",
   "AutoMovieRequestFallbackOn4k": true,
+  "AutoMovieRequestSkipIf4k": false,
   "AutoRequestRemovalEnabled": false,
   "AddRequestedMediaToWatchlist": false,
   "SyncJellyseerrWatchlist": false,

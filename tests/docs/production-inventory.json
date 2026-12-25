@@ -7436,6 +7436,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "AutoMovieRequestSkipIf4k",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "AutoRequestRemovalEnabled",
       "type": "bool",
       "initializer": null,
@@ -11804,7 +11812,7 @@
   "counts": {
     "files": 576,
     "routes": 251,
-    "configuration_properties": 825,
+    "configuration_properties": 826,
     "storage_references": 94,
     "scheduled_tasks": 17,
     "locales": 33

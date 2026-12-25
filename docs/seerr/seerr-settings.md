@@ -414,6 +414,7 @@ Request the next collection movie based on playback.
 | **Only request if released** | On | Skips a movie with a valid future release date. Missing/unparseable dates do not block a request. |
 | **Quality Profile Mode:** | **Default** | **Default** lets Seerr choose. **Original** copies settings from the watched movie's first Seerr request. **Custom** sends the configured selections below. A 4K Radarr server is requested as a 4K request. |
 | **Use default instead of 4K fallback** | On | In **Original**, falls back to Seerr defaults when the copied request was 4K. Turn off to preserve those 4K settings. |
+| **Skip movies already in 4K** | Off | Skips the next movie when Seerr has it in 4K, or has a pending or processing 4K request for it, in every **Quality Profile Mode**. While off, only a 4K request is held back by a 4K copy, so a second, non-4K copy can be requested. |
 | **Radarr Server:** | Unset | Destination used only in **Custom**. A server marked **(4K)** is requested as a 4K request. |
 | **Quality Profile:** | Unset | Profile used only in **Custom**. |
 | **Root Folder:** | Empty | Folder used only in **Custom**. |

@@ -841,6 +841,8 @@ Admin trigger settings; every option and default is in the [complete trigger and
 
     User/movie checks are throttled to about once per hour. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
 
+    Seerr tracks 4K and non-4K copies separately. A movie you have only in 4K is still requested in non-4K unless **Skip movies already in 4K** is on.
+
 #### Auto Request Removal
 
 Delete a request from Seerr once the person who asked for it has watched it.

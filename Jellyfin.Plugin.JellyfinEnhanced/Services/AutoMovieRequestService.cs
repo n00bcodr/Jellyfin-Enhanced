@@ -157,8 +157,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var qualitySettings = await ResolveQualityProfileAsync(tmdbId);
 
             // A 4K request is tracked in Seerr's status4k, not status, so the collection check above
-            // can't see it. Treat a pending, processing or available 4K copy as already requested.
-            if (qualitySettings?.Is4k == true && nextMovieInfo.Status4k is 2 or 3 or 5)
+            // can't see it. Treat a pending, processing or available 4K copy as already requested when
+            // this request is 4K too, or for any request when the admin chose to skip those movies.
+            var skipIf4k = JellyfinEnhanced.Instance?.Configuration?.AutoMovieRequestSkipIf4k == true;
+            if ((qualitySettings?.Is4k == true || skipIf4k) && nextMovieInfo.Status4k is 2 or 3 or 5)
             {
                 lock (_movieCacheLock)
                 {
@@ -332,7 +334,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                                     int? status4k = null;
                                     if (nextPart.TryGetProperty("mediaInfo", out var mediaInfo))
                                     {
-                                        // The 4K copy's status; checked once the request is known to be 4K
+                                        // The 4K copy's status; checked once the request's own quality is known
                                         if (mediaInfo.TryGetProperty("status4k", out var status4kProp) &&
                                             status4kProp.ValueKind == JsonValueKind.Number)
                                         {

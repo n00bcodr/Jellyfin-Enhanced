@@ -41,6 +41,7 @@
   "AutoMovieRequestFallbackOn4k",
   "AutoMovieRequestMinutesWatched",
   "AutoMovieRequestQualityMode",
+  "AutoMovieRequestSkipIf4k",
   "AutoMovieRequestTriggerType",
   "AutoPauseEnabled",
   "AutoPipEnabled",
