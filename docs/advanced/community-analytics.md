@@ -71,7 +71,7 @@ These totals count entries. The same title can contribute entries for several us
 
     Actions count only while reporting **and** the usage-count category are enabled. JE does not reconstruct earlier activity. Each off-to-on reporting transition clears counters at the point you enable reporting.
 
-    Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when **Feature usage counts** is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts.
+    Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when **Feature usage counts** is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the current day, because older periods are not accepted.
 
 ## Data file sizes
 

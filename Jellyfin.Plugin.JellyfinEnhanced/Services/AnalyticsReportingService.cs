@@ -559,6 +559,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return;
             }
 
+            _counters.RenewUnusablePeriod();
             var snapshot = _counters.GetSnapshot();
             // Keep the full version locally without changing the backend's
             // three-component plugin_version payload format.

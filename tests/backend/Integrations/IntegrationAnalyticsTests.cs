@@ -96,6 +96,38 @@ public class IntegrationAnalyticsTests
         Assert.Equal("server-id", c.AnalyticsInstallId);
     }
 
+    [Fact]
+    public async Task ExpiredPeriodIsRenewedBeforeSendingWithoutLosingCounters()
+    {
+        using var f = new ApiPluginFixture();
+        var c = f.Plugin.Configuration;
+        c.AnalyticsEnabled = true; c.AnalyticsShareUsageCounts = true;
+        c.AnalyticsInstallId = "server-id"; c.AnalyticsInstallSecret = "server-secret";
+        var file = Path.Combine(f.Core.ConfigRoot, "usage-counters.json");
+        File.WriteAllText(file, "{\"SchemaVersion\":1,\"PeriodStart\":\"2025-01-01\",\"Counters\":{\"seerr.request_submitted\":13}}");
+        using var counters = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
+        string? sentPeriod = null;
+        var sentCount = 0;
+        using var transport = new IntegrationTransport(async (request, _) =>
+        {
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            sentPeriod = payload.RootElement.GetProperty("p_period").GetString();
+            sentCount = payload.RootElement.GetProperty("p_events").EnumerateArray().Single(e => e.GetProperty("key").GetString() == "seerr.request_submitted").GetProperty("count").GetInt32();
+            return IntegrationTransport.Response("{}", 500);
+        });
+        await Service(f, counters, transport).ForceSendAsync(default);
+
+        Assert.Equal(1, transport.Calls);
+        var sent = DateTime.ParseExact(sentPeriod!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange((DateTime.UtcNow.Date - sent).Days, 0, 1);
+        Assert.Equal(13, sentCount);
+        // The refused send keeps the counts, and the new period is on disk so a retry after a restart repeats it.
+        Assert.Equal(13, counters.GetSnapshot().Counters["seerr.request_submitted"]);
+        using var saved = JsonDocument.Parse(File.ReadAllText(file));
+        Assert.Equal(sentPeriod, saved.RootElement.GetProperty("PeriodStart").GetString());
+        Assert.Equal(13, saved.RootElement.GetProperty("Counters").GetProperty("seerr.request_submitted").GetInt32());
+    }
+
     [Theory]
     [InlineData(false, false, false)][InlineData(true, false, false)]
     [InlineData(false, true, false)][InlineData(false, false, true)]
