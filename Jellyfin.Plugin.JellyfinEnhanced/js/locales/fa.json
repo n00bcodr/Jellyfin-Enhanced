@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "توقف",
     "tv_clip_other": "انتخاب تریلر دیگر",
     "requests_pending_badge_label": "{count} درخواست در انتظار",
-    "requests_pending_badge_label_one": "{count} درخواست در انتظار"
+    "requests_pending_badge_label_one": "{count} درخواست در انتظار",
+    "panel_settings_ui_request_updates": "نمایش به‌روزرسانی‌های درخواست",
+    "panel_settings_ui_request_updates_desc": "نمایش تعداد درخواست‌های تأییدشده، ردشده یا آمادهٔ دسترسی در برگهٔ درخواست‌ها، تا زمانی که آن را باز کنید.",
+    "requests_updates_badge_label": "{count} به‌روزرسانی درخواست",
+    "requests_updates_badge_label_one": "{count} به‌روزرسانی درخواست"
 }

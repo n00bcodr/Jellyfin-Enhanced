@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "താൽക്കാലികമായി നിർത്തുക",
     "tv_clip_other": "മറ്റൊരു ട്രെയിലർ തിരഞ്ഞെടുക്കുക",
     "requests_pending_badge_label": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥനകൾ",
-    "requests_pending_badge_label_one": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥന"
+    "requests_pending_badge_label_one": "{count} തീർപ്പാക്കാത്ത അഭ്യർത്ഥന",
+    "panel_settings_ui_request_updates": "അഭ്യർത്ഥന അപ്‌ഡേറ്റുകൾ കാണിക്കുക",
+    "panel_settings_ui_request_updates_desc": "നിങ്ങളുടെ എത്ര അഭ്യർത്ഥനകൾ അംഗീകരിച്ചു, നിരസിച്ചു, അല്ലെങ്കിൽ ലഭ്യമായി എന്ന് അഭ്യർത്ഥനകൾ ടാബിൽ കാണിക്കുക, നിങ്ങൾ അത് തുറക്കുന്നതുവരെ.",
+    "requests_updates_badge_label": "{count} അഭ്യർത്ഥന അപ്‌ഡേറ്റുകൾ",
+    "requests_updates_badge_label_one": "{count} അഭ്യർത്ഥന അപ്‌ഡേറ്റ്"
 }

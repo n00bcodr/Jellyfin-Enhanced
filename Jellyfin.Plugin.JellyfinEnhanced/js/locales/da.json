@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pause",
     "tv_clip_other": "Vælg en anden trailer",
     "requests_pending_badge_label": "{count} afventende anmodninger",
-    "requests_pending_badge_label_one": "{count} afventende anmodning"
+    "requests_pending_badge_label_one": "{count} afventende anmodning",
+    "panel_settings_ui_request_updates": "Vis opdateringer af anmodninger",
+    "panel_settings_ui_request_updates_desc": "Vis hvor mange af dine anmodninger der er godkendt, afvist eller blevet tilgængelige på fanen Anmodninger, indtil du åbner den.",
+    "requests_updates_badge_label": "{count} opdateringer af anmodninger",
+    "requests_updates_badge_label_one": "{count} opdatering af anmodning"
 }

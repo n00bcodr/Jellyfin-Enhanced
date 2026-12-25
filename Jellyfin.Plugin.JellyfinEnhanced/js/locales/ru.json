@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Пауза",
     "tv_clip_other": "Выбрать другой трейлер",
     "requests_pending_badge_label": "{count} ожидающих запросов",
-    "requests_pending_badge_label_one": "{count} ожидающий запрос"
+    "requests_pending_badge_label_one": "{count} ожидающий запрос",
+    "panel_settings_ui_request_updates": "Показывать обновления запросов",
+    "panel_settings_ui_request_updates_desc": "Показывать, сколько ваших запросов одобрено, отклонено или стало доступно на вкладке «Запросы», пока вы её не откроете.",
+    "requests_updates_badge_label": "Обновления запросов: {count}",
+    "requests_updates_badge_label_one": "Обновление запроса: {count}"
 }

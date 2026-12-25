@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Tauko",
     "tv_clip_other": "Valitse toinen traileri",
     "requests_pending_badge_label": "{count} odottavaa pyyntöä",
-    "requests_pending_badge_label_one": "{count} odottava pyyntö"
+    "requests_pending_badge_label_one": "{count} odottava pyyntö",
+    "panel_settings_ui_request_updates": "Näytä pyyntöjen päivitykset",
+    "panel_settings_ui_request_updates_desc": "Näytä, kuinka monta pyyntöäsi hyväksyttiin, hylättiin tai tuli saataville Pyynnöt-välilehdellä, kunnes avaat sen.",
+    "requests_updates_badge_label": "{count} pyynnön päivitystä",
+    "requests_updates_badge_label_one": "{count} pyynnön päivitys"
 }

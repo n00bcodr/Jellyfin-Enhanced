@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pausa",
     "tv_clip_other": "Selecciona un altre tràiler",
     "requests_pending_badge_label": "{count} sol·licituds pendents",
-    "requests_pending_badge_label_one": "{count} sol·licitud pendent"
+    "requests_pending_badge_label_one": "{count} sol·licitud pendent",
+    "panel_settings_ui_request_updates": "Mostra les actualitzacions de sol·licituds",
+    "panel_settings_ui_request_updates_desc": "Mostra quantes de les teves sol·licituds s'han aprovat, rebutjat o han quedat disponibles a la pestanya Sol·licituds, fins que l'obris.",
+    "requests_updates_badge_label": "{count} actualitzacions de sol·licituds",
+    "requests_updates_badge_label_one": "{count} actualització de sol·licitud"
 }

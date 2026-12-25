@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pausar",
     "tv_clip_other": "Selecionar outro trailer",
     "requests_pending_badge_label": "{count} solicitações pendentes",
-    "requests_pending_badge_label_one": "{count} solicitação pendente"
+    "requests_pending_badge_label_one": "{count} solicitação pendente",
+    "panel_settings_ui_request_updates": "Mostrar atualizações de solicitações",
+    "panel_settings_ui_request_updates_desc": "Mostra quantas das suas solicitações foram aprovadas, recusadas ou ficaram disponíveis na aba Solicitações, até você abri-la.",
+    "requests_updates_badge_label": "{count} atualizações de solicitações",
+    "requests_updates_badge_label_one": "{count} atualização de solicitação"
 }

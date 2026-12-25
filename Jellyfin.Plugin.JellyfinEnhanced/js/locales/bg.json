@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Пауза",
     "tv_clip_other": "Изберете друг трейлър",
     "requests_pending_badge_label": "{count} чакащи заявки",
-    "requests_pending_badge_label_one": "{count} чакаща заявка"
+    "requests_pending_badge_label_one": "{count} чакаща заявка",
+    "panel_settings_ui_request_updates": "Показване на актуализациите на заявките",
+    "panel_settings_ui_request_updates_desc": "Показва колко от вашите заявки са одобрени, отхвърлени или станали налични в раздела Заявки, докато не го отворите.",
+    "requests_updates_badge_label": "Актуализации на заявки: {count}",
+    "requests_updates_badge_label_one": "Актуализация на заявка: {count}"
 }

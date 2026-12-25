@@ -1816,5 +1816,9 @@
     "tv_clip_pause": "Pauzeren",
     "tv_clip_other": "Kies een andere trailer",
     "requests_pending_badge_label": "{count} openstaande verzoeken",
-    "requests_pending_badge_label_one": "{count} openstaand verzoek"
+    "requests_pending_badge_label_one": "{count} openstaand verzoek",
+    "panel_settings_ui_request_updates": "Verzoekupdates tonen",
+    "panel_settings_ui_request_updates_desc": "Toont hoeveel van je verzoeken zijn goedgekeurd, afgewezen of beschikbaar zijn geworden op het tabblad Verzoeken, totdat je het opent.",
+    "requests_updates_badge_label": "{count} verzoekupdates",
+    "requests_updates_badge_label_one": "{count} verzoekupdate"
 }
