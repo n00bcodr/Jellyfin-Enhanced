@@ -537,6 +537,8 @@
   "DownloadsShowHistory": true,
   "DownloadsTabBadgeEnabled": false,
   "DownloadsTabBadgeAccent": false,
+  "DownloadsStatusBadgeEnabled": false,
+  "DownloadsStatusBadgeAccent": false,
   "DownloadsHistoryAdminOnly": false,
   "CalendarPageEnabled": false,
   "CalendarUseCustomTabs": false,

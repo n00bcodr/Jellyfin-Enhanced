@@ -98,6 +98,8 @@
   "DownloadsPageShowIssues",
   "DownloadsPollIntervalSeconds",
   "DownloadsShowHistory",
+  "DownloadsStatusBadgeAccent",
+  "DownloadsStatusBadgeEnabled",
   "DownloadsTabBadgeAccent",
   "DownloadsTabBadgeEnabled",
   "DownloadsUseNativeTab",

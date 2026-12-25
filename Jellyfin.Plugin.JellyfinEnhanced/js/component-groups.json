@@ -477,7 +477,7 @@
         },
         {
             "id": "requests-tab-badge",
-            "note": "The pending-approval count on the Requests tab. It has to run on Home before the tab is opened, so it loads at boot, only while the admin has switched it on.",
+            "note": "The pending-approval count and the request-updates count on the Requests tab. It has to run on Home before the tab is opened, so it loads at boot, only while the admin has switched either on.",
             "modules": [
                 "arr/requests/requests-tab-badge.js"
             ]

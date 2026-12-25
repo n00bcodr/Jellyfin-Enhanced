@@ -1577,12 +1577,12 @@
         'recommendations': { needed: pageRule('recommendations') },
         'requests-page-entry': { needed: entryRule('requests-page') },
         'requests-page': { needed: pageRule('requests-page') },
-        // Counts waiting requests on the Home tab strip before the tab is opened, so it loads at boot,
-        // and only while the admin has turned it on for a Requests tab that exists.
+        // Counts waiting or changed requests on the Home tab strip before the tab is opened, so it loads
+        // at boot, and only while the admin has turned either on for a Requests tab that exists.
         'requests-tab-badge': {
             needed: () => {
                 const c = JE.pluginConfig || {};
-                return c.DownloadsPageEnabled === true && c.DownloadsTabBadgeEnabled === true
+                return c.DownloadsPageEnabled === true && (c.DownloadsTabBadgeEnabled === true || c.DownloadsStatusBadgeEnabled === true)
                     && (c.DownloadsUseNativeTab === true || c.DownloadsUseCustomTabs === true);
             }
         },

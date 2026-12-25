@@ -436,6 +436,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             DownloadsHistoryAdminOnly = false;
             DownloadsTabBadgeEnabled = false;
             DownloadsTabBadgeAccent = false;
+            DownloadsStatusBadgeEnabled = false;
+            DownloadsStatusBadgeAccent = false;
 
             // Calendar Page Settings (Sonarr/Radarr Releases)
             CalendarPageEnabled = false;
@@ -1399,6 +1401,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool DownloadsTabBadgeEnabled { get; set; }
         /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
         public bool DownloadsTabBadgeAccent { get; set; }
+        /// <summary>Shows each user, on the Requests tab, how many of their own requests changed status since they last opened the page (#1182).</summary>
+        public bool DownloadsStatusBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsStatusBadgeAccent { get; set; }
         public bool DownloadsHistoryAdminOnly { get; set; }
 
         // Calendar Page Settings (Sonarr/Radarr Releases)

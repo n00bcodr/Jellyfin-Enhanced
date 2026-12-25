@@ -4835,6 +4835,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.DownloadsHistoryAdminOnly,
                 config.DownloadsTabBadgeEnabled,
                 config.DownloadsTabBadgeAccent,
+                config.DownloadsStatusBadgeEnabled,
+                config.DownloadsStatusBadgeAccent,
 
                 // Calendar Page Settings
                 config.CalendarPageEnabled,
@@ -13652,6 +13654,113 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             }
 
             return Ok(new { canApprove = (bool?)true, count = (int?)null });
+        }
+
+        /// <summary>
+        /// How many of the caller's own requests were approved, declined or became available since they last
+        /// opened the Requests page, for the badge on the Requests tab (#1182). The first call only records
+        /// where things stand, so nobody starts with their whole history counted.
+        /// <c>tracked</c> is false when the badge is off and null when no Seerr user was found; a Seerr that
+        /// cannot be reached answers <c>count: null</c>, which the badge treats as "unknown".
+        /// </summary>
+        [HttpGet("arr/requests/status-changes")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [Authorize]
+        public Task<IActionResult> GetRequestStatusChanges() => RequestStatusChangesAsync(markSeen: false);
+
+        /// <summary>
+        /// Records the caller's own requests as seen, which clears the badge. Sent while the Requests page is open.
+        /// </summary>
+        [HttpPost("arr/requests/status-changes/seen")]
+        [Authorize]
+        public Task<IActionResult> MarkRequestStatusChangesSeen() => RequestStatusChangesAsync(markSeen: true);
+
+        private async Task<IActionResult> RequestStatusChangesAsync(bool markSeen)
+        {
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null)
+                return StatusCode(500, "Plugin configuration not available");
+
+            if (!config.DownloadsPageEnabled || !config.DownloadsStatusBadgeEnabled
+                || string.IsNullOrWhiteSpace(config.JellyseerrUrls) || string.IsNullOrWhiteSpace(config.JellyseerrApiKey))
+            {
+                return Ok(new { tracked = (bool?)false, count = (int?)0 });
+            }
+
+            var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString();
+            if (string.IsNullOrEmpty(jellyfinUserId))
+                return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
+
+            var jellyseerrUser = await GetJellyseerrUser(jellyfinUserId, allowAutoImport: false);
+            if (jellyseerrUser == null)
+                return Ok(new { tracked = (bool?)null, count = (int?)0 });
+
+            var unknown = Ok(new { tracked = (bool?)true, count = (int?)null });
+            var json = await FetchOwnRequestsAsync(config, jellyseerrUser.Id);
+            if (json == null) return unknown;
+
+            try
+            {
+                // The Requests page drops what a rating limit hides, so the count must not include it.
+                var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
+                if (parental.Block) return unknown;
+
+                // The snapshot holds every request, also those the limit (or a rating that could not be looked up
+                // just now) hides: left out, they would count as new once they are listed again. Only the server reads it.
+                var entries = RequestStatusChanges.Read(JObject.Parse(json)["results"] as JArray);
+                var listed = RequestStatusChanges.Read(JObject.Parse(parental.Body!)["results"] as JArray);
+                var count = 0;
+                _userConfigurationManager.RmwUserConfiguration<RequestsSeen>(jellyfinUserId, RequestStatusChanges.FileName, seen =>
+                {
+                    // Also starts over when the account is linked to another Seerr user.
+                    if (markSeen || seen.SeerrUserId != jellyseerrUser.Id)
+                        return RequestStatusChanges.MarkSeen(seen, jellyseerrUser.Id, entries);
+                    count = RequestStatusChanges.Count(listed, seen);
+                    return 0;
+                });
+                return Ok(new { tracked = (bool?)true, count = (int?)count });
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"Could not work out the request status changes for {ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
+                return unknown;
+            }
+        }
+
+        /// <summary>The Seerr user's own requests, most recently changed first; null when no configured address answers.</summary>
+        private async Task<string?> FetchOwnRequestsAsync(PluginConfiguration config, int seerrUserId)
+        {
+            var client = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(u => u.Trim().TrimEnd('/'))
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+            foreach (var url in urls)
+            {
+                var uri = $"{url}/api/v1/request?take={RequestStatusChanges.WindowSize}&skip=0&sort=modified&requestedBy={seerrUserId}";
+                try
+                {
+                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, config.JellyseerrApiKey);
+                    using var response = await client.SendAsync(request, HttpContext.RequestAborted);
+                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, uri);
+                    if (error == null && json != null) return json;
+                    _logger.Warning($"Seerr own requests fetch failed at {url}: status={error?.HttpStatus} - {error?.Message}");
+                }
+                catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"Seerr own requests fetch threw at {url}: {ex.Message}");
+                }
+            }
+
+            return null;
         }
 
         [HttpGet("arr/requests")]

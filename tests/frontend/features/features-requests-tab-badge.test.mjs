@@ -9,20 +9,21 @@ const TAB_HTML=`<div class="emby-tabs-slider"><button class="emby-tab-button" da
 <div class="tabContent pageTabContent is-active" data-index="0"></div>
 <div class="tabContent pageTabContent" data-index="2"><div class="jellyfinenhanced requests"></div></div>`;
 
-function start(t,{config={},answer={canApprove:true,count:4},url='http://jellyfin.test/web/index.html#/home',html=TAB_HTML}={}){
+function start(t,{config={},settings,answer={canApprove:true,count:4},url='http://jellyfin.test/web/index.html#/home',html=TAB_HTML}={}){
   const calls=[];const navCbs=[];
-  let reply=answer;
+  let answers=answer;
   const h=createHarness({html,url,JE:{
     pluginConfig:{DownloadsPageEnabled:true,DownloadsTabBadgeEnabled:true,DownloadsUseNativeTab:true,DownloadsPollIntervalSeconds:30,...config},
+    currentSettings:settings,
     t:k=>k==="requests_pending_badge_label"?"{count} pending requests":undefined,
     helpers:{observeTabContainers:()=>{}},
-    core:{navigation:{onNavigate:cb=>{navCbs.push(cb);return ()=>{};}},ui:{injectCss:()=>{}},api:{plugin:async path=>{calls.push(path);if(reply instanceof Error)throw reply;return reply;}}}
+    core:{navigation:{onNavigate:cb=>{navCbs.push(cb);return ()=>{};}},ui:{injectCss:()=>{}},api:{plugin:async (path,options)=>{calls.push((options?.method||'GET')+' '+path);const reply=typeof answers==='function'?answers(path):answers;if(reply instanceof Error)throw reply;return reply;}}}
   }});
   t.after(()=>h.close());
   h.load('arr/requests/requests-tab-badge.js');
   const badge=()=>h.window.document.querySelector('.je-requests-tab-badge');
   const settle=()=>new Promise(r=>setTimeout(r,20));
-  return {h,calls,badge,settle,navCbs,answer:v=>{reply=v;}};
+  return {h,calls,badge,settle,navCbs,answer:v=>{answers=v;}};
 }
 
 test('an approver sees the number on the Requests tab button and nothing on the others',async t=>{
@@ -87,4 +88,132 @@ test('a single request reads as singular in the label',async t=>{
   const s=start(t,{answer:{canApprove:true,count:1}});await s.settle();
   assert.equal(s.badge().getAttribute('aria-label'),'1 pending request');
   assert.equal(s.badge().getAttribute('role'),null);
+});
+
+// The requester's half (#1182): their own requests that changed, cleared by opening the Requests page.
+const UPDATES={DownloadsTabBadgeEnabled:false,DownloadsStatusBadgeEnabled:true};
+const STATUS='/arr/requests/status-changes';
+const byPath=(pending,updates)=>path=>path.startsWith(STATUS)?updates:pending;
+const fire=(s,name,shown=true)=>{s.h.window.document.dispatchEvent(new s.h.window.CustomEvent(name,{detail:{shown}}));return s.settle();};
+
+test('a requester sees how many of their requests changed, and opening the page clears it',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+  assert.equal(s.badge().textContent,'2');
+  assert.equal(s.badge().getAttribute('aria-label'),'2 request updates');
+  assert.deepEqual(s.calls,['GET '+STATUS]);
+  s.answer({tracked:true,count:0});await fire(s,'je:requests-changed');
+  assert.deepEqual(s.calls,['GET '+STATUS,'POST '+STATUS+'/seen']);
+  assert.equal(s.badge(),null);
+});
+test('opening the page while the count is being asked for still marks it seen',async t=>{
+  let release;const held=new Promise(r=>{release=r;});
+  const s=start(t,{config:UPDATES,answer:path=>path.endsWith('/seen')?{tracked:true,count:0}:held});
+  await fire(s,'je:requests-changed');
+  release({tracked:true,count:2});await s.settle();
+  assert.deepEqual(s.calls,['GET '+STATUS,'POST '+STATUS+'/seen']);
+  assert.equal(s.badge(),null);
+});
+test('the page being opened away from Home is marked seen too',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:0},url:'http://jellyfin.test/web/index.html#/downloads'});await s.settle();
+  assert.equal(s.calls.length,0);
+  await fire(s,'je:requests-changed');
+  assert.deepEqual(s.calls,['POST '+STATUS+'/seen']);
+});
+test('with both counts on, approvers keep the pending one, also at zero, and everyone else gets their own',async t=>{
+  const both={DownloadsTabBadgeEnabled:true,DownloadsStatusBadgeEnabled:true,DownloadsTabBadgeAccent:false,DownloadsStatusBadgeAccent:true};
+  const approver=start(t,{config:both,answer:byPath({canApprove:true,count:0},{tracked:true,count:5})});await approver.settle();
+  assert.equal(approver.badge(),null);
+  assert.deepEqual(approver.calls,['GET /arr/requests/pending-count']);
+  const user=start(t,{config:both,answer:byPath({canApprove:false,count:0},{tracked:true,count:5})});await user.settle();
+  assert.equal(user.badge().textContent,'5');
+  assert.equal(user.h.window.document.getElementById('je-native-tab-btn-requests').classList.contains('je-requests-tab-accent'),true);
+  await fire(user,'je:requests-changed');
+  // The approval question is settled: only their own count is asked for from then on.
+  assert.deepEqual(user.calls,['GET /arr/requests/pending-count','GET '+STATUS,'POST '+STATUS+'/seen']);
+});
+test('the user can switch their own count off and on, which does not touch the pending count',async t=>{
+  const settings={requestsStatusBadgeEnabled:false};
+  const s=start(t,{config:UPDATES,settings,answer:{tracked:true,count:2}});await s.settle();
+  assert.equal(s.calls.length,0);assert.equal(s.badge(),null);
+  settings.requestsStatusBadgeEnabled=true;s.h.window.JellyfinEnhanced.requestsTabBadge.settingChanged();await s.settle();
+  assert.equal(s.badge().textContent,'2');
+  settings.requestsStatusBadgeEnabled=false;s.h.window.JellyfinEnhanced.requestsTabBadge.settingChanged();
+  assert.equal(s.badge(),null);
+  const approver=start(t,{settings:{requestsStatusBadgeEnabled:false}});await approver.settle();
+  assert.equal(approver.badge().textContent,'4');
+});
+test('a failed answer about the user\'s own requests keeps the number',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+  s.answer({tracked:true,count:null});await fire(s,'je:requests-changed');
+  assert.equal(s.badge().textContent,'2');
+});
+test('a list refetched off screen recounts but is not taken as seen',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+  await fire(s,'je:requests-changed',false);
+  assert.deepEqual(s.calls,['GET '+STATUS,'GET '+STATUS]);
+  assert.equal(s.badge().textContent,'2');
+});
+test('an unconfirmed visit is told again on the next recount, not in a loop',async t=>{
+  for(const failure of [new Error('down'),{tracked:true,count:null},{tracked:null,count:0}]){
+    const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+    s.answer(failure);await fire(s,'je:requests-changed');
+    assert.deepEqual(s.calls,['GET '+STATUS,'POST '+STATUS+'/seen']);
+    s.answer({tracked:true,count:0});await s.h.window.JellyfinEnhanced.requestsTabBadge.refresh();
+    assert.equal(s.calls.at(-1),'POST '+STATUS+'/seen');
+    assert.equal(s.badge(),null);
+    await s.h.window.JellyfinEnhanced.requestsTabBadge.refresh();
+    assert.equal(s.calls.at(-1),'GET '+STATUS);
+  }
+});
+test('a visit is recorded while the user has the count off, for approvers, and when the pending count fails',async t=>{
+  const off=start(t,{config:UPDATES,settings:{requestsStatusBadgeEnabled:false},answer:{tracked:true,count:0}});await fire(off,'je:requests-changed');
+  assert.deepEqual(off.calls,['POST '+STATUS+'/seen']);
+  const both={DownloadsTabBadgeEnabled:true,DownloadsStatusBadgeEnabled:true};
+  const approver=start(t,{config:both,answer:byPath({canApprove:true,count:3},{tracked:true,count:0})});await approver.settle();
+  await fire(approver,'je:requests-changed');
+  assert.equal(approver.calls.at(-1),'POST '+STATUS+'/seen');
+  assert.equal(approver.badge().textContent,'3');
+  const failing=start(t,{config:both,answer:path=>path.startsWith(STATUS)?{tracked:true,count:0}:Promise.reject(new Error('down'))});await fire(failing,'je:requests-changed');
+  assert.ok(failing.calls.includes('POST '+STATUS+'/seen'));
+});
+test('an outage longer than three answers keeps the number and recovers',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+  s.answer({tracked:null,count:0});
+  for(let i=0;i<5;i++) await s.h.window.JellyfinEnhanced.requestsTabBadge.refresh();
+  assert.equal(s.badge().textContent,'2');
+  s.answer({tracked:true,count:3});await s.h.window.JellyfinEnhanced.requestsTabBadge.refresh();
+  assert.equal(s.badge().textContent,'3');
+});
+test('a visit that could not be confirmed in time is dropped, as it would clear changes made since',async t=>{
+  const s=start(t,{config:UPDATES,answer:{tracked:true,count:2}});await s.settle();
+  s.answer(new Error('down'));await fire(s,'je:requests-changed');
+  const now=s.h.window.Date.now();s.h.window.Date.now=()=>now+60000;
+  s.answer({tracked:true,count:3});await s.h.window.JellyfinEnhanced.requestsTabBadge.refresh();
+  assert.equal(s.calls.at(-1),'GET '+STATUS);
+  assert.equal(s.badge().textContent,'3');
+});
+test('the Requests page reports its list as shown only while it is on screen',async t=>{
+  const h=createHarness({html:'<div id="c"></div>',url:'http://jellyfin.test/web/index.html#/home',JE:{
+    pluginConfig:{},t:()=>undefined,helpers:{},core:{api:{plugin:async()=>({requests:[],totalPages:0})}}}});
+  t.after(()=>h.close());
+  h.load('arr/requests/requests-page-data.js');
+  const {document}=h.window;const P=h.window.JellyfinEnhanced.internals.requestsPage;
+  const container=document.getElementById('c');let rects=[{}];let hidden=false;
+  container.getClientRects=()=>rects;P.activeContainer=()=>container;
+  Object.defineProperty(document,'hidden',{get:()=>hidden,configurable:true});
+  const seen=[];document.addEventListener('je:requests-changed',e=>seen.push(e.detail.shown));
+  await P.fetchRequests();
+  rects=[];await P.fetchRequests();       // behind another Home tab
+  rects=[{}];hidden=true;await P.fetchRequests(); // the browser tab is in the background
+  assert.deepEqual(seen,[true,false,false]);
+  // Coming back loads it again, once, so it counts as seen without auto-refresh.
+  const drawn=[];P.renderSection=name=>drawn.push(name);
+  const back=async()=>{document.dispatchEvent(new h.window.Event('visibilitychange'));await new Promise(r=>setTimeout(r,20));};
+  await back();assert.equal(seen.length,3); // still hidden
+  hidden=false;await back();await back();
+  assert.deepEqual(seen,[true,false,false,true]);
+  assert.deepEqual(drawn,['requests']);
+  // The page itself has to provide the container, or the badge would never clear.
+  const {readFileSync}=await import('node:fs');
+  assert.match(readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-render.js',import.meta.url),'utf8'),/P\.activeContainer = activeContainer;/);
 });

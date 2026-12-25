@@ -41,6 +41,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string WatchProgressTimeFormat { get; set; } = "hours";
         public bool ShowFileSizes { get; set; }
         public bool ShowItemBitrate { get; set; }
+        /// <summary>Own request changes on the Requests tab, while the administrator offers the badge (#1182).</summary>
+        public bool RequestsStatusBadgeEnabled { get; set; } = true;
         /// <summary>Which bitrate the details-page chip shows: "video" or "total".</summary>
         public string ItemBitrateMode { get; set; } = "video";
         public bool ShowAudioLanguages { get; set; }
@@ -398,6 +400,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     public class DddSettings
     {
         public List<int> Triggers { get; set; } = new List<int>();
+    }
+
+    /// <summary>The statuses a user last saw their own Seerr requests in, stored in requests-seen.json (#1182).</summary>
+    public class RequestsSeen
+    {
+        /// <summary>The Seerr user the snapshot belongs to; 0 until the first one is taken.</summary>
+        public int SeerrUserId { get; set; }
+        /// <summary>The latest change (Seerr's updatedAt, UTC) the snapshot includes.</summary>
+        public System.DateTime? SeenUpTo { get; set; }
+        /// <summary>Status by request id.</summary>
+        public Dictionary<string, string> States { get; set; } = new Dictionary<string, string>();
     }
 
     public class PendingWatchlistItem

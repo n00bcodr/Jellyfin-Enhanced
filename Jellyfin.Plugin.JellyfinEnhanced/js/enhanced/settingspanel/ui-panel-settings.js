@@ -275,6 +275,12 @@
                 }
         addSettingToggleListener('showFileSizesToggle', 'showFileSizes', 'feature_file_size_display');
         addSettingToggleListener('showItemBitrateToggle', 'showItemBitrate', 'feature_bitrate_display');
+        // Only built while the administrator offers the badge and there is a Requests tab for it.
+        const requestUpdatesToggle = document.getElementById('requestsStatusBadgeToggle');
+        if (requestUpdatesToggle) {
+            addSettingToggleListener('requestsStatusBadgeToggle', 'requestsStatusBadgeEnabled', 'panel_settings_ui_request_updates');
+            requestUpdatesToggle.addEventListener('change', () => JE.requestsTabBadge?.settingChanged?.());
+        }
         addSettingToggleListener('showAudioLanguagesToggle', 'showAudioLanguages', 'feature_audio_language_display');
         addSettingToggleListener('removeContinueWatchingToggle', 'removeContinueWatchingEnabled', 'feature_remove_continue_watching');
         // The Media Tags section's controls (the hub, ui-panel-media-tags.js). While

@@ -283,7 +283,7 @@ This table maps server settings, per-user documents and the configuration UI to 
 | `Configuration/whats-new-seed.json` | Fallback baseline for detecting new admin controls; this is a historical baseline, not current defaults or a feature count. |
 | `js/enhanced/config.js` | Resolves effective values from server-stored user settings, admin defaults and client fallbacks; serializes per-user saves to the server in order. It does not store user settings in localStorage. |
 
-Per-user files live under `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/<normalized-user-id>/`. IDs are lowercase with hyphens removed. Bootstrap loads `settings.json`, `shortcuts.json`, `bookmark.json`, `elsewhere.json` and `hidden-content.json`; Spoiler Guard additionally uses `spoilerblur.json`, and Content Warnings stores its trigger picks in `ddd-triggers.json`, loaded on demand rather than at bootstrap.
+Per-user files live under `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/<normalized-user-id>/`. IDs are lowercase with hyphens removed. Bootstrap loads `settings.json`, `shortcuts.json`, `bookmark.json`, `elsewhere.json` and `hidden-content.json`; Spoiler Guard additionally uses `spoilerblur.json`, and Content Warnings stores its trigger picks in `ddd-triggers.json`, loaded on demand rather than at bootstrap. `requests-seen.json` holds the statuses a user last saw their own Seerr requests in, for the badge on the Requests tab; only the server reads it.
 
 Shared `reviews.json` and `activity.json` live in the parent plugin configuration directory, as do `catchup-log.jsonl` and its rotated `catchup-log.1.jsonl`. `UserConfigurationManager` owns the shared review/activity stores; `CatchUpLogService` owns the Catch Up log.
 
@@ -456,7 +456,7 @@ Administrator settings under [**\*arr** → **Shoko**](../open-in-jellyfin.md?ta
 | **Parodies** | Off | Includes parodies (`ShokoShowParodies`). |
 | **Other** | Off | Includes other episode types (`ShokoShowOther`). |
 
-`arr/requests/` has ten modules: `requests-page-styles.js`, `requests-page-entry.js` (the page's stand-in before it loads), `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`, `requests-tab-badge.js` (the pending count on the Requests tab). They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
+`arr/requests/` has ten modules: `requests-page-styles.js`, `requests-page-entry.js` (the page's stand-in before it loads), `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`, `requests-tab-badge.js` (the pending count and the request-updates count on the Requests tab). They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
 
 ### Web tags: `js/tags/`
 

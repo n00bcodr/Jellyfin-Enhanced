@@ -307,6 +307,10 @@
       "category": "Helpers"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/RequestStatusChanges.cs",
+      "category": "Helpers"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/SeerrCertificationExtractor.cs",
       "category": "Helpers"
     },
@@ -4277,6 +4281,25 @@
     },
     {
       "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes",
+      "method": "GetRequestStatusChanges",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes/seen",
+      "method": "MarkRequestStatusChangesSeen",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
       "path": "/JellyfinEnhanced/arr/requests",
       "method": "GetRequests",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
@@ -7821,6 +7844,22 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "DownloadsHistoryAdminOnly",
       "type": "bool",
       "initializer": null,
@@ -9469,6 +9508,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "RequestsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "ItemBitrateMode",
       "type": "string",
       "initializer": "\"video\"",
@@ -10716,6 +10763,30 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
+      "class": "RequestsSeen",
+      "name": "SeerrUserId",
+      "type": "int",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "SeenUpTo",
+      "type": "System.DateTime?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "States",
+      "type": "Dictionary<string, string>",
+      "initializer": "new Dictionary<string, string>()",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
       "class": "PendingWatchlistItem",
       "name": "TmdbId",
       "type": "int",
@@ -11274,6 +11345,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/DiscoveryFilterProfiles.cs"
     },
     {
+      "literal": "requests-seen.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/RequestStatusChanges.cs"
+    },
+    {
       "literal": "matroska-languages.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MatroskaLanguageCache.cs"
     },
@@ -11727,10 +11802,10 @@
     }
   ],
   "counts": {
-    "files": 575,
-    "routes": 249,
-    "configuration_properties": 819,
-    "storage_references": 93,
+    "files": 576,
+    "routes": 251,
+    "configuration_properties": 825,
+    "storage_references": 94,
     "scheduled_tasks": 17,
     "locales": 33
   }

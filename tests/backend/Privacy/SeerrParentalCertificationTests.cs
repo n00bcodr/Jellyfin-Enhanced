@@ -283,6 +283,31 @@ public class SeerrParentalCertificationTests
         Assert.Equal(refused, Refused(await lab.Controller.GetTvShow(604)));
     }
 
+    // #1182: the updates badge must not count (and so reveal) a request the Requests page hides.
+    [Fact]
+    public async Task TheRequestUpdatesCountLeavesOutWhatTheRatingLimitHides()
+    {
+        using var lab = new Lab(blockUnrated: false);
+        lab.Plugin.Plugin.Configuration.DownloadsPageEnabled = true;
+        lab.Plugin.Plugin.Configuration.DownloadsStatusBadgeEnabled = true;
+        lab.Details["/api/v1/movie/1"] = Movie(1, ("DE", "FSK-6"));
+        lab.Details["/api/v1/movie/2"] = Movie(2, ("DE", "FSK-18"));
+        string Requests(int status, int media) => JsonSerializer.Serialize(new { results = new[] { 1, 2 }.Select(id => new
+        {
+            id, status, type = "movie", updatedAt = "2026-12-01T10:00:00.000Z", modifiedBy = new { id = 1 },
+            media = new { tmdbId = id, mediaType = "movie", status = media },
+        }) });
+        async Task<int> Count() => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await lab.Controller.GetRequestStatusChanges()).Value).GetProperty("count").GetInt32();
+        lab.Details["/api/v1/request"] = Requests(1, 2);
+        Assert.Equal(0, await Count());
+        lab.Details["/api/v1/request"] = Requests(5, 5);
+        Assert.Equal(1, await Count());
+        // Seen, then listed again because the limit was lifted: nothing changed, so nothing counts.
+        await lab.Controller.MarkRequestStatusChangesSeen();
+        lab.Kid.MaxParentalRatingScore = null;
+        Assert.Equal(0, await Count());
+    }
+
     // The calendar's Requests filter asks for its own requests as bare keys (fields=keys); the parental
     // gate still removes the rows above the user's limit before any key is answered.
     [Fact]

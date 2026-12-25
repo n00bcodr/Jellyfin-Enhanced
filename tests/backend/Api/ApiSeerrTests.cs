@@ -1947,4 +1947,150 @@ public class ApiSeerrTests
         Assert.Equal(200, Status(await controller.ActOnRequest(5)));
         Assert.Equal(((bool?)true, (int?)6), PendingCount(await f.NewController(f.UserId).GetPendingRequestCount()));
     }
+
+    // #1182: the requester's half of the badge. Each row is one of the user's own requests in Seerr's list.
+    private const string OwnRequestList = "/api/v1/request?take=100&skip=0&sort=modified&requestedBy=27";
+
+    private static object OwnRequest(int id, int status, int media, string type = "movie", int? by = 1, bool is4k = false, string updated = "2026-12-01T10:00:00.000Z") => new
+    {
+        id, status, type, is4k, updatedAt = updated,
+        modifiedBy = by == null ? null : new { id = by },
+        requestedBy = new { id = 27 },
+        media = new { tmdbId = 1000 + id, status = is4k ? 1 : media, status4k = is4k ? media : 1 },
+    };
+
+    private static SeerrFixture StatusChangesSeerr(Func<object[]> requests, Func<bool>? down = null)
+    {
+        JellyfinEnhancedController.ClearUserCaches();
+        var f = new SeerrFixture();
+        f.Plugin.Plugin.Configuration.DownloadsPageEnabled = true;
+        f.Plugin.Plugin.Configuration.DownloadsStatusBadgeEnabled = true;
+        f.Reply = request => down?.Invoke() == true ? IntegrationTransport.Response("{\"message\":\"down\"}", 500)
+            : request.RequestUri!.PathAndQuery == OwnRequestList ? IntegrationTransport.Response(JsonSerializer.Serialize(new { results = requests() }))
+            : IntegrationTransport.Response("{}", 404);
+        return f;
+    }
+
+    private static (bool? Tracked, int? Count) StatusChanges(IActionResult result)
+    {
+        var json = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value);
+        var count = json.GetProperty("count");
+        var tracked = json.GetProperty("tracked");
+        return (tracked.ValueKind == JsonValueKind.Null ? null : tracked.GetBoolean(), count.ValueKind == JsonValueKind.Null ? null : count.GetInt32());
+    }
+
+    private static async Task<int?> ChangeCount(SeerrFixture f)
+    {
+        var (tracked, count) = StatusChanges(await f.NewController(f.UserId).GetRequestStatusChanges());
+        Assert.True(tracked);
+        return count;
+    }
+
+    private static async Task OpenRequestsPage(SeerrFixture f)
+        => Assert.Equal(((bool?)true, (int?)0), StatusChanges(await f.NewController(f.UserId).MarkRequestStatusChangesSeen()));
+
+    [Fact]
+    public async Task StatusChangesStartAtZeroCountWhatChangedAndClearWhenThePageOpens()
+    {
+        object[] now = [OwnRequest(1, 1, 2), OwnRequest(2, 1, 2), OwnRequest(3, 2, 3), OwnRequest(4, 5, 5), OwnRequest(5, 1, 2)];
+        using var f = StatusChangesSeerr(() => now);
+        // Existing history is not news.
+        Assert.Equal(0, await ChangeCount(f));
+        now = [OwnRequest(1, 2, 3), OwnRequest(2, 3, 1), OwnRequest(3, 5, 5), OwnRequest(4, 5, 5), OwnRequest(5, 1, 2)];
+        Assert.Equal(3, await ChangeCount(f));
+        // Asking does not clear it; opening the page does.
+        Assert.Equal(3, await ChangeCount(f));
+        await OpenRequestsPage(f);
+        Assert.Equal(0, await ChangeCount(f));
+        // Approved and then available before the next look is still one request.
+        now = [OwnRequest(1, 5, 5), OwnRequest(5, 5, 5)];
+        Assert.Equal(2, await ChangeCount(f));
+    }
+
+    // Seen as (status, media, modifiedBy) before and after: only an approval, a decline or an arrival by someone else counts.
+    [Theory]
+    [InlineData("movie", 1, 2, 2, 3, 1, 1)]
+    [InlineData("movie", 1, 2, 2, 3, 27, 0)] // approved by the requester
+    [InlineData("movie", 1, 2, 3, 1, 27, 0)] // declined by the requester
+    [InlineData("movie", 2, 3, 5, 5, 27, 1)] // auto-approved earlier, available now
+    [InlineData("movie", 2, 3, 2, 5, 1, 1)] // a Seerr that does not complete requests
+    [InlineData("movie", 2, 3, 4, 3, 1, 0)] // failed to reach Radarr: still approved
+    [InlineData("movie", 5, 5, 5, 7, 1, 0)] // the file was deleted
+    [InlineData("movie", 2, 3, 5, 7, 1, 0)] // completed only because it was deleted
+    [InlineData("movie", 5, 5, 2, 3, 1, 0)] // back to approved after a removal
+    [InlineData("movie", 5, 7, 5, 2, 1, 0)] // deleted, and somebody asked for it again
+    [InlineData("movie", 5, 7, 5, 3, 1, 0)]
+    [InlineData("tv", 5, 7, 5, 3, 1, 0)]
+    [InlineData("movie", 5, 7, 5, 5, 1, 0)] // back, through the newer request
+    [InlineData("tv", 2, 3, 2, 4, 1, 0)] // some episodes are in
+    [InlineData("tv", 2, 5, 2, 5, 1, 0)] // the show was available, the new season is not
+    [InlineData("tv", 2, 4, 5, 4, 1, 1)] // the requested seasons are all in
+    public async Task StatusChangesCountOnlyWhatIsNewsToTheRequester(string type, int status, int media, int newStatus, int newMedia, int by, int count)
+    {
+        foreach (var is4k in new[] { false, true })
+        {
+            object[] now = [OwnRequest(1, status, media, type, by, is4k)];
+            using var f = StatusChangesSeerr(() => now);
+            await OpenRequestsPage(f);
+            // A later updatedAt alone (an edit) is not a change of status.
+            now = [OwnRequest(1, status, media, type, by, is4k, "2026-12-02T10:00:00.000Z")];
+            Assert.Equal(0, await ChangeCount(f));
+            now = [OwnRequest(1, newStatus, newMedia, type, by, is4k, "2026-12-02T10:00:00.000Z")];
+            Assert.Equal(count, await ChangeCount(f));
+        }
+    }
+
+    [Fact]
+    public async Task StatusChangesOnRequestsMadeSinceSkipAutoApprovalAndOldRowsReturningToTheWindow()
+    {
+        object[] now = [OwnRequest(50, 1, 2, updated: "2026-12-01T10:00:00.000Z")];
+        using var f = StatusChangesSeerr(() => now);
+        await OpenRequestsPage(f);
+        now =
+        [
+            OwnRequest(51, 2, 3, by: 27, updated: "2026-12-02T10:00:00.000Z"),   // auto-approved
+            OwnRequest(52, 2, 3, by: null, updated: "2026-12-02T10:00:00.000Z"), // nobody is named
+            OwnRequest(53, 1, 2, by: null, updated: "2026-12-02T10:00:00.000Z"), // waiting
+            OwnRequest(54, 2, 3, by: 1, updated: "2026-12-02T10:00:00.000Z"),    // approved
+            OwnRequest(55, 3, 1, by: 1, updated: "2026-12-02T10:00:00.000Z"),    // declined
+            OwnRequest(56, 5, 5, by: 27, updated: "2026-12-02T10:00:00.000Z"),   // auto-approved, already here
+            OwnRequest(3, 5, 5, updated: "2026-11-01T10:00:00.000Z"),            // old, pulled in as others were removed
+        ];
+        Assert.Equal(3, await ChangeCount(f));
+    }
+
+    [Fact]
+    public async Task StatusChangesAreUnknownWhileSeerrIsDownAndNothingIsMarkedSeen()
+    {
+        var down = false;
+        object[] now = [OwnRequest(1, 1, 2)];
+        using var f = StatusChangesSeerr(() => now, () => down);
+        await OpenRequestsPage(f);
+        now = [OwnRequest(1, 2, 3)];
+        down = true;
+        Assert.Equal(((bool?)true, (int?)null), StatusChanges(await f.NewController(f.UserId).GetRequestStatusChanges()));
+        Assert.Equal(((bool?)true, (int?)null), StatusChanges(await f.NewController(f.UserId).MarkRequestStatusChangesSeen()));
+        down = false;
+        Assert.Equal(1, await ChangeCount(f));
+    }
+
+    [Fact]
+    public async Task StatusChangesAreOffByDefaultAndUnknownWithoutASeerrUser()
+    {
+        using var f = StatusChangesSeerr(() => []);
+        Assert.Equal(((bool?)null, (int?)0), StatusChanges(await f.NewController(Guid.NewGuid()).GetRequestStatusChanges()));
+        f.Plugin.Plugin.Configuration.DownloadsStatusBadgeEnabled = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.PluginConfiguration().DownloadsStatusBadgeEnabled;
+        Assert.Equal(((bool?)false, (int?)0), StatusChanges(await f.NewController(f.UserId).GetRequestStatusChanges()));
+        Assert.Equal(((bool?)false, (int?)0), StatusChanges(await f.NewController(f.UserId).MarkRequestStatusChangesSeen()));
+        Assert.DoesNotContain(f.Calls, c => c.Path.StartsWith("/api/v1/request"));
+    }
+
+    // An administrator sees everyone's requests on the page, but only their own can be news to them.
+    [Fact]
+    public async Task StatusChangesAskOnlyForTheCallersOwnRequestsAlsoAsAdministrator()
+    {
+        using var f = StatusChangesSeerr(() => []);
+        Assert.Equal(((bool?)true, (int?)0), StatusChanges(await f.NewController(f.UserId, admin: true).GetRequestStatusChanges()));
+        Assert.Equal(OwnRequestList, Assert.Single(f.Calls, c => c.Path.StartsWith("/api/v1/request")).Path);
+    }
 }

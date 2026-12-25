@@ -216,6 +216,18 @@
     }, 250);
   });
 
+  /** @returns {boolean} Whether the page is on screen, not behind another Home tab. */
+  const pageShown = () => (P.activeContainer?.()?.getClientRects().length || 0) > 0;
+
+  // A list that arrived while the browser tab was in the background was not seen, and without
+  // auto-refresh nothing would load it again: do that once when the user comes back to it.
+  let loadedInBackground = false;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !loadedInBackground) return;
+    loadedInBackground = false;
+    if (pageShown()) fetchRequests().then(() => P.renderSection("requests"));
+  });
+
   /**
    * Fetch requests from backend
    */
@@ -243,8 +255,12 @@
       state.requestsTotalPages = data.totalPages || 1;
       state.canApproveRequests = data.canApproveRequests === true;
       state.requestsError = false;
-      // The Requests tab badge counts the same pending list; let it recount after any change here.
-      document.dispatchEvent(new CustomEvent('je:requests-changed'));
+      // The Requests tab badge recounts after any change here. A list on screen also means the user has now seen
+      // their requests; one refetched behind another Home tab (a window resize) or arriving after they left
+      // the page or the browser tab does not.
+      const shown = !document.hidden && pageShown();
+      loadedInBackground = document.hidden;
+      document.dispatchEvent(new CustomEvent('je:requests-changed', { detail: { shown } }));
 
       return data;
     } catch (error) {

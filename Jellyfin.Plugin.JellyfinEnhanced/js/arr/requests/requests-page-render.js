@@ -641,6 +641,7 @@
   }
 
   P.renderPage = renderPage;
+  P.activeContainer = activeContainer;
   P.renderSection = renderSection;
   P.createPageContainer = createPageContainer;
 })();

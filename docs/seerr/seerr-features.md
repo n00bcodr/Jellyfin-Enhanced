@@ -565,6 +565,17 @@ Admin settings under [**Pages** → **Requests Page**](../open-in-jellyfin.md?ta
 
 With **Show Pending Count on the Requests Tab** on, people who can approve requests see how many are waiting as a number on the Requests tab (and on its header link, or inside the header's More menu with a dot on More when the header is full). **Colour the Requests Tab While Requests Are Waiting** also tints the tab. It disappears at zero. See [Seerr settings](seerr-settings.md#show-downloads-section) for who sees it.
 
+### Request updates badge
+
+With **Show Request Updates on the Requests Tab** on, people see how many of their own requests changed since they last opened the Requests page, in the same places as the pending count. Opening the page clears it. Page visits are only recorded while the setting is on, so after turning it off and on again the first number can include changes from in between.
+
+- Approved, declined and available count. A request that was approved and then arrived counts once. For a show, available means every requested season is in.
+- Downloading, partly available, failed and deleted do not count, nor does anything the user did themselves, such as an auto-approved request.
+- People who see the pending count keep that number, also while it is zero.
+- The first time the badge runs for a user it only records where their requests stand, so old requests are not counted.
+- It covers the 100 most recently changed requests of that user, leaves out what a rating limit hides, and keeps its last number while Seerr cannot be reached.
+- Users can turn it off for themselves with **Show Request Updates** under **UI Settings** in the Enhanced panel. **Colour the Requests Tab While There Are Updates** also tints the tab.
+
 ### Usage
 
 #### Access Requests Page
