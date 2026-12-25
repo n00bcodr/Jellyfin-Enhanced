@@ -14112,6 +14112,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             // seasons), which masks a still-pending request and prevents the
                             // approve/decline buttons from rendering.
                             requestStatus = reqStatus,
+                            // A 4K request; mediaStatus and jellyfinMediaId above already describe the 4K copy.
+                            is4k = is4k,
                             requestedBy = displayName ?? username ?? "Unknown",
                             requestedByAvatar = avatarUrl,
                             createdAt = createdAtStr,

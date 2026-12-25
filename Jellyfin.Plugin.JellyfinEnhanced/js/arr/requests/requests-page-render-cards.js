@@ -166,7 +166,7 @@
                           <div class="${titleClass}"${titleMediaIdAttr}>${escapeHtml(item.title || "Unknown")}</div>
                           ${item.year ? `<span class="je-request-year">(${escapeHtml(item.year)})</span>` : ""}
                         </div>
-                        <span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${releaseDateHtml}
+                        <div class="je-request-chips"><span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${item.is4k === true ? '<span class="je-requests-status-chip je-chip-4k">4K</span>' : ''}${releaseDateHtml}</div>
                       </div>
                     </div>
                     <div class="je-request-meta">

@@ -52,6 +52,9 @@ test('history PR 658 rerendering requests dispatches one approval or navigation 
   for (let i = 0; i < 3; i++) { h.state.requests = [{ ...pending, title: `${pending.title} custom ${i}` }]; h.P.renderPage(custom); }
   custom.querySelector('.je-request-approve-btn').click();
   assert.deepEqual(h.actions, [['42', 'approve'], ['42', 'decline'], ['42', 'approve']]);
+  // A tab mount has no page-level listener, so the title link goes through the container's.
+  custom.querySelector('.je-request-title-link').click();
+  assert.deepEqual(h.navigations, ['series-a', 'series-a']);
 });
 
 /** Register the actual quality renderer and its shared overlay implementation. */

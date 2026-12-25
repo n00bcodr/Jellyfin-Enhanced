@@ -505,8 +505,10 @@
         }
       }
 
-      // Handle play/watch button clicks
-      const playBtn = e.target.closest('.je-request-watch-btn');
+      // Handle play/watch button and title clicks. The page-level listener in
+      // requests-page-init.js only runs on the standalone page, so a Home or
+      // Custom Tabs mount relies on this one.
+      const playBtn = e.target.closest('.je-request-watch-btn, .je-request-title-link');
       if (playBtn) {
         e.preventDefault();
         e.stopPropagation();

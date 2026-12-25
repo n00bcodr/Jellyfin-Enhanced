@@ -255,7 +255,6 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.25);
         }
         .je-request-watch-btn:hover { opacity: 0.9; }
         .je-request-watch-btn .material-icons { font-size: 20px; }
@@ -291,7 +290,6 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.25);
           margin-left: 6px;
         }
         .je-request-approve-btn { background: #4caf50; color: #fff; }
@@ -462,18 +460,30 @@
         .je-release-date-chip {
           display: inline-flex;
           align-items: center;
-          padding: 0.25rem 0.5rem;
+          padding: 0.3rem 0.6rem;
           margin-left: 0.5rem;
           border-radius: 999px;
-          font-weight: 600;
+          font-weight: 700;
           letter-spacing: 0.02em;
-          font-size: 0.68rem;
+          font-size: 0.72rem;
           text-transform: uppercase;
           background: rgba(156, 39, 176, 0.25);
           border: 1px solid rgba(156, 39, 176, 0.5);
           color: #f0f9ff;
         }
-        .je-release-date-icon { font-size: 1em; margin-right: 3px; vertical-align: middle; line-height: 1; }
+        /* Centred in the row the icon still rides a little above the capitals (about 0.75px in Quicksand);
+           a transform, unlike top, is not rounded to a whole pixel. */
+        .je-release-date-icon { font-size: 1em; margin-right: 3px; vertical-align: middle; line-height: 1; transform: translateY(0.05em); }
+        /* Centred as a row: on a shared text line the date chip would take its icon's baseline and sit off. */
+        .je-request-chips {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.5rem;
+          margin-top: 0.7rem;
+        }
+        .je-request-chips > .je-requests-status-chip { margin-top: 0; }
+        .je-request-chips > .je-release-date-chip { margin-left: 0; }
         .je-release-date-chip sup,
         .je-requests-status-chip sup,
         .je-request-title sup {

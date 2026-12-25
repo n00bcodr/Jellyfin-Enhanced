@@ -93,3 +93,11 @@ test('a title with replacement patterns is shown as written in the confirmation'
   await h.P.handleRemoveRequest(h.button);
   assert.ok(h.calls[0][2].includes("Cats $& Dogs $' $1"), h.calls[0][2]);
 });
+
+test('a 4K request carries a 4K chip beside its status, an HD one does not', t => {
+  const h = cards(t);
+  h.state.requests = [{ ...own, id: 7, is4k: true }, { ...theirs, id: 8, is4k: false }]; h.P.renderPage();
+  const chips = [...h.document.querySelectorAll('.je-request-card')].map(card => [...card.querySelectorAll('.je-request-chips > span')].map(chip => chip.textContent));
+  assert.deepEqual(chips.map(c => c.includes('4K')), [true, false]);
+  assert.equal(chips[0][1], '4K');
+});

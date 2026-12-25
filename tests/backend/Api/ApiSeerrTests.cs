@@ -1108,6 +1108,7 @@ public class ApiSeerrTests
         var row = Rows(await f.Controller.GetRequests(), "requests")[0];
         Assert.Equal(status, row.GetProperty("mediaStatus").GetString());
         Assert.Equal(item, row.GetProperty("jellyfinMediaId").GetString());
+        Assert.Equal(is4k, row.GetProperty("is4k").GetBoolean());
     }
 
     // The orphan answers are cached process-wide for 5 minutes, so each test asks about its own titles.
