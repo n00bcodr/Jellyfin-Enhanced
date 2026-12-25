@@ -59,20 +59,20 @@ jobs:
             10.0.x
       # Dependabot bumps package versions but cannot update the lock files
       # (packages.lock.json), so the locked restore below would stop with NU1004.
-      # Regenerate the lock files and fail with the fix instead.
+      # Check them here first and fail with the fix instead. The restore stays in
+      # locked mode (NU1004 names the packages that changed) so nothing is resolved
+      # outside the lock files.
       - name: Check NuGet lock files (Dependabot)
         if: github.event.pull_request.user.login == 'dependabot[bot]'
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
-            dotnet restore "$project" --force-evaluate
+            if ! dotnet restore "$project" --locked-mode; then
+              echo "::error::The NuGet lock files are out of date after this dependency update. Regenerate them as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
+              exit 1
+            fi
           done
-          if ! git diff --quiet -- '*.lock.json'; then
-            git --no-pager diff -- '*.lock.json'
-            echo "::error::The NuGet lock files are out of date after this dependency update. Regenerate them as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
-            exit 1
-          fi
       # The item-look HTTP tests drive the production page/store/transport in jsdom.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

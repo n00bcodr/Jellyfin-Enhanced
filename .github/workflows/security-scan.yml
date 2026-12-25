@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj
+          dotnet restore Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj --locked-mode
           dotnet list Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj package \
             --vulnerable --include-transitive --no-restore --format json > vulnerable.json
           cat vulnerable.json

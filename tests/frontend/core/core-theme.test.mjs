@@ -65,3 +65,7 @@ test('the theme lands where the browser applies it and nothing later overrides i
  assert.equal(p.pick('Coal'),`${BASE}\n${line('coal')}\n${RULES}`);
  assert.equal(picker(t,'@import "a.css"; /* base */\n.x{}').pick('Coal'),`@import "a.css"; /* base */\n${line('coal')}\n.x{}`);
 });
+test('the CSS <!-- and --> markers before the statements are passed over like space',t=>{
+ assert.equal(picker(t,`<!--\n${BASE}\n-->\n${RULES}`).pick('Coal'),`<!--\n${BASE}\n${line('coal')}\n-->\n${RULES}`);
+ assert.equal(picker(t,`-->${line('ocean')}<!--${RULES}`).shown,'Ocean');
+});
