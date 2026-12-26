@@ -1859,6 +1859,8 @@
       
         
       
+        
+      
     
     
     
@@ -1915,6 +1917,30 @@
   
   <span class="md-ellipsis">
     CSS Customization
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pause-screen-extensions/" class="md-nav__link">
+        
+  
+  
+  
+  <span class="md-ellipsis">
+    Pause Screen for Plugin Authors
     
   </span>
   
@@ -3547,7 +3573,7 @@
 </tr>
 <tr>
 <td><code>player/</code></td>
-<td><code>playback.js</code> supplies speed, seeking and track cycling; <code>osd-playback.js</code> reads the position and seeks through jellyfin-web's OSD for players without a <code>&lt;video&gt;</code> (Jellyfin Desktop's mpv); <code>auto-skip.js</code> consumes its player state for media-segment skipping; <code>subtitles.js</code> handles styles/presets; <code>pausescreen.js</code> supplies the pause overlay; <code>osd-rating.js</code> shows Jellyfin community/critic scores; <code>playback-rating-badge.js</code> supplies the playback-start age-rating/genre card; <code>subtitle-sync.js</code> syncs subtitles to a chosen line: it lists the playing subtitle track's lines (the server's <code>Stream.js</code> JSON) to search, jump to, or sync through jellyfin-web's subtitle offset control (<code>JE.setSubtitleOffset</code> in <code>playback.js</code>).</td>
+<td><code>playback.js</code> supplies speed, seeking and track cycling; <code>osd-playback.js</code> reads the position and seeks through jellyfin-web's OSD for players without a <code>&lt;video&gt;</code> (Jellyfin Desktop's mpv); <code>auto-skip.js</code> consumes its player state for media-segment skipping; <code>subtitles.js</code> handles styles/presets; <code>pausescreen.js</code> supplies the pause overlay, with a slot and events <a href="../pause-screen-extensions/">for other plugins</a>; <code>osd-rating.js</code> shows Jellyfin community/critic scores; <code>playback-rating-badge.js</code> supplies the playback-start age-rating/genre card; <code>subtitle-sync.js</code> syncs subtitles to a chosen line: it lists the playing subtitle track's lines (the server's <code>Stream.js</code> JSON) to search, jump to, or sync through jellyfin-web's subtitle offset control (<code>JE.setSubtitleOffset</code> in <code>playback.js</code>).</td>
 </tr>
 <tr>
 <td><code>admintags/</code></td>

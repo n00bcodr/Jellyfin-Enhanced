@@ -1952,6 +1952,8 @@
       
         
       
+        
+      
     
     
     
@@ -2005,6 +2007,30 @@
   
   <span class="md-ellipsis">
     CSS Customization
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pause-screen-extensions/" class="md-nav__link">
+        
+  
+  
+  
+  <span class="md-ellipsis">
+    Pause Screen for Plugin Authors
     
   </span>
   
@@ -2450,7 +2476,7 @@
 </tbody>
 </table>
 <p>Actions count only while reporting <strong>and</strong> the usage-count category are enabled. JE does not reconstruct earlier activity. Each off-to-on reporting transition clears counters at the point you enable reporting.</p>
-<p>Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when <strong>Feature usage counts</strong> is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts.</p>
+<p>Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when <strong>Feature usage counts</strong> is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the current day, because older periods are not accepted.</p>
 </details>
 <h2 id="data-file-sizes">Data file sizes<a class="headerlink" href="#data-file-sizes" title="Permanent link">&para;</a></h2>
 <p>This category shares the total size of your custom branding directory, without file names or contents. It does not include other plugin data-file sizes.</p>

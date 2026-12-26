@@ -2565,6 +2565,8 @@
       
         
       
+        
+      
     
     
     
@@ -2618,6 +2620,30 @@
   
   <span class="md-ellipsis">
     CSS Customization
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../advanced/pause-screen-extensions/" class="md-nav__link">
+        
+  
+  
+  
+  <span class="md-ellipsis">
+    Pause Screen for Plugin Authors
     
   </span>
   
@@ -3186,6 +3212,7 @@
 <details class="note">
 <summary>Details</summary>
 <p>More Info shows metadata, content rating, overview, requester names/avatars, and normal/4K status. Depending on upstream data, it includes download bars, cast/crew, trailers, keywords, collection membership, external links, and TV seasons with availability badges that link to the library when a Jellyfin season ID is resolved.</p>
+<p>Movies list their cinema, digital, and physical release dates, each for your streaming country (your Seerr region when followed, else your Elsewhere region, else the server default) and otherwise for the US. Hover over a date to see its type and country. Festival premieres are left out. <strong>Read More</strong> under <strong>Studios</strong> lists the rest when there are more than three.</p>
 <p>It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. <strong>View on SIMKL</strong> is available when an IMDb ID exists, with no separate switch.</p>
 <p>On TV layouts, YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default); supported external links open QR codes that can be scanned with a phone.</p>
 <p>On a title protected by Spoiler Guard, More Info and result cards follow your <a href="../../spoiler-guard/spoiler-guard-features/#what-spoiler-guard-protects">Spoiler Guard settings</a>, wherever you open them from. External links in More Info, such as <strong>View on Seerr</strong>, lead to the unprotected pages on those sites.</p>
@@ -3784,6 +3811,7 @@ Blocked tags, rating limits, unrated rules, and Jellyfin library access still ap
 <summary>How it works</summary>
 <p>JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking.</p>
 <p>User/movie checks are throttled to about once per hour. <strong>Original</strong> copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty <strong>Custom</strong> configuration fall back to <strong>Default</strong>. The default <strong>Use default instead of 4K fallback</strong> behavior also falls back when original settings were 4K.</p>
+<p>Seerr tracks 4K and non-4K copies separately. A movie you have only in 4K is still requested in non-4K unless <strong>Skip movies already in 4K</strong> is on.</p>
 </details>
 <h4 id="auto-request-removal">Auto Request Removal<a class="headerlink" href="#auto-request-removal" title="Permanent link">&para;</a></h4>
 <p>Delete a request from Seerr once the person who asked for it has watched it.</p>
