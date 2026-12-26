@@ -1,5 +1,6 @@
 (() => {
 "use strict";(()=>{var p=Object.defineProperty;var m=(a,e)=>{for(var r in e)p(a,r,{get:e[r],enumerable:!0})};function c(a,e,r){let n=e.core?.featureContext;if(typeof n!="function")throw new Error(`${a}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return n(a,e,r)}function s(a){let e=window.JellyfinEnhanced;if(!e)return;let r=e.core??(e.core={}),n=r.sharedModules;n||(n=Object.create(null),Object.defineProperty(r,"sharedModules",{value:n,configurable:!0,writable:!0,enumerable:!1}));for(let[t,i]of Object.entries(a))n[t]??(n[t]=i)}var l={};m(l,{calendarHost:()=>d});function d(){var i;let a=window,e=a.JellyfinEnhanced;if(!e)throw new Error("Calendar loaded before Jellyfin Enhanced");e.internals||(e.internals={});let n=(i=e.internals).calendarPage||(i.calendarPage={}),t=c("calendar",e,{facades:["initializeCalendarPage"],internalSlots:["calendarLifetime","calendarPage"],internalsObject:()=>e.internals||(e.internals={})});return{JE:e,ctx:t,host:a,P:n}}s({"features/calendar/host":l});var g=`
+    :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
 
     .je-msym-rounded {
       font-family: 'JE Material Symbols Rounded';
@@ -106,16 +107,20 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 2em;
-      padding-top: 2em;
       flex-wrap: wrap;
       gap: 1em;
       position: relative;
     }
 
     .je-calendar-title {
-      font-size: 2em;
+      font-size: 1.4em;
       font-weight: 600;
       margin: 0;
+    }
+
+
+    .je-calendar-to {
+      font-family: sans-serif;
     }
 
     .je-calendar-actions {
@@ -499,6 +504,14 @@
       min-width: 0;
     }
 
+
+    .je-calendar-day,
+    .je-calendar-agenda-row {
+      content-visibility: auto;
+      contain-intrinsic-height: auto 20em;
+      overflow-clip-margin: 26px;
+    }
+
     .je-calendar-day.je-calendar-today {
       border-color: var(--je-gray);
       box-shadow: none;
@@ -551,8 +564,8 @@
       border-left: 3px solid;
       padding-left: 0.7em;
       position: relative;
-      color: #f5f5f5;
-      text-shadow: 0 1px 2px rgba(0,0,0,0.85);
+      color: rgba(var(--je-ink) / .96);
+      text-shadow: 0 1px 2px rgba(var(--je-ground) / .85);
     }
 
     .je-calendar-event:hover {
@@ -599,6 +612,8 @@
       color: inherit;
       opacity: 0.75;
       cursor: pointer;
+
+      scroll-margin: 6em 0 2em;
     }
 
     .je-calendar-group-toggle:hover {
@@ -757,7 +772,12 @@
       display: flex;
       align-items: center;
       gap: 0.5em;
+      margin: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
       font-size: 0.9em;
+      text-align: inherit;
       padding: 0.5em 0.75em;
       border-radius: 6px;
       cursor: pointer;
@@ -921,7 +941,7 @@
       }
 
       .je-calendar-title {
-        font-size: 1.5em;
+        font-size: 1.25em;
       }
 
       .je-calendar-actions {
@@ -1101,7 +1121,7 @@
         border-width: 0;
       }
     }
-  `;(function(){"use strict";let{JE:a,P:e}=d(),r=g;function n(){document.getElementById("je-calendar-styles")||(a.core.ui.injectCss("je-calendar-styles",r),t())}function t(){let o=(a.themer?.getThemeVariables()||{}).primaryAccent||"#00a4dc";a.core.ui.injectCss("je-calendar-theme-colors",`
+  `;(function(){"use strict";let{JE:a,P:e}=d(),r=g;function n(i=!0){document.getElementById("je-calendar-styles")||a.core.ui.injectCss("je-calendar-styles",r),i&&!document.getElementById("je-calendar-theme-colors")&&t()}function t(){let o=(a.themer?.getThemeVariables()||{}).primaryAccent||"#00a4dc";a.core.ui.injectCss("je-calendar-theme-colors",`
       .je-calendar-view-btn.active {
         background: ${o} !important;
         border-color: ${o} !important;
@@ -1116,6 +1136,14 @@
       .je-calendar-day.je-calendar-today .je-calendar-day-number,
       .je-calendar-day.je-calendar-today .je-calendar-day-name {
         color: ${o} !important;
+        /* Towards the theme's text, or it cannot be read on a light theme. */
+        color: color-mix(in srgb, ${o} 60%, currentColor) !important;
+        opacity: 1;
+      }
+      @media (forced-colors: active) {
+        .je-calendar-view-btn.active, .je-calendar-mode-btn.active, .je-calendar-filter-btn.active,
+        .je-calendar-filter-invert.active, .je-calendar-legend-item.active { forced-color-adjust: none; background: Highlight !important; color: HighlightText; }
+        .je-calendar-legend-item.active > * { color: inherit !important; }
       }
     `)}e.injectStyles=n})();})();
 })();

@@ -1,4 +1,4 @@
-import { normalizeGroup } from './layout-rules';
+import { type Group, type LayoutSettings, normalizeGroup } from './layout-rules';
 import type { CardController, LayoutHost } from './layout-runtime-types';
 import type { LayoutFns, LayoutState } from './state';
 
@@ -9,7 +9,52 @@ import type { LayoutFns, LayoutState } from './state';
  * @param deps - The other layout modules' functions, filled in by createTagLayout.
  */
 export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
+    /** The cards whose groups change while placeTogether runs, and which groups; null outside it. */
+    let together: Map<CardController, Set<Group>> | null = null;
+    function changedTogether(cards: Map<CardController, Set<Group>>, ctrl: CardController, group: Group): void {
+        const groups = cards.get(ctrl);
+        if (groups) groups.add(group);
+        else cards.set(ctrl, new Set([group]));
+    }
+
     // ── Public operations ──────────────────────────────────────────────
+    /**
+     * Commit or remove several groups of a card and lay the card out once, at the end: the slots, the resting flow,
+     * the fit and the whole pixels are a matter of the whole card, not of each of its groups.
+     * @param place - Commits the groups.
+     */
+    function placeTogether(place: () => void): void {
+        if (together) {
+            place();
+            return;
+        }
+        const cards = together = new Map<CardController, Set<Group>>();
+        try { place(); }
+        finally {
+            together = null;
+            for (const [ctrl, changed] of cards) {
+                if (s.controllers.get(ctrl.host) !== ctrl) continue;
+                const conf = deps.resolveLayout(ctrl);
+                // A finished card that gets or loses some of its groups (a tag type switched on): the others stay as they are.
+                if (ctrl.nodes.size > 0 && Array.from(ctrl.groups.keys()).some((group) => !changed.has(group))
+                    && ctrl.layout === conf.layout && ctrl.lookKey === conf.lookKey && !deps.isAwaiting(ctrl.host)
+                    && standsAsItIs(ctrl, deps.reservesCaption(conf, ctrl.host))) presentGroups(ctrl, conf, changed);
+                else deps.presentAll(ctrl);
+            }
+        }
+    }
+
+    /** Show these groups of a card that is laid out already, as they are now, and fit it anew. */
+    function presentGroups(ctrl: CardController, conf: LayoutSettings, groups: Iterable<Group>): void {
+        for (const group of groups) deps.presentGroup(ctrl, conf, group);
+        if (conf.layout === 'summary') deps.refreshPill(ctrl, conf);
+        deps.syncIndicatorGap(ctrl, conf);
+        deps.syncFlow(ctrl, conf);
+        deps.scheduleFit(ctrl);
+        deps.scheduleSnap(ctrl);
+        deps.revealDrawn(ctrl);
+    }
+
     function commitGroup(target: HTMLElement, groupId: string, overlay: HTMLElement) {
         const group = normalizeGroup(groupId);
         if (!group || !target)
@@ -21,7 +66,6 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         const ctrl = deps.controllerFor(target, true);
         if (!ctrl)
             return false;
-        const conf = deps.resolveLayout(ctrl);
         const previous = ctrl.groups.get(group);
         // A group keeps the place it first arrived at on this card, even after being removed and
         // drawn again (legacy documents order a slot by arrival).
@@ -30,17 +74,16 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         if (!ctrl.arrived.has(group))
             ctrl.arrived.set(group, previous ? previous.seq : ++ctrl.seq);
         ctrl.groups.set(group, { master: overlay, seq: ctrl.arrived.get(group) ?? ctrl.seq });
+        if (together) {
+            changedTogether(together, ctrl, group);
+            return true;
+        }
+        const conf = deps.resolveLayout(ctrl);
         if (ctrl.layout !== conf.layout || ctrl.lookKey !== conf.lookKey) {
             deps.presentAll(ctrl);
         }
         else if (!deps.isAwaiting(ctrl.host)) {
-            deps.presentGroup(ctrl, conf, group);
-            if (conf.layout === 'summary')
-                deps.refreshPill(ctrl, conf);
-            deps.syncIndicatorGap(ctrl, conf);
-            deps.syncFlow(ctrl, conf);
-            deps.scheduleFit(ctrl);
-            deps.scheduleSnap(ctrl);
+            presentGroups(ctrl, conf, [group]);
         }
         return true;
     }
@@ -51,6 +94,10 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         if (!group || !ctrl || !ctrl.groups.has(group))
             return;
         ctrl.groups.delete(group);
+        if (together) {
+            changedTogether(together, ctrl, group);
+            return;
+        }
         deps.removeNodes(ctrl, group);
         if (deps.isAwaiting(ctrl.host))
             return;
@@ -128,6 +175,7 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         // Retiring its old controller must cancel only the old item's hold.
         if (deps.contextOf(s.awaitingData, ctrl.host)?.cardId === ctrl.itemId)
             deps.endAwait(ctrl.host);
+        deps.endImageWait(ctrl);
         deps.teardown(ctrl);
         s.controllers.delete(ctrl.host);
         deps.unwatchSize(ctrl.host);
@@ -135,13 +183,43 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         JE.tagPosterColours?.release(ctrl.host);
     }
 
+    /**
+     * Whether a card can wait for idle time with a change of the settings: it is off screen, and the change does not
+     * move the cards around it (the caption strip under a poster makes its card taller).
+     */
+    const canWait = (ctrl: CardController | null | undefined, onScreen: ReadonlySet<HTMLElement> | null, reserve: boolean): boolean =>
+        !!ctrl?.layout && !!onScreen && !onScreen.has(ctrl.host) && !reserve && !ctrl.outlet;
+
+    /**
+     * Whether a card is laid out as the settings in force would have it: it was laid out under them, or all that
+     * changed since is which tag types are on. A type's tags come and go by themselves (commitGroup, removeGroup);
+     * its switch decides nothing else but whether the caption strip is reserved.
+     */
+    function standsAsItIs(ctrl: CardController, reserve: boolean): boolean {
+        const was = ctrl.presentedUnder, now = deps.settingsNow();
+        if (!was || ctrl.pendingPresentation) return false;
+        if (was === now) return true;
+        if (was.rest !== now.rest || was.types === now.types || reserve || ctrl.outlet) return false;
+        ctrl.presentedUnder = now;
+        return true;
+    }
+
     function removeGroupEverywhere(groupId: string) {
-        for (const host of document.querySelectorAll<HTMLElement>('.je-tag-host')) {
-            const reserve = deps.reservesCaption(deps.resolveLayout(s.controllers.get(host) || host), host);
-            removeGroup((host), groupId);
+        s.settingsRevision++;
+        const group = normalizeGroup(groupId), hosts = document.querySelectorAll<HTMLElement>('.je-tag-host'), onScreen = deps.hostsOnScreen(hosts);
+        for (const host of hosts) {
+            const own = s.controllers.get(host);
+            const reserve = deps.reservesCaption(deps.resolveLayout(own || host), host);
+            if (group && own && canWait(own, onScreen, reserve)) {
+                if (!own.groups.delete(group)) continue;
+                deps.removeNodes(own, group);
+                deps.presentLater(own);
+                continue;
+            }
+            removeGroup(host, groupId);
             // The group was the last one switched on that could fill the
             // caption strip: give the reserved space back.
-            const ctrl = reserve ? null : s.controllers.get((host));
+            const ctrl = reserve ? null : own;
             if (ctrl?.outlet && !deps.holdsGroups(ctrl.outlet)) {
                 ctrl.outlet.remove();
                 ctrl.outlet = null;
@@ -150,6 +228,7 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
     }
 
     function clearAll() {
+        s.settingsRevision++;
         for (const host of document.querySelectorAll<HTMLElement>('.je-tag-host'))
             clearCard((host));
         document.querySelectorAll<HTMLElement>('.je-tag-caption').forEach((el) => el.remove());
@@ -182,9 +261,12 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         syncBodyClasses();
         if (s.reinitPending)
             return s.reinitPending;
+        const onScreen = deps.hostsOnScreen(document.querySelectorAll<HTMLElement>('.je-tag-host'));
         s.reinitPending = Promise.resolve().then(() => {
             s.reinitPending = null;
             deps.invalidateSettings();
+            // Cards that get a new tag type's tags are laid out with them, not once more here.
+            JE.drawDue?.();
             const owned = new Set();
             for (const host of document.querySelectorAll<HTMLElement>('.je-tag-host')) {
                 const el = (host);
@@ -192,7 +274,13 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
                 const ctrl = deps.controllerFor(el, reserve && !deps.isIgnoredContext(el));
                 if (!ctrl)
                     continue;
-                deps.presentAll(ctrl);
+                if (!standsAsItIs(ctrl, reserve)) {
+                    if (canWait(ctrl, onScreen, reserve)) {
+                        deps.presentLater(ctrl);
+                        continue;
+                    }
+                    deps.presentAll(ctrl);
+                }
                 if (ctrl.outlet)
                     owned.add(ctrl.outlet);
             }
@@ -203,5 +291,5 @@ export function createGroups(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         return s.reinitPending;
     }
 
-    return { commitGroup, removeGroup, hasGroup, getGroup, refreshPresentation, describe, clearCard, forget, removeGroupEverywhere, clearAll, prepareCard, reinitialize };
+    return { placeTogether, commitGroup, removeGroup, hasGroup, getGroup, refreshPresentation, describe, clearCard, forget, removeGroupEverywhere, clearAll, prepareCard, reinitialize };
 }

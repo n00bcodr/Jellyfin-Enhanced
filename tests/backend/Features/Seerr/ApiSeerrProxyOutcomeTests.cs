@@ -49,7 +49,7 @@ public class ApiSeerrProxyOutcomeTests
             Calls.Enqueue((uri.Host, request.Method.Method, uri.PathAndQuery));
             if (request.Method == HttpMethod.Get && uri.PathAndQuery.StartsWith("/api/v1/user?", StringComparison.Ordinal))
                 return Json(JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = User().ToString("N"), permissions = (int)Permissions() } } }));
-            if (request.Method == HttpMethod.Get && uri.AbsolutePath == "/api/v1/status") return Json("{}");
+            if (request.Method == HttpMethod.Get && uri.AbsolutePath == "/api/v1/status") return Json("{\"version\":\"3.0.0\"}");
             return await Reply(request, ct);
         }
 
@@ -164,6 +164,7 @@ public class ApiSeerrProxyOutcomeTests
         { 200, "text/html", "<html>login</html>", 502, "HtmlResponse" },
         { 201, "application/json", "", 502, "ParseError" },
         { 201, "application/json", "{\"id\":", 502, "ParseError" },
+        { 200, "application/json", "{\"message\":\"Login required\"}", 502, "ParseError" }, // a proxy's own
         { 204, null, "", 502, "HtmlResponse" },
         { 302, "text/html", "", 502, "UpstreamRedirect" },
         { 403, "text/html", "<html>blocked by proxy</html>", 502, "HtmlResponse" },
@@ -225,7 +226,17 @@ public class ApiSeerrProxyOutcomeTests
         Assert.Equal(upstream, body.GetProperty("httpStatus").GetInt32());
         Assert.Equal("rejected", Outcome(body));
         Assert.True(body.GetProperty("error").GetBoolean());
-        Assert.DoesNotContain("Quota exceeded", body.GetRawText());
+        // Seerr's own reason reaches the user (upstream 616ed621), except on 401, which is about the
+        // plugin's API key, and on 400, which is about how the plugin put the request.
+        if (upstream is 400 or 401)
+        {
+            Assert.DoesNotContain("Quota exceeded", body.GetRawText());
+        }
+        else
+        {
+            Assert.Equal("Movie Quota exceeded.", body.GetProperty("message").GetString());
+        }
+
         Assert.DoesNotContain("seerr-a-", body.GetRawText());
     }
 
@@ -345,12 +356,14 @@ public class ApiSeerrProxyOutcomeTests
     public async Task ReadsKeepBoundedRetryAndFailoverAndCarryNoOutcome()
     {
         using var p = new Proxy();
+        using var backoff = new PassedDelays(400, 800);
         p.Fake.Reply = (request, _) => Task.FromResult(request.RequestUri!.Host == p.HostA
             ? Json("{\"message\":\"tmdb burst\"}", 503)
             : Json("{\"id\":7,\"name\":\"Show\"}"));
         Assert.IsType<ContentResult>(await p.Controller.GetTvShow(7));
         Assert.Equal(3, p.Fake.Count(p.HostA, "GET"));
         Assert.Equal(1, p.Fake.Count(p.HostB, "GET"));
+        Assert.Equal([400, 800], backoff.Lengths);
 
         // Exceptions also fail reads over, and the read envelope has no outcome.
         SeerrCaches.ClearAllSeerrCachesOnConfigChange();
@@ -362,6 +375,93 @@ public class ApiSeerrProxyOutcomeTests
         Assert.Null(Outcome(body));
         Assert.Equal(1, p.Fake.Count(p.HostA, "GET"));
         Assert.Equal(1, p.Fake.Count(p.HostB, "GET"));
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("{\"id\":7,\"title\":\"The Mat", false)]
+    [InlineData("{\"id\":7,\"title\":\"The Mat", true)]
+    public async Task AReadAnsweredWithoutWholeJsonIsAFailureAndIsNotKept(string body, bool admin)
+    {
+        using var p = new Proxy();
+        p.SetUser(admin);
+        p.Fake.Reply = (_, _) => Task.FromResult(Json(body));
+        foreach (var read in new Func<Task<IActionResult>>[] { () => p.Controller.GetMovie(7), () => p.Controller.JellyseerrSearch("matrix") })
+        {
+            var (status, answer) = Failure(await read());
+            Assert.Equal((502, "ParseError"), (status, answer.GetProperty("code").GetString()));
+            Assert.Null(Outcome(answer));
+        }
+
+        // Seerr is well again: what broke off was kept for nobody.
+        p.Fake.Reply = (request, _) => Task.FromResult(Json(request.RequestUri!.AbsolutePath.EndsWith("search") ? "{\"page\":1,\"results\":[]}" : "{\"id\":7,\"title\":\"The Matrix\"}"));
+        Assert.Contains("The Matrix", Assert.IsType<ContentResult>(await p.Controller.GetMovie(7)).Content);
+        Assert.Contains("results", Assert.IsType<ContentResult>(await p.Controller.JellyseerrSearch("matrix")).Content);
+    }
+
+    // The page repeats a failed read once by itself. What the proxy has asked three times already is no use to repeat.
+    [Theory]
+    [InlineData(500, "application/json", 3, true)]
+    [InlineData(503, "application/json", 3, true)]
+    [InlineData(429, "application/json", 1, false)]
+    [InlineData(404, "application/json", 1, false)]
+    [InlineData(502, "text/html", 1, false)]
+    public async Task AFailedReadSaysWhetherTheProxyHasRepeatedIt(int upstream, string type, int asked, bool repeated)
+    {
+        foreach (var admin in new[] { false, true })
+        {
+            using var p = new Proxy();
+            using var backoff = new PassedDelays(400, 800);
+            p.SetUser(admin);
+            p.Fake.Reply = (_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)upstream) { Content = new StringContent("{\"message\":\"busy\"}", Encoding.UTF8, type) });
+            var (_, body) = Failure(await p.Controller.GetMovie(603));
+            Assert.Equal(asked, p.Fake.Count(p.HostA, "GET"));
+            Assert.Equal(repeated, body.TryGetProperty("repeated", out var value) && value.GetBoolean());
+            Assert.Equal(admin, body.TryGetProperty("url", out _));
+        }
+    }
+
+    // People post the log when they ask for help. (The last answer is a JSON body that breaks off.)
+    [Theory]
+    [InlineData(503, "application/json")]
+    [InlineData(522, "text/html")]
+    [InlineData(302, "text/html")]
+    [InlineData(200, "application/json")]
+    public async Task WhatSomebodySearchedForIsNotInTheLog(int upstream, string type)
+    {
+        using var p = new Proxy();
+        using var backoff = new PassedDelays(400, 800);
+        p.Fake.Reply = (request, _) =>
+        {
+            var answer = new HttpResponseMessage((HttpStatusCode)upstream) { Content = new StringContent("{\"page\":", Encoding.UTF8, type) };
+            if (upstream == 302) answer.Headers.Location = new Uri("http://login.invalid/?back=" + Uri.EscapeDataString(request.RequestUri!.PathAndQuery));
+            return Task.FromResult(answer);
+        };
+        Failure(await p.Controller.JellyseerrSearch("heartbreak"));
+        var log = string.Join('\n', Directory.GetFiles(p.Plugin.Core.Root, "JellyfinEnhanced_*.log").Select(File.ReadAllText));
+        Assert.Contains(p.HostA, log);
+        Assert.DoesNotContain("heartbreak", log);
+    }
+
+    [Theory]
+    [InlineData(503)]
+    [InlineData(401)]
+    [InlineData(0)]
+    public async Task ASeerrThatFailsEveryReadIsOneLogLineForEachAddressAndARefusedTitleIsOneEach(int upstream)
+    {
+        using var p = new Proxy();
+        using var backoff = new PassedDelays(400, 800);
+        p.Fake.Reply = (_, _) => upstream == 0 ? Task.FromException<HttpResponseMessage>(LostReply("response-ended")) : Task.FromResult(Json("{\"message\":\"busy\"}", upstream));
+        for (var id = 1; id <= 4; id++) Failure(await p.Controller.GetMovie(id));
+        string[] Lines() => Directory.GetFiles(p.Plugin.Core.Root, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines)
+            .Where(l => (l.Contains("[WARN]") || l.Contains("[ERROR]")) && l.Contains("eerr")).ToArray();
+        Assert.Equal(2, Lines().Length);
+        Assert.Single(Lines(), l => l.Contains(p.HostA));
+
+        p.Fake.Reply = (_, _) => Task.FromResult(Json("{\"message\":\"No such title\"}", 404));
+        for (var id = 11; id <= 13; id++) Failure(await p.Controller.GetMovie(id));
+        Assert.Equal(2 + (3 * 2), Lines().Length);
     }
 
     [Fact]
@@ -390,8 +490,10 @@ public class ApiSeerrProxyOutcomeTests
         p.Controller.HttpContext.RequestAborted = abort.Token;
         p.Fake.Reply = async (_, ct) =>
         {
+            // A write tied to the browser's request would be cancelled with it, at once.
             abort.Cancel();
-            await Task.Delay(50, ct);
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
             return Json("{\"id\":5}", 201);
         };
         Assert.IsType<ContentResult>(await p.Request());
@@ -502,12 +604,19 @@ public class ApiSeerrProxyOutcomeTests
         }
     }
 
-    private static Func<HttpMessageHandler> ProductionPrimary => () => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+    // The primary handler PluginServiceRegistrator gives the named Seerr client (upstream 616ed621).
+    private static Func<HttpMessageHandler> ProductionPrimary => () => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        ConnectCallback = (context, ct) => SeerrHttpHelper.ConnectAsync(context.DnsEndPoint, TimeSpan.FromSeconds(5), ct),
+    };
 
     private static Func<string, string, LoopbackReply> SeerrReplies(Guid user, LoopbackReply write, bool keepAlive = false) => (method, path) =>
         path.StartsWith("/api/v1/user?", StringComparison.Ordinal)
             ? new LoopbackReply("full", 200, JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = user.ToString("N"), permissions = (int)JellyseerrPermission.REQUEST } } }), keepAlive)
-            : method == "GET" ? new LoopbackReply("full", 200, "{}", keepAlive) : write;
+            : method == "GET" ? new LoopbackReply("full", 200, "{\"id\":1}", keepAlive) : write;
 
     private static int ClosedLoopbackPort()
     {
@@ -560,6 +669,22 @@ public class ApiSeerrProxyOutcomeTests
         Assert.Contains(a.Requests, r => r.Method == "GET" && r.Path == "/api/v1/status" && r.Connection == post.Connection);
     }
 
+    // A write without a body (resolve an issue, approve or delete a request) is one the platform would send again, up to three times.
+    [Fact]
+    public async Task RealSocketWriteWithoutABodyOnAReusedConnectionIsSentOnceToo()
+    {
+        await using var a = new LoopbackSeerr();
+        using var p = new Proxy(a.BaseUrl, ProductionPrimary);
+        p.SetUser(admin: true);
+        a.Reply = SeerrReplies(p.UserId, new LoopbackReply("drop"), keepAlive: true);
+
+        var result = await p.Controller.SetJellyseerrIssueStatus(4, JsonSerializer.Deserialize<JsonElement>("{\"status\":\"resolved\"}"));
+
+        var post = Assert.Single(a.Requests, r => r.Method == "POST");
+        Assert.Contains(a.Requests, r => r.Method == "GET" && r.Connection == post.Connection);
+        Assert.Equal("unknown", Outcome(Failure(result).Body));
+    }
+
     [Fact]
     public async Task RealSocketRefusedConnectionFailsTheWriteOverToTheNextUrl()
     {
@@ -569,6 +694,23 @@ public class ApiSeerrProxyOutcomeTests
 
         var result = Assert.IsType<ContentResult>(await p.Request());
 
+        Assert.Equal("{\"id\":2}", result.Content);
+        Assert.Equal(1, b.Count("POST"));
+    }
+
+    // A name can lead to an address ArrUrlGuard blocks. Nothing is sent there, so the next Seerr may take the request.
+    [Fact]
+    public async Task RealSocketBlockedAddressIsNotContactedAndTheWriteGoesToTheNextUrl()
+    {
+        await using var blocked = new LoopbackSeerr();
+        await using var b = new LoopbackSeerr();
+        using var p = new Proxy($"{blocked.BaseUrl.Replace("127.0.0.1", "[::ffff:0.0.0.0]")}\n{b.BaseUrl}", ProductionPrimary);
+        blocked.Reply = SeerrReplies(p.UserId, new LoopbackReply("full", 201, "{\"id\":1}"));
+        b.Reply = SeerrReplies(p.UserId, new LoopbackReply("full", 201, "{\"id\":2}"));
+
+        var result = Assert.IsType<ContentResult>(await p.Request());
+
+        Assert.Empty(blocked.Requests);
         Assert.Equal("{\"id\":2}", result.Content);
         Assert.Equal(1, b.Count("POST"));
     }

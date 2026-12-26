@@ -184,6 +184,22 @@ test('a tainted canvas or a broken image keeps the Default colours for that card
   assert.equal(h.decoded.filter(d => d.url === img(ID)).length, 1);
 });
 
+test('a picture from another site costs the posters after it nothing where a canvas stays tainted (Firefox)', async t => {
+  const h = setup(t, { html: card(ID) + card(ID2), art: { [img(ID2)]: solid([30, 60, 200]) } });
+  // Firefox keeps the mark of a foreign picture on a canvas however often its size is set; Chromium drops it.
+  const context = h.window.HTMLCanvasElement.prototype.getContext, tainted = new WeakSet();
+  h.window.HTMLCanvasElement.prototype.getContext = function () {
+    const own = context.call(this);
+    return { ...own, drawImage: source => { if (source.url === img(ID)) tainted.add(this); own.drawImage(source); },
+      getImageData: (...args) => { if (tainted.has(this)) throw Object.assign(new Error('The operation is insecure.'), { name: 'SecurityError' }); return own.getImageData(...args); } };
+  };
+  h.P.setActive(true);
+  await h.settle();
+  assert.deepEqual(h.draws, [img(ID), img(ID2)], 'the foreign picture was the first');
+  assert.equal(h.box(ID).hasAttribute('data-je-poster-colour'), false);
+  assert.equal(h.box(ID2).dataset.jePosterColour, '1');
+});
+
 test('a placeholder or a still-loading image waits for the real artwork', async t => {
   const h = setup(t, { art: { [img(ID)]: solid([30, 60, 200]) } });
   const image = h.document.querySelector('img');

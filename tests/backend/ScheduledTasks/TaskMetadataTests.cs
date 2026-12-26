@@ -12,8 +12,12 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 namespace JE.Tests;
 
 [Collection("Plugin singleton")]
-public class TaskMetadataTests
+public sealed class TaskMetadataTests : IDisposable
 {
+    // The quarter of a second towards MDBList's next batch.
+    private readonly PassedDelays _pacing = new(250);
+    public void Dispose() => _pacing.Dispose();
+
     [Theory]
     [InlineData(false)][InlineData(true)]
     public async Task RatingsSyncFillsMissingPreservesOrOverwritesExistingAndIsIdempotent(bool overwrite)
@@ -27,7 +31,7 @@ public class TaskMetadataTests
         var movie = new Movie { Id = Guid.NewGuid(), CommunityRating = 4, ProviderIds = new() { ["Tmdb"] = "123" } };
         var critic = new Movie { Id = Guid.NewGuid(), CriticRating = 50, ProviderIds = new() { ["Tmdb"] = "124" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie, critic });
+        library.Holds(new BaseItem[] { movie, critic });
         var writes = 0;
         library.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>())).Callback(() => writes++).Returns(Task.CompletedTask);
         using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("Sync must be offline"));
@@ -66,7 +70,7 @@ public class TaskMetadataTests
         var library = new Mock<ILibraryManager>();
         var movies = Enumerable.Range(123, itemCount).Select(id => (BaseItem)new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = id.ToString() } })
             .Concat(new BaseItem[] { new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } }, new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "invalid" } } }).ToArray();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(movies);
+        library.Holds(movies);
         var batches = new List<string>();
         using var transport = new IntegrationTransport(async (request, ct) =>
         {
@@ -116,7 +120,7 @@ public class TaskMetadataTests
         config.RadarrInstances = "[{\"Name\":\"Test\",\"Url\":\"http://radarr.test\",\"ApiKey\":\"test\",\"Enabled\":true}]";
         var movie = new Movie { Id = Guid.NewGuid(), Tags = ["Keep", "Arr: stale"], ProviderIds = new() { ["Tmdb"] = "123" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie });
+        library.Holds(new BaseItem[] { movie });
         var writes = 0;
         library.Setup(l => l.UpdateItemAsync(movie, It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>())).Callback(() => writes++).Returns(Task.CompletedTask);
         using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(
@@ -152,7 +156,7 @@ public class TaskMetadataTests
         var movie = new Movie { Id = Guid.NewGuid(), Tags = ["Keep", "Arr: stale"], ProviderIds = new() { ["Tmdb"] = "123" } };
         var series = new Series { Id = Guid.NewGuid(), Tags = ["Keep", "Arr: stale"], ProviderIds = new() { ["Imdb"] = "tt1" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie, series });
+        library.Holds(new BaseItem[] { movie, series });
         library.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         using var transport = new IntegrationTransport((request, _) =>
         {
@@ -199,7 +203,8 @@ public class TaskMetadataTests
         using var cts = new CancellationTokenSource();
         var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Callback(() => cts.Cancel()).Returns(new BaseItem[] { movie });
+        library.Holds([movie]);
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Callback(() => cts.Cancel()).Returns([movie.Id]);
         using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response("{\"rate_limit\":1000,\"rate_limit_remaining\":1000,\"rate_limit_reset\":1800000000}")));
         using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
         MediaBrowser.Model.Tasks.IScheduledTask task = fetch
@@ -220,7 +225,7 @@ public class TaskMetadataTests
         var movie = new AudioItems.Movie { Id = Guid.NewGuid(), Tags = ["Keep", "Audio: Stale"] };
         f.Plugin.Configuration.AudioLanguageTagPrefix = "Audio: ";
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie });
+        library.Holds(new BaseItem[] { movie });
         var writes = 0;
         library.Setup(l => l.UpdateItemAsync(movie, It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>())).Callback(() => writes++).Returns(Task.CompletedTask);
         var localization = new Mock<MediaBrowser.Model.Globalization.ILocalizationManager>();
@@ -253,7 +258,7 @@ public class TaskMetadataTests
         config.RadarrInstances = "[{\"Name\":\"Test\",\"Url\":\"http://radarr.test\",\"ApiKey\":\"test\",\"Enabled\":true}]";
         var movie = new Movie { Id = Guid.NewGuid(), Tags = ["keep-me", "JE Arr Tag: stale"], ProviderIds = new() { ["Tmdb"] = "123" } };
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new BaseItem[] { movie });
+        library.Holds(new BaseItem[] { movie });
         library.Setup(l => l.UpdateItemAsync(movie, It.IsAny<BaseItem>(), ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(
             request.RequestUri!.AbsolutePath.EndsWith("/tag") ? "[{\"id\":1,\"label\":\"alice\"}]" : "[{\"tmdbId\":123,\"tags\":[1]}]")));

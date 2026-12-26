@@ -21,7 +21,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -36,12 +36,6 @@
     return (key, fallback = "", params) => {
       const text = params ? JE2.t?.(key, params) : JE2.t?.(key);
       return text || fallback;
-    };
-  }
-  function escaper(JE2) {
-    return (value) => {
-      if (JE2.escapeHtml) return JE2.escapeHtml(value);
-      return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     };
   }
 
@@ -63,6 +57,13 @@
     return filled(value);
   }
 
+  // client/src/features/seerr/core/library-item.ts
+  function openableItemId(info, is4k = false) {
+    const id = is4k ? info?.jellyfinMediaId4k : info?.jellyfinMediaId;
+    const hidden = is4k ? info?.jellyfinMediaId4kHidden : info?.jellyfinMediaIdHidden;
+    return typeof id === "string" && id !== "" && hidden !== true ? id : null;
+  }
+
   // client/src/features/seerr/details/domain/media.ts
   function tmdbIdOf(details) {
     return num(details.id) ?? idText(details.id) ?? "";
@@ -78,8 +79,37 @@
       downloads: Array.isArray(info.downloadStatus) ? info.downloadStatus : [],
       downloads4k: Array.isArray(info.downloadStatus4k) ? info.downloadStatus4k : [],
       jellyfinId: filled(info.jellyfinMediaId),
-      jellyfinId4k: filled(info.jellyfinMediaId4k)
+      jellyfinId4k: filled(info.jellyfinMediaId4k),
+      openId: openableItemId(info),
+      openId4k: openableItemId(info, true)
     };
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
   // client/src/features/seerr/details/moreinfo/four-k-popup.ts
@@ -92,9 +122,21 @@
     let menu = null;
     const close = () => {
       if (!menu) return;
+      const focused = menu.contains(document.activeElement);
       menu.remove();
       menu = null;
       document.removeEventListener("click", onDocumentClick, true);
+      document.removeEventListener("keydown", onBack, true);
+      if (focused) arrow.focus();
+    };
+    const onBack = (event) => {
+      if (!isTvBackKey(event)) return;
+      const holder = context.modal ?? document.body;
+      if (event.target instanceof Node && event.target !== document.body && !holder.contains(event.target)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      bridge().core?.ui?.swallowTvBack?.();
+      close();
     };
     const onDocumentClick = (event) => {
       if (!menu || !(event.target instanceof Node)) return;
@@ -114,7 +156,7 @@
       option.className = "je-4k-popup-item";
       fill(option, close);
       opened.appendChild(option);
-      document.body.appendChild(opened);
+      (context.modal ?? document.body).appendChild(opened);
       const rect = arrow.getBoundingClientRect();
       opened.style.position = "fixed";
       opened.style.left = `${rect.left}px`;
@@ -124,6 +166,9 @@
       });
       menu = opened;
       document.addEventListener("click", onDocumentClick, true);
+      document.addEventListener("keydown", onBack, true);
+      pressOnce();
+      if (!option.disabled) option.focus();
     });
   }
   function splitButton(label, icon, tmdbId, mediaType, arrowTitle, marked = true) {
@@ -153,21 +198,24 @@
     }, scope: null, modal: null };
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/features/seerr/details/moreinfo/actions-tv-entry.ts
   var JE = bridge();
   var internal = moreInfoRegistry(JE);
   var t = translator(JE);
-  var escapeHtml = escaper(JE);
-  var DOWNLOAD_ICON = '<span class="material-icons">download</span>';
+  var DOWNLOAD_ICON = '<span class="material-icons" aria-hidden="true">download</span>';
   var requestIcon = () => JE.jellyseerrUI?.icons?.request || DOWNLOAD_ICON;
-  function openSeasonPicker(details, context, is4k) {
+  function openSeasonPicker(details, context, is4k = false) {
     if (!context.current()) return;
     const media = record(details) ?? {};
     const show = JE.jellyseerrUI?.showSeasonSelectionModal;
     if (!show) return;
     const id = tmdbIdOf(media);
-    if (is4k === void 0) show(id, "tv", anyTitle(media), details);
-    else show(id, "tv", anyTitle(media), details, is4k);
+    show(id, "tv", anyTitle(media), details, is4k, true);
   }
   function plainButton(labelText, details, context, is4k) {
     const button = document.createElement("button");
@@ -179,7 +227,16 @@
     });
     return button;
   }
+  var reading = null;
+  function prepareSeasonPicker() {
+    const api = JE.jellyseerrAPI;
+    if (reading || !api?.knownRequestSettings || api.knownRequestSettings()) return;
+    reading = Promise.resolve(api.fetchRequestSettings?.()).catch(() => void 0).finally(() => {
+      reading = null;
+    });
+  }
   function row() {
+    prepareSeasonPicker();
     const container = document.createElement("div");
     container.className = "je-more-info-actions-row";
     return container;
@@ -247,8 +304,10 @@
       option.textContent = t("jellyseerr_btn_request_4k", "Request in 4K");
       if (!canRequest4k) {
         option.disabled = true;
-        option.textContent = `4K ${t("jellyseerr_btn_requested", "Requested")}`;
-        option.classList.add("je-4k-pending");
+        const display = JE.seerrStatus?.resolve4kDisplayStatus(record(record(details)?.mediaInfo));
+        const DISPLAY = JE.seerrStatus?.DISPLAY;
+        option.textContent = display === DISPLAY?.BLOCKED ? t("jellyseerr_btn_blocklisted", "Blocklisted") : display === DISPLAY?.AVAILABLE ? `4K ${t("jellyseerr_btn_available", "Available")}` : display === DISPLAY?.PROCESSING ? `4K ${t("jellyseerr_btn_processing", "Processing")}` : `4K ${t("jellyseerr_btn_requested", "Requested")}`;
+        option.classList.add(display === DISPLAY?.AVAILABLE ? "je-4k-available" : display === DISPLAY?.BLOCKED ? "je-4k-blocklisted" : "je-4k-pending");
         return;
       }
       option.classList.add("je-4k-request");

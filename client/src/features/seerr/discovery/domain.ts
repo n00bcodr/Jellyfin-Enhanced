@@ -12,7 +12,7 @@ export const SORT_OPTIONS: readonly SortOption[] = [
     { value: 'release_date.asc', label: 'Oldest', labelKey: 'discovery_sort_oldest' }
 ];
 /** TMDB refuses discover pages beyond 500 (Seerr answers HTTP 500) even when it reports thousands. */
-export const TMDB_MAX_PAGE = 500;
+const TMDB_MAX_PAGE = 500;
 /** Page size the batch sizing assumes for a Seerr discover feed. */
 const FEED_PAGE_SIZE = 20;
 const MAX_PAGES_PER_FEED = 4;
@@ -25,7 +25,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function isFilterMode(value: unknown): value is FilterMode {
     return value === FILTER_MODES.MIXED || value === FILTER_MODES.MOVIES || value === FILTER_MODES.TV;
 }
-export function isSeerrResult(value: unknown): value is SeerrResult { return isRecord(value); }
+function isSeerrResult(value: unknown): value is SeerrResult { return isRecord(value); }
 export function isAbortError(error: unknown): boolean { return isRecord(error) && error.name === 'AbortError'; }
 export function abortError(message = 'Aborted'): Error {
     const error = new Error(message);
@@ -114,15 +114,22 @@ export interface BatchInput {
     readonly lastBatchPages: number;
     readonly pageBudget: number;
 }
+/** How many requests JE sends at once (core/api). */
+const PLACES = 4;
 /**
- * Pages to fetch per feed: sized from the buffer deficit and observed yield, jumping to
- * a full (then doubled) batch after one that rendered nothing, and never past the scroll
+ * The most pages of each feed to draw together. A batch is drawn when all of its pages are there, so one page that waits
+ * for a place makes the viewer wait for Seerr twice.
+ */
+export function pagesAtOnce(feedCount: number): number { return Math.max(1, Math.floor(PLACES / feedCount)); }
+/**
+ * Pages to fetch per feed: sized from the buffer deficit and observed yield, as many as are read at once,
+ * jumping to a full (then doubled) batch after one that rendered nothing, and never past the scroll
  * engine's empty-page budget.
  */
 export function planPagesPerFeed(input: BatchInput): number {
     const { wantCards, feedCount, yieldRatio, lastBatchRendered, lastBatchPages, pageBudget } = input;
     const expectedPerPage = Math.max(1, FEED_PAGE_SIZE * feedCount * yieldRatio);
-    let pages = Math.min(MAX_PAGES_PER_FEED, Math.max(1, Math.ceil(wantCards / expectedPerPage)));
+    let pages = Math.min(MAX_PAGES_PER_FEED, pagesAtOnce(feedCount), Math.max(1, Math.ceil(wantCards / expectedPerPage)));
     if (lastBatchRendered === 0 && lastBatchPages > 0) {
         pages = Math.min(MAX_PAGES_PER_FEED_ESCALATED, Math.max(pages, MAX_PAGES_PER_FEED, lastBatchPages * 2));
     }
@@ -139,7 +146,7 @@ export interface CardPolicy {
 }
 export const resultKey = (item: SeerrResult): string => `${String(item.mediaType)}-${String(item.id)}`;
 /** The batch without repeats or anything already shown. Marks nothing: a batch can still fail to render. */
-export function unseenResults(results: readonly SeerrResult[], shown: ReadonlySet<string>): SeerrResult[] {
+export function unseenResults(results: readonly SeerrResult[], shown: { has(key: string): boolean }): SeerrResult[] {
     const batch = new Set<string>();
     return results.filter(item => {
         const key = resultKey(item);
@@ -164,41 +171,17 @@ export function selectCardResults(results: readonly SeerrResult[], policy: CardP
     return items;
 }
 
-// ---- Page URLs ----------------------------------------------------------------
-function hashParams(hash: string): URLSearchParams | null {
-    // (The query ends where the page's own fragment starts, see address.ts.)
-    try { return new URLSearchParams((hash.split('?')[1] || '').split('#')[0]); }
-    catch { return null; }
-}
-export function parseDetailId(hash: string): string | null {
-    if (!hash.includes('/details') || !hash.includes('id=')) return null;
-    return hashParams(hash)?.get('id') ?? null;
-}
-export function parseListParam(hash: string, param: string): string | null {
-    if (!hash.includes('/list') || !hash.includes(`${param}=`)) return null;
-    return hashParams(hash)?.get(param) ?? null;
-}
-/** URLSearchParams already decoded the value; a literal `%` must not lose the tag page. */
-export function parseTagName(hash: string): string | null {
-    if (!hash.includes('/list') || !hash.includes('type=tag') || !hash.includes('tag=')) return null;
-    const params = hashParams(hash);
-    if (params?.get('type') !== 'tag') return null;
-    const tag = params.get('tag') || '';
-    try { return decodeURIComponent(tag); }
-    catch { return tag; }
-}
-
 // ---- Network values -----------------------------------------------------------
 function rowsOf(value: unknown): unknown[] {
     return isRecord(value) && Array.isArray(value.results) ? value.results : [];
 }
-/** An absent body is an empty last page; a body of the wrong shape is a failed page. */
+/** An absent body is an empty last page; a body of the wrong shape, or without a list (a proxy's message), is a failed page. */
 export function decodeFeedPage(value: unknown): FeedPage {
     if (value === null || value === undefined) return { results: [] };
     if (!isRecord(value)) throw decodeError('feed page');
     const rows = value.results;
-    if (rows !== null && rows !== undefined && !Array.isArray(rows)) throw decodeError('feed page');
-    const results = Array.isArray(rows) ? rows.filter(isSeerrResult) : [];
+    if (rows !== null && !Array.isArray(rows)) throw decodeError('feed page');
+    const results = rows?.filter(isSeerrResult) ?? [];
     const total = Number(value.totalPages);
     return total > 0 ? { results, totalPages: total } : { results };
 }
@@ -209,9 +192,9 @@ export function decodeGenreList(value: unknown): GenreListEntry[] {
     if (!Array.isArray(value)) throw decodeError('genre list');
     return value.filter(isGenreEntry);
 }
-/** The slider list; an entry's backdrops are optional and only strings are kept. */
-export function decodeGenreSlider(value: unknown): GenreSliderEntry[] {
-    if (!Array.isArray(value)) return [];
+/** The slider list, null when it could not be read; an entry's backdrops are optional and only strings are kept. */
+export function decodeGenreSlider(value: unknown): GenreSliderEntry[] | null {
+    if (!Array.isArray(value)) return null;
     const entries: GenreSliderEntry[] = [];
     for (const row of value) {
         if (!isRecord(row) || typeof row.id !== 'number' || typeof row.name !== 'string') continue;
@@ -240,7 +223,14 @@ export function isPositiveInt(value: unknown): value is number {
 export function isNullablePositiveInt(value: unknown): value is number | null {
     return value === null || isPositiveInt(value);
 }
-export function isUserActive(status: unknown): boolean { return isRecord(status) && !!status.active; }
+/** Whether Seerr answers this user: it is on, and they have an account there (without one every read is refused). */
+/** Whether nobody could say if the person has a Seerr account: Seerr, or the way to it, is away. */
+export function isStatusUnknown(status: unknown): boolean { return isRecord(status) && !status.active && status.reason === 'unreachable'; }
+/** Whether the person has a Seerr account. Throws when nobody could say, which is no "no". */
+export function isUserActive(status: unknown): boolean {
+    if (isStatusUnknown(status)) throw new Error('Seerr did not say whether this is one of its accounts');
+    return isRecord(status) && !!status.active && status.userFound !== false;
+}
 export function hasItemType(item: unknown, type: string): boolean { return isRecord(item) && item.Type === type; }
 
 /**
@@ -250,7 +240,7 @@ export function hasItemType(item: unknown, type: string): boolean { return isRec
  */
 export function decodeCredits(value: unknown): SeerrResult[] {
     if (value === null || value === undefined) return [];
-    if (!isRecord(value)) throw decodeError('credits');
+    if (!isRecord(value) || !(Array.isArray(value.cast) || Array.isArray(value.crew))) throw decodeError('credits');
     const said = (words: unknown): string => typeof words === 'string' ? words.trim() : '';
     interface Merged { row: Record<string, unknown>; acted: boolean; characters: string[]; jobs: string[]; departments: string[]; crew: Array<[string, string]> }
     const merged = new Map<string, Merged>();

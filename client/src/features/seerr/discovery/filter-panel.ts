@@ -4,16 +4,17 @@
 // the menu's groups in filter-groups.ts. Published, with them, as JE.discoveryFilters.
 import type { DiscoveryApiClient, SeerrDiscoveryHost } from '../host-discovery';
 import panelCss from './discovery-filter-panel.css';
-import { injectStyleOnce } from './discovery-styles';
+import { heldAt } from './busy';
+import { injectStyleOnce } from './style-once';
 import { createFilterData } from './filter-data';
 import { filterMenuGroups, filterTokens, NAMES, undoWords } from './filter-groups';
 import {
-    activeFilterCount, checkableOnLoaded, dayOf, feedFilterQuery, FILTER_SWITCHES, isBound, isReversed, keepByFilters, MATCH_DEFAULTS,
+    activeFilterCount, checkableOnLoaded, dayOf, feedFilterQuery, FILTER_SWITCHES, isBound, isReversed, keepByFilters, keepSwitchedOn, MATCH_DEFAULTS,
     matchOf, numberOf, offeredFilters, rolesOf, routeFeed
 } from './filters';
 import { createProfiles } from './profiles';
 import type {
-    DiscoveryFiltersFacade, FeedKind, FilterData, FilterScope, FilterSelection, MatchId, MenuGroup, ProfilesHost, Say, SeerrResult
+    DiscoveryFiltersFacade, FeedKind, FilterData, FilterId, FilterScope, FilterSelection, MatchId, MenuGroup, ProfilesHost, Say, SeerrResult
 } from './types';
 
 export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () => DiscoveryApiClient | undefined = () => undefined): DiscoveryFiltersFacade {
@@ -51,6 +52,10 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
     // (`paint(at)`: the keys were on what is being taken away; they go on to the piece at that place, or to the Filters button.)
     const wiring = new WeakMap<Element, { paint(at?: number): void; reload(): void }>();
     let filterData: FilterData | null = null;
+    /** Per Filters button: brings it up to date after a change of the settings (`changed`: the modules that show another list for it). */
+    const followers = new WeakMap<Element, (changed: ReadonlySet<string>) => void>();
+    /** The region a list was last asked for. */
+    let askedRegion: string | null = null;
 
     /**
      * The region whose services and ratings are offered: the user's Seerr streaming region when the admin
@@ -89,14 +94,6 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
     /** Whether an id is one of All / Movies / Series. */
     const isFilterMode = (id: string): boolean =>
         (Object.values(JE.discoveryFilter?.MODES ?? { MIXED: 'mixed', MOVIES: 'movies', TV: 'tv' }) as string[]).includes(id);
-
-    /** Where the page stands when a section's header is held at the top of the screen, just so. */
-    function heldAt(section: HTMLElement, header: HTMLElement): number {
-        if (typeof JE.discoveryBusy?.heldAt === 'function') return JE.discoveryBusy.heldAt(section, header);
-        const bar = parseFloat(section.style.getPropertyValue('--jellyseerr-sticky-top')) || 0;
-        const tuck = parseFloat(header.style.getPropertyValue('--jellyseerr-header-tuck')) || 0;
-        return section.getBoundingClientRect().top + window.scrollY - bar + tuck + 2;
-    }
 
     /**
      * While the Filters menu is open its section is at least as tall as the screen under Jellyfin's
@@ -152,7 +149,7 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
         name.className = 'jellyseerr-filters-name';
         // (A space between the two, for a reader that would run them together; it takes no room in the button.)
         button.append(icon, name, ' ', typeWord);
-        const offered = offeredFilters(scope, JE.pluginConfig);
+        const offered = (): FilterId[] => offeredFilters(scope, JE.pluginConfig);
         /** The header's All / Movies / Series picker, where the header has the tabs. */
         const typeOf = () => {
             const tabs = header.querySelector('[data-type-group]');
@@ -164,7 +161,7 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
         const paintSet = (focusAt = -1): void => {
             const section = sectionOf();
             let line = section?.querySelector<HTMLElement>('.jellyseerr-filters-set') ?? null;
-            const tokens = filterTokens({ offered, label, locale: localeOf(), selection: selectionOf(moduleName), ownGenre });
+            const tokens = filterTokens({ offered: offered(), label, locale: localeOf(), selection: selectionOf(moduleName), ownGenre });
             // (Redrawn with the keys on one of its buttons, as after the list it narrowed is in: they stay at that place.)
             const focused = document.activeElement;
             const keyedAt = line && focusAt < 0 && focused instanceof HTMLButtonElement ? Array.from(line.querySelectorAll('button')).indexOf(focused) : -1;
@@ -258,7 +255,7 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             button.toggleAttribute('data-type-on', typed > 0);
             typeWord.textContent = typed > 0 ? typeOf()?.groupOf().choices?.find(choice => choice.selected)?.name ?? '' : '';
             // With nothing of its own to offer it is only for the place where the tabs are out of sight.
-            button.toggleAttribute('data-type-only', offered.length === 0);
+            button.toggleAttribute('data-type-only', offered().length === 0);
             name.textContent = set > 0 ? `${filtersLabel}: ${set}` : filtersLabel;
             // Asked for by a job (Directing) and not for acting, a title's jobs come before its part on the card.
             const roles = selectionOf(moduleName).role ?? [];
@@ -293,6 +290,11 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             JE.discoveryBusy?.hold?.(button);
             onChange();
         }
+        followers.set(button, changed => {
+            if (changed.has(moduleName)) undoTo = null;
+            paint();
+            if (changed.has(moduleName)) onChange();
+        });
         /** Opens the Filters menu under the button. */
         const open = (): void => {
             const menu = JE.discoveryMenu;
@@ -301,14 +303,14 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             // Where the tabs are out of sight the viewer may have come for them: that group is open.
             const groups: MenuGroup[] = type && typeInMenu ? [{ ...type.groupOf(), open: true }] : [];
             // The user's saved filters first, where the page can apply them.
-            if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered, locale: localeOf() }));
+            if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered: offered(), locale: localeOf() }));
             // The kinds the page shows (its tabs' choice, else the kinds its feeds have): a content rating of another kind can't narrow it.
             const mode = filterModeOf(moduleName);
             const pageKinds = (header.closest('[data-je-kinds]')?.getAttribute('data-je-kinds') ?? '').split(',')
                 .filter((kind): kind is FeedKind => kind === 'movie' || kind === 'tv');
             const kinds: FeedKind[] | null = mode === 'movies' ? ['movie'] : mode === 'tv' ? ['tv'] : pageKinds.length > 0 ? pageKinds : null;
             groups.push(...filterMenuGroups(JE, {
-                offered, data: dataOf(), locale: localeOf(), label, kinds, fixedAll,
+                offered: offered(), data: dataOf(), locale: localeOf(), label, kinds, fixedAll,
                 selection: () => selectionOf(moduleName), change, ...(ownGenre ? { ownGenre } : {}),
                 roles: () => rolesOf(credits.get(moduleName) ?? [], label('discovery_role_acting', 'Acting'),
                     department => label(`discovery_role_${department.toLowerCase().replace(/[^a-z]+/g, '_')}`, department))
@@ -318,7 +320,7 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             menu.openMenu({
                 anchor: button, title: filtersLabel, groups, clearLabel, doneLabel: label('discovery_filters_done', 'Done'),
                 noneLabel: label('discovery_filters_none', 'Nothing matches these filters.'),
-                undoLabel: () => undoWords({ offered, label, locale: localeOf(), ownGenre, before: undoTo ?? {}, now: selectionOf(moduleName) }),
+                undoLabel: () => undoWords({ offered: offered(), label, locale: localeOf(), ownGenre, before: undoTo ?? {}, now: selectionOf(moduleName) }),
                 canUndo: () => undoTo !== null && undoFrom === setNow(),
                 // (Back to what was set before the last change; the menu then says every group again.)
                 onUndo() {
@@ -346,7 +348,7 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             const tv = document.documentElement.classList.contains('layout-tv');
             if (!tv) roomUnderMenu(section, header, true);
             const room = window.innerHeight - button.getBoundingClientRect().bottom - 12;
-            const wanted = JE.discoveryMenu?.groupedMenuRoom?.(offered.length + 1) ?? 0;
+            const wanted = JE.discoveryMenu?.groupedMenuRoom?.(offered().length + 1) ?? 0;
             const to = section && !tv && room < wanted ? Math.round(heldAt(section, header)) : 0;
             if (to <= window.scrollY + 1) { open(); return; }
             const before = window.scrollY;
@@ -392,13 +394,35 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
         container.after(note);
     }
 
+    /** After a change of the settings: a filter that was turned off narrows nothing, and the lists offered are those of now. */
+    async function follow(answers: boolean): Promise<void> {
+        if (answers) filterData = null;
+        if (JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled) await JE.jellyseerrAPI?.getStreamingRegion?.();
+        const moved = askedRegion !== null && askedRegion !== adminRegion();
+        const changed = new Set<string>();
+        for (const [name, before] of [...moreFilters]) {
+            const kept = keepSwitchedOn(before, JE.pluginConfig);
+            if (kept !== before) keepSelection(name, kept);
+            if (kept !== before || (moved && kept.services?.length)) changed.add(name);
+        }
+        document.querySelectorAll('.jellyseerr-filters-btn').forEach(button => followers.get(button)?.(changed));
+    }
+    JE.live?.feature({
+        name: 'seerr-filters', answers: true,
+        config: ['JellyseerrFilterContentRating', 'JellyseerrFilterGenres', 'JellyseerrFilterKeywords', 'JellyseerrFilterLanguage', 'JellyseerrFilterRole',
+            'JellyseerrFilterRuntime', 'JellyseerrFilterScore', 'JellyseerrFilterStreaming', 'JellyseerrFilterVotes', 'JellyseerrFilterYear',
+            'DEFAULT_REGION', 'ElsewhereUseSeerrRegion'],
+        busy: () => !!document.querySelector('.jellyseerr-filters-btn[aria-expanded="true"]'),
+        apply: change => { void follow(change.answers); }
+    });
+
     injectStyleOnce('jellyseerr-discovery-filter-panel-styles', panelCss);
     return {
         FILTER_SWITCHES, MATCH_DEFAULTS, offeredFilters, activeFilterCount, checkableOnLoaded, matchOf, routeFeed, dayOf, numberOf,
         isBound, isReversed, feedFilterQuery, keepByFilters, rolesOf, createFilterData,
         createFiltersControl,
         /** What a feed's request carries for the section's further filters (the sort is the caller's). */
-        feedQuery: (name: string, kind: FeedKind) => feedFilterQuery(selectionOf(name), kind, adminRegion()),
+        feedQuery: (name: string, kind: FeedKind) => feedFilterQuery(selectionOf(name), kind, askedRegion = adminRegion()),
         /** A person's titles the section's filters keep; the titles are also kept as what the Role list is made of. */
         keep(name, results) {
             credits.set(name, results);

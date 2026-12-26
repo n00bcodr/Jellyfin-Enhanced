@@ -1,0 +1,43 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the usage report reads or writes it when a report is made; no page shows it": [
+        "AnalyticsEnabled",
+        "AnalyticsForbiddenSinceLastSuccess",
+        "AnalyticsHasBeenConfigured",
+        "AnalyticsInstallId",
+        "AnalyticsInstallSecret",
+        "AnalyticsLastPayloadJson",
+        "AnalyticsLastReportedAt",
+        "AnalyticsLastReportedJellyfinTarget",
+        "AnalyticsLastReportedJellyfinVersion",
+        "AnalyticsLastReportedPluginVersion",
+        "AnalyticsReportIntervalDays",
+        "AnalyticsShareDataSizes",
+        "AnalyticsShareFeatureFlags",
+        "AnalyticsShareUsageCounts"
+      ],
+      "the loader compares it at every change and fetches the words again (boot.ts updateWords)": [
+        "ClearTranslationCacheTimestamp"
+      ],
+      "for developers: how the next page load fetches its scripts; whether everybody reads why Sonarr or Radarr failed is decided by the server for each answer": [
+        "DevMode"
+      ],
+      "read for every page the server delivers; what an open page shows does not depend on it": [
+        "DisableBrandingMiddleware",
+        "DisableScriptInjectionMiddleware"
+      ],
+      "only the administration page reads it, as it saves": [
+        "TagStyleApplyScope"
+      ],
+      "read when a toast is shown": [
+        "ToastDuration"
+      ],
+      "only the server reads it, for each answer; an open page hears what it means for its user (activeStreamsAllowed)": [
+        "TrustedUsers"
+      ]
+    },
+    "todo": []
+  }
+}

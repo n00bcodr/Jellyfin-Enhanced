@@ -62,3 +62,16 @@ test('content warnings opened after another account signs in are not saved into 
     await tick();
     assert.deepEqual(saved, []);
 });
+
+test('the trigger list opens from the keyboard, without opening or closing the section', async t => {
+    const { section } = await visit(t, {});
+    const gear = section.querySelector('.je-ddd-gear'), { KeyboardEvent } = section.ownerDocument.defaultView;
+    assert.equal(gear.tabIndex, 0);
+    assert.equal(gear.getAttribute('aria-label'), 'ddd_choose_triggers');
+    for (const key of ['Enter', ' ']) {
+        const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        gear.dispatchEvent(press);
+        assert.equal(press.defaultPrevented, true, key);
+    }
+    assert.equal(section.open, false);
+});

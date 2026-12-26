@@ -75,6 +75,9 @@ export function installNavigation(): void {
     }
     function initialize(): void {
         document.addEventListener('viewshow', event => {
+            // Back and Forward: Jellyfin's own popstate listener comes first and shows a view it kept. What ends with the
+            // page that is left has to end before this view gets its parts, or it takes those away again.
+            runtime.dispatchNavigate();
             lastEvent = event;
             // Router-internal calls in later tasks must not reuse an unforwarded DOM event.
             queueMicrotask(() => { if (lastEvent === event) lastEvent = null; });

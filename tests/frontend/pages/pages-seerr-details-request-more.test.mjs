@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../helpers/harness.mjs';
 import { sessionFixture } from '../helpers/seerr-details.mjs';
+import { advance } from '../helpers/runtime/clock.mjs';
 
 // item-details.js: the Request More button by the Seasons heading of a Series.
 const seasons = (title = 'Seasons') => `<div id="listChildrenCollapsible"><h2 class="sectionTitle sectionTitle-cards"><span>${title}</span></h2></div>`;
@@ -18,7 +19,7 @@ function setup(t, { html = view('', seasons()), item = async () => SERIES, check
     jellyseerrAPI: { checkUserStatus: async () => { counts.status++; return status; }, fetchTvShowDetails: async (...args) => { counts.details++; return details(...args); } },
     jellyseerrUI: { showSeasonSelectionModal: (...args) => picks.push(args) },
     jellyseerrMoreInfo: { checkForUnrequestedSeasons: (data, signal) => { checks.push({ data, signal }); return check(data, signal); } },
-    core: { lifecycle: { register: () => ({ onTeardown: fn => teardowns.push(fn), teardownOn() {} }) }, navigation: { onNavigate: fn => navs.push(fn), onViewPage: fn => views.push(fn) } }
+    core: { lifecycle: { register: () => ({ onTeardown: fn => teardowns.push(fn), teardownOn() {}, addListener() {} }) }, navigation: { onNavigate: fn => navs.push(fn), onViewPage: fn => views.push(fn) } }
   } });
   t.after(() => h.close());
   const frames = [];
@@ -45,6 +46,7 @@ test('a show with seasons left gets the button, which opens the picker for that 
   button.click();
   assert.deepEqual(h.picks.map(args => args.slice(0, 3)), [[77, 'tv', 'Show']]);
   assert.equal(h.picks[0][3].id, 77);
+  assert.ok(!h.picks[0][5], 'what this page read can be older than a Spoiler Guard: the picker asks');
 });
 
 test('a show with nothing left gets none, and is not asked about again on the same page', async t => {
@@ -107,6 +109,14 @@ test('an account change stops the check: nothing is added for the new account', 
   assert.equal(h.button(), null);
 });
 
+test('Request More of the former account opens no dialog once the host has another one, noticed or not', async t => {
+  const h = setup(t);
+  await h.run();
+  h.window.ApiClient.getCurrentUserId = () => 'user-b';
+  h.button().click();
+  assert.deepEqual(h.picks, []);
+});
+
 test('work that outlives an account change stops even before the change is announced', async t => {
   const release = deferred();
   const h = setup(t, { check: () => release.promise });
@@ -148,4 +158,71 @@ test('a page that already has the button keeps one', async t => {
   await h.viewshow(h.document.querySelector('.libraryPage'), 's1');
   await h.run();
   assert.equal(h.checks.length, 1);
+});
+
+const gone = () => { throw Object.assign(new Error('away'), { status: 503 }); };
+const UNREACHABLE = { active: false, userFound: false, reason: 'unreachable' };
+for (const [what, broken] of [
+  ['whether the account is one of Seerr\'s', state => ({ status: state })],
+  ['which show the page is about', state => ({ item: async () => state.active ? SERIES : gone() })],
+  ['what Seerr has of the show', state => ({ details: async () => state.active ? { id: 77, name: 'Show' } : gone() })],
+  ['what was requested', state => ({ check: async () => state.active ? true : gone() })],
+]) {
+  test(`nobody could say ${what}: that is asked again while the page is open, and the button comes`, async t => {
+    const state = { ...UNREACHABLE };
+    const h = setup(t, broken(state));
+    h.allowConsoleError(/Error getting TMDB ID|Error rendering button/);
+    await h.run();
+    assert.equal(h.button(), null);
+    const before = h.counts.status;
+    await advance(4900);
+    await h.run();
+    assert.equal(h.counts.status, before, 'not before its time');
+    Object.assign(state, { active: true, userFound: true, reason: undefined });
+    await advance(200);
+    await h.run();
+    assert.ok(h.button());
+    await advance(600000);
+    assert.equal(h.counts.status, before + 1, 'nothing more is asked');
+    assert.equal(h.document.querySelectorAll('.je-series-request-more-btn').length, 1);
+  });
+}
+
+test('Jellyfin shows its seasons later than the button waits for them: it is asked again and comes, at most three times', async t => {
+  const hidden = view('', seasons().replace('id="listChildrenCollapsible"', '$& class="hide"'));
+  const h = setup(t, { html: hidden });
+  await h.run();
+  await advance(9000);
+  await h.run();
+  assert.deepEqual([h.button(), h.checks.length], [null, 1]);
+  h.document.getElementById('listChildrenCollapsible').classList.remove('hide');
+  await advance(2000);
+  await h.run();
+  assert.ok(h.button());
+  const never = setup(t, { html: hidden });
+  await never.run();
+  await advance(600000);
+  await never.run();
+  assert.equal(never.checks.length, 4);
+});
+
+test('Seerr stays away: after the third time it is not asked again on this visit, and never for a page that was left', async t => {
+  const h = setup(t, { status: { ...UNREACHABLE } });
+  await h.run();
+  await advance(600000);
+  await h.run();
+  assert.equal(h.counts.status, 4);
+  const left = setup(t, { status: { ...UNREACHABLE } });
+  await left.run();
+  left.navigate('#!/home');
+  await advance(600000);
+  assert.equal(left.counts.status, 1);
+});
+
+test('a refusal is an answer: the button is not asked about again', async t => {
+  const h = setup(t, { details: async () => { throw Object.assign(new Error('no'), { status: 403 }); } });
+  h.allowConsoleError(/Error rendering button/);
+  await h.run();
+  await advance(600000);
+  assert.deepEqual([h.counts.details, h.button()], [1, null]);
 });

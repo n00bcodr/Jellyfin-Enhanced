@@ -36,35 +36,80 @@ public class PrivacySpoilerItemUpdateTests
         public bool DtoFails { get; set; }
         public bool Bare { get; set; }
         public bool NoDate { get; set; }
+        /// <summary>Jellyfin sends the item without its watched state.</summary>
+        public bool WithoutUserData { get; set; }
+        /// <summary>The season Jellyfin names on the episode.</summary>
+        public Guid? SeasonId { get; set; }
         public BaseItemKind Kind { get; set; } = BaseItemKind.Episode;
         public BaseItemPerson[]? Cast { get; set; }
+        public bool Numbered { get; init; } = true;
         public int ActionCalls { get; private set; }
+        /// <summary>How often the whole title was put together for the check.</summary>
+        public int DtosBuilt { get; private set; }
         public IActionResult? Refused { get; private set; }
+        /// <summary>Another version of the film, watched by the viewer.</summary>
+        public MediaBrowser.Controller.Entities.Movies.Movie WatchedVersion()
+        {
+            var version = new MediaBrowser.Controller.Entities.Movies.Movie { Id = Guid.NewGuid(), PrimaryVersionId = ItemId, OwnerId = ItemId };
+            library.Setup(l => l.GetItemById(version.Id)).Returns(version);
+            library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([ItemId, version.Id]);
+            library.Setup(l => l.GetItemIdsWithAlternateVersions(It.IsAny<IReadOnlyList<Guid>>())).Returns(new HashSet<Guid> { ItemId });
+            library.Setup(l => l.GetLocalAlternateVersionIds(It.IsAny<Video>())).Returns([version.Id]);
+            data.Setup(d => d.GetUserData(Viewer, version)).Returns(new UserItemData { Key = "version", Played = true });
+            return version;
+        }
+
+        /// <summary>The season <paramref name="id"/> of the series gets an episode that the viewer has watched.</summary>
+        public void WatchSeason(Guid id)
+        {
+            BaseItem.LibraryManager = library.Object;
+            BaseItem.ConfigurationManager = Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>(c => c.Configuration == new MediaBrowser.Model.Configuration.ServerConfiguration());
+            var watched = new Episode { Id = Guid.NewGuid(), SeriesId = Series, SeasonId = id, ParentIndexNumber = 3, IndexNumber = 1 };
+            library.Setup(l => l.GetItemById(Series)).Returns(new Series { Id = Series, PresentationUniqueKey = "show" });
+            library.Setup(l => l.GetItemById(id)).Returns(new Season { Id = id, SeriesId = Series, IndexNumber = 3 });
+            library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([watched]);
+            library.Setup(l => l.Sort(It.IsAny<IEnumerable<BaseItem>>(), It.IsAny<User>(), It.IsAny<IEnumerable<ItemSortBy>>(), It.IsAny<Jellyfin.Database.Implementations.Enums.SortOrder>()))
+                .Returns((IEnumerable<BaseItem> items, User _, IEnumerable<ItemSortBy> _, Jellyfin.Database.Implementations.Enums.SortOrder _) => items);
+            data.Setup(d => d.GetUserData(Viewer, watched)).Returns(new UserItemData { Key = "watched", Played = true });
+            data.Raise(d => d.UserDataSaved += null, data.Object, new UserDataSaveEventArgs { UserId = Viewer.Id, Item = watched });
+        }
+
+        private readonly ILibraryManager? previousLibrary = BaseItem.LibraryManager;
+        private readonly MediaBrowser.Controller.Configuration.IServerConfigurationManager? previousConfiguration = BaseItem.ConfigurationManager;
         private readonly Mock<ILibraryManager> library = new();
+        private readonly Mock<IUserDataManager> data = new();
         private readonly Mock<IUserManager> users = new();
         private readonly SpoilerNextUnwatchedService next;
         public SpoilerNextUnwatchedService Next => next;
+        public SeriesProgressFake Progress { get; }
         private readonly SpoilerFieldStripFilter filter;
 
         public Fixture()
         {
             Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
             users.Setup(u => u.GetUserById(Viewer.Id)).Returns(Viewer);
-            library.Setup(l => l.GetItemById(ItemId)).Returns(() => Kind switch
+            library.Setup(l => l.GetItemById(ItemId)).Returns(() =>
             {
-                BaseItemKind.Movie => new MediaBrowser.Controller.Entities.Movies.Movie { Id = ItemId },
-                BaseItemKind.Series => new MediaBrowser.Controller.Entities.TV.Series { Id = ItemId },
-                _ => new Episode { Id = ItemId, SeriesId = Series },
+                BaseItem item = Kind switch
+                {
+                    BaseItemKind.Movie => new MediaBrowser.Controller.Entities.Movies.Movie { Id = ItemId },
+                    BaseItemKind.Series => new MediaBrowser.Controller.Entities.TV.Series { Id = ItemId },
+                    BaseItemKind.Season => new Season { Id = ItemId, SeriesId = Series, IndexNumber = 3 },
+                    _ => new Episode { Id = ItemId, SeriesId = Series },
+                };
+                (item.Name, item.Overview) = (Stored().Name, Stored().Overview);
+                return item;
             });
+            data.Setup(d => d.GetUserData(Viewer, It.Is<BaseItem>(i => i.Id == ItemId))).Returns(() => new UserItemData { Key = "k", Played = Played });
             var dtos = new Mock<IDtoService>();
             dtos.Setup(d => d.GetBaseItemDto(It.IsAny<BaseItem>(), It.IsAny<DtoOptions>(), It.IsAny<User?>(), It.IsAny<BaseItem?>()))
-                .Returns(() => DtoFails ? throw new InvalidOperationException("boom") : Stored());
-            var data = new Mock<IUserDataManager>();
+                .Returns(() => { DtosBuilt++; return DtoFails ? throw new InvalidOperationException("boom") : Stored(); });
             var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), users.Object,
                 new SpoilerIdentityService(users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(Plugin.Core.Manager, library.Object, Plugin.Core.Logger, identities);
-            next = new SpoilerNextUnwatchedService(library.Object, users.Object, data.Object, Plugin.Core.Logger);
-            filter = new SpoilerFieldStripFilter(resolver, library.Object, users.Object, data.Object, next, dtos.Object);
+            next = SeriesProgressFake.Service(library.Object, users.Object, data.Object, Plugin.Core.Logger, out var progress);
+            Progress = progress;
+            filter = new SpoilerFieldStripFilter(resolver, library.Object, users.Object, data.Object, next, new UserIdentityCache(users.Object), dtos.Object);
             var state = new UserSpoilerBlur();
             state.Series[Series.ToString("N")] = new();
             Plugin.Core.Manager.SaveUserConfiguration(Viewer.Id.ToString("N"), "spoilerblur.json", state);
@@ -73,13 +118,15 @@ public class PrivacySpoilerItemUpdateTests
         /// <summary>The episode as stored: every field the strip touches has a real value.</summary>
         public BaseItemDto Stored() => new()
         {
-            Id = ItemId, SeriesId = Kind == BaseItemKind.Episode ? Series : null, Type = Kind,
+            Id = ItemId, SeriesId = Kind is BaseItemKind.Episode or BaseItemKind.Season ? Series : null, Type = Kind,
             Name = "The Secret Ending", OriginalTitle = "Original secret", ForcedSortName = "Secret sort",
             Overview = "Secret plot", Taglines = Bare ? [] : ["Secret tagline"], Tags = Bare ? [] : ["Secret tag", "Another"],
             CommunityRating = 9.1f, CriticRating = 88, CustomRating = "Custom",
+            SeasonId = SeasonId, SeasonName = SeasonId == null ? null : "Season 2: The Fall of X",
+            Chapters = Kind == BaseItemKind.Movie ? [new MediaBrowser.Model.Entities.ChapterInfo { Name = "Secret scene" }] : null,
             PremiereDate = NoDate ? null : new DateTime(2005, 12, 25, 0, 0, 0, DateTimeKind.Utc),
-            ParentIndexNumber = 2, IndexNumber = 3,
-            UserData = new UserItemDataDto { Key = "k", Played = Played },
+            ParentIndexNumber = Numbered && Kind != BaseItemKind.Season ? 2 : null, IndexNumber = Numbered ? 3 : null,
+            UserData = WithoutUserData ? null : new UserItemDataDto { Key = "k", Played = Played },
             People = Cast?.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type }).ToArray() ??
             [
                 new BaseItemPerson { Id = Guid.Parse("11111111111111111111111111111111"), Name = "Lead", Role = "The Hero", Type = PersonKind.Actor },
@@ -137,7 +184,7 @@ public class PrivacySpoilerItemUpdateTests
             Refused = executing.Result;
         }
 
-        public void Dispose() { next.Dispose(); SpoilerUserResolver.InvalidateUser(Viewer.Id.ToString("N")); Plugin.Dispose(); }
+        public void Dispose() { (BaseItem.LibraryManager, BaseItem.ConfigurationManager) = (previousLibrary!, previousConfiguration!); next.Dispose(); SpoilerUserResolver.InvalidateUser(Viewer.Id.ToString("N")); Plugin.Dispose(); }
     }
 
     [Fact]
@@ -260,6 +307,48 @@ public class PrivacySpoilerItemUpdateTests
         Assert.Equal("Secret plot", saved.Overview);
         Assert.Null(saved.CommunityRating);
         Assert.Empty(saved.Tags);
+    }
+
+    // Putting a title together reads its people, genres and streams one by one: a save that no guard touches does without.
+    [Theory]
+    [InlineData(BaseItemKind.Episode, false)]
+    [InlineData(BaseItemKind.Episode, true)]
+    [InlineData(BaseItemKind.Season, true)]
+    [InlineData(BaseItemKind.Movie, true)]
+    [InlineData(BaseItemKind.Series, true)]
+    public async Task ASaveOfATitleThePosterDoesNotGuardBuildsNoDtoAndStillKeepsThePlaceholderOut(BaseItemKind kind, bool guardsAnother)
+    {
+        using var f = new Fixture { Kind = kind };
+        var state = new UserSpoilerBlur();
+        if (guardsAnother) (state.Series[Guid.NewGuid().ToString("N")], state.Movies[Guid.NewGuid().ToString("N")]) = (new(), new());
+        f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", state);
+        SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
+        var body = Fixture.Untouched();
+        body.Tags = ["Mine"];
+        var saved = await f.Save(body);
+        Assert.Equal((1, 0), (f.ActionCalls, f.DtosBuilt));
+        Assert.Equal(("Season 2, Episode 3", "Secret plot"), (saved.Name, saved.Overview));
+        Assert.Equal(["Mine"], saved.Tags);
+        Assert.Null(saved.CommunityRating);
+    }
+
+    // Without numbers the editor shows the placeholder as the title; it must never be saved as one, guard on or lifted meanwhile.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePlaceholderIsNeverSavedAsTheTitleOfAnEpisodeWithoutNumbers(bool stillGuarded)
+    {
+        using var f = new Fixture { Numbered = false };
+        Assert.Equal("Spoiler Guard activated", (await f.Shown()).Name);
+        if (!stillGuarded)
+        {
+            f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", new UserSpoilerBlur());
+            SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
+        }
+
+        var body = Fixture.Untouched();
+        body.Name = "Spoiler Guard activated";
+        Assert.Equal("The Secret Ending", (await f.Save(body)).Name);
     }
 
     [Fact]
@@ -452,13 +541,13 @@ public class PrivacySpoilerItemUpdateTests
         var cfg = f.Plugin.Plugin.Configuration;
         cfg.SpoilerAdvancedMode = true;
         cfg.SpoilerNextEpisodeStripOverview = false;
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
         var shown = await f.Shown();
         Assert.Equal("The Secret Ending", shown.Name);
         Assert.Equal("Secret plot", shown.Overview);
         Assert.Empty(shown.Tags!);
         f.Played = true;
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 4);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 4);
         f.Next.ClockTicksForTest = () => DateTime.UtcNow.AddDays(1).Ticks;
         var body = new BaseItemDto
         {
@@ -502,10 +591,10 @@ public class PrivacySpoilerItemUpdateTests
         // episode becomes the next one, whose title advanced mode shows by default.
         using var f = new Fixture();
         f.Plugin.Plugin.Configuration.SpoilerAdvancedMode = true;
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 2);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 2);
         var shown = await f.Shown();
         Assert.Equal("Season 2, Episode 3", shown.Name);
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
         f.Next.ClockTicksForTest = () => DateTime.UtcNow.AddDays(1).Ticks;
         Assert.Equal("The Secret Ending", (await f.Shown()).Name);
         var body = new BaseItemDto
@@ -566,12 +655,12 @@ public class PrivacySpoilerItemUpdateTests
         f.NoDate = true;
         f.Cast = [new BaseItemPerson { Id = Guid.Parse("11111111111111111111111111111111"), Name = "Lead", Role = "The Hero", Type = PersonKind.Actor }];
         f.Plugin.Plugin.Configuration.SpoilerAdvancedMode = true;
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
         var shown = await f.Shown();
         Assert.Equal("The Secret Ending", shown.Name);
         Assert.Null(shown.CommunityRating);
         f.Played = true;
-        f.Next.BoundaryComputerForTest = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 4);
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(Guid.NewGuid(), 2, 4);
         f.Next.ClockTicksForTest = () => DateTime.UtcNow.AddDays(1).Ticks;
         var body = new BaseItemDto
         {
@@ -615,5 +704,54 @@ public class PrivacySpoilerItemUpdateTests
         Assert.Equal(stored.Taglines, saved.Taglines);
         Assert.Equal(stored.PremiereDate, saved.PremiereDate);
         Assert.Equal(stored.People.Select(p => $"{p.Name}/{p.Type}/{p.Role}"), saved.People!.Select(p => $"{p.Name}/{p.Type}/{p.Role}"));
+    }
+
+    // The editor was opened on one version before another was watched: what it was shown blank is still not a change.
+    [Fact]
+    public async Task AFilmWatchedInAnotherVersionMeanwhileKeepsWhatTheEditorWasNotShown()
+    {
+        using var f = new Fixture { Kind = BaseItemKind.Movie };
+        f.GuardItemItself();
+        var body = await f.Shown();
+        Assert.NotEqual("Secret plot", body.Overview);
+        f.WatchedVersion();
+        SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
+        var saved = await f.Save(body);
+        Assert.Equal("Secret plot", saved.Overview);
+        Assert.Equal(["Secret tag", "Another"], saved.Tags);
+    }
+
+    // Jellyfin can send an item without its watched state or a season without its counts, and then the library is asked. What
+    // the editor was shown before the title was watched does not depend on what the library says now.
+    [Theory]
+    [InlineData(BaseItemKind.Season, false)]
+    [InlineData(BaseItemKind.Season, true)]
+    [InlineData(BaseItemKind.Episode, true)]
+    [InlineData(BaseItemKind.Movie, true)]
+    public async Task AnItemSentWithoutItsWatchedStateKeepsEveryStoredValueWhenWatchedMidEdit(BaseItemKind kind, bool withoutUserData)
+    {
+        using var f = new Fixture { Kind = kind, WithoutUserData = withoutUserData };
+        if (kind == BaseItemKind.Movie) f.GuardItemItself();
+        var body = await f.Shown();
+        Assert.Equal("Spoiler Guard activated", body.Overview);
+        if (kind == BaseItemKind.Season) f.WatchSeason(f.ItemId);
+        else f.Played = true;
+        Assert.Equal("Secret plot", (await f.Shown()).Overview);
+        var (saved, stored) = (await f.Save(body), f.Stored());
+        Assert.Equal((stored.Name, stored.Overview, stored.CommunityRating, stored.PremiereDate), (saved.Name, saved.Overview, saved.CommunityRating, saved.PremiereDate));
+        Assert.Equal(stored.Tags, saved.Tags);
+        Assert.Equal(stored.Chapters?.Select(c => c.Name), saved.Chapters?.Select(c => c.Name));
+        Assert.Equal(stored.People.Select(p => $"{p.Name}/{p.Type}/{p.Role}"), saved.People.Select(p => $"{p.Name}/{p.Type}/{p.Role}"));
+    }
+
+    [Fact]
+    public async Task TheNameOfASeasonStartedMidEditIsPutBackToo()
+    {
+        using var f = new Fixture { SeasonId = Guid.NewGuid() };
+        var body = await f.Shown();
+        Assert.Equal("Season 2", body.SeasonName);
+        f.WatchSeason(f.SeasonId!.Value);
+        Assert.Equal("Season 2: The Fall of X", (await f.Shown()).SeasonName);
+        Assert.Equal("Season 2: The Fall of X", (await f.Save(body)).SeasonName);
     }
 }

@@ -7,6 +7,9 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Model.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
@@ -25,55 +28,74 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>On-demand or scheduled daily refresh; the shared cache publication uses the normal mutation boundary.</summary>
-        public async Task RefreshAwardsAsync(IProgress<double> progress, CancellationToken token)
+        /// <returns>The services that could not be read completely; null when there is none.</returns>
+        public async Task<string?> RefreshAwardsAsync(IProgress<double> progress, CancellationToken token)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
-            if (_awardTagsService == null || config?.AwardsTagsEnabled != true) { progress.Report(100); return; }
-            var titles = _libraryManager.GetItemList(new InternalItemsQuery
+            if (_awardTagsService == null || config?.AwardsTagsEnabled != true) { progress.Report(100); return null; }
+            var titles = _libraryManager.ReadInPages(_libraryManager.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 Recursive = true,
                 IsVirtualItem = false,
-            }).Select(item => (Type: item is Series ? "tv" : "movie", Id: item.GetProviderId(MetadataProvider.Tmdb)))
+            }), token).Select(item => (Type: item is Series ? "tv" : "movie", Id: item.GetProviderId(MetadataProvider.Tmdb)))
                 .Where(title => !string.IsNullOrWhiteSpace(title.Id)).Select(title => (title.Type, title.Id!)).ToArray();
-            await _awardTagsService.RefreshAsync(titles, config, progress, token).ConfigureAwait(false);
+            var unread = await _awardTagsService.RefreshAsync(titles, config, progress, token).ConfigureAwait(false);
             await _rebuildLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 PublishAwards();
             }
             finally { _rebuildLock.Release(); }
+
+            return unread;
         }
 
-        private int _awardsFirstRefreshQueued;
+        // The first look-up under one set of award settings, while it runs.
+        private CancellationTokenSource? _awardsFirstLookup;
+        // The settings whose first look-up did not get to its end: what it found is not all there is.
+        private volatile string? _awardsCutShort;
+
+        /// <summary>
+        /// Awards was turned on or off, or its lists, awards or key changed: the facts known under the new settings are
+        /// set on the entries (none when it is off), and when there are none yet they are looked up.
+        /// </summary>
+        internal void OnAwardSettingsChanged()
+        {
+            // Whatever is still being looked up is for the settings before this save.
+            Interlocked.Exchange(ref _awardsFirstLookup, null)?.Cancel();
+            QueueAwards();
+        }
 
         /// <summary>
         /// Fetch the Awards facts in the background when Awards is on and nothing has been fetched yet under the current
-        /// configuration (it was just turned on, or its providers changed, or this is the first start with it on), instead of
-        /// leaving every tag missing until the nightly task. Does nothing when facts already exist or a run is queued.
+        /// configuration (this is the first start with it on), instead of leaving every tag missing until the nightly task.
         /// </summary>
         internal void QueueAwardsFirstRefresh()
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (_awardTagsService == null || config?.AwardsTagsEnabled != true || _awardTagsService.HasFacts(config)) return;
-            if (Interlocked.Exchange(ref _awardsFirstRefreshQueued, 1) == 1) return;
-            _ = Task.Run(async () =>
-            {
-                try { await RefreshAwardsAsync(new Progress<double>(), CancellationToken.None).ConfigureAwait(false); }
-                catch (Exception ex) { _logger.Warning($"[AwardTags] The first refresh failed: {ex.Message}. The daily task will retry."); }
-                finally { Interlocked.Exchange(ref _awardsFirstRefreshQueued, 0); }
-            });
+            if (NeedsFirstAwards(JellyfinEnhanced.Instance?.Configuration)) QueueAwards();
         }
 
-        /// <summary>Republish cached facts after configuration changes, without provider calls.</summary>
-        internal void RefreshAwardAvailability()
+        private bool NeedsFirstAwards(PluginConfiguration? config) => _awardTagsService != null && config?.AwardsTagsEnabled == true
+            && (!_awardTagsService.HasFacts(config) || _awardsCutShort == AwardTagsService.ConfigurationIdentity(config));
+
+        private void QueueAwards() => AfterSave("awards", async () =>
         {
-            _rebuildLock.Wait();
-            try { PublishAwards(); }
-            finally { _rebuildLock.Release(); }
-        }
+            await RepublishWhileLiveAsync(PublishAwards).ConfigureAwait(false);
+            // Noted before the settings are read: a save after that finds it and stops it.
+            var lookup = new CancellationTokenSource();
+            Interlocked.Exchange(ref _awardsFirstLookup, lookup);
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (!NeedsFirstAwards(config)) return;
+            _awardsCutShort = AwardTagsService.ConfigurationIdentity(config);
+            await RefreshAwardsAsync(new Progress<double>(), lookup.Token).ConfigureAwait(false);
+            _awardsCutShort = null;
+            // Also without a cache: what the pages asked for until now had no awards.
+            LiveState.Current.EverybodyChanged();
+        });
 
-        private void PublishAwards()
+        /// <summary>Set the known facts on every entry (rebuild lock held). Returns whether one changed.</summary>
+        private bool PublishAwards()
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             using var writes = BeginInPlaceWrites();
@@ -97,6 +119,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 TouchLastModified();
                 ScheduleDebouncedSave();
             }
+
+            return changed;
         }
     }
 }

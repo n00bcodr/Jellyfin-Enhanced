@@ -6,13 +6,14 @@
 import { adminBridge, optionalApiClient } from './host';
 import type { JsonValue } from '../../../contracts/generated';
 import { find, findAs } from './dom';
-import { escapeText, fmt, type FmtParams } from './format';
+import { escapeHtml } from '../../../core/ui/escape-html';
+import { fmt, type FmtParams } from './format';
 import type { CreateCustomRules, CustomRule } from './types';
 import type { Config } from './values';
 import { ICONS, MAX_LABEL, MAX_RULES, clean, collectRules, isReservedLabel, readRows, type Row } from './custom-rules-model';
 
 const tr = fmt;
-const trHtml = (key: string, params?: FmtParams): string => escapeText(String(tr(key, params)));
+const trHtml = (key: string, params?: FmtParams): string => escapeHtml(tr(key, params));
 const customHtml = (): string => `<div id="customTagRules" class="je-ct-rules" role="table" aria-describedby="customTagRulesHelp">
                                         <div class="je-ct-row je-ct-head" role="row">
                                             <span role="columnheader">${trHtml('Match')}</span><span role="columnheader">${trHtml('Tag or collection')}</span><span role="columnheader">${trHtml('Label')}</span><span role="columnheader">${trHtml('Icon')}</span><span role="columnheader"><span class="je-ct-sr">${trHtml('Remove')}</span></span>

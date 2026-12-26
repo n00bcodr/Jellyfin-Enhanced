@@ -8,10 +8,14 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
 
     /**
      * How many times a single media source may be probed for its item id before
-     * we give up on it. Ticks drive the retries (~4/s), so this is roughly a
-     * second of grace for the playback-start report to land.
+     * we give up on it, each after RETRY_MS more than the one before: at 0, 1, 3, 6,
+     * 10 and 15 s. A server that clears up after the last film can forget the new one
+     * with it, and hears of it again with the next progress report, ten seconds later.
      */
-    const MAX_PROBE_ATTEMPTS = 5;
+    const MAX_PROBE_ATTEMPTS = 6;
+    const RETRY_MS = 1000;
+    /** A server that is told of the end of a converted film still names it while it clears up: up to 5 s for ffmpeg, then 1.5 s. */
+    const SETTLED_MS = 7000;
 
     /**
      * @typedef {Object} MediaSegment
@@ -31,50 +35,9 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
         return seg.Id || `${seg.Type || 'Unknown'}:${seg.StartTicks != null ? seg.StartTicks : ''}:${seg.EndTicks != null ? seg.EndTicks : ''}`;
     }
 
-    /**
-     * Derive the transcode position offset (ticks) from a media element source URL
-     * — the plugin-observable equivalent of native `streamInfo.transcodingOffsetTicks`
-     * (jellyfin-web playbackmanager.js getCurrentTicks/createStreamInfo):
-     *   - a non-HLS progressive transcode WITHOUT CopyTimestamps starts the stream
-     *     at the transcode's start position and the element clock restarts at 0;
-     *     the server-built TranscodingUrl carries that position as `StartTimeTicks=`
-     *     (MediaBrowser.Model/Dlna/StreamInfo.ToUrl) → return it;
-     *   - a CopyTimestamps=true progressive transcode keeps an absolute clock → 0;
-     *   - Static=true direct play/stream has an absolute clock → 0;
-     *   - HLS via hls.js exposes a `blob:` src with no query → 0, correct because the
-     *     HLS playlist spans the full item (native sets transcodingOffsetTicks=0 for hls).
-     * A mid-transcode seek restarts the stream with a NEW TranscodingUrl (new
-     * StartTimeTicks) and currentSrc reflects it, so the offset stays in sync.
-     * @param {string} src
-     * @returns {number} Ticks to ADD to the element clock to get the absolute position.
-     */
-    export function parseTranscodeOffsetTicksFromSrc(src: string) {
-        try {
-            const q = src.indexOf('?');
-            if (q === -1) return 0;
-            // HLS playlists (Safari's native HLS exposes the real .m3u8 URL as
-            // currentSrc; hls.js/MSE yields blob: and never reaches here) carry an
-            // ABSOLUTE timeline — their StartTimeTicks is a server seek hint, not a
-            // clock offset. Treating it as one would shift every boundary.
-            if (src.substring(0, q).toLowerCase().endsWith('.m3u8')) return 0;
-            // Param casing varies across producers (server ToUrl vs client-built
-            // urls), so compare case-insensitively like the native client does.
-            let startTimeTicks = 0;
-            for (const [name, value] of new URLSearchParams(src.substring(q + 1))) {
-                const lower = name.toLowerCase();
-                if ((lower === 'static' || lower === 'copytimestamps') && String(value).toLowerCase() === 'true') {
-                    return 0; // absolute element clock
-                }
-                if (lower === 'starttimeticks') {
-                    const n = parseInt(value, 10);
-                    if (Number.isFinite(n) && n > 0) startTimeTicks = n;
-                }
-            }
-            return startTimeTicks;
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: auto-skip offset parse failed', err);
-            return 0;
-        }
+    /** Whether a position lies in a segment. `== null` (not truthiness) so a segment starting at 0 ticks works. */
+    function contains(seg: MediaSegment, ticks: number): seg is MediaSegment & { StartTicks: number; EndTicks: number } {
+        return seg.StartTicks != null && seg.EndTicks != null && seg.StartTicks <= ticks && seg.EndTicks > ticks;
     }
 
     /**
@@ -84,12 +47,13 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
      * source (single-flight, cached until the source changes, so there is no
      * polling — the probe fires only on a source change).
      *
-     * Caveat: the probe reads the SERVER's idea of what this device is playing. On
-     * next-episode auto-play the client reports playback start before ticks begin,
-     * so the id is current; a network reorder could in principle cache the previous
-     * episode's id for the life of that source. The forward-only seek guard bounds
-     * the damage, and the id is re-derived as soon as the source changes again.
-     * @param {{parseFromSrc: (src: string) => (string|null), fallbackId: () => (string|null), probeNowPlayingId: () => Promise<string|null>}} opts
+     * Caveat: the probe reads the SERVER's idea of what this device is playing, and
+     * after "next episode" that is still the previous one for a moment. So nothing is
+     * asked before the new video has a length to compare with, and an answer that names
+     * what the source before this one played, or any answer when nobody found out what
+     * that was, counts only once this one is SETTLED_MS old: by then it is the same
+     * film again, in another quality.
+     * @param {{parseFromSrc: (src: string) => (string|null), fallbackId: () => (string|null), probeNowPlayingId: (video: HTMLVideoElement) => Promise<string|null>}} opts
      * @returns {(video: HTMLVideoElement) => (string|null)}
      */
     export function createSessionItemResolver(opts: ResolverOptions) {
@@ -97,29 +61,38 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
         let probedId: string | null = null;
         let probeAttempts = 0;
         let inFlight = false;
+        /** What the source before this one played, and whether that is not known. */
+        let before: string | null = null;
+        let isUnsure = false;
+        let changedAt = 0, askAt = 0;
         return (video: HTMLVideoElement) => {
             const src = video.currentSrc || '';
             const direct = src ? opts.parseFromSrc(src) : null;
-            if (direct) return direct;
+            if (direct) { before = direct; isUnsure = false; probedSrc = probedId = null; return direct; }
             const fromPage = opts.fallbackId();
             if (fromPage) return fromPage;
             if (src !== probedSrc) {
+                // (An empty source in between says nothing about what played.)
+                if (probedId) { before = probedId; isUnsure = false; } else if (probedSrc) isUnsure = true;
                 probedSrc = src;
                 probedId = null;
                 probeAttempts = 0;
+                changedAt = askAt = performance.now();
             }
-            // An UNRESOLVED probe is retried on later ticks: the first tick of a
+            // An UNRESOLVED probe is retried a little later: the first tick of a
             // new source can beat the client's own playback-start report, and the
             // server would then have no NowPlayingItem to match. Caching that miss
             // for the life of the source would silently disable auto-skip for the
             // whole episode. Bounded so an item that genuinely cannot be resolved
             // (ambiguous device match) costs a handful of requests, not a poll.
-            if (src && !probedId && !inFlight && probeAttempts < MAX_PROBE_ATTEMPTS) {
+            if (src && !probedId && !inFlight && probeAttempts < MAX_PROBE_ATTEMPTS && video.duration > 0 && performance.now() >= askAt) {
                 probeAttempts++;
                 inFlight = true;
-                opts.probeNowPlayingId()
+                opts.probeNowPlayingId(video)
                     .then((id) => {
-                        if (probedSrc === src) probedId = id;
+                        if (probedSrc !== src) return;
+                        if (id && ((id !== before && !isUnsure) || performance.now() - changedAt >= SETTLED_MS)) probedId = id;
+                        else askAt = performance.now() + RETRY_MS * probeAttempts;
                     })
                     .catch(() => undefined)
                     .finally(() => {
@@ -159,6 +132,9 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
         //    is deliberately NO permanent per-item once-set.
         let lastKey: string | null = null;
         let lastIgnored = false;
+        // The segment a SyncPlay group was asked to leave. Playback goes on inside it until the server moves everybody:
+        // that is neither a seek back into it nor a reason to ask again.
+        let asked: MediaSegment | null = null;
 
         /**
          * Fetch and sort this item's segments. Stale responses (item changed
@@ -228,13 +204,12 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
             const timeTicks = t * TICKS_PER_SECOND + offsetTicks;
 
             if (!segments.length) return;
+            if (asked && !contains(asked, timeTicks)) asked = null;
 
             for (const seg of segments) {
-                // `== null` (not truthiness) so a segment starting at 0 ticks works.
-                if (seg.StartTicks == null || seg.EndTicks == null) continue;
-                const inSegment = seg.StartTicks <= timeTicks && seg.EndTicks > timeTicks;
-                if (!inSegment) continue;
+                if (!contains(seg, timeTicks)) continue;
                 if (!deps.shouldSkipType(seg.Type)) continue;
+                if (seg === asked) break;
 
                 const key = segmentKey(seg);
                 // Native parity: an ignored segment stays inert while it is the
@@ -271,7 +246,8 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
                 const target = Math.min(endSeconds, duration);
                 // Only ever seek forward, and only toast when we actually jumped.
                 if (target > t) {
-                    video.currentTime = target;
+                    if (deps.seekGroup?.(video, target)) asked = seg;
+                    else video.currentTime = target;
                     deps.onSkipped(seg);
                 }
                 break; // one skip per tick
@@ -315,15 +291,6 @@ import type { AutoSkipDependencies, ResolverOptions } from './host';
                 lastKey = null;
                 lastIgnored = false;
                 fetchToken++; // invalidate any in-flight fetch
-            },
-            /** Inspection hooks for tests/debugging — not part of the public surface. */
-            _internal: {
-                evaluate,
-                reinitIfItemChanged,
-                get segments() { return segments; },
-                get itemId() { return itemId; },
-                get lastKey() { return lastKey; },
-                get lastIgnored() { return lastIgnored; }
             }
         };
     }

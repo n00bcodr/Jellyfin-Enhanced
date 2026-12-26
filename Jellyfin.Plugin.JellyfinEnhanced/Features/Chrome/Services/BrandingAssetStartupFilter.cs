@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Branding;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -55,11 +56,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
         // an optional size suffix (72/114/144/512) and an optional ".<hash>" segment.
         private static readonly (Regex Pattern, string OnDiskFileName)[] Map =
         {
-            (new Regex(@"^icon-transparent\..*\.png$", Opts, MatchTimeout), "icon-transparent.png"),
-            (new Regex(@"^banner-light\..*\.png$", Opts, MatchTimeout), "banner-light.png"),
-            (new Regex(@"^banner-dark\..*\.png$", Opts, MatchTimeout), "banner-dark.png"),
-            (new Regex(@"^favicon\..*\.ico$", Opts, MatchTimeout), "favicon.ico"),
-            (new Regex(@"^touchicon\d*(\.[0-9a-f]+)?\.png$", Opts, MatchTimeout), "apple-touch-icon.png"),
+            (new Regex(@"^icon-transparent\..*\.png\z", Opts, MatchTimeout), "icon-transparent.png"),
+            (new Regex(@"^banner-light\..*\.png\z", Opts, MatchTimeout), "banner-light.png"),
+            (new Regex(@"^banner-dark\..*\.png\z", Opts, MatchTimeout), "banner-dark.png"),
+            (new Regex(@"^favicon\..*\.ico\z", Opts, MatchTimeout), "favicon.ico"),
+            (new Regex(@"^touchicon\d*(\.[0-9a-f]+)?\.png\z", Opts, MatchTimeout), "apple-touch-icon.png"),
         };
 
         public BrandingAssetStartupFilter(Logger logger)
@@ -127,6 +128,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                                 && IfNoneMatchSatisfied(inm, etag))
                             {
                                 context.Response.StatusCode = 304;
+                                context.Response.Headers.XContentTypeOptions = "nosniff";
                                 context.Response.Headers["Cache-Control"] = "no-cache";
                                 context.Response.Headers["ETag"] = etag;
                                 context.Response.Headers["Last-Modified"] = lastModified;
@@ -139,9 +141,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                                 contentType = "application/octet-stream";
                             }
 
+                            // Read as it is sent: everybody may ask, and the file is as large as somebody made it.
                             var isHead = HttpMethods.IsHead(context.Request.Method);
-                            byte[]? bytes = isHead ? null : await File.ReadAllBytesAsync(filePath).ConfigureAwait(false);
-                            var length = isHead ? fileInfo.Length : bytes!.Length;
+                            await using var content = isHead ? null : new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                            var length = content?.Length ?? fileInfo.Length;
 
                             context.Response.StatusCode = 200;
                             context.Response.ContentType = contentType;
@@ -149,6 +152,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                             context.Response.Headers["Cache-Control"] = "no-cache";
                             context.Response.Headers["ETag"] = etag;
                             context.Response.Headers["Last-Modified"] = lastModified;
+                            UploadedImage.OnlyToLookAt(context.Response.Headers);
 
                             if (Interlocked.Exchange(ref _loggedOnce, 1) == 0)
                             {
@@ -156,9 +160,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                             }
 
                             // HEAD: headers only, no body.
-                            if (!isHead)
+                            if (content != null)
                             {
-                                await context.Response.Body.WriteAsync(bytes!, 0, bytes!.Length).ConfigureAwait(false);
+                                await content.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
                             }
 
                             return; // short-circuit: do not fall through to the static-file handler
@@ -166,8 +170,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
             {
+                // The stock asset gets its own.
+                foreach (var name in new[] { "Content-Length", "ETag", "Last-Modified", "Content-Security-Policy" }) context.Response.Headers.Remove(name);
+
                 // Never break asset serving — fall through to the stock asset below.
                 _logger.Warning($"Branding middleware error (serving stock asset): {ex.Message}");
             }

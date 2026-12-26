@@ -41,6 +41,11 @@ export function normalizeItemId(id: unknown): string { return String(id).replace
 export function idText(value: unknown): string | null {
     return (typeof value === 'string' && value) || (typeof value === 'number' && Number.isFinite(value)) ? String(value) : null;
 }
+/** An item's TMDB id: of a spoiler-guarded one the server sends only `TmdbId`. */
+export function tmdbIdOf(item: JsonRecord | null | undefined): string | null {
+    const providers = record(item?.ProviderIds);
+    return idText(providers.Tmdb) ?? idText(providers.tmdb) ?? idText(item?.TmdbId);
+}
 /** Read a key in camelCase or its PascalCase spelling. */
 export function either(value: unknown, key: string): unknown {
     return isRecord(value) ? value[key] ?? value[key.charAt(0).toUpperCase() + key.slice(1)] : undefined;
@@ -49,7 +54,9 @@ export function either(value: unknown, key: string): unknown {
 export function errorStatus(error: unknown): number {
     return isRecord(error) && typeof error.status === 'number' ? error.status : 0;
 }
+/** Whether the object itself carries the key (Object.prototype's names do not count). */
+export function hasOwn(value: object, key: string): boolean { return Object.prototype.hasOwnProperty.call(value, key); }
 /** A table lookup that never answers from Object.prototype ("constructor" is a valid label to look up). */
 export function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
-    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+    return hasOwn(table, key) ? table[key] : undefined;
 }

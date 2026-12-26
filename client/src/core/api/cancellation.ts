@@ -1,18 +1,16 @@
-import { abortError, type ApiDependencies } from './types';
-/** Compose cancellation without shortening the lifetime of a streaming response. */
+import { abortCause, abortFor, TimeoutError, type ApiDependencies } from './types';
+/** One operation's cancellation: its callers' signals and its own deadline, until it is disposed. */
 export function cancellation(deps: ApiDependencies, signals: readonly (AbortSignal | null | undefined)[], timeoutMs?: number) {
     const controller = deps.controller();
-    // Native signal composition keeps cancellation connected through a Response's
-    // streaming body, even after retryFetch returns its headers. The browser owns
-    // these weak dependency links; there are no manual upstream listeners to leak
-    // or detach too early. Dispose releases only this operation's deadline timer.
     const inputs: AbortSignal[] = [controller.signal];
     for (const signal of signals) if (signal) inputs.push(signal);
-    const signal = deps.combineSignals(inputs);
-    const timer = timeoutMs && timeoutMs > 0 ? deps.setTimer(() => controller.abort(), timeoutMs) : undefined;
+    const { signal, detach } = deps.combineSignals(inputs);
+    const timer = timeoutMs && timeoutMs > 0 ? deps.setTimer(() => abortFor(controller, new TimeoutError(timeoutMs)), timeoutMs) : undefined;
     return { controller, signal,
+        /** The operation is over, its answer read to the end: no deadline and no upstream signal reaches it any more. */
         dispose() {
             if (timer !== undefined) deps.clearTimer(timer);
+            detach();
         }
     };
 }
@@ -20,9 +18,9 @@ export function cancellation(deps: ApiDependencies, signals: readonly (AbortSign
 export function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
     if (!signal) return promise;
     return new Promise((resolve, reject) => {
-        const onAbort = () => { signal.removeEventListener('abort', onAbort); reject(abortError()); };
+        const onAbort = () => { signal.removeEventListener('abort', onAbort); reject(abortCause(signal)); };
         if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
-        promise.then(value => { signal.removeEventListener('abort', onAbort); if (signal.aborted) reject(abortError()); else resolve(value); },
+        promise.then(value => { signal.removeEventListener('abort', onAbort); if (signal.aborted) reject(abortCause(signal)); else resolve(value); },
             error => { signal.removeEventListener('abort', onAbort); reject(error); });
     });
 }

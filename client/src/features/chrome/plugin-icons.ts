@@ -1,11 +1,14 @@
-import { captureIdentity, isSameIdentity, type BodyMutationCallback, type ChromeCore, type ChromeSession, type IdentityClient, type Unsubscribe } from './host';
+import type { Live, Undo } from '../../core/live';
+import { captureIdentity, isSameIdentity, type BodyMutationCallback, type ChromeCore, type ChromeSession, type IdentityClient, type IdentitySnapshot, type Unsubscribe } from './host';
 
 export interface PluginIconsBridge {
     cdn: { url(source: string, path: string): string };
     core: Pick<ChromeCore, 'lifecycle' | 'navigation'>;
-    helpers?: { onBodyMutation?(id: string, callback: BodyMutationCallback): Unsubscribe };
+    helpers?: { onBodyMutation?(id: string, callback: BodyMutationCallback, options?: { outsideCards?: boolean }): Unsubscribe };
     session?: ChromeSession;
-    initializePluginIcons?: () => Promise<void>;
+    pluginConfig?: { PluginIconsEnabled?: unknown };
+    live?: Live;
+    initializePluginIcons?: () => void;
     stopPluginIconsMonitoring?: () => void;
     customPlugins?: { refresh(): void };
 }
@@ -25,9 +28,10 @@ const PLUGIN_ID = 'f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b';
 const SECTION = 'ul[aria-labelledby="plugins-subheader"]';
 const LINK_ATTRIBUTE = 'data-jellyfin-enhanced-plugin-id';
 const SIGNATURE_ATTRIBUTE = 'data-jellyfin-enhanced-plugin-signature';
+const STYLE_ID = 'plugin-icons-material';
 
 /** Parse the CustomPluginLinks text ("Name | icon" per line). Ids keep the source line index. */
-export function parseCustomPluginLinks(text: unknown): CustomPlugin[] {
+function parseCustomPluginLinks(text: unknown): CustomPlugin[] {
     if (typeof text !== 'string' || !text.trim()) return [];
     const plugins: CustomPlugin[] = [];
     text.split('\n').forEach((line, index) => {
@@ -42,29 +46,41 @@ export function parseCustomPluginLinks(text: unknown): CustomPlugin[] {
     return plugins;
 }
 /** The configuration page's unsaved "Test Links" preview, as plain strings. */
-export function testPlugins(value: unknown): CustomPlugin[] | null {
+function testPlugins(value: unknown): CustomPlugin[] | null {
     if (!Array.isArray(value)) return value ? [] : null;
     return value.map((entry: TestLink, index) => ({
         name: String(entry?.name ?? ''), icon: String(entry?.icon ?? ''), iconType: 'material', id: `test-${index}`
     }));
 }
+/** The links belong to a server and a user: another client object for the same ones reads the same links. */
+function isSameOwner(owner: IdentitySnapshot, current: IdentitySnapshot): boolean {
+    return isSameIdentity(current.serverId ? { ...owner, client: current.client } : owner, current);
+}
+/** How many replies in a row may turn out stale before the next navigation or page change has to ask. */
+const STALE_LIMIT = 3;
 const signature = (plugin: CustomPlugin): string => `${plugin.name}\u0000${plugin.icon}`;
 
 export function createPluginIcons(JE: PluginIconsBridge) {
     const host: IconsWindow = window;
     let isProcessing = false;
     let rerun = false;
+    let staleReplies = 0;
     let observer: Unsubscribe | null = null;
     let lifecycleActive = false;
     let debounceTimer: number | undefined;
+    /** Raised as the feature stops: what was on its way then changes nothing any more. */
+    let generation = 0;
+    let running = false;
+    /** Jellyfin's icon that each of ours stands for. */
+    const replaced = new WeakMap<Element, Element>();
     /** Server/user that owns the cached CustomPluginLinks: plugin config is per server (CHR-ICONS-2). */
     let renderedOwner: ReturnType<typeof captureIdentity> | null = null;
     let cache: { owner: ReturnType<typeof captureIdentity>; plugins: CustomPlugin[] } | null = null;
 
     function injectCSS(): void {
-        if (document.getElementById('plugin-icons-material')) return;
+        if (document.getElementById(STYLE_ID)) return;
         const style = document.createElement('style');
-        style.id = 'plugin-icons-material';
+        style.id = STYLE_ID;
         style.textContent = `
         .plugin-material-icon {
           font-family: 'Material Icons';
@@ -79,20 +95,22 @@ export function createPluginIcons(JE: PluginIconsBridge) {
         document.head.appendChild(style);
     }
 
+    const removeLinks = (): void => { document.querySelectorAll(`[${LINK_ATTRIBUTE}]`).forEach(link => link.remove()); };
+
     /** The links to show; null when the reply belonged to an account/server that is no longer signed in. */
     async function getCustomPlugins(): Promise<CustomPlugin[] | null | undefined> {
         const preview = testPlugins(host.testCustomPluginLinks);
         if (preview) return preview;
         const client = host.ApiClient;
         const owner = captureIdentity(JE.session, client);
-        if (cache && isSameIdentity(cache.owner, owner)) return cache.plugins;
+        if (cache && isSameOwner(cache.owner, owner)) return cache.plugins;
         try {
             if (!client) return undefined;
             const config = await client.getPluginConfiguration(PLUGIN_ID);
             const links = typeof config === 'object' && config !== null && 'CustomPluginLinks' in config ? config.CustomPluginLinks : '';
             const plugins = parseCustomPluginLinks(links || '');
             // A reply for an account/server that is no longer signed in is discarded.
-            if (host.ApiClient !== client || !isSameIdentity(owner, captureIdentity(JE.session, host.ApiClient))) return null;
+            if (!isSameOwner(owner, captureIdentity(JE.session, host.ApiClient))) return null;
             cache = { owner, plugins };
             return plugins;
         } catch (error) {
@@ -151,6 +169,7 @@ export function createPluginIcons(JE: PluginIconsBridge) {
             element.setAttribute('aria-hidden', 'true');
         }
         oldIcon.replaceWith(element);
+        replaced.set(element, oldIcon);
         return true;
     }
 
@@ -173,19 +192,22 @@ export function createPluginIcons(JE: PluginIconsBridge) {
     async function processPluginIcons(): Promise<void> {
         if (isProcessing) { rerun = true; return; }
         isProcessing = true;
+        const started = generation;
         try {
             if (!document.querySelector(SECTION)) return;
             for (const config of iconConfigs()) replacePluginIcon(config);
             const currentOwner = captureIdentity(JE.session, host.ApiClient);
-            if (renderedOwner && !isSameIdentity(renderedOwner, currentOwner)) {
-                document.querySelectorAll('[' + LINK_ATTRIBUTE + ']').forEach(link => link.remove());
+            if (renderedOwner && !isSameOwner(renderedOwner, currentOwner)) {
+                removeLinks();
                 renderedOwner = null;
             }
             const plugins = await getCustomPlugins();
+            if (started !== generation) return;
             // A failed refresh is not an authoritative empty configuration.
             if (plugins === undefined) return;
             // A stale reply is dropped; read again for whoever is signed in now.
-            if (!plugins) { rerun = true; return; }
+            if (!plugins) { rerun = ++staleReplies <= STALE_LIMIT; return; }
+            staleReplies = 0;
             // The list may have been re-rendered while the configuration loaded.
             const section = document.querySelector(SECTION);
             if (!section) return;
@@ -201,7 +223,8 @@ export function createPluginIcons(JE: PluginIconsBridge) {
             renderedOwner = captureIdentity(JE.session, host.ApiClient);
         } finally {
             isProcessing = false;
-            if (rerun) { rerun = false; schedule(100); }
+            if (rerun && (running || started === generation)) schedule(100);
+            rerun = false;
         }
     }
 
@@ -220,13 +243,13 @@ export function createPluginIcons(JE: PluginIconsBridge) {
                 target === document.body || target.classList.contains('dashboardDocument') ||
                 target.classList.contains('settingsDocument') || target.classList.contains('dashboardPage');
         });
-        if (relevant) schedule(100);
+        if (relevant) { staleReplies = 0; schedule(100); }
     }
 
     function startMonitoring(): void {
         if (observer) return;
         if (JE.helpers?.onBodyMutation) {
-            observer = JE.helpers.onBodyMutation('plugin-icons', onMutations);
+            observer = JE.helpers.onBodyMutation('plugin-icons', onMutations, { outsideCards: true });
         } else {
             const native = new MutationObserver(onMutations);
             native.observe(document.body, { childList: true, subtree: true });
@@ -251,44 +274,59 @@ export function createPluginIcons(JE: PluginIconsBridge) {
         lifecycleActive = true;
         lifecycle.track(JE.core.navigation.onNavigate(() => {
             const hash = window.location.hash;
-            if (hash.includes('#/dashboard') || hash.includes('#/settings') || hash.includes('#/configurationpage')) schedule(300);
+            if (hash.includes('#/dashboard') || hash.includes('#/settings') || hash.includes('#/configurationpage')) { staleReplies = 0; schedule(300); }
         }));
     }
 
-    async function initialize(): Promise<void> {
+    function start(undo: Undo): () => void {
+        let clientTimer: number | undefined;
+        const started = generation;
+        running = true;
+        undo(() => {
+            generation++;
+            running = false;
+            clearTimeout(clientTimer);
+            stopMonitoring();
+            removeLinks();
+            renderedOwner = null;
+            for (const icon of document.querySelectorAll('.plugin-material-icon, .plugin-custom-icon-img')) {
+                const original = replaced.get(icon);
+                if (original) icon.replaceWith(original);
+            }
+            document.getElementById(STYLE_ID)?.remove();
+        });
         injectCSS();
         setupNavigationListener();
         let retries = 0;
         const tryInitialize = async (): Promise<void> => {
             if (host.ApiClient) {
                 await processPluginIcons();
-                startMonitoring();
+                if (started === generation) startMonitoring();
             } else if (retries < 10) {
                 retries++;
-                setTimeout(() => { void tryInitialize(); }, 500);
+                clientTimer = setTimeout(() => { void tryInitialize(); }, 500);
             } else {
                 console.warn('ApiClient not available after retries, custom plugin links will not work');
                 await processPluginIcons();
-                startMonitoring();
+                if (started === generation) startMonitoring();
             }
         };
         void tryInitialize();
+        return refresh;
+    }
+    /** The links are no part of the configuration a page has: read again. */
+    function refresh(): void {
+        cache = null;
+        void processPluginIcons();
     }
 
     JE.session?.onUserChange('plugin-icons', () => {
         cache = null;
         renderedOwner = null;
         host.testCustomPluginLinks = undefined;
-        document.querySelectorAll('[' + LINK_ATTRIBUTE + ']').forEach(link => link.remove());
-        schedule(0);
+        removeLinks();
+        if (running) schedule(0);
     });
 
-    return {
-        initialize,
-        stopMonitoring,
-        refresh(): void {
-            cache = null;
-            void processPluginIcons();
-        }
-    };
+    return { start, stopMonitoring, refresh };
 }

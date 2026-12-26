@@ -177,67 +177,6 @@ test('TAG-RUNTIME-005: a review batch settling after a user switch draws nothing
   assert.equal(h.document.querySelector('.je-userreview-tag'), null, "the previous viewer's rating is not drawn");
 });
 
-function storedCopyPage(t, { ajax, storedMeta = { version: 3, filterRevision: 'old', servedAt: 45 } }) {
-  const reads = [];
-  const stored = new Map([['item', { Type: 'Movie', Genres: ['Stale'] }]]);
-  const h = createHarness({
-    apiClient: { getCurrentUserId: () => 'user-a', ajax },
-    JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { genreTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate() {}, addCSS() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      tagCacheStore: {
-        ENTRY_SCHEMA: 10,
-        available: () => true,
-        getMeta: async () => ({ scope: 'server-a:user-a', version: 3, timestamp: 40, filterRevision: 'old', count: 1, clearStamp: 0, servedAt: 45, savedAt: 1, schema: 10, entrySchema: 10 }),
-        getMany: async () => { reads.push('getMany'); return { entries: stored, meta: storedMeta }; },
-        clearScope: async () => {}, clearOtherScopes: async () => {},
-        beginFullWrite: async () => false, putManyIfOwner: async () => false, commitFullWrite: async () => false, applyDelta: async () => true,
-      },
-    },
-    globals: { requestIdleCallback: () => {} },
-  });
-  t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  return { ...h, reads };
-}
-
-test('TAG-RUNTIME-006: an unconfirmed stored copy stays unreadable when its replacement never arrives', async t => {
-  const h = storedCopyPage(t, {
-    ajax: async ({ url }) => (url.includes('since=')
-      ? { items: {}, version: 4, timestamp: 50, filterRevision: 'new' } // The copy is out of date...
-      : null), // ...and the full download brings nothing.
-  });
-  h.JE.tagPipeline.initialize();
-  await settle();
-  const entries = await h.JE.tagPipeline.lookupServerEntries(['item']);
-  assert.equal(entries.size, 0, 'nothing from a strip that was never confirmed');
-  assert.deepEqual(h.reads, [], 'the copy is not even read');
-});
-
-test('TAG-RUNTIME-006: a copy the delta confirms still serves its entries', async t => {
-  const h = storedCopyPage(t, { ajax: async () => ({ items: {}, version: 3, timestamp: 50, filterRevision: 'old' }) });
-  h.JE.tagPipeline.initialize();
-  await settle();
-  const entries = await h.JE.tagPipeline.lookupServerEntries(['item']);
-  assert.deepEqual(entries.get('item').Genres, ['Stale']);
-});
-
-for (const [change, storedMeta] of [
-  ['rewrote it under another filter', { version: 3, filterRevision: 'other', servedAt: 45 }],
-  ['moved it to another cache generation', { version: 4, filterRevision: 'old', servedAt: 45 }],
-  ['is rewriting it', { version: 3, filterRevision: 'old', servedAt: 45, pending: 'token' }],
-  ['restored an older capture', { version: 3, filterRevision: 'old', servedAt: 44 }],
-]) test(`entries are not used once another tab ${change}`, async t => {
-  const h = storedCopyPage(t, { storedMeta, ajax: async () => ({ items: {}, version: 3, timestamp: 50, filterRevision: 'old' }) });
-  h.JE.tagPipeline.initialize();
-  await settle();
-  const entries = await h.JE.tagPipeline.lookupServerEntries(['item']);
-  assert.equal(h.reads.length, 1, 'the copy was read');
-  assert.equal(entries.size, 0);
-});
-
 test('TAG-RUNTIME-007: a cached card under pending Spoiler Guard state still gets its rating after the rescan', async t => {
   let loaded = true;
   const renderers = new Map();
@@ -351,38 +290,59 @@ test('TAG-RUNTIME-008: a native shell profile without codec rules still takes th
   assert.ok(limits.includes('Width:1920'), `limits ${JSON.stringify(limits)}`);
 });
 
-test('a delta answered after the cache was replaced never lands in the new memory', async t => {
-  const A = 'a0000000000000000000000000000000';
-  const deltas = [];
-  let navigate;
+test('switching Rating tags on after boot starts the user-review chips with them: their style, and their live updates', t => {
+  const styles = [], listeners = [];
+  let look = '';
+  const h = createHarness({ JE: {
+    currentSettings: { ratingTagsEnabled: true }, pluginConfig: { ShowUserReviews: true, ShowUserRatingOnPosters: true },
+    session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
+    tagPipeline: { tagStripRevision: () => 'none', registerRenderer() {}, getRenderer() {}, peekReviewRatings: () => new Map(), onReviewRatingsChanged: fn => listeners.push(fn) },
+    core: { ui: { injectCss: (id, css) => { styles.push(id); if (id === 'je-userreview-tags-css') look = css; }, removeCss() {} } } } });
+  t.after(() => h.close());
+  for (const file of ['core/tag-renderer-base.js', 'core/media-language.js', 'tags/rating-sources.js', 'tags/ratingtags.js', 'tags/userreviewtags.js']) h.load(file);
+  // What a user switch, the settings panel's toggle and an import all call.
+  h.JE.initializeRatingTags();
+  assert.ok(styles.includes('je-userreview-tags-css'));
+  assert.equal(listeners.length, 1);
+  // Their icon is clipped to its width only until its font is there, as a genre's.
+  h.document.head.insertAdjacentHTML('beforeend', `<style>${look}</style>`);
+  h.document.body.insertAdjacentHTML('beforeend', ['host', 'caption'].map(where => `<div class="je-tag-${where}"><span class="je-userreview-icon">person_heart</span></div>`).join(''));
+  const clips = () => Array.from(h.document.querySelectorAll('.je-userreview-icon'), icon => h.window.getComputedStyle(icon).overflow);
+  assert.deepEqual(clips(), ['hidden', 'hidden']);
+  h.document.documentElement.dataset.jeGlyphs = 'rounded';
+  assert.deepEqual(clips(), ['visible', 'visible'], 'on the poster and in the strip under it');
+  h.JE.initializeRatingTags();
+  assert.equal(listeners.length, 1, 'once, however often the tags start again');
+});
+
+// After a restart, a change of the library or another title's first review, the server's next answer has no averages yet.
+for (const failed of [false, true]) test(`when an answer comes without averages, the posters on the page ${failed ? 'keep theirs if their own cannot be looked up' : 'look their own up, in one request'}`, async t => {
+  let list = new Map([['movie:7', 4.5]]), changed;
+  const asked = [];
   const h = createHarness({
-    url: 'http://jellyfin.test/web/index.html#!/home',
-    globals: { requestIdleCallback: fn => { fn({ timeRemaining: () => 50, didTimeout: true }); return 1; } },
-    apiClient: {
-      getCurrentUserId: () => 'user-a',
-      ajax: ({ url }) => (url.includes('since=')
-        ? new Promise(resolve => deltas.push(resolve))
-        : Promise.resolve({ items: { [A]: { Type: 'Movie', Genres: ['Current'] } }, version: 1, timestamp: 10, filterRevision: 'f', filterBase: 'b' })),
-    },
+    html: card('a') + card('b'),
     JE: {
-      pluginConfig: { TagCacheServerMode: true }, currentSettings: { genreTagsEnabled: true },
-      helpers: { onBodyMutation() {}, onNavigate: callback => { navigate = callback; }, addCSS() {} },
-      session: { getUserId: () => 'user-a', getServerId: () => 'server-a', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } },
+      currentSettings: { ratingTagsEnabled: true }, pluginConfig: { ShowUserReviews: true, ShowUserRatingOnPosters: true },
+      session: { getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
+      tagPipeline: { peekReviewRatings: () => list, getReviewRatings: async () => list, getReviewRatingsRequestedAt: () => 1, onReviewRatingsChanged: fn => { changed = fn; } },
+      core: { ui: { injectCss() {} }, api: { plugin: async url => {
+        asked.push(new URLSearchParams(url.split('?')[1]).get('keys'));
+        if (failed) throw new Error('HTTP 500');
+        return { ratings: { 'movie:7': { average: 3 }, 'movie:8': { average: 5 } } };
+      } } },
     },
   });
   t.after(() => h.close());
-  h.load('tags/tag-pipeline.js');
-  h.JE.tagPipeline.initialize();
+  h.load('tags/userreviewtags.js');
+  h.JE.initializeUserReviewTags();
+  const hosts = [...h.document.querySelectorAll('.cardScalable')];
+  hosts.forEach((host, i) => h.JE.appendUserRatingToContainer(host, { Type: 'Movie', ProviderIds: { Tmdb: String(7 + i) } }));
+  const shown = () => hosts.map(host => host.querySelector('.je-userreview-tag .rating-text')?.textContent);
+  assert.deepEqual(shown(), ['9', '—']);
+  list = null;
+  changed(null);
+  await new Promise(resolve => setTimeout(resolve, 60));
   await settle();
-  h.window.location.hash = '#!/details?id=1';
-  navigate();
-  await settle();
-  assert.equal(deltas.length, 1, 'the navigation asked what changed');
-  await h.JE.tagPipeline.invalidateServerCache();
-  await settle();
-  deltas[0]({ items: { stale: { Type: 'Movie', Genres: ['Old'] } }, version: 1, timestamp: 20, filterRevision: 'f' });
-  await settle();
-  assert.equal(h.JE.tagPipeline.peekServerEntry('stale'), null);
-  assert.deepEqual(h.JE.tagPipeline.peekServerEntry(A).Genres, ['Current']);
+  assert.deepEqual(asked, ['movie:7,movie:8']);
+  assert.deepEqual(shown(), failed ? ['9', '—'] : ['6', '10']);
 });

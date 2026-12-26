@@ -1,6 +1,7 @@
 import type { TagRuntimeBridge } from '../../host';
 import { members, memberText, record } from '../../pipeline/dto';
 import type { TagCtx, TagSpec } from '../../pipeline/contract';
+import { playerOnPage } from '../../pipeline/player-on-page';
 import { genreIconMap, genreLabelOfIcon, genreOtherLabel } from './genre-table';
 
 const has = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
@@ -73,6 +74,9 @@ export function createGenreTags(JE: TagRuntimeBridge) {
             tag.dataset.jeGenre = labelOfIcon(iconName);
             const iconSpan = document.createElement('span');
             iconSpan.className = 'je-msym-outlined';
+            iconSpan.setAttribute('aria-hidden', 'true');
+            // (Translated by the browser it would be a word, and lie across the poster.)
+            iconSpan.setAttribute('translate', 'no');
             iconSpan.textContent = iconName;
             tag.appendChild(iconSpan);
             // The name is always part of the group: the summary and minimal
@@ -97,8 +101,9 @@ export function createGenreTags(JE: TagRuntimeBridge) {
         styleId: 'genre-tags-styles',
         position: { userKey: 'genreTagsPosition', pluginKey: 'GenreTagsPosition', fallback: 'top-right' },
         cache: {
-            key: 'JellyfinEnhanced-genreTagsCache',
-            legacyPrefix: 'genreTagsCache',
+            // v2: a season whose show has no genres either has its first episode's, where nothing was kept before.
+            key: 'JellyfinEnhanced-genreTagsCache-v2',
+            legacyPrefix: ['JellyfinEnhanced-genreTagsCache', 'genreTagsCache'],
             hotBucket: 'genre',
         },
         // Genre uses container-level selectors (not .cardImageContainer-scoped)
@@ -114,7 +119,7 @@ export function createGenreTags(JE: TagRuntimeBridge) {
         ],
         searchPageIgnoreSelector: '#searchPage',
         shouldIgnore(el, defaultMatcher) {
-            if (document.querySelector('.videoPlayerContainer')) return true;
+            if (playerOnPage()) return true;
             return defaultMatcher(el);
         },
         buildCss() {
@@ -130,12 +135,19 @@ export function createGenreTags(JE: TagRuntimeBridge) {
                     letter-spacing: normal;
                     text-transform: none;
                     display: inline-block;
+                    /* The glyph's own width. Until the font is there the box is as
+                       wide as the glyph's name, and every tag moved when it came. */
+                    width: 1em;
+                    overflow: hidden;
                     white-space: nowrap;
                     word-wrap: normal;
                     direction: ltr;
                     -webkit-font-feature-settings: 'liga';
                     -webkit-font-smoothing: antialiased;
                 }
+                /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+                html[data-je-glyphs~="outlined"] .je-tag-host .je-msym-outlined,
+                html[data-je-glyphs~="outlined"] .je-tag-caption .je-msym-outlined { overflow: visible; }
 
                 .${containerClass} {
                     display: flex;
@@ -197,6 +209,8 @@ export function createGenreTags(JE: TagRuntimeBridge) {
                 .je-tag-reveal .${tagClass} .genre-text {
                     opacity: 1;
                 }
+                /* Not before it is bounded: a card that scrolls past a still pointer is hovered, not revealed. */
+                .card:hover .je-tag-host:not([data-je-genre-bound]) > .je-tag-slot:not([data-je-slot="hover"]) .${tagClass} .genre-text { opacity: 0; }
                 .layout-mobile .${containerClass} { gap: calc(2px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
                 .layout-mobile .${tagClass} {
                     height: calc(clamp(20px, 4vw, 26px) * var(--je-tag-scale, 1));
@@ -227,7 +241,7 @@ export function createGenreTags(JE: TagRuntimeBridge) {
         },
         pipeline: {
             needsFirstEpisode: true,
-            needsParentSeries: true,
+            needsParentSeries: item => item.Type === 'Season' && !(Array.isArray(item.Genres) && item.Genres.length > 0),
             render(ctx: TagCtx, el, item, extras) {
                 if (ctx.isTagged(el)) return;
                 if (ctx.shouldIgnore(el)) return;
@@ -235,16 +249,9 @@ export function createGenreTags(JE: TagRuntimeBridge) {
                 const own = members(item.Genres);
                 const parent = members(extras.parentSeries?.Genres);
                 const episode = members(extras.firstEpisode?.Genres);
-                let genres = own;
-
-                // A Season shows its own genres, else its parent Series' (as the server cache does)
-                if (item.Type === 'Season' && own.length === 0 && parent.length > 0) {
-                    genres = parent;
-                }
-                // For Series without genres, fall back to first episode
-                else if (item.Type === 'Series' && own.length === 0 && episode.length > 0) {
-                    genres = episode;
-                }
+                // A Season shows its own genres (which the server fills with its Series'), else its parent Series'; it and
+                // a Series without any those of the first episode (as the server cache does).
+                const genres = own.length ? own : parent.length ? parent : episode;
 
                 // Every genre is cached and committed; the layout's genre cap
                 // (3 by default) decides how many show. `full` marks an entry
@@ -258,6 +265,7 @@ export function createGenreTags(JE: TagRuntimeBridge) {
             },
             renderFromCache(ctx: TagCtx, el, itemId) {
                 if (ctx.isTagged(el)) return true;
+                if (ctx.shouldIgnore(el)) return true;
                 const cached = ctx.hot?.get(itemId) || ctx.getPersistent(itemId);
                 if (cached) {
                     const entry = record(cached);

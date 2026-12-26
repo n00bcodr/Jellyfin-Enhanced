@@ -1,10 +1,10 @@
 // The whole settings panel as production loads it: every TypeScript-built panel bundle in manifest
 // order, the real template and section wiring, the real settings save path and the generated
 // settings-document validator. Server calls are answered from fixtures.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/shared-page.cjs');
+const { fastForward } = require('./helpers/fast-forward.cjs');
 const { base, load } = require('./helpers/settings-surfaces.cjs');
-// The loader's own document key conversions (bootstrap/loader/keys.ts; the settings document crosses them both ways).
-const { loaderSource } = require('./helpers/loader-source.cjs');
+const { expectChosenShows, forced } = require('./helpers/forced-colors.cjs');
 
 const CORE = ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'tags/tag-layout-styles.js',
   'tags/rating-sources.js', 'tags/status-vocabulary.js', 'tags/statustags.js', 'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js',
@@ -16,10 +16,10 @@ const PANEL = ['enhanced/ui-styles.js', ...['ui-entry-points', 'ui-release-notes
 async function boot(page) {
   const { contractValue } = await import('../frontend/contracts/fixtures.mjs');
   const snapshot = contractValue('RevisionedSettingsResponse', { Revision: 'browser-r2', Settings: { IsAdmin: true, AutoPauseEnabled: false, SubtitleHorizontalPosition: 50, SubtitleVerticalPosition: 95 } });
-  await base(page);
-  await page.evaluate(({ snapshot, loader }) => {
-    // eslint-disable-next-line no-eval
-    const { toCamelCase, toPascalCase } = (0, eval)(loader);
+  await base(page, { painted: false });
+  await page.evaluate(({ snapshot }) => {
+    // The loader's own document key conversions (bootstrap/loader/keys.ts; the settings document crosses them both ways).
+    const { toCamelCase, toPascalCase } = window.jeSources.loader;
     Object.assign(window.JellyfinEnhanced, { toCamelCase, toPascalCase });
     document.body.innerHTML = '<main id="page"><button id="opener">Open settings</button><a id="outside" href="#">outside</a></main>';
     window.panelRequests = [];
@@ -44,7 +44,7 @@ async function boot(page) {
       },
     });
     window.fetch = async () => new Response('[]', { status: 404 });
-  }, { snapshot, loader: loaderSource() });
+  }, { snapshot });
   await load(page, CORE);
   await page.evaluate(() => {
     const JE = window.JellyfinEnhanced;
@@ -66,9 +66,8 @@ async function boot(page) {
 
 const posts = page => page.evaluate(() => window.panelRequests.filter(r => r.type === 'POST' && r.url.includes('/settings-document')).map(r => JSON.parse(r.data)));
 
-test('the full panel opens on the revisioned document, saves with its revision, and releases the page on close', async ({ page }, testInfo) => {
-  // The desktop two-column journey; the phone's stacked layers are covered by settings-overflow and settings-matrix.
-  test.skip(testInfo.project.name === 'mobile-chromium', 'desktop layout journey');
+// The desktop two-column journey; the phone's stacked layers are covered by settings-overflow and settings-matrix.
+test('the full panel opens on the revisioned document, saves with its revision, and releases the page on close', { tag: '@desktop-only' }, async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -79,7 +78,9 @@ test('the full panel opens on the revisioned document, saves with its revision, 
   await expect(dialog).toBeVisible();
   expect(await page.evaluate(() => window.panelRequests.some(r => r.type === 'GET' && /\/settings-document\?_=\d+$/.test(r.url)))).toBe(true);
   expect(await page.evaluate(() => window.JellyfinEnhanced.userConfig.settingsRevision)).toBe('browser-r2');
-  await expect(page.locator('#page')).toHaveAttribute('inert', '');
+  await expect(page.locator('#page')).toHaveAttribute('aria-hidden', 'true');
+  // The sheet over the page takes every press that is not the panel's.
+  expect(await page.evaluate(() => document.elementFromPoint(2, 2).id)).toBe('jePanelSheet');
 
   // Every pane is reachable from the nav rail the panes build.
   const nav = page.locator('.je-panel-nav-items .tab-button');
@@ -118,14 +119,15 @@ test('the full panel opens on the revisioned document, saves with its revision, 
   // Escape closes through the full teardown: the page is live again and focus returns to the opener.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#page')).not.toHaveAttribute('inert', '');
+  await expect(page.locator('#page')).not.toHaveAttribute('aria-hidden');
+  await expect(page.locator('#jePanelSheet')).toHaveCount(0);
   await expect(page.locator('#opener')).toBeFocused();
   // A closed panel's drag listeners are gone: page-wide pointer moves change nothing.
   await page.mouse.move(box.x + 5, box.y + 5);
   await page.mouse.down();
   await page.mouse.move(box.x + 40, box.y + 40, { steps: 3 });
   await page.mouse.up();
-  await page.waitForTimeout(100);
+  await fastForward(page, 1000);
   expect((await posts(page)).length).toBe(afterDrag);
   expect(await page.evaluate(() => window.JellyfinEnhanced.currentSettings.subtitleHorizontalPosition)).toBe(75);
 
@@ -141,4 +143,23 @@ test('the full panel opens on the revisioned document, saves with its revision, 
   await page.locator('#closeSettingsPanel').click();
   await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('forced colours: the open section, the window size, the subtitle presets and the Media Tags choices show', { tag: '@chromium-only' }, async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => window.JellyfinEnhanced.showEnhancedPanel());
+  await expect(page.locator('#jellyfin-enhanced-panel')).toBeVisible();
+  await expectChosenShows(page, '.tab-button.active', '.tab-button:not(.active)');
+  await expectChosenShows(page, '.je-panel-size-btn[aria-pressed="true"]', '.je-panel-size-btn[aria-pressed="false"]');
+
+  // A preset is its colours, and the chosen one its border: both stay the author's.
+  await page.locator('.je-panel-nav-items [data-tab="subtitles"]').click();
+  const presets = page.locator('#subtitle-style-presets-container .preset-box');
+  await presets.nth(1).click();
+  await forced(page);
+  await expect.poll(() => presets.evaluateAll(boxes => new Set(boxes.map(box => getComputedStyle(box).borderColor)).size)).toBe(2);
+  await expect.poll(() => presets.locator('span').evaluateAll(texts => new Set(texts.map(text => getComputedStyle(text).color)).size)).toBe(2);
+
+  await page.locator('.je-panel-nav-items [data-tab="media-tags"]').click();
+  await expectChosenShows(page, '.je-mth-tab[aria-selected="true"]', '.je-mth-tab[aria-selected="false"]');
 });

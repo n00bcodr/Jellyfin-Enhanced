@@ -59,6 +59,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Models
         /// release, still-being-edited item, or a retried transient failure)
         /// gets re-checked instead of staying stale forever.</summary>
         public long FetchedAtUnixMs { get; set; }
+        /// <summary>When a refresh of a found title failed: the awards on record are kept and the title is tried
+        /// again from this time on. Null otherwise. In memory only: neither stored nor sent.</summary>
+        internal long? RetryAfterUnixMs { get; init; }
+
+        /// <summary>This answer, kept after a refresh failed, with the time of the next attempt.</summary>
+        internal AwardsCacheEntry KeptUntil(long retryAfterUnixMs) => new()
+        {
+            Found = Found, Wins = Wins, Nominations = Nominations, Awards = Awards, Confirmed = Confirmed,
+            FetchedAtUnixMs = FetchedAtUnixMs, RetryAfterUnixMs = retryAfterUnixMs,
+        };
     }
 
     /// <summary>On-disk shape of awards.json.</summary>

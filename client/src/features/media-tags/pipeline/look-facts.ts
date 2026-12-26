@@ -120,18 +120,20 @@ export function createLookFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
 
     /**
      * An item's data for tag look rules and locks, the way its cards are
-     * matched: its server tag-cache entry, else the remembered facts, else
+     * matched: its tag entry, else the remembered facts, else
      * fetched from /tag-data (and remembered).
      * @param itemId - Normalised item id.
      * @returns Null when the server has no such item.
      */
     async function itemLookFacts(itemId: string): Promise<JsonRecord|null> {
-        const serverEntry = s.serverCache?.get(itemId);
-        if (serverEntry) return serverEntry;
+        const epoch = JE.session?.getEpoch?.();
+        if (deps.entryDue(itemId)) await deps.askEntries([itemId]);
+        if (epoch !== JE.session?.getEpoch?.()) return null;
+        const entry = deps.drawableEntry(itemId);
+        if (entry) return entry;
         const known = lookFactsMap().get(itemId);
         if (known && enrichedLookFacts(known)) return known;
         const userId = deps.apiClient().getCurrentUserId();
-        const epoch = JE.session?.getEpoch?.();
         const response = record(await deps.apiClient().ajax({
             type: 'POST',
             // With the episode and collection-member dates: the Status renderer draws (and keeps) this answer.

@@ -45,28 +45,35 @@ const UNDO_MS = 10000;
 const TAB_STORE_KEY = 'JE_mediaTagsAdminTab';
 const PREVIEW_STYLE_ID = 'je-tag-admin-preview-styles';
 
-/** The section modules the page loads, in order (paths under js/enhanced/admintags/). */
-const SECTION_FILES = [
-    'tag-styles-editor.js',
-    'custom-rules-editor.js',
-    'sections/overview.js',
-    'sections/layout.js',
-    'sections/quality.js',
-    'sections/genre.js',
-    'sections/language.js',
-    'sections/rating.js',
-    'sections/agerating.js',
-    'sections/status.js',
-    'sections/people.js',
-    'sections/awards.js',
-    'sections/logos.js',
-    'sections/custom.js',
-    'sections/rules.js',
-    'sections/colours.js',
-    'sections/badges.js',
-    'sections/server.js',
-    'sections/portable.js',
-];
+/**
+ * The section modules the page loads, in order (paths under js/enhanced/admintags/), each with a section it registers: that one
+ * says that the module has run. The two editors register none.
+ */
+const SECTION_OF: Readonly<Record<string, string | null>> = {
+    'tag-styles-editor.js': null,
+    'custom-rules-editor.js': null,
+    'sections/overview.js': 'overview',
+    'sections/layout.js': 'layout-look',
+    'sections/quality.js': 'group-quality',
+    'sections/genre.js': 'group-genre',
+    'sections/language.js': 'group-language',
+    'sections/rating.js': 'group-rating',
+    'sections/agerating.js': 'group-age-rating',
+    'sections/status.js': 'group-status',
+    'sections/people.js': 'group-people',
+    'sections/awards.js': 'group-awards',
+    'sections/logos.js': 'group-logos',
+    'sections/custom.js': 'group-custom',
+    'sections/rules.js': 'rules',
+    'sections/colours.js': 'colours',
+    'sections/badges.js': 'badges-families',
+    'sections/server.js': 'server-cache',
+    'sections/portable.js': 'server-portable',
+};
+const SECTION_FILES = Object.keys(SECTION_OF);
+/** The sections named there whose module has not run yet. */
+const toCome = new Set(Object.values(SECTION_OF));
+toCome.delete(null);
 
 /**
  * Who each card's settings reach: 'new' = the defaults a brand-new user
@@ -140,6 +147,7 @@ function registerSection(def: SectionDef): void {
     const at = sections.findIndex((s) => s.id === def.id);
     if (at >= 0) sections.splice(at, 1);
     sections.push(def);
+    toCome.delete(def.id);
     const tabIndex = (s: SectionDef) => TABS.findIndex((t) => t.id === s.tab);
     sections.sort((a, b) => (tabIndex(a) - tabIndex(b)) || ((a.order || 0) - (b.order || 0)));
 }
@@ -226,19 +234,19 @@ function identity(): string {
             const server = () => client && ((typeof client.serverId === 'function' ? client.serverId() : client.serverId) || client._serverInfo?.Id);
             const serverId = server();
             const user = client?.getCurrentUserId?.();
-            identityAccount = String(serverId || '') + '|' + String(user || '');
             const token = client?.accessToken?.();
             // Jellyfin's ApiClient throws on an empty URL name.
             const root = client?.getUrl('/');
             // Only an opaque revision reaches store ownership; credentials stay in this closure.
             identityStillCurrent = () => optionalApiClient() === client && server() === serverId
                 && client?.getCurrentUserId?.() === user && client?.accessToken?.() === token && client?.getUrl('/') === root;
+            identityAccount = String(serverId || '') + '|' + String(user || '');
             identityRevision++;
         }
         return String(identityRevision);
     } catch {
-        identityStillCurrent = () => false;
-        // Unknown, not a new session on every call (whatever client threw): the tab and Save refuse it.
+        // Unknown (whatever client threw): the tab and Save refuse it. What it is compared with stays, so
+        // the same administrator read again is the same session.
         return '';
     }
 }
@@ -357,7 +365,8 @@ async function leaveWithPending(): Promise<void> {
 
 const lifecycle = createLifecycle({
     mount, saves, signedIn, createPage, pluginId: PLUGIN_ID, tx, sectionFiles: SECTION_FILES,
-    getConfiguration: (id) => apiClient().getPluginConfiguration(id),
+    haveRun: () => !toCome.size && !!JE.adminTags?.createTagStylesEditor && !!JE.adminTags.createCustomTagRules,
+    getConfiguration: (id) => saves.readConfiguration(() => apiClient().getPluginConfiguration(id)),
     scriptUrl: (file, query) => apiClient().getUrl(`/JellyfinEnhanced/js/enhanced/admintags/${file}`) + query,
     leaveWithPending,
     freshTarget,
@@ -392,9 +401,11 @@ const core: AdminTagsCore = {
     fieldValue,
     controlValue,
     createPage,
+    loadSections: lifecycle.loadSections,
     mountTab: lifecycle.mountTab,
     activate: lifecycle.activate,
     holdSaves: saves.holdSaves,
+    readConfiguration: () => saves.readConfiguration(() => apiClient().getPluginConfiguration(PLUGIN_ID)),
     /** The tab's context once it is built. */
     current: () => mount.active?.ctx || null,
     requestedTarget,

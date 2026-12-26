@@ -1,10 +1,11 @@
 import type { Attributes, FieldSpec, MarkupItem, OwnSection, SectionItem, SectionMap, SectionSpec, ShowIf } from './schema';
-import { MIRROR, isField } from './schema';
+import { MIRROR, conditionsOf, isField } from './schema';
+import { escapeHtml as esc } from '../../../core/ui/escape-html';
 
-const ENTITIES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-export const esc = (value: unknown): string => String(value).replace(/[&<>"]/g, c => ENTITIES[c] ?? c);
-
-const mirrorCondition = (c: ShowIf): ShowIf => (typeof c === 'string' ? c + MIRROR : { ...c, id: c.id + MIRROR });
+function mirrorCondition(condition: ShowIf): ShowIf {
+    if (typeof condition === 'string') return condition + MIRROR;
+    return 'anyOf' in condition ? { anyOf: condition.anyOf.map(id => id + MIRROR) } : { ...condition, id: condition.id + MIRROR };
+}
 
 const mirrorMarkup = (html: string): string =>
     html.replace(/\b(id|for)="([^"]+)"/g, (_match: string, key: string, value: string) => key + '="' + value + MIRROR + '"');
@@ -27,7 +28,7 @@ function mirrorItem(item: SectionItem): SectionItem {
 }
 
 /** What a section holds: its own items, or the linked copy of another section's. */
-export function itemsOf(section: SectionSpec, sections: SectionMap): readonly SectionItem[] {
+function itemsOf(section: SectionSpec, sections: SectionMap): readonly SectionItem[] {
     if (section.mirrorOf !== undefined) {
         const source = sections[section.mirrorOf];
         return (source?.items ?? source?.fields ?? []).map(mirrorItem);
@@ -38,17 +39,28 @@ export function itemsOf(section: SectionSpec, sections: SectionMap): readonly Se
 const flat = (items: readonly SectionItem[]): SectionItem[] => items.flatMap(item => (item.type === 'group' ? flat(item.items) : [item]));
 
 /** Every field with an id (including manual ones). */
-export function fieldsOf(section: SectionSpec, sections: SectionMap): FieldSpec[] {
+function fieldsOf(section: SectionSpec, sections: SectionMap): FieldSpec[] {
     return flat(itemsOf(section, sections)).filter((item): item is FieldSpec => !!item.id && isField(item));
 }
 
-export function allFields(sections: SectionMap): FieldSpec[] {
-    return Object.values(sections).flatMap(section => fieldsOf(section, sections));
+/** Every field of the page, as its parts need them. */
+export interface FieldLists {
+    readonly bySection: ReadonlyArray<readonly FieldSpec[]>;
+    readonly all: readonly FieldSpec[];
+    readonly byId: ReadonlyMap<string, FieldSpec>;
+    /** Fields the engine loads and saves itself. */
+    readonly bound: ReadonlyArray<FieldSpec & { prop: string }>;
 }
 
-/** Fields the engine loads and saves itself. */
-export function boundFields(sections: SectionMap): Array<FieldSpec & { prop: string }> {
-    return allFields(sections).filter((field): field is FieldSpec & { prop: string } => !!field.prop && !field.manual);
+export function listFields(sections: SectionMap): FieldLists {
+    const bySection = Object.values(sections).map(section => fieldsOf(section, sections));
+    const all = bySection.flat();
+    return {
+        bySection,
+        all,
+        byId: new Map(all.map(field => [field.id, field])),
+        bound: all.filter((field): field is FieldSpec & { prop: string } => !!field.prop && !field.manual),
+    };
 }
 
 const attributes = (values: Attributes | undefined): string =>
@@ -63,10 +75,10 @@ export function isPerUser(field: FieldSpec, perUserProps: ReadonlySet<string>): 
     return field.perUser === true || (field.perUser !== false && perUserProps.has(propOf(field)));
 }
 
-const BADGE = '<i class="material-icons jea-badge" aria-label="Per-user setting" title="Each user has a personal copy. Existing users keep theirs until you overwrite it.">group</i>';
+const BADGE = '<i class="material-icons jea-badge" role="img" aria-label="Per-user setting" title="Each user has a personal copy. Existing users keep theirs until you overwrite it.">group</i>';
 
 /** A long description reads as a wall of text, so each sentence gets its own line (unless the author already structured it). */
-export function breakLines(html: string | null | undefined): string | null | undefined {
+function breakLines(html: string | null | undefined): string | null | undefined {
     if (!html || html.length < 140 || /<(br|ul|li|p)\b/i.test(html)) return html;
     return html.replace(/([.!?])\s+(?=[A-Z])/g, (match: string, end: string, offset: number, text: string) =>
         (/(e\.g|i\.e|etc|vs|cf)\.$/i.test(text.slice(Math.max(0, offset - 5), offset + 1)) ? match : end + '<br>'));
@@ -114,9 +126,9 @@ function fieldHtml(field: FieldSpec, perUserProps: ReadonlySet<string>): string 
 function showIfWrapper(item: MarkupItem, html: string): string {
     const condition = item.showIf;
     if (condition === undefined) return html;
-    const id = typeof condition === 'string' ? condition : condition.id;
-    const equals = typeof condition === 'string' ? undefined : condition.equals;
-    return `<div data-jea-showif="${esc(id)}"${equals !== undefined ? ` data-jea-equals="${esc(equals)}"` : ''}>${html}</div>`;
+    const conditions = conditionsOf(condition);
+    const equals = conditions[0]?.equals;
+    return `<div data-jea-showif="${esc(conditions.map(({ id }) => id).join(' '))}"${equals !== undefined ? ` data-jea-equals="${esc(equals)}"` : ''}>${html}</div>`;
 }
 
 /** A linked copy looks like its source, without the source's id. */

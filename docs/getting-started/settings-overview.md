@@ -6,11 +6,25 @@ Use the admin configuration page for server features, service connections, and s
 
 Open **Dashboard → Plugins → Jellyfin Enhanced** as an administrator. The plugin's navigation entry goes straight there. [Open it on your server](../open-in-jellyfin.md?tab=overview)
 
-1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text.
-2. Check the unsaved indicator, then click **Save Settings**.
+1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text; while it is off, the information icon in a card's title shows that card's text. Longer descriptions show their first sentence, and **More** shows the rest.
+2. Change it. It saves on its own; see [Saving and undo](#saving-and-undo).
 3. Refresh affected web clients.
 
-The **Media Tags** tab is the exception: it saves each change as you make it and previews what a new user will see. See [Tags & badges](../enhanced/tags.md).
+The **Media Tags** tab previews what a new user will see, and its changes join the same list. See [Tags & badges](../enhanced/tags.md).
+
+### Saving and undo
+
+There is no Save button. Switches and lists save as soon as you change them, and text boxes when you leave them. A card in the corner says what was saved, then shrinks to a **History** button:
+
+- **Undo** takes back the latest change. Press it again to take back the one before.
+- **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
+- If someone else changed the same setting in the meantime, you are asked before it is overwritten.
+
+Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. If one of them cannot be saved as it is, such as a mistyped address, only what belongs to the same service is held back; the rest is applied. What you typed stays in its box together with the key you typed for it, also when you leave the page and come back. **Discard** drops them. Applied changes are not in the undo list. If you follow a link to another page while something is waiting, you are asked first. If you leave another way, such as with the Back button, the changes are still waiting when you return, until you close or reload Jellyfin.
+
+The page always shows what is stored. A setting saved in another tab, by another administrator or by the server itself appears by itself, without a reload. What you are typing and what waits for **Apply** stays as you have it; if somebody saved the same setting meanwhile, you are asked before yours replaces theirs.
+
+The list is forgotten when the page is reloaded. Undo restores the setting only: anything the change already caused, such as a request sent or a file written, stays.
 
 ![Enhanced administrator Overview tab](../images/admin/overview.webp)
 
@@ -22,7 +36,7 @@ The **Media Tags** tab is the exception: it saves each change as you make it and
 | [**Playback**](../open-in-jellyfin.md?tab=playback) | [Player behaviour](../open-in-jellyfin.md?tab=playback&card=player-behaviour){ .je-quiet }, [auto-skip](../open-in-jellyfin.md?tab=playback&card=auto-skip){ .je-quiet }, [subtitles](../open-in-jellyfin.md?tab=playback&card=subtitles){ .je-quiet }, [panel and toast timing](../open-in-jellyfin.md?tab=playback&card=shortcuts-panel-toast-timing){ .je-quiet } | [Enhanced settings](../enhanced/enhanced-settings.md) |
 | [**Pages**](../open-in-jellyfin.md?tab=pages) | Enablement, content and placement for [Bookmarks](../open-in-jellyfin.md?tab=pages&card=bookmarks){ .je-quiet }, [Hidden Content](../open-in-jellyfin.md?tab=pages&card=hidden-content){ .je-quiet }, [Requests](../open-in-jellyfin.md?tab=pages&card=requests-page){ .je-quiet }, [Calendar](../open-in-jellyfin.md?tab=pages&card=calendar-page){ .je-quiet }, [Recommendations](../open-in-jellyfin.md?tab=pages&card=seerr-recommendations-page){ .je-quiet }, [Activity Feed](../open-in-jellyfin.md?tab=pages&card=activity-feed){ .je-quiet }, [Catch Up](../open-in-jellyfin.md?tab=pages&card=catch-up){ .je-quiet } and [Leaving Soon](../open-in-jellyfin.md?tab=pages&card=leaving-soon){ .je-quiet } | [JE pages & tabs](pages-and-tabs.md) |
 | [**Seerr**](../open-in-jellyfin.md?tab=seerr) | [Connection and TMDB key](../open-in-jellyfin.md?tab=seerr&card=seerr-connection-setup){ .je-quiet }, [search and requests](../open-in-jellyfin.md?tab=seerr&card=search-requests){ .je-quiet }, [discovery](../open-in-jellyfin.md?tab=seerr&card=discovery-ui-extras){ .je-quiet }, automatic requests, [watchlist sync](../open-in-jellyfin.md?tab=seerr&card=watchlist){ .je-quiet }, [user import](../open-in-jellyfin.md?tab=seerr&card=users){ .je-quiet }, [permission audit](../open-in-jellyfin.md?tab=seerr&card=permission-audit){ .je-quiet }, [caching diagnostics](../open-in-jellyfin.md?tab=seerr&card=debug-caching){ .je-quiet } | [Seerr settings](../seerr/seerr-settings.md), [permission audit](../seerr/permission-audit.md) |
-| [**\*arr**](../open-in-jellyfin.md?tab=arr) | [Sonarr](../open-in-jellyfin.md?tab=arr&card=sonarr){ .je-quiet } and [Radarr](../open-in-jellyfin.md?tab=arr&card=radarr){ .je-quiet } instances, [Bazarr](../open-in-jellyfin.md?tab=arr&card=bazarr){ .je-quiet }, [Shoko](../open-in-jellyfin.md?tab=arr&card=shoko){ .je-quiet }, [UI links](../open-in-jellyfin.md?tab=arr&card=arr-ui-links){ .je-quiet }, [tag sync](../open-in-jellyfin.md?tab=arr&card=tags-sync){ .je-quiet }, [Maintainerr](../open-in-jellyfin.md?tab=arr&card=maintainerr){ .je-quiet }, [Reclaimerr](../open-in-jellyfin.md?tab=arr&card=reclaimerr){ .je-quiet } | [*arr settings](../arr/arr-settings.md) |
+| [**\*arr**](../open-in-jellyfin.md?tab=arr) | [Sonarr](../open-in-jellyfin.md?tab=arr&card=sonarr){ .je-quiet } and [Radarr](../open-in-jellyfin.md?tab=arr&card=radarr){ .je-quiet } instances, [Bazarr](../open-in-jellyfin.md?tab=arr&card=bazarr){ .je-quiet }, [Shoko](../open-in-jellyfin.md?tab=arr&card=shoko){ .je-quiet }, [UI links](../open-in-jellyfin.md?tab=arr&card=arr-ui-links){ .je-quiet }, [Search & Manage](../open-in-jellyfin.md?tab=arr&card=search-manage){ .je-quiet }, [tag sync](../open-in-jellyfin.md?tab=arr&card=tags-sync){ .je-quiet }, [Maintainerr](../open-in-jellyfin.md?tab=arr&card=maintainerr){ .je-quiet }, [Reclaimerr](../open-in-jellyfin.md?tab=arr&card=reclaimerr){ .je-quiet } | [*arr settings](../arr/arr-settings.md) |
 | [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere) | [Streaming providers](../open-in-jellyfin.md?tab=elsewhere&card=elsewhere-streaming-providers){ .je-quiet }, [TMDB key and region](../open-in-jellyfin.md?tab=elsewhere&card=tmdb){ .je-quiet }, [TMDB reviews](../open-in-jellyfin.md?tab=elsewhere&card=tmdb-reviews){ .je-quiet }, [AniList](../open-in-jellyfin.md?tab=elsewhere&card=anilist){ .je-quiet }, [review translation](../open-in-jellyfin.md?tab=elsewhere&card=review-translation){ .je-quiet }, [user reviews](../open-in-jellyfin.md?tab=elsewhere&card=user-reviews){ .je-quiet }, [release dates](../open-in-jellyfin.md?tab=elsewhere&card=release-dates){ .je-quiet } | [Elsewhere & Reviews Settings](../elsewhere/elsewhere-settings.md) |
 | [**Services**](../open-in-jellyfin.md?tab=services) | TMDB, AniList, MDBList, DoesTheDogDie and the removal tools in one place. Each card is a copy of the one in its feature tab, so changing either changes both | [Elsewhere & Reviews Settings](../elsewhere/elsewhere-settings.md) |
 | [**Extras**](../open-in-jellyfin.md?tab=extras) | [UI tweaks](../open-in-jellyfin.md?tab=extras&card=ui-tweaks){ .je-quiet }, [active streams](../open-in-jellyfin.md?tab=extras&card=active-streams){ .je-quiet }, [external links](../open-in-jellyfin.md?tab=extras&card=external-links){ .je-quiet }, [metadata icons](../open-in-jellyfin.md?tab=extras&card=metadata-icons-sidebar-links){ .je-quiet }, [splash screen](../open-in-jellyfin.md?tab=extras&card=splash-screen-override){ .je-quiet }, [custom image assets](../open-in-jellyfin.md?tab=extras&card=custom-image-assets){ .je-quiet } | [Other settings](../other/other-settings.md) |
@@ -54,7 +68,9 @@ The **Media Tags** tab is the exception: it saves each change as you make it and
 
     ![Admin tab with maintenance and diagnostic groups](../images/admin/admin.webp)
 
-In **Overview**, the What's New notice links to the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed as **Media Tags > _section_** and open the Media Tags tab at that section. Use the release-notes link for the full changelog.
+In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
+
+Until Seerr is connected, the Seerr tab lists the names of the cards that become available. Search and the sidebar still show them.
 
 ![Administrator What's New notice with links to settings groups](../images/other/whats-new.webp)
 
@@ -93,7 +109,7 @@ You can change your own preferences without administrator access. Open the panel
       <figcaption>Open Jellyfin Enhanced from the avatar menu, then use the back arrow between sections.</figcaption>
     </figure>
 
-3. Change a preference using its control. Personal changes save as you make them; there is no admin-style **Save Settings** button here.
+3. Change a preference using its control. Personal changes save as you make them; there is no Save button here.
 
 ![Enhanced user panel with section navigation and search](../images/getting-started/panel-desktop.webp)
 
@@ -129,7 +145,7 @@ Open **About** to check your JE version or select **Release Notes** or **Contrib
 
 JE saves your starting preferences the first time your account loads JE. Changing admin defaults later doesn't replace those saved preferences, even if you never customize anything. To push new defaults to existing users, use [Apply defaults to existing users](#apply-defaults-to-existing-users).
 
-To set starting preferences for accounts that haven't loaded JE yet, change them on the admin page and click **Save Settings**. To customize your own account, use the personal Enhanced panel.
+To set starting preferences for accounts that haven't loaded JE yet, change them on the admin page. To customize your own account, use the personal Enhanced panel.
 
 !!! note "Server features control availability"
 
@@ -138,7 +154,7 @@ To set starting preferences for accounts that haven't loaded JE yet, change them
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Admin **Default UI Language** | **System Default** | Starting language for a new personal settings document; doesn't force existing users to change language. |
-| Personal **Display Language** | Starting value from **Default UI Language**; **Auto** on a fresh server | Overrides JE's display language for your account; changing it saves and reloads. |
+| Personal **Display Language** | Starting value from **Default UI Language**; **Auto** on a fresh server | Overrides JE's display language for your account; changing it saves, and open pages speak it at once. |
 | Admin **Disable Keyboard Shortcuts** | Off | Disables ordinary shortcut handling and hides the personal shortcut pane. |
 | Personal **Disable Custom Styles** | Starting value from admin **Disable Custom Subtitle Styles by default** (Off on a fresh server) | Uses Jellyfin's default subtitle styles for your account. |
 
@@ -146,7 +162,7 @@ To set starting preferences for accounts that haven't loaded JE yet, change them
 
     JE creates a missing `settings.json` using current admin defaults. Settings without admin defaults use built-in defaults.
 
-    Client fallbacks fill in missing values. An ordinary **Save Settings** updates the server configuration. **Default UI Language → System Default** stores an empty value.
+    Client fallbacks fill in missing values. Saving a setting updates the server configuration. **Default UI Language → System Default** stores an empty value.
 
 ### Apply defaults to existing users
 
@@ -171,13 +187,13 @@ Use the second action when you want existing users to start over with the curren
 
     | Data | Effect of the overwrite action |
     | --- | --- |
-    | `settings.json` | Replaced with current admin defaults, except watch progress mode/time format reset to **Percentage** / **h:m** regardless of **Watch Progress Default** / **Watch Progress Time Format**. Personal subtitle colors/position and random source selections reset to built-in defaults; audio language and native poster preferences return to inheriting server settings. Internal panel/Calendar view state also resets. |
+    | `settings.json` | Replaced with current admin defaults. Personal subtitle colors/position and random source selections reset to built-in defaults; audio language and native poster preferences return to inheriting server settings. Internal panel/Calendar view state also resets. |
     | `hidden-content.json` | Personal filter settings reset; hidden items retained. |
     | Existing `spoilerblur.json` | Preference overrides reset to inherit admin policy; protection lists retained. A missing file isn't created just for this reset. |
     | `shortcuts.json` | Personal shortcut overrides retained. |
     | Bookmarks, Elsewhere settings, shared reviews/activity | Not reset by this action. |
 
-    Before resetting preferences, the action synchronizes managed Custom Tabs entries. It resets users with existing canonical JE user directories. A Jellyfin user without a JE directory receives the defaults when JE first creates their settings instead. If an individual reset fails, check the server log. The endpoint reports skipped settings/Hidden Content users; Spoiler Guard preference failures are logged separately. The admin success dialog isn't a per-file audit.
+    Before resetting preferences, the action synchronizes managed Custom Tabs entries. It resets users with existing canonical JE user directories. A Jellyfin user without a JE directory receives the defaults when JE first creates their settings instead. If some users' files could not be updated, the dialog says for how many; the server log names them and the reason.
 
     **Clear all client tag caches** and **Clear Translation Cache** clear caches, not personal preferences.
 
@@ -223,10 +239,11 @@ Use the file reference below to locate the data you want to back up. Follow [Bac
     | `<user-id>/hidden-content.json` | Hidden items and personal filters. |
     | `<user-id>/spoilerblur.json` | Spoiler Guard lists and preference overrides. |
     | `<user-id>/processed-watchlist-items.json` | Watchlist-monitor processing state. |
+    | `<user-id>/requests-seen.json` | Last-seen statuses of the user's own Seerr requests (server-only, for the Requests tab updates badge). |
     | `reviews.json` | Shared user reviews. |
     | `activity.json` | Shared watched/favorite activity records. |
     | `catchup-log.jsonl`, `catchup-log.1.jsonl` | Catch Up activity log and one rotated copy, when recording is enabled. Rotation occurs after the current file exceeds 5 MiB. |
-    | `native-poster-tags.key` | Internal 32-byte secret signing personalized poster URLs. Preserve it for URL-signing continuity. |
+    | `native-poster-tags.key` | Internal 32-byte secret signing personalized poster URLs and the mark of the rows JE's pages keep in a browser. Preserve it for URL-signing continuity. |
     | `cdn-cache/` | Downloaded asset cache; regenerable when upstream assets are reachable. |
 
     Custom branding uses `<directory containing the plugin XML>/<plugin XML filename without .xml>/custom_branding/`. With the normal XML filename, that is `<PluginConfigurationsPath>/Jellyfin.Plugin.JellyfinEnhanced/custom_branding/`. This is derived from `ConfigurationFilePath`; don't assume it is always the same physical root as the user documents.

@@ -11,12 +11,17 @@ generated `BookmarkDocumentResponse`: `{ Revision, Document }`. `Document` is JS
 text, not a typed bookmark replacement. This preserves extreme numeric literals
 in transport; the browser parses a display view, which is never sent back as a
 whole document. Bootstrap carries this exact envelope in
-`UserSettings.BookmarkSnapshot`, from one store read. The old bootstrap `Bookmark`
-property remains nullable and is now null. Standalone fallback validates the same
+`UserSettings.BookmarkSnapshot`, from one store read. The bootstrap `Bookmark`
+property is the typed list, for a page of an older release that stayed open; an entry
+that is null or whose time is no number is left out of it, because the browser refuses
+the whole bootstrap for one value of another type. Standalone fallback validates the same
 generated envelope. Missing files return revision `missing` and an empty map
-without writing a file. Malformed JSON, null/non-object roots, invalid bookmark
-maps, and ambiguous map casing fail without quarantine or replacement. Invalid
-individual display records remain stored.
+without writing a file. Malformed JSON, null/non-object roots and invalid bookmark
+maps fail without quarantine or replacement. As up to 12.19, a null map is an empty
+one, two maps (in any casing) are one, and a known record field written in another
+kind (`"Timestamp": "12.5"`) is answered as its type, see `persistence.md`. A known
+field there in two casings is one, and the last counts. A record
+which that reader cannot read remains stored as it is, and the page leaves it out.
 
 Both routes use `[Authorize]` and the existing token-principal self/admin access
 rule. Cookies, presentation markers, and loopback addresses grant no authority.
@@ -24,8 +29,8 @@ GET responses disable caching. No route uses a browser-supplied administrator fl
 
 `POST .../bookmark-document` accepts `{ Revision, Operations }` and returns the
 generated `{ Revision }` receipt. The operation batch runs inside the existing
-atomic CAS store. Stale content returns HTTP 409, with reload guidance, before
-mutation. A malformed operation aborts the entire batch. The batch limit is
+atomic CAS store. Stale content returns HTTP 409 before mutation; the page
+reads the document again and sends the change once more. A malformed operation aborts the entire batch. The batch limit is
 10,000 operations. Persistence retains the existing single-process locking,
 atomic rename, content-hash revision, and power-loss limitations documented in
 `persistence.md`.
@@ -64,28 +69,32 @@ Server modification times are UTC; copied creation time remains unchanged.
 ## Client queue and identity
 
 `state.ts` retains the per-owner mutation queue, rollback and public outcomes.
-The narrow port in `bookmarks-host.ts` submits explicit operations directly;
+The narrow port in `host.ts` (`persistBookmarks`) submits explicit operations directly;
 other settings documents and the shared settings saver are unchanged. The seven
 previous `saveUserSettings('bookmark.json', ...)` call sites were the modern
 mutation callers. No bookmark DOM module changed.
 
 The queue resolves copy selections after earlier operations settle, rechecks
 cleanup item identity, and restores captured records before later work proceeds.
-Only a valid success receipt advances the captured owner's revision. Conflicts
-retain the loaded token and never fetch/retry against a newer revision. Missing
-revisions refuse saves. Neither path falls back to the legacy POST. Invalid
-receipts fail closed; if the server committed but its receipt is lost, the next
-mutation conflicts and requires reload.
+Only a valid success receipt advances the captured owner's revision. After a
+conflict (409) the client reads the document once more and sends the same
+operations once against its revision; the page's copy then becomes the re-read
+document with this save's records on top. A second conflict fails the save and
+keeps the loaded revision. Missing revisions refuse saves. Neither path falls back
+to the legacy POST. Invalid receipts fail closed; if the server committed but its
+receipt is lost, the next mutation conflicts and takes the same single retry.
 
 Production snapshots bind the owner to the API client, user, token and base URL;
-session leases protect queued work and notifications. Late receipts update only
-the captured owner's revision. Conflict guidance is posted after the existing
+session leases protect queued work and notifications. The binding is checked before
+every POST, the retry included, so a change never reaches an account that signed in
+during the re-read. Late receipts update only the captured owner's revision. Conflict guidance is posted after the existing
 modal failure toast, with another identity check, so the visible instruction
-remains “Reload before saving again.” Existing modal rollback and retry controls
-remain available; retry without reload still uses the old revision.
+remains “Try again.” Existing modal rollback and retry controls
+remain available.
 
-Bookmark loading normalizes known record field names while preserving record
-keys verbatim. It does not use recursive camel-case conversion on dictionary IDs.
+`client/src/core/bookmark-document.ts` decodes the document for the loader and for
+the re-read. It normalizes known record field names while preserving record keys
+verbatim. It does not use recursive camel-case conversion on dictionary IDs.
 Corrupt/unavailable snapshots leave no usable revision, even if the display has
 an empty default map.
 

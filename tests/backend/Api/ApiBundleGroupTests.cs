@@ -129,16 +129,51 @@ public class ApiBundleGroupTests
         }
 
         // The same combination is served from the cache; a single group reuses the built piece.
-        var cached = ClientScriptBundle.GetGroupBundle("regression-version", ids, false, fixture.Logger);
-        Assert.Same(cached.Script, ClientScriptBundle.GetGroupBundle("regression-version", ids, false, fixture.Logger).Script);
-        var alone = Encoding.UTF8.GetString(ClientScriptBundle.GetGroupBundle("regression-version", new[] { wanted[1].Id }, false, fixture.Logger).Script);
+        // (The served bundles: reading their source maps here would build each only for this.)
+        ServedBundle Served(string version, IReadOnlyList<string> groupIds) => ClientScriptBundle.GetServedGroupBundle(version, groupIds, false, fixture.Logger);
+        var cached = Served("regression-version", ids);
+        Assert.Same(cached.Script, Served("regression-version", ids).Script);
+        var alone = Encoding.UTF8.GetString(Served("regression-version", new[] { wanted[1].Id }).Script.Identity.Bytes);
         Assert.DoesNotContain($"[\"{wanted[0].Id}\"]", alone);
         Assert.Contains($"[\"{wanted[1].Id}\"]", alone);
         // Another cache key builds again. (Every module here has a typed map, so the key shows in the script's trailer,
         // not in a line-identity section of the map as upstream's legacy modules have.)
-        var changed = ClientScriptBundle.GetGroupBundle("next-version", ids, false, fixture.Logger);
-        Assert.EndsWith($"//# sourceMappingURL=bundle.js.map?g={combination}&v=next-version\n", Encoding.UTF8.GetString(changed.Script));
+        var changed = Served("next-version", ids);
+        Assert.EndsWith($"//# sourceMappingURL=bundle.js.map?g={combination}&v=next-version\n", Encoding.UTF8.GetString(changed.Script.Identity.Bytes));
         Assert.NotSame(cached.Script, changed.Script);
+    }
+
+    /// <summary>Anybody may ask for any set of groups: the ones pages use stay ready meanwhile, and there is an end to putting new ones together.</summary>
+    [Fact]
+    public void MadeUpSetsOfGroupsNeitherPushOutTheUsedOnesNorGoOnForEver()
+    {
+        using var fixture = new CoreFixture();
+        ServedBundle Served(IReadOnlyList<string> groupIds, string caller = "one") => ClientScriptBundle.GetServedGroupBundle("made-up", groupIds, false, fixture.Logger, caller);
+        // The smallest groups: how much is put together does not matter here.
+        var small = ClientScriptBundle.GetComponentGroups().OrderBy(group => group.Scripts.Count).Take(9).Select(group => group.Id).ToArray();
+        ClientScriptBundle.NewCombinations.Clear();
+        try
+        {
+            var used = Served([small[8]]);
+            Assert.Same(used.SourceMap, used.SourceMap);
+            var asked = 1;
+            Assert.Throws<ClientScriptBundle.TooManyCombinationsException>(() =>
+            {
+                for (var set = 1; set < 2000; set++, asked++)
+                {
+                    Served(small.Take(8).Where((_, bit) => ((set % 256) >> bit & 1) == 1).DefaultIfEmpty(small[0]).ToArray());
+                    Assert.Same(used, Served([small[8]]));
+                }
+            });
+            Assert.True(asked >= 250);
+            Assert.Same(used, Served([small[8]]));
+            // Everybody else still gets a set nobody asked for yet.
+            Assert.NotNull(Served([small[7], small[8]], "another"));
+        }
+        finally
+        {
+            ClientScriptBundle.NewCombinations.Clear();
+        }
     }
 
     [Fact]
@@ -146,8 +181,8 @@ public class ApiBundleGroupTests
     {
         using var fixture = new CoreFixture();
         var ids = ClientScriptBundle.GetComponentGroups().Select(g => g.Id).ToArray();
-        var grouped = Encoding.UTF8.GetString(ClientScriptBundle.GetGroupBundle("regression-version", ids, true, fixture.Logger).Script);
-        var whole = Encoding.UTF8.GetString(ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger).Script);
+        var grouped = Encoding.UTF8.GetString(ClientScriptBundle.GetServedGroupBundle("regression-version", ids, true, fixture.Logger).Script.Identity.Bytes);
+        var whole = Encoding.UTF8.GetString(WholeBundle.Script);
         static string[] Markers(string script) => script.Split('\n').Where(line => line.StartsWith("/* ---- js/", StringComparison.Ordinal)).OrderBy(line => line, StringComparer.Ordinal).ToArray();
         Assert.Equal(Markers(whole), Markers(grouped));
         Assert.Equal(ClientScriptBundle.GetComponentScripts().Count, Markers(grouped).Length);
@@ -195,5 +230,15 @@ public class ApiBundleGroupTests
             Assert.Equal(resolved[i + 1].After, listed[i].TryGetProperty("after", out var after) ? after.EnumerateArray().Select(a => a.GetString()!).ToArray() : Array.Empty<string>());
         }
         Assert.Equal(ClientScriptBundle.GetComponentScripts(), body.GetProperty("ComponentScripts").EnumerateArray().Select(s => s.GetString()!));
+    }
+
+    // It is in the answer every page starts with.
+    [Fact]
+    public void TheGroupsOfAPageStartAreReadFromTheirFileOnce()
+    {
+        var first = ClientScriptBundle.GetComponentGroupsDocument();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Same(first, ClientScriptBundle.GetComponentGroupsDocument());
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1000);
     }
 }

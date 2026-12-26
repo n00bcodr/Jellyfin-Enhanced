@@ -45,7 +45,7 @@ export function isRequestable(mediaStatus: number | null | undefined, hasActiveD
     return !mediaStatus || mediaStatus === MEDIA.UNKNOWN;
 }
 /** Any status other than "never touched". */
-export function hasStatus(mediaStatus: number | null | undefined): boolean {
+function hasStatus(mediaStatus: number | null | undefined): boolean {
     return !!mediaStatus && mediaStatus !== MEDIA.UNKNOWN;
 }
 /** Demotes a stale AVAILABLE to DELETED when Jellyfin no longer has the item (or season). */

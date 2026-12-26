@@ -1,8 +1,11 @@
 import { type JsonRecord, memberRecord, members, normalizeItemId, record } from './dto';
-import { MEMORY_SOFT_CAP, type PipelineFns, type PipelineState } from './state';
+import type { HeldEntry } from './held-entries';
+import { SERVER_BATCH_LIMIT, type PipelineFns, type PipelineState } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
 const ITEM_FACTS_TTL_MS = 10 * 60 * 1000;
+/** Most projections kept, the oldest dropped first. */
+const ITEM_FACTS_MAX = 5000;
 
 /**
  * Batch generations and the caller-filtered item facts /tag-data returned (Series/Season aggregates, kept for ITEM_FACTS_TTL_MS).
@@ -51,11 +54,11 @@ export function createItemFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
         s.itemFacts.set(itemId, { entry, fetchedAt, expires: fetchedAt + ITEM_FACTS_TTL_MS, seasonKey });
         // Map insertion order implements oldest-first eviction for each store.
         for (const oldest of s.itemFacts.keys()) {
-            if (s.itemFacts.size <= MEMORY_SOFT_CAP) break;
+            if (s.itemFacts.size <= ITEM_FACTS_MAX) break;
             forgetItemFacts(oldest);
         }
         for (const [key, seasonId] of s.seasonFactIds) {
-            if (s.seasonFactIds.size <= MEMORY_SOFT_CAP) break;
+            if (s.seasonFactIds.size <= ITEM_FACTS_MAX) break;
             s.seasonFactIds.delete(key);
             forgetItemFacts(seasonId);
         }
@@ -64,8 +67,8 @@ export function createItemFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
 
     /** @param id @returns A fresh, caller-filtered projection. */
     function peekItemFacts(id: string): JsonRecord|null {
-        const entry = s.serverCache?.get(id);
-        if (entry) return entry;
+        const known = deps.heldEntry(id);
+        if (known?.entry && heldUntil(known) > Date.now()) return known.entry;
         const saved = s.itemFacts.get(id);
         if (saved && saved.expires > Date.now()) return saved.entry;
         forgetItemFacts(id);
@@ -73,42 +76,48 @@ export function createItemFacts(s: PipelineState, JE: TagRuntimeBridge, deps: Pi
     }
 
 
+    /** Until when a held entry answers for its item (ms since the epoch): one whose Spoiler Guard strip can change unheard no longer than a fetched projection. */
+    function heldUntil(known: HeldEntry): number {
+        return known.confirm ? Date.now() + known.at + ITEM_FACTS_TTL_MS - performance.now() : Infinity;
+    }
+
+
     /**
      * Until when peekItemFacts answers for an item, as far as that is known ahead: Infinity
-     * while the server cache holds its entry (a replaced cache tells its renderers), the
+     * while its tag entry is held (a replaced or dropped one tells its renderers), the
      * expiry of a fetched projection, 0 for none.
      * @param id - Normalized item id.
      * @returns Ms since the epoch, Infinity or 0.
      */
     function itemFactsExpiry(id: string): number {
-        if (s.serverCache?.get(id)) return Infinity;
+        const known = deps.heldEntry(id);
+        if (known?.entry && heldUntil(known) > Date.now()) return heldUntil(known);
         const saved = s.itemFacts.get(id);
         return saved && saved.expires > Date.now() ? saved.expires : 0;
     }
 
 
     /**
-     * Warm parent facts through the confirmed server cache or the same filtered
+     * Warm parent facts from the parents' tag entries, or the same filtered
      * /tag-data projection used for cards. Native parent DTOs lack these aggregates.
      * @param ids - Normalized parent ids.
      * */
     async function lookupItemFacts(ids: readonly string[]): Promise<void> {
-        const generation = s.cacheGeneration;
         const epoch = JE.session ? JE.session.getEpoch() : 0;
-        await deps.lookupServerEntries(ids);
-        if (generation !== s.cacheGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
+        const generation = s.entryGeneration;
+        await deps.askEntries(ids.filter(deps.entryDue));
         const missing = [...new Set(ids)].filter(id => !peekItemFacts(id));
         const userId = deps.apiClient().getCurrentUserId();
-        if (!userId) return;
-        for (let i = 0; i < missing.length; i += 200) {
+        for (let i = 0; i < missing.length; i += SERVER_BATCH_LIMIT) {
+            if (!userId || generation !== s.entryGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
             try {
                 const response = record(await deps.apiClient().ajax({
                     type: 'POST',
                     url: deps.apiClient().getUrl(`/JellyfinEnhanced/tag-data/${userId}`, { latestEpisode: true }),
-                    data: JSON.stringify(missing.slice(i, i + 200)),
+                    data: JSON.stringify(missing.slice(i, i + SERVER_BATCH_LIMIT)),
                     contentType: 'application/json', dataType: 'json'
                 }));
-                if (generation !== s.cacheGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
+                if (generation !== s.entryGeneration || (JE.session && !JE.session.isCurrent(epoch))) return;
                 for (const entry of members(response.Items)) rememberItemFacts(memberRecord(entry));
             } catch { /* Missing or inaccessible parents never supply a fallback. */ }
         }

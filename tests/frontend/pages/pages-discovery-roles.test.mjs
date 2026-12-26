@@ -10,7 +10,7 @@ import { createHarness, deferred, englishT, jsonResponse } from '../helpers/harn
 
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const NATIVE_LIST = '<div class="page libraryPage" id="list"><div class="padded-left padded-right padded-right-withalphapicker" id="wrap">'
@@ -118,6 +118,8 @@ function bare(t, html = '') {
   const h = createHarness({ html, JE: { t: englishT } });
   t.after(() => h.close());
   // (Here the role and busy modules are bundled into discovery-filter-utils.js, which publishes them.)
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
   h.load('jellyseerr/discovery/discovery-filter-utils.js');
   return h;
 }
@@ -217,6 +219,25 @@ test('Jellyfin\'s own loading circle, in the markup its loading module draws', t
   assert.ok(h.document.getElementById('jellyseerr-discovery-roles-styles'), 'so is the role line\'s');
 });
 
+test('one circle turns while a list is replaced: its own, or the one in the foot of a menu that stands over it', t => {
+  const section = '<div class="jellyseerr-discovery-section"><div class="itemsContainer"></div></div>';
+  const h = bare(t, `${section}${section}<div class="jellyseerr-sort-menu"><div class="jellyseerr-menu-busy"></div></div>`);
+  const { mark, show } = h.JE.discoveryBusy;
+  const [first, second] = h.document.querySelectorAll('.jellyseerr-discovery-section'), menu = h.document.querySelector('.jellyseerr-sort-menu');
+  const turning = () => { show(); return [...h.document.querySelectorAll('.jellyseerr-busy, .jellyseerr-menu-busy')].map(circle => circle.hasAttribute('data-on')); };
+  mark(first); mark(second);
+  assert.deepEqual(turning(), [false, false, false]);
+  second.querySelector('.itemsContainer').setAttribute('aria-busy', 'true');
+  assert.deepEqual(turning(), [false, true, false]);
+  menu.setAttribute('data-over-list', '');
+  assert.deepEqual(turning(), [false, false, true], 'the menu stands over it');
+  menu.removeAttribute('data-over-list');
+  assert.deepEqual(turning(), [false, true, false], 'the screen was turned');
+  second.querySelector('.itemsContainer').removeAttribute('aria-busy');
+  menu.setAttribute('data-over-list', '');
+  assert.deepEqual(turning(), [false, false, false]);
+});
+
 test('a list being rebuilt keeps its height and gets the circle once; released, it takes its own height; outside a section nothing happens', t => {
   const h = bare(t, '<div class="jellyseerr-discovery-section"><div class="jellyseerr-discovery-header"><button id="sort"></button></div>'
     + '<div class="itemsContainer"></div></div><div id="elsewhere"><button id="other"></button><div class="itemsContainer"></div></div>');
@@ -309,9 +330,10 @@ test('a new order keeps the old cards, dimmed and out of reach, with the circle,
   assert.equal(list.getAttribute('aria-busy'), 'true');
   assert.equal(list.inert, true);
   assert.deepEqual(ids(section), before, 'the old cards stay until the new ones are in');
-  assert.ok(section.querySelector('.jellyseerr-busy'), 'the circle is there for the stylesheet to show');
+  assert.equal(section.querySelector('.jellyseerr-busy').hasAttribute('data-on'), true, 'its circle turns');
   page.resolve();
   await until(() => list.getAttribute('aria-busy') === null, 'the new order landed');
   assert.equal(list.inert, false);
+  assert.equal(section.querySelector('.jellyseerr-busy').hasAttribute('data-on'), false, 'and stops');
   assert.deepEqual(ids(section).sort((a, b) => a - b), [3, 4, 13, 14]);
 });

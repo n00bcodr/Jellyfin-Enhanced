@@ -1,27 +1,30 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
+import { installOnce } from './host';
 import { lease, policyLease } from './host';
 import { record, decodeLibraryItem } from './model';
 import { host, registry, type HiddenHost } from './host';
+import { hidingKey, REMOVED_FROM, removalKey } from './home-model';
+import { cardsShown, hideCard } from './hide-card';
 /**
  * @file Hidden Content — the client-side filter engine: scope-aware surface
  * detection, native card filtering, parent-series cascading, and the
  * navigation/mutation observers that drive it.
  * Split from hidden-content.js (code motion; bodies verbatim). This module is
- * jank-sensitive: injection/observation timing is identical to the original —
- * debouncedFilterNative is built at script parse time and setupNativeObserver
- * registers the same onViewPage hook and priority-10 body-mutation subscriber.
+ * jank-sensitive: setupNativeObserver registers one onViewPage hook and one
+ * priority-10 body-mutation subscriber, which filters cards as they come.
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-filter'))return;
     'use strict';
     const internal = registry(JE, 'hiddenContent');
 
-    const { hiddenIdSet, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount } = internal;
+    const { hiddenIdSet, hiddenIdsByScope, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount, refresh } = internal;
     // Late-bound cross-module reference (defined in hidden-content-buttons.js).
-    const addLibraryHideButtons = () => internal.addLibraryHideButtons();
+    const addLibraryHideButtonsSoon = () => internal.addLibraryHideButtonsSoon();
 
     const parentSeriesCache = new Map<string,string|null>();
     const parentSeriesRequestMap = new Map<string,Promise<string|null|undefined>>();
+    /** Set by the eyes on the cards: the server has named shows. */
+    let showsLearnt = () => {};
 
     // Item lookups were fetched as the previous user (library access and
     // spoiler stripping differ per user) — drop them on a user switch, and
@@ -31,8 +34,11 @@ import { host, registry, type HiddenHost } from './host';
     host.JellyfinEnhanced.session?.onUserChange('hidden-content-filter', () => {
         parentSeriesCache.clear();
         parentSeriesRequestMap.clear();
+        ofUnknownShow.clear();
+        asking.clear();
         try {
             document.querySelectorAll('.je-hidden').forEach((el) => el.classList.remove('je-hidden'));
+            cardsShown();
             document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
                 el.removeAttribute(PROCESSED_ATTR);
                 el.removeAttribute(HIDDEN_PARENT_ATTR);
@@ -48,8 +54,8 @@ import { host, registry, type HiddenHost } from './host';
     const DETAIL_RESCAN_DELAY_MS = 500;
     /** Delay for final detail-page rescan. */
     const DETAIL_FINAL_RESCAN_DELAY_MS = 1200;
-    /** Debounce interval for the MutationObserver card filter. */
-    const NATIVE_FILTER_DEBOUNCE_MS = 50;
+    /** How long the page has to stop adding cards before the shows of its episodes are asked for. */
+    const SHOW_LOOKUP_DEBOUNCE_MS = 50;
     /** Data attribute marking a card as already scanned. */
     const PROCESSED_ATTR = 'data-je-hidden-checked';
     /** Data attribute storing the parent series ID that caused hiding. */
@@ -58,6 +64,8 @@ import { host, registry, type HiddenHost } from './host';
     const HIDDEN_DIRECT_ATTR = 'data-je-hidden-direct';
     /** Selector for any hideable card/list-item. */
     const CARD_SEL = '.card[data-id], .card[data-itemid], .listItem[data-id]';
+    /** Selector for cards that are hidden, or say why they were. */
+    const CARD_SEL_HIDDEN = CARD_SEL.split(', ').flatMap((sel) => [`${sel}.je-hidden`, `${sel}[${HIDDEN_PARENT_ATTR}]`]).join(', ');
     /** Selector for not-yet-scanned cards only. */
     const CARD_SEL_NEW = '.card[data-id]:not([data-je-hidden-checked]), .card[data-itemid]:not([data-je-hidden-checked]), .listItem[data-id]:not([data-je-hidden-checked])';
 
@@ -82,7 +90,7 @@ import { host, registry, type HiddenHost } from './host';
                 const userId = api.getCurrentUserId();
                 const item = await api.ajax({
                     type: 'GET',
-                    url: api.getUrl(`/Users/${userId}/Items/${itemId}`, { Fields: 'SeriesId' }),
+                    url: api.getUrl(`/Items/${itemId}`, { userId, Fields: 'SeriesId' }),
                     dataType: 'json'
                 });
                 if (!requestToken.current() || (JE.session && !JE.session.isCurrent(requestEpoch))) return null;
@@ -118,7 +126,7 @@ import { host, registry, type HiddenHost } from './host';
      * @returns {'nextup'|'continuewatching'|null} The detected surface or null.
      */
     function getCardSurface(card: HTMLElement) {
-        if (typeof JE.detectCardRowSurface === 'function') return JE.detectCardRowSurface(card);
+        if (typeof JE.detectCardRowSurface === 'function') return JE.detectCardRowSurface(card) ?? card.getAttribute(REMOVED_FROM);
 
         // Fallback for the (unsupported) case of the Remove module not being loaded.
         const section = card.closest('.section, .verticalSection, .homeSection');
@@ -147,20 +155,9 @@ import { host, registry, type HiddenHost } from './host';
         const settings = getSettings();
         if (!settings.enabled) return false;
 
-        const data = getHiddenData();
-        const items = data.items || {};
-        const wanted = normalizeId(itemId);
-
-        for (const key of Object.keys(items)) {
-            const item = items[key];
-            if (!item) continue;
-            if (normalizeId(item.itemId) !== wanted) continue;
-            const scope = (item.hideScope || 'global').toLowerCase();
-            if (scope === 'global') return true;
-            if (scope === surface) return true;
-            if (scope === 'homesections' && (surface === 'nextup' || surface === 'continuewatching')) return true;
-        }
-        return false;
+        const id = normalizeId(itemId);
+        return hiddenIdSet.has(id) || !!hiddenIdsByScope.get(surface)?.has(id)
+            || ((surface === 'nextup' || surface === 'continuewatching') && !!hiddenIdsByScope.get('homesections')?.has(id));
     }
 
     // ============================================================
@@ -193,80 +190,150 @@ import { host, registry, type HiddenHost } from './host';
     }
 
     /**
+     * Which surface's page a card is on. Jellyfin keeps the pages somebody came from, hidden, and shows them again as they
+     * were: a card there follows its own page, not the one the address names.
+     */
+    function getPageSurface(card: HTMLElement) {
+        const page = card.closest('.page'), shown = getCurrentNativeSurface();
+        if (!page) return shown;
+        if (page.id === 'itemDetailPage') return 'details';
+        return shown === 'details' || page.classList.contains('hide') ? 'library' : shown;
+    }
+
+    /**
+     * Whether the user's filters cover the place a card is in: its home row's filter when it is in Continue Watching or
+     * Next Up, else its page's. The pictures in Jellyfin's "Edit images" and the scenes on a film's page carry the id of
+     * their title and are never covered.
+     */
+    function filtersCard(card: HTMLElement) {
+        return !card.hasAttribute('data-imagetype') && !card.classList.contains('chapterCard') && shouldFilterSurface(getCardSurface(card) ?? getPageSurface(card));
+    }
+
+    /** Whether a card is an episode or season that goes with its hidden show. (The show's own page still lists them.) */
+    function goesWithShow(card: HTMLElement) {
+        return (card.dataset.type === 'Episode' || card.dataset.type === 'Season') && getPageSurface(card) !== 'details';
+    }
+
+    /** Whether any card of the page can be filtered: its own filter is on, or one of the home rows'. */
+    function filtersAnyCard() {
+        return [getCurrentNativeSurface(), 'library', 'nextup', 'continuewatching'].some(shouldFilterSurface);
+    }
+
+    /** Whether no card can be hidden: the list is empty, and nothing removed a moment ago is still on its way to the server. */
+    function hidesNothing() {
+        return getHiddenCount() === 0 && JE.core?.answerFirst?.busy() !== true;
+    }
+
+    /** Whether the hidden list covers a card's item where the card is, or will once a removal or a hide just made is through. */
+    function isHiddenCard(card: HTMLElement, itemId: string) {
+        const row = getCardSurface(card);
+        return hiddenIdSet.has(itemId) || (row !== null && (isHiddenOnSurface(itemId, row)
+            || [removalKey, hidingKey].some(key => JE.core?.answerFirst?.unconfirmed(key(row, itemId)) !== undefined)));
+    }
+
+    /**
      * Asynchronously checks whether a card's parent series is hidden and,
      * if so, hides the card.  Used for episode/season cards in library views.
      * @param {HTMLElement} card The card element.
      * @param {string} itemId The episode/season's Jellyfin item ID.
      */
     function checkAndHideByParentSeries(card: HTMLElement, itemId: string) {
-        if (!card || !itemId) return;
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+        if (!card || !itemId || !filtersCard(card)) return;
         if (hiddenIdSet.size === 0) return;
 
-        const requestToken=lease(JE,true), api=requestToken.api;
+        const requestToken=lease(JE,true);
         const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
         getParentSeriesId(itemId).then((seriesId) => {
             if (!requestToken.current() || (JE.session && !JE.session.isCurrent(requestEpoch))) return;
             if (!seriesId) return;
             if (!card.isConnected || getCardItemId(card)!==normalizeId(itemId)) return;
-            if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+            if (!filtersCard(card)) return;
 
             if (hiddenIdSet.has(seriesId)) {
-                card.classList.add('je-hidden');
-                card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                card.removeAttribute(HIDDEN_DIRECT_ATTR);
+                markHiddenByShow(card, seriesId);
             } else if (card.getAttribute(HIDDEN_PARENT_ATTR) === seriesId && card.classList.contains('je-hidden')) {
                 card.classList.remove('je-hidden');
                 card.removeAttribute(HIDDEN_PARENT_ATTR);
+                cardsShown();
             }
         }).catch((e) => {
             console.warn('🪼 Jellyfin Enhanced: Parent series check failed for', itemId, e);
         });
     }
 
+    interface CardOfItem { card: HTMLElement; itemId: string }
+    /** Episodes and seasons on the page whose show is not known yet: asked for together, once the page has stopped adding cards. */
+    const ofUnknownShow = new Map<HTMLElement, CardOfItem>();
+    /** The items whose show the server is being asked for. */
+    const asking = new Set<string>();
+    const askForShows = () => {
+        const asked = [...ofUnknownShow.values()];
+        ofUnknownShow.clear();
+        for (const { itemId } of asked) asking.add(itemId);
+        void batchCheckParentSeries(asked).finally(() => { for (const { itemId } of asked) asking.delete(itemId); });
+    };
+    const askForShowsSoon = JE.helpers?.debounce ? JE.helpers.debounce(askForShows, SHOW_LOOKUP_DEBOUNCE_MS) : askForShows;
+
     /**
-     * Batch-checks parent series IDs for multiple cards in a single API call.
-     * Cards whose parent series is in `hiddenIdSet` are hidden; others are left alone.
-     * @param {Array<{card: HTMLElement, itemId: string}>} cardEntries Cards needing lookup.
+     * Hides the episodes and seasons of hidden shows. A show that is known is applied at once: the caller may just
+     * have shown these cards, or they have just come, and they must not be painted that way.
      */
-    async function batchCheckParentSeries(cardEntries: {card:HTMLElement;itemId:string}[]) {
-        if (!cardEntries || cardEntries.length === 0) return;
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
+    function hideByShow(cards: CardOfItem[]) {
+        if (hiddenIdSet.size === 0) return;
+        for (const entry of cards) {
+            const seriesId = getCardShow(entry.card, entry.itemId);
+            if (seriesId === undefined) ofUnknownShow.set(entry.card, entry);
+            else if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(entry.card, seriesId);
+        }
+        if (ofUnknownShow.size > 0) askForShowsSoon();
+    }
+
+    /**
+     * The show of an episode's or a season's card, as far as nobody has to ask the server: remembered, or read off the page.
+     * Outside the TV layout Jellyfin writes the show into the card, as a link. The cards on the page of a show or of an
+     * episode name none, but belong to that show or to the one named above the episode.
+     * `null`: the server knew none, or the card is something else. `undefined`: not known.
+     */
+    function getCardShow(card: HTMLElement, itemId: string) {
+        if (card.dataset.type !== 'Episode' && card.dataset.type !== 'Season') return null;
+        if (!parentSeriesCache.get(itemId)) {
+            const link = 'a[data-type="Series"][data-id]';
+            const named = card.querySelector<HTMLElement>(link)
+                ?? card.closest('#itemDetailPage')?.querySelector<HTMLElement>(`.nameContainer ${link}, .btnPlaystate[data-type="Series"][data-id]`);
+            if (named?.dataset.id) rememberShow(itemId, named.dataset.id);
+        }
+        return parentSeriesCache.get(itemId);
+    }
+
+    /** For the eye of a card that `getCardShow` does not know the show of. The answer brings the eyes in line. */
+    function askForCardShow(card: HTMLElement, itemId: string) {
+        if (hiddenIdSet.size === 0 || asking.has(itemId)) return;
+        ofUnknownShow.set(card, { card, itemId });
+        askForShowsSoon();
+    }
+
+    /** Known from elsewhere: hiding that show leaves the item's card hidden, without a look at it in between. */
+    function rememberShow(itemId: string, seriesId: string) { parentSeriesCache.set(normalizeId(itemId), normalizeId(seriesId)); }
+
+    function markHiddenByShow(card: HTMLElement, seriesId: string) {
+        hideCard(card);
+        card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
+        card.removeAttribute(HIDDEN_DIRECT_ATTR);
+    }
+
+    /**
+     * Asks for the shows of episodes and seasons, 50 in a request, hides those of hidden shows where they go with them, and
+     * tells the eyes.
+     * @param {Array<{card: HTMLElement, itemId: string}>} uncached Cards needing lookup.
+     */
+    async function batchCheckParentSeries(uncached: CardOfItem[]) {
         if (hiddenIdSet.size === 0) return;
 
-        const requestToken=lease(JE,true), api=requestToken.api;
+        // Not bound to the page: an item's show is the same on every page, and Jellyfin brings the page that asked back as it was.
+        const requestToken=lease(JE), api=requestToken.api;
         const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-        const canApply = () => requestToken.current() && (!JE.session || JE.session.isCurrent(requestEpoch))
-            && getSettings().enabled && shouldFilterSurface(getCurrentNativeSurface());
-
-        // Separate cached from uncached
-        const cached: {card:HTMLElement; itemId:string; seriesId:string|null|undefined}[] = [];
-        const uncached = [];
-        for (const entry of cardEntries) {
-            if (parentSeriesCache.has(entry.itemId)) {
-                cached.push({ ...entry, seriesId: parentSeriesCache.get(entry.itemId) });
-            } else {
-                uncached.push(entry);
-            }
-        }
-
-        // Process cached entries immediately
-        if (cached.length > 0) {
-            requestAnimationFrame(() => {
-                if (!canApply()) return;
-                for (const { card, itemId, seriesId } of cached) {
-                    if (!card.isConnected || getCardItemId(card)!==normalizeId(itemId) || !seriesId) continue;
-                    if (hiddenIdSet.has(seriesId)) {
-                        card.classList.add('je-hidden');
-                        card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                        card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                    }
-                }
-            });
-        }
-
-        // Fetch uncached entries in batches of 50
-        if (uncached.length === 0) return;
+        const canApply = () => requestToken.current() && (!JE.session || JE.session.isCurrent(requestEpoch));
+        const mayHide = (card: HTMLElement) => filtersCard(card) && goesWithShow(card);
 
         const BATCH_SIZE = 50;
         const userId = api.getCurrentUserId();
@@ -279,7 +346,7 @@ import { host, registry, type HiddenHost } from './host';
             try {
                 const result = await api.ajax({
                     type: 'GET',
-                    url: api.getUrl(`/Users/${userId}/Items`, { Ids: ids, Fields: 'SeriesId' }),
+                    url: api.getUrl('/Items', { userId, Ids: ids, Fields: 'SeriesId' }),
                     dataType: 'json'
                 });
 
@@ -307,21 +374,18 @@ import { host, registry, type HiddenHost } from './host';
                 requestAnimationFrame(() => {
                     if (!canApply()) return;
                     for (const { card, itemId } of chunk) {
-                        if (!card.isConnected || getCardItemId(card)!==normalizeId(itemId)) continue;
+                        if (!card.isConnected || getCardItemId(card)!==normalizeId(itemId) || !mayHide(card)) continue;
                         const seriesId = parentSeriesCache.get(itemId);
-                        if (seriesId && hiddenIdSet.has(seriesId)) {
-                            card.classList.add('je-hidden');
-                            card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                            card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                        }
+                        if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(card, seriesId);
                     }
+                    showsLearnt();
                 });
             } catch (e) {
                 if (!canApply()) return;
                 console.warn('🪼 Jellyfin Enhanced: Batch parent series check failed', e);
                 // Fall back to individual lookups for this chunk
                 for (const entry of chunk) {
-                    checkAndHideByParentSeries(entry.card, entry.itemId);
+                    if (mayHide(entry.card)) checkAndHideByParentSeries(entry.card, entry.itemId);
                 }
             }
         }
@@ -350,22 +414,23 @@ import { host, registry, type HiddenHost } from './host';
                 card.classList.remove('je-hidden');
                 card.removeAttribute(HIDDEN_PARENT_ATTR);
                 card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            } else if ((cardId && wanted.has(cardId)) || card.getAttribute(HIDDEN_DIRECT_ATTR) === '1') {
+            } else if (cardId && wanted.has(cardId)) {
                 card.classList.remove('je-hidden');
                 card.removeAttribute(HIDDEN_DIRECT_ATTR);
             }
         });
+        cardsShown();
     }
 
     /**
-     * Triggers a full re-filter of all native cards.  If filtering is disabled,
-     * restores any previously-hidden cards instead.
+     * Triggers a full re-filter of all native cards.  If the user turned filtering off
+     * altogether, restores any previously-hidden cards instead.
      */
     function refreshNativeCardVisibility() {
         const frameToken=policyLease(JE);
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) {
+        if (!getSettings().enabled) {
             document.querySelectorAll(CARD_SEL).forEach(card=>{card.classList.remove("je-hidden");card.removeAttribute(HIDDEN_DIRECT_ATTR);card.removeAttribute(HIDDEN_PARENT_ATTR);card.removeAttribute(PROCESSED_ATTR);});
-            JE.hideEmptyHomeSections?.();
+            cardsShown();
             return;
         }
         requestAnimationFrame(() => {
@@ -376,71 +441,43 @@ import { host, registry, type HiddenHost } from './host';
     }
 
     /**
-     * Filters only newly-added (not yet scanned) native cards.
-     * Called by the debounced MutationObserver callback.
+     * Filters only newly-added (not yet scanned) native cards. Called as they come, before they are painted: the page
+     * can hold a title the server would not send any more (a list Jellyfin kept from before it was hidden, a row the
+     * server does not filter), and it must not be seen.
      */
     function filterNativeCards() {
-        const frameToken=policyLease(JE);
-        const nativeSurface = getCurrentNativeSurface();
-        if (!shouldFilterSurface(nativeSurface)) return;
-        const settings = getSettings();
-        if (!settings.enabled) return;
-        if (getHiddenCount() === 0) return;
-        const isDetailPage = nativeSurface === 'details';
+        if (!filtersAnyCard() || hidesNothing()) return;
 
-        const toHide: {card:HTMLElement;itemId:string}[] = [];
-        const toShow: {card:HTMLElement;itemId:string}[] = [];
+        const toHide: HTMLElement[] = [];
+        const toShow: HTMLElement[] = [];
         const pendingParentChecks = [];
         const cards = document.querySelectorAll<HTMLElement>(CARD_SEL_NEW);
         for (const card of cards) {
-            // Skip image editor cards (they have data-imagetype attribute)
-            if (card.hasAttribute('data-imagetype')) continue;
+            // Not marked as scanned: the filter of the place it is in may be turned on later.
+            if (!filtersCard(card)) continue;
             const itemId = getCardItemId(card);
             card.setAttribute(PROCESSED_ATTR, '1');
             card.removeAttribute(HIDDEN_PARENT_ATTR);
             if (!itemId) continue;
 
-            // Check scope-aware hiding for cards in Next Up / Continue Watching sections
-            const cardSurface = getCardSurface(card);
-            if (cardSurface) {
-                if (shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-                    toHide.push({card,itemId});
-                    card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                    continue;
-                }
-            }
-
-            if (hiddenIdSet.has(itemId)) {
-                toHide.push({card,itemId});
+            if (isHiddenCard(card, itemId)) {
+                toHide.push(card);
                 card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
             } else {
                 if (card.getAttribute(HIDDEN_DIRECT_ATTR) === '1' && card.classList.contains('je-hidden')) {
-                    toShow.push({card,itemId});
+                    toShow.push(card);
                     card.removeAttribute(HIDDEN_DIRECT_ATTR);
                 }
-                if (!isDetailPage) {
-                    const cardType = card.dataset.type || '';
-                    if (cardType === 'Episode' || cardType === 'Season') {
-                        pendingParentChecks.push({ card, itemId });
-                    }
-                }
+                if (goesWithShow(card)) pendingParentChecks.push({ card, itemId });
             }
         }
 
-        // Batch apply visibility changes
-        if (toHide.length > 0 || toShow.length > 0) {
-            requestAnimationFrame(() => {
-                if (!frameToken.current()) return;
-                for (const {card,itemId} of toHide) if(card.isConnected && getCardItemId(card)===itemId)card.classList.add('je-hidden');
-                for (const {card,itemId} of toShow) if(card.isConnected && getCardItemId(card)===itemId)card.classList.remove('je-hidden');
-                JE.hideEmptyHomeSections?.();
-            });
-        }
+        // All at once, in this frame: a frame later the cards would be painted as they were.
+        for (const card of toHide) hideCard(card);
+        for (const card of toShow) card.classList.remove('je-hidden');
+        cardsShown();
 
-        // Batch parent series checks
-        if (pendingParentChecks.length > 0) {
-            batchCheckParentSeries(pendingParentChecks);
-        }
+        hideByShow(pendingParentChecks);
     }
 
     /**
@@ -448,73 +485,56 @@ import { host, registry, type HiddenHost } from './host';
      * Used after settings changes or when the hidden-items set has been modified.
      */
     function filterAllNativeCards() {
-        const frameToken=policyLease(JE);
-        const nativeSurface = getCurrentNativeSurface();
-        if (!shouldFilterSurface(nativeSurface)) return;
-        const settings = getSettings();
-        if (!settings.enabled) return;
-        const isDetailPage = nativeSurface === 'details';
+        if (!getSettings().enabled) return;
 
-        const toHide: {card:HTMLElement;itemId:string}[] = [];
-        const toShow: {card:HTMLElement;itemId:string}[] = [];
+        const toHide: HTMLElement[] = [];
+        const toShow: HTMLElement[] = [];
         const pendingParentChecks = [];
-        const cards = document.querySelectorAll<HTMLElement>(CARD_SEL);
+        // With nothing on the list only cards that still are hidden have to change; every page of a film comes by here twice.
+        const cards = document.querySelectorAll<HTMLElement>(hidesNothing() ? CARD_SEL_HIDDEN : CARD_SEL);
         for (const card of cards) {
-            const itemId = getCardItemId(card);
-            card.setAttribute(PROCESSED_ATTR, '1');
+            const itemId = getCardItemId(card), filtered = filtersCard(card);
+            card.toggleAttribute(PROCESSED_ATTR, filtered);
             card.removeAttribute(HIDDEN_PARENT_ATTR);
             if (!itemId) continue;
 
-            const cardSurface = getCardSurface(card);
-            let hiddenByScope = false;
-            if (cardSurface && shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-                toHide.push({card,itemId});
+            if (filtered && isHiddenCard(card, itemId)) {
+                toHide.push(card);
                 card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                hiddenByScope = true;
+                continue;
             }
-
-            if (!hiddenByScope) {
-                if (hiddenIdSet.has(itemId)) {
-                    toHide.push({card,itemId});
-                    card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                } else {
-                    if (card.classList.contains('je-hidden')) {
-                        toShow.push({card,itemId});
-                        card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                    }
-                    if (!isDetailPage) {
-                        const cardType = card.dataset.type || '';
-                        if (cardType === 'Episode' || cardType === 'Season') {
-                            pendingParentChecks.push({ card, itemId });
-                        }
-                    }
-                }
+            if (card.classList.contains('je-hidden')) {
+                toShow.push(card);
+                card.removeAttribute(HIDDEN_DIRECT_ATTR);
             }
+            if (filtered && goesWithShow(card)) pendingParentChecks.push({ card, itemId });
         }
 
-        // Batch apply visibility changes
-        if (toHide.length > 0 || toShow.length > 0) {
-            requestAnimationFrame(() => {
-                if (!frameToken.current()) return;
-                for (const {card,itemId} of toHide) if(card.isConnected && getCardItemId(card)===itemId)card.classList.add('je-hidden');
-                for (const {card,itemId} of toShow) if(card.isConnected && getCardItemId(card)===itemId)card.classList.remove('je-hidden');
-                JE.hideEmptyHomeSections?.();
-            });
-        }
+        // All at once, in this frame: a frame later the cards would be painted as they were.
+        for (const card of toHide) hideCard(card);
+        for (const card of toShow) card.classList.remove('je-hidden');
+        cardsShown();
 
-        // Batch parent series checks
-        if (pendingParentChecks.length > 0) {
-            batchCheckParentSeries(pendingParentChecks);
-        }
+        hideByShow(pendingParentChecks);
     }
 
     // ============================================================
     // Native observer setup
     // ============================================================
 
-    const debouncedFilterNative = JE.helpers?.debounce
-        ? JE.helpers.debounce(() => { requestAnimationFrame(filterNativeCards); }, NATIVE_FILTER_DEBOUNCE_MS)
-        : filterNativeCards;
+    const isHomePage = () => /^!?\/?(home(\.html)?)?(\?.*)?$/i.test(window.location.hash.replace(/^#/, ''));
+
+    /**
+     * Starting playback makes the server drop a Continue Watching hide, or keep only its Next Up half. So Home reads the
+     * list again when it is shown and the list holds such a hide; else the resumed title would stay hidden there.
+     */
+    async function rereadContinueWatchingHides() {
+        const held = Object.values(getHiddenData().items).some(item => ['continuewatching', 'homesections'].includes((item.hideScope || '').toLowerCase()));
+        if (!held) return;
+        const token = lease(JE);
+        // A list that changed while it was read is not applied: read it once more.
+        if (!(await refresh()) && token.current()) await refresh();
+    }
 
     /**
      * Sets up page-navigation and MutationObserver hooks to trigger card
@@ -530,11 +550,12 @@ import { host, registry, type HiddenHost } from './host';
                 if (getCurrentNativeSurface() === 'details') {
                     const rescan = () => {
                         refreshNativeCardVisibility();
-                        if (getSettings().showButtonLibrary) addLibraryHideButtons();
+                        addLibraryHideButtonsSoon(); // for the cards the user chose: library, cast or both
                     };
                     setTimeout(rescan, DETAIL_RESCAN_DELAY_MS);
                     setTimeout(rescan, DETAIL_FINAL_RESCAN_DELAY_MS);
                 }
+                if (isHomePage()) void rereadContinueWatchingHides();
             });
         }
 
@@ -545,8 +566,8 @@ import { host, registry, type HiddenHost } from './host';
             JE.helpers.onBodyMutation('hidden-content', (mutations) => {
                 const settings = getSettings();
                 if (!settings.enabled) return;
-                const shouldFilter = getHiddenCount() > 0;
-                const shouldAddButtons = settings.showHideButtons && settings.showButtonLibrary;
+                const shouldFilter = !hidesNothing();
+                const shouldAddButtons = settings.showHideButtons && (settings.showButtonLibrary || settings.showButtonCast);
                 if (!shouldFilter && !shouldAddButtons) return;
                 let hasNewItems = false;
                 for (let i = 0; i < mutations.length; i++) {
@@ -566,8 +587,8 @@ import { host, registry, type HiddenHost } from './host';
                     if (hasNewItems) break;
                 }
                 if (hasNewItems) {
-                    if (shouldFilter) debouncedFilterNative();
-                    if (shouldAddButtons) addLibraryHideButtons();
+                    if (shouldFilter) filterNativeCards();
+                    if (shouldAddButtons) addLibraryHideButtonsSoon();
                 }
             }, { priority: 10 });
         }
@@ -577,6 +598,10 @@ import { host, registry, type HiddenHost } from './host';
         getCardSurface,
         getCardItemId,
         isHiddenOnSurface,
+        rememberShow,
+        getCardShow,
+        askForCardShow,
+        onShowsLearnt: (told: () => void) => { showsLearnt = told; },
         restoreNativeCardsForIds,
         refreshNativeCardVisibility,
         filterNativeCards,

@@ -1,0 +1,11 @@
+{
+  "Region": "DE",
+  "Regions": [
+    "US",
+    "GB"
+  ],
+  "Services": [
+    "Netflix",
+    "Disney Plus"
+  ]
+}

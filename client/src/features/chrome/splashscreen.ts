@@ -1,37 +1,35 @@
+import type { Live } from '../../core/live';
+
 /**
- * Custom boot splash. Loaded as its own early script (plugin.js `loadSplashScreenEarly`),
+ * Custom boot splash. Loaded as its own early script (bootstrap/loader/splash.ts), where it is switched on,
  * before the component bundle, so it depends only on the optional plugin config.
  */
 export interface SplashBridge {
+    live?: Live;
     pluginConfig?: { EnableCustomSplashScreen?: unknown; SplashScreenImageUrl?: unknown };
+    initialized?: boolean;
     initializeSplashScreen?: () => void;
     hideSplashScreen?: () => void;
 }
 
-export const SPLASH_TIMING = Object.freeze({
+const SPLASH_TIMING = Object.freeze({
     progressUpdateInterval: 150,
-    fadeOutDuration: 400,
-    completionDuration: 300,
-    hardTimeout: 20000,
-    removalInterval: 100,
-    removalDuration: 5000
+    fadeOutDuration: 150,
+    hardTimeout: 20000
 });
 
-const READY_SELECTORS = [
-    '.manualLoginForm',
-    '#mainAnimatedPage',
-    '.homeSectionsContainer',
-    '.pageContainer',
-    '.slides-container',
-    '.backdrop-container',
-    // Baseline element-name selector; it matches nothing on 12.x but is kept verbatim.
-    'customTabButton_0',
-    '.editorsChoiceItemBanner'
-];
+const READY_SELECTORS = ['.manualLoginForm', '.homeSectionsContainer', '.pageContainer', '.slides-container', '.editorsChoiceItemBanner'];
+/** Every page of Jellyfin 12, its own and a plugin's. Not "Page not found": the address can be one of JE's pages, which is still to come. */
+const PAGES = '.page:not(.hide):not(#fallbackPage), .mainAnimatedPage:not(.hide):not(#fallbackPage)';
+/**
+ * What a page has once there is something to read or to press. An item's page keeps all of these hidden until it has the item,
+ * but for the heading of its tagline, which is empty until then.
+ */
+const CONTENT = 'h1:not(:empty), h2:not(:empty), h3:not(:empty), a[href], button, input, select';
 const DEFAULT_IMAGE = '/web/assets/img/banner-light.png';
 
 /** Next simulated progress step: decelerating, randomized, never past 95% before the UI is ready. */
-export function nextProgress(progress: number, lastIncrement: number, random: number): { progress: number; lastIncrement: number } {
+function nextProgress(progress: number, lastIncrement: number, random: number): { progress: number; lastIncrement: number } {
     if (progress >= 95) return { progress, lastIncrement };
     const increment = Math.max(0.5, lastIncrement * 0.98);
     return { progress: Math.min(95, progress + increment * (0.8 + random * 0.4)), lastIncrement: increment };
@@ -41,11 +39,8 @@ function isElementShown(element: Element | null): boolean {
     return element instanceof HTMLElement && element.offsetParent !== null;
 }
 function isUIReady(): boolean {
-    for (const selector of READY_SELECTORS) {
-        const element = document.querySelector(selector);
-        if (isElementShown(element) || (element && selector === '#mainAnimatedPage')) return true;
-    }
-    return false;
+    return READY_SELECTORS.some(selector => isElementShown(document.querySelector(selector)))
+        || [...document.querySelectorAll(PAGES)].some(page => [...page.querySelectorAll(CONTENT)].some(isElementShown));
 }
 
 /** @param readConfig Live plugin config; read per call like the baseline's `window.JellyfinEnhanced?.pluginConfig`. */
@@ -57,6 +52,7 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
     let mediaBarBlocker: MutationObserver | null = null;
     let progressTimer: number | null = null;
     let hardTimeout: number | null = null;
+    let readyFrame: number | null = null;
     let detachReadyListeners: (() => void) | null = null;
     /** The boot splash is one-shot per document: once hidden it never reappears (CHR-SPLASH-1). */
     let isHidden = false;
@@ -108,9 +104,8 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
     }
 
     function removeMediaBarSplash(): void {
-        // Polled for a while after the splash goes (see hideSplashScreen), so it asks the
-        // document's id and class indexes instead of matching a selector list against every
-        // element on each tick.
+        // Looked for in each frame while the page is built, so it asks the document's id and class
+        // indexes instead of matching a selector list against every element.
         const mediaBarElements: Element[] = [];
         // An id can be duplicated; the index only answers with the first.
         if (document.getElementById('page-loader')) mediaBarElements.push(...document.querySelectorAll('#page-loader'));
@@ -150,30 +145,25 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
         if (readyObserver) { readyObserver.disconnect(); readyObserver = null; }
         detachReadyListeners?.();
         detachReadyListeners = null;
+        if (readyFrame !== null) { cancelAnimationFrame(readyFrame); readyFrame = null; }
 
-        const progressBar = document.getElementById('je-progress-bar');
-        const unfilledBar = document.getElementById('je-unfilled-bar');
-        const completeRemoval = (): void => {
-            if (splashElement) splashElement.style.opacity = '0';
-            setTimeout(() => {
-                splashElement?.remove();
-                splashElement = null;
-                styleElement?.remove();
-                styleElement = null;
-                document.body.classList.remove('je-splash-active');
-                const removalInterval = setInterval(removeMediaBarSplash, SPLASH_TIMING.removalInterval);
-                setTimeout(() => clearInterval(removalInterval), SPLASH_TIMING.removalDuration);
-                if (reason) console.log(`🪼 Jellyfin Enhanced: Splash screen hidden → ${reason}`);
-            }, SPLASH_TIMING.fadeOutDuration);
-        };
-        if (progressBar && unfilledBar) {
-            progressBar.style.transition = 'width 300ms ease-in-out';
-            progressBar.style.width = '100%';
-            unfilledBar.style.width = '0%';
-            setTimeout(completeRemoval, SPLASH_TIMING.completionDuration);
-        } else {
-            completeRemoval();
+        const splash = splashElement, bar = document.getElementById('je-progress-bar'), rest = document.getElementById('je-unfilled-bar');
+        if (bar) bar.style.width = '100%';
+        if (rest) rest.style.width = '0%';
+        if (splash) {
+            // The page behind can be used from now on, not only once the splash has faded.
+            splash.style.pointerEvents = 'none';
+            splash.style.opacity = '0';
         }
+        removeMediaBarSplash(); // a later one is kept away by the blocker and the permanent styles
+        setTimeout(() => {
+            splash?.remove();
+            splashElement = null;
+            styleElement?.remove();
+            styleElement = null;
+            document.body.classList.remove('je-splash-active');
+            if (reason) console.log(`🪼 Jellyfin Enhanced: Splash screen hidden → ${reason}`);
+        }, SPLASH_TIMING.fadeOutDuration);
     }
 
     function startProgressAnimation(): void {
@@ -192,12 +182,16 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
     function startReadyObserver(): void {
         if (readyObserver) return;
         if (isUIReady()) { hideSplashScreen('UI already ready'); return; }
+        // Once per frame: looking has the browser lay the page out, and the page is built in hundreds of steps.
         readyObserver = new MutationObserver(() => {
-            removeMediaBarSplash();
-            if (document.querySelector('.bar-loading:not(.je-loading)')) document.body.classList.add('je-splash-active');
-            if (isUIReady()) hideSplashScreen('core UI detected');
+            readyFrame ??= requestAnimationFrame(() => {
+                readyFrame = null;
+                removeMediaBarSplash();
+                if (isUIReady()) hideSplashScreen('core UI detected');
+            });
         });
-        readyObserver.observe(document.body, { childList: true, subtree: true });
+        // A page is also there once it is no longer hidden, without anything new in it (the form to sign in).
+        readyObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
         const onHash = (): void => { if (isUIReady()) hideSplashScreen('hashchange ready'); };
         const onVisibility = (): void => { if (!document.hidden && isUIReady()) hideSplashScreen('visibilitychange ready'); };
         window.addEventListener('hashchange', onHash);
@@ -245,7 +239,7 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
                 align-items: center;
                 justify-content: center;
                 opacity: 1;
-                transition: opacity 0.4s ease-in-out;
+                transition: opacity ${SPLASH_TIMING.fadeOutDuration}ms ease-out;
                 overflow: hidden;
             }
             .je-loader-content {
@@ -339,5 +333,17 @@ export function createSplashScreen(readConfig: () => SplashBridge['pluginConfig'
         console.log('🪼 Jellyfin Enhanced: Splash screen initialized');
     }
 
-    return { installPreemptiveStyles, initializeSplashScreen, hide: () => hideSplashScreen('requested by plugin.js') };
+    /** Switched on or off while the page is open: too late for a splash of its own, but others' are kept away as on a fresh page, or are not. */
+    function follow(): void {
+        if (readConfig()?.EnableCustomSplashScreen) {
+            isHidden ||= !splashElement;
+            installPermanentBlock();
+            startMediaBarBlocker();
+        } else {
+            if (splashElement) hideSplashScreen('switched off');
+            cleanup();
+        }
+    }
+
+    return { installPreemptiveStyles, initializeSplashScreen, follow, hide: () => hideSplashScreen('requested by plugin.js') };
 }

@@ -1,10 +1,13 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
+
   // client/src/features/hidden-content/host.ts
   var browser = window;
   if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
-  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard, Emby: browser.Emby };
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
   function registry(JE, name) {
     const internals = JE.internals ?? (JE.internals = {});
     if (name === "features") return internals.features ?? (internals.features = {});
@@ -51,12 +54,59 @@
     return true;
   }
 
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
+  // client/src/features/shared/standalone-page.ts
+  var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
+  var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  function shownView(...own) {
+    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
+    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+  }
+  function viewBehind(page, covered) {
+    const behind = covered[BEHIND] ?? covered;
+    if (behind === covered) {
+      const heading = pageHeading();
+      behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
+    }
+    return page[BEHIND] = behind;
+  }
+  function restoreView(previous, closing, detail) {
+    previous.classList.remove("hide");
+    const saved = previous[TITLE];
+    if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
+      window.LibraryMenu?.setTitle(saved);
+    }
+    previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, ...detail } }));
+  }
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+
+  // client/src/features/hidden-content/standalone.ts
+  function hiddenContentStandalone(JE) {
+    const ownsAddress = (hash, path) => hash.startsWith("#/hidden-content") || path === "/hidden-content";
+    return {
+      group: "hidden-content-page",
+      watcher: "hidden-content",
+      logPrefix: "🪼 Jellyfin Enhanced: Hidden Content Page:",
+      pluginPage: "HiddenContentPage",
+      link: {
+        className: "je-nav-hidden-content-item",
+        icon: "visibility_off",
+        title: () => JE.t("hidden_content_manage_title"),
+        after: ["je-nav-calendar-item"]
+      },
+      // Switched off server-wide there is no JE.hiddenContent: the page has nothing to show then.
+      enabled: () => !!JE.pluginConfig?.HiddenContentEnabled && !!JE.hiddenContent,
+      tabbed: () => !!(JE.pluginConfig?.HiddenContentUseCustomTabs || JE.pluginConfig?.HiddenContentUseNativeTab),
+      forPluginPages: () => !!JE.pluginConfig?.HiddenContentUsePluginPages,
+      ownsAddress,
+      intercepts: ownsAddress
+    };
   }
 
   // client/src/features/hidden-content/hidden-content-page-nav.ts
@@ -65,21 +115,10 @@
     "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
-    const { state, sidebar, pluginPagesExists, injectStyles } = internal;
+    const { state, injectStyles } = internal;
+    const page = hiddenContentStandalone(JE);
     const renderPage = (...args) => internal.renderPage(...args);
-    const logPrefix = "🪼 Jellyfin Enhanced: Hidden Content Page:";
     const LOCATION_WATCH_INTERVAL_MS = 150;
-    function interceptNavigation(e) {
-      const url = "newURL" in e ? new URL(e.newURL) : window.location;
-      const hash = url.hash;
-      const path = url.pathname;
-      const matches = hash.startsWith("#/hidden-content") || path === "/hidden-content";
-      if (matches) {
-        if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-        if (e?.preventDefault) e.preventDefault();
-        showPage();
-      }
-    }
     function startLocationWatcher() {
       if (state.locationTimer) return;
       state.locationSignature = `${window.location.pathname}${window.location.hash}`;
@@ -98,15 +137,15 @@
       }
     }
     function createPageContainer() {
-      let page = document.getElementById("je-hidden-content-page");
-      if (!page) {
-        page = document.createElement("div");
-        page.id = "je-hidden-content-page";
-        page.className = "page type-interior mainAnimatedPage hide";
-        page.setAttribute("data-title", "Hidden Content");
-        page.setAttribute("data-backbutton", "true");
-        page.setAttribute("data-url", "#/hidden-content");
-        page.setAttribute("data-type", "custom");
+      let page2 = document.getElementById("je-hidden-content-page");
+      if (!page2) {
+        page2 = document.createElement("div");
+        page2.id = "je-hidden-content-page";
+        page2.className = "page type-interior mainAnimatedPage hide";
+        page2.setAttribute("data-title", JE.t("hidden_content_manage_title"));
+        page2.setAttribute("data-backbutton", "true");
+        page2.setAttribute("data-url", "#/hidden-content");
+        page2.setAttribute("data-type", "custom");
         const contentWrapper = document.createElement("div");
         contentWrapper.setAttribute("data-role", "content");
         const contentPrimary = document.createElement("div");
@@ -116,33 +155,30 @@
         container.style.cssText = "padding-top: 5em; padding-left: 0.5em; padding-right: 0.5em;";
         contentPrimary.appendChild(container);
         contentWrapper.appendChild(contentPrimary);
-        page.appendChild(contentWrapper);
+        page2.appendChild(contentWrapper);
         const mainContent = document.querySelector(".mainAnimatedPages");
         if (mainContent) {
-          mainContent.appendChild(page);
+          mainContent.appendChild(page2);
         } else {
-          document.body.appendChild(page);
+          document.body.appendChild(page2);
         }
       }
-      return page;
+      return page2;
     }
     function showPage() {
       if (state.pageVisible) return true;
-      const config = JE.pluginConfig || {};
-      if (pluginPagesExists && config.HiddenContentUsePluginPages) return false;
-      if (config.HiddenContentUseCustomTabs) return false;
-      if (config.HiddenContentUseNativeTab) return false;
+      if (!opensAtAddress(page)) return false;
       state.pageVisible = true;
       startLocationWatcher();
       injectStyles();
-      const page = createPageContainer();
+      const view = createPageContainer();
       const expectedHash = "#/hidden-content";
       if (window.location.hash !== expectedHash) {
         history.pushState({ page: "hidden-content" }, "Hidden Content", expectedHash);
       }
-      const activePage = document.querySelector(".mainAnimatedPage:not(.hide):not(#je-hidden-content-page)");
+      const activePage = shownView("je-hidden-content-page");
       if (activePage) {
-        state.previousPage = activePage;
+        state.previousPage = viewBehind(view, activePage);
         activePage.classList.add("hide");
         activePage.dispatchEvent(
           new CustomEvent("viewhide", {
@@ -151,8 +187,8 @@
           })
         );
       }
-      page.classList.remove("hide");
-      page.dispatchEvent(
+      view.classList.remove("hide");
+      view.dispatchEvent(
         new CustomEvent("viewshow", {
           bubbles: true,
           detail: {
@@ -162,7 +198,7 @@
           }
         })
       );
-      page.dispatchEvent(
+      view.dispatchEvent(
         new CustomEvent("pageshow", {
           bubbles: true,
           detail: {}
@@ -173,24 +209,18 @@
     }
     function hidePage() {
       if (!state.pageVisible) return;
-      const page = document.getElementById("je-hidden-content-page");
-      if (page) {
-        page.classList.add("hide");
-        page.dispatchEvent(
+      const page2 = document.getElementById("je-hidden-content-page");
+      if (page2) {
+        page2.classList.add("hide");
+        page2.dispatchEvent(
           new CustomEvent("viewhide", {
             bubbles: true,
             detail: { type: "custom" }
           })
         );
       }
-      if (state.previousPage && !document.querySelector(".mainAnimatedPage:not(.hide):not(#je-hidden-content-page)")) {
-        state.previousPage.classList.remove("hide");
-        state.previousPage.dispatchEvent(
-          new CustomEvent("viewshow", {
-            bubbles: true,
-            detail: { type: "interior", isRestored: true }
-          })
-        );
+      if (state.previousPage && !shownView("je-hidden-content-page")) {
+        restoreView(state.previousPage, page2);
       }
       state.pageVisible = false;
       state.previousPage = null;
@@ -203,8 +233,10 @@
       state.adminLoadError = false;
       state.adminUserName = "";
       state.scopedOnly = false;
+      state.groupsOpen = false;
+      state.openGroups.clear();
       state.adminUsers = null;
-      state.adminUsersLoading = false;
+      state.adminUsersLoading = null;
       stopLocationWatcher();
     }
     function handleNavigation() {
@@ -231,78 +263,20 @@
       }
     }
     function renderForCustomTab(targetContainer) {
-      state._customTabMode = true;
       injectStyles();
+      if (targetContainer && internal.showsNow(targetContainer)) {
+        void internal.maybeInitAdminFilter();
+        return;
+      }
       renderPage(targetContainer);
-    }
-    function injectNavigation() {
-      const config = JE.pluginConfig || {};
-      if (!config.HiddenContentEnabled) return;
-      if (pluginPagesExists && config.HiddenContentUsePluginPages) return;
-      if (config.HiddenContentUseCustomTabs) return;
-      if (config.HiddenContentUseNativeTab) return;
-      const pluginPageItem = sidebar?.querySelector(
-        'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.HiddenContentPage"]'
-      );
-      if (pluginPageItem) {
-        pluginPageItem.style.setProperty("display", "none", "important");
-      }
-      if (document.querySelector(".je-nav-hidden-content-item")) return;
-      const jellyfinEnhancedSection = document.querySelector(".jellyfinEnhancedSection");
-      if (jellyfinEnhancedSection) {
-        const navItem = createCustomElement("a", "emby-linkbutton");
-        navItem.className = "navMenuOption lnkMediaFolder emby-button je-nav-hidden-content-item";
-        navItem.href = "#";
-        const iconSpan = document.createElement("span");
-        iconSpan.className = "navMenuOptionIcon material-icons";
-        iconSpan.textContent = "visibility_off";
-        navItem.appendChild(iconSpan);
-        const textSpan = document.createElement("span");
-        textSpan.className = "sectionName navMenuOptionText";
-        textSpan.textContent = JE.t("hidden_content_manage_title");
-        navItem.appendChild(textSpan);
-        navItem.addEventListener("click", (e) => {
-          e.preventDefault();
-          showPage();
-        });
-        const calendarNavItem = jellyfinEnhancedSection.querySelector(".je-nav-calendar-item");
-        if (calendarNavItem && calendarNavItem.nextSibling) {
-          jellyfinEnhancedSection.insertBefore(navItem, calendarNavItem.nextSibling);
-        } else if (calendarNavItem) {
-          jellyfinEnhancedSection.appendChild(navItem);
-        } else {
-          jellyfinEnhancedSection.appendChild(navItem);
-        }
-        console.log(`${logPrefix} Navigation item injected`);
-      } else {
-        console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-      }
-    }
-    function setupNavigationWatcher() {
-      const config = JE.pluginConfig || {};
-      if (!config.HiddenContentEnabled) return;
-      if (pluginPagesExists && config.HiddenContentUsePluginPages) return;
-      if (config.HiddenContentUseCustomTabs) return;
-      if (config.HiddenContentUseNativeTab) return;
-      JE.helpers.onSidebarRebuilt("hidden-content", ".je-nav-hidden-content-item", () => {
-        const currentConfig = JE.pluginConfig || {};
-        if (currentConfig.HiddenContentUseCustomTabs) return;
-        if (currentConfig.HiddenContentUseNativeTab) return;
-        if (pluginPagesExists && currentConfig.HiddenContentUsePluginPages) return;
-        console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-        injectNavigation();
-      });
     }
     Object.assign(internal, {
       createPageContainer,
       showPage,
       hidePage,
-      interceptNavigation,
       handleNavigation,
       handleViewShow,
       handleNavClick,
-      injectNavigation,
-      setupNavigationWatcher,
       renderForCustomTab
     });
   })();

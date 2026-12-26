@@ -1,0 +1,10 @@
+.je-as-manage .je-as-progress:empty{display:none}
+.je-as-manage .je-as-progress{margin-bottom:12px}
+.je-as-manage .je-as-inline{padding:6px 0;justify-content:flex-start;text-align:left}
+.je-as-manage .je-as-notice .je-as-errors{margin:0 0 8px 28px}
+.je-as-manage .je-as-q-title{font-weight:500}
+.je-as-manage .je-as-q-release{font-size:.85em;opacity:.75;margin:2px 0 4px;overflow-wrap:anywhere;word-break:break-word}
+.je-as-manage .je-as-q-stale{opacity:.7}
+.je-as-manage .je-as-q-loading{margin:0}
+.je-as-manage .je-as-waiting{font-style:italic}
+.je-as-manage .je-as-form .je-as-check{align-self:flex-start}

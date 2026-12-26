@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
-export const tscRsVersion = '0.8.0';
+export const tscRsVersion = '0.9.0';
 const require = createRequire(import.meta.url);
 
 function unavailable(what) {

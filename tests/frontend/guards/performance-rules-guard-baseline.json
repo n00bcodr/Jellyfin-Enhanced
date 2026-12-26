@@ -9,18 +9,11 @@
   "client/src/core/dom/runtime.ts": {
     "R3-body-observer createDom.ensureBody": 1
   },
-  "client/src/features/activity/activity-page.ts": {
-    "R3-body-observer renderForCustomTab": 1,
-    "R5-interval-dom renderForCustomTab": 1
-  },
   "client/src/features/activity/colored-activity-icons.ts": {
     "R3-body-observer startMonitoring": 1
   },
   "client/src/features/bookmarks/library-page.ts": {
     "R5-interval-dom install.startLocationWatcher": 1
-  },
-  "client/src/features/calendar/calendar-custom-tab.ts": {
-    "R5-interval-dom (module)": 1
   },
   "client/src/features/calendar/calendar-page-init.ts": {
     "R5-interval-dom startLocationWatcher": 1
@@ -39,11 +32,7 @@
     "R3-body-observer createPluginIcons.startMonitoring": 1
   },
   "client/src/features/chrome/splashscreen.ts": {
-    "R3-body-observer createSplashScreen.startReadyObserver": 1,
-    "R5-interval-dom createSplashScreen.hideSplashScreen.completeRemoval": 1
-  },
-  "client/src/features/chrome/theme-selector.ts": {
-    "R3-body-observer createThemeSelector.initialize": 1
+    "R3-body-observer createSplashScreen.startReadyObserver": 1
   },
   "client/src/features/details-providers/colored-ratings.ts": {
     "R3-body-observer setupMutationObserver": 1
@@ -62,8 +51,7 @@
     "R3-body-observer createStatusTags.observeSeriesCard": 1
   },
   "client/src/features/seerr/core/modal.ts": {
-    "R5-interval-dom installModal.populateAdvancedOptions": 1,
-    "R6-remote-asset installModal.create": 1
+    "R5-interval-dom installModal.populateAdvancedOptions": 1
   },
   "client/src/features/seerr/core/ui/season-modal.ts": {
     "R5-interval-dom installSeasonModal.showSeasonSelectionModal": 1
@@ -73,9 +61,6 @@
   },
   "client/src/features/seerr/discovery/page-ready.ts": {
     "R5-interval-dom createPageReady.waitForPageReady": 1
-  },
-  "client/src/features/seerr/recommendations/recommendations-custom-tab.ts": {
-    "R5-interval-dom (module)": 1
   },
   "client/src/features/settings-panel/ui-release-notes.ts": {
     "R6-remote-asset installUiReleaseNotes.showReleaseNotesNotification": 1

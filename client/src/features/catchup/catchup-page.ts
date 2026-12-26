@@ -38,5 +38,8 @@ import { catchupHost } from './host';
     activityModule!.mount(root, deck.headActions).catch((e) => console.warn(`${S.LOG} activity panel unavailable:`, e));
   }
 
-  ctx.own.catchUpPage = { injectStyles, renderPage };
+  /** The link or tab of the page was reached: its first titles are read before it is opened. */
+  function prepare() { S.loadDismissed(); S.ahead(deckModule!.lastMode()); }
+
+  ctx.own.catchUpPage = { injectStyles, renderPage, prepare, leave: () => deckModule!.dispose() };
 })();

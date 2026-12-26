@@ -1,10 +1,7 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, runScripts, sharedRuntime, unpainted } = require('./helpers/shared-page.cjs');
 const { readFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const { loaderSource } = require('./helpers/loader-source.cjs');
-const { provideFeatureContext } = require('../frontend/helpers/feature-context.cjs');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
 // Optional run against an already deployed, authorised Jellyfin test server:
 // JE_PANEL_LAB_URL=http://127.0.0.1:8096 JE_PANEL_LAB_USER=admin JE_PANEL_LAB_PASSWORD=... \
 // npx playwright test -c tests/browser/playwright.config.cjs settings-panel --project=chromium --workers=1
@@ -50,23 +47,24 @@ async function setup(page) {
     expect(await page.evaluate(() => JellyfinEnhanced.showEnhancedPanel.toString())).toContain('guardBlur');
   } else {
     await page.goto('/');
-    await page.evaluate(({ loader, english }) => {
+    if (!process.env.JE_PANEL_SHOTS) await unpainted(page);
+    await runScripts(page, ['english', 'loader']);
+    await page.evaluate(() => {
+      const english = JSON.parse(window.jeSources.english);
       document.body.innerHTML = '<button id="opener">Open settings</button>';
       window.ApiClient = { getCurrentUserId: () => 'user-a', getUrl: x => x, ajax: async () => null };
       const ui = { buildPanelHtml: () => '<div class="panel-header"><h2 id="jePanelTitle">Settings</h2><button id="closeSettingsPanel">Close</button></div>' };
       for (const name of ['wireShortcutEditor', 'wireSettingsListeners', 'wireHiddenContentListeners', 'wireMiscSettingsControls', 'wireTagGroupEditor', 'wireLanguageControls']) ui[name] = () => {};
       // The loader's translator, and a loaded settings document with its revision (as bootstrap/loader/user-config.ts
       // leaves it); the panel's refresh finds no newer document (ajax answers null) and keeps this one.
-      // eslint-disable-next-line no-eval
-      const { createTranslator } = (0, eval)(loader);
+      const { createTranslator } = window.jeSources.loader;
       window.JellyfinEnhanced = { core: { navigation: window.JellyfinEnhanced.core.navigation }, internals: { enhancedUi: ui }, pluginConfig: {}, currentSettings: {}, state: { activeShortcuts: { x: 1 } },
         userConfig: { settings: {}, shortcuts: { Shortcuts: [] }, settingsRevision: 'fixture-loaded' }, translations: english, translationsLang: 'en', IconName: {},
         t: createTranslator(() => window.JellyfinEnhanced),
         CONFIG: { HELP_PANEL_AUTOCLOSE_DELAY: 60000 }, keyListener() {}, themer: { getThemeVariables: () => ({}) } };
-    }, { loader: loaderSource(), english });
+    });
     // canopy K1: ui-kit.js publishes featureContext in production; this fixture loads the panel host without it.
-    await provideFeatureContext(page);
-    await page.addScriptTag({ path: path.join(root, 'enhanced/settingspanel/ui-panel.js') });
+    await runScripts(page, [...sharedRuntime(), 'enhanced/settingspanel/ui-panel.js']);
   }
 }
 
@@ -78,7 +76,6 @@ async function shot(page, name, testInfo) {
 }
 
 test('settings dialog keeps focus after real background clicks, late controls and a destinationless blur', async ({ page }, testInfo) => {
-  test.setTimeout(90000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && (!lab || /Jellyfin Enhanced|JellyfinEnhanced|🪼/.test(m.text()))) errors.push(m.text()); });
@@ -93,7 +90,7 @@ test('settings dialog keeps focus after real background clicks, late controls an
   await page.evaluate(() => JellyfinEnhanced.showEnhancedPanel());
   const inside = page.locator('#closeSettingsPanel');
   await inside.focus();
-  // Coordinate clicks are required: locator.click correctly refuses to click inert content.
+  // Coordinate clicks are required: locator.click correctly refuses to click what the panel's sheet covers.
   await page.mouse.click(4, 4);
   await expect(inside).toBeFocused();
   await shot(page, 'background-focus', testInfo);
@@ -112,15 +109,15 @@ test('settings dialog keeps focus after real background clicks, late controls an
   await expect(inside).toBeFocused();
   await inside.click();
   await expect(page.locator('#jellyfin-enhanced-panel')).toHaveCount(0);
-  await expect(page.locator('#panel-background-probe')).not.toHaveAttribute('inert');
+  await expect(page.locator('#panel-background-probe')).not.toHaveAttribute('aria-hidden');
   await page.locator('#panel-late-probe').click();
   expect(await page.evaluate(() => window.lateActivated)).toBe(true);
   expect(errors, 'JE console/page errors').toEqual([]);
 });
 
 
-test('settings dialog tears down on pushState, back and forward', async ({ page }, testInfo) => {
-  test.setTimeout(90000);
+// The history is the engine's; the panel's phone layout is the test above.
+test('settings dialog tears down on pushState, back and forward', { tag: '@desktop-only' }, async ({ page }, testInfo) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && (!lab || /Jellyfin Enhanced|JellyfinEnhanced|🪼/.test(m.text()))) errors.push(m.text()); });
@@ -129,15 +126,15 @@ test('settings dialog tears down on pushState, back and forward', async ({ page 
   await page.evaluate(() => JellyfinEnhanced.showEnhancedPanel());
   await page.evaluate(() => history.pushState({}, '', '#/home?panel-regression=1'));
   await expect(panel).toHaveCount(0);
-  await expect(page.locator('body > [inert]')).toHaveCount(0);
+  await expect(page.locator('body > [aria-hidden], #jePanelSheet')).toHaveCount(0);
   await page.evaluate(() => JellyfinEnhanced.showEnhancedPanel());
   await page.goBack();
   await expect(panel).toHaveCount(0);
-  await expect(page.locator('body > [inert]')).toHaveCount(0);
+  await expect(page.locator('body > [aria-hidden], #jePanelSheet')).toHaveCount(0);
   await page.evaluate(() => JellyfinEnhanced.showEnhancedPanel());
   await page.goForward();
   await expect(panel).toHaveCount(0);
-  await expect(page.locator('body > [inert]')).toHaveCount(0);
+  await expect(page.locator('body > [aria-hidden], #jePanelSheet')).toHaveCount(0);
   await shot(page, 'navigation-released', testInfo);
   expect(errors, 'JE console/page errors').toEqual([]);
 });

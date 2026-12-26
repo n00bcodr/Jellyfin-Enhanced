@@ -14,8 +14,7 @@ export function installState(JE: SettingsBridge): void {
     JE.state = JE.state || {
         activeShortcuts: {},
         // { itemId, surface: 'continuewatching'|'nextup'|null, ts } captured on a menu trigger.
-        removeContext: null,
-        pauseScreenClickTimer: null
+        removeContext: null
     };
 
     /** Shortcut combo for a keydown, e.g. "Ctrl+Shift+A". Shift is dropped for shifted symbols ("+", not "Shift++"). */

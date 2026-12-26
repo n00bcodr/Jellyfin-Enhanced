@@ -1,8 +1,9 @@
 /** Details-page release/air-date chips resolved from TMDB via the plugin proxy. */
 import { api, bridge, currentUserId, detailsContext } from './host';
-import type { DetailsFeatures, ReleaseBridge, VisitHandle } from './host';
+import type { DetailsFeatures, ReleaseBridge } from './host';
 import { lookupDetailsItem, sessionLease } from './page';
-import { decodeDetailsItem } from './wire';
+import { lookupSeriesIds } from './series-ids';
+import { field, num } from './wire';
 import type { DetailsItem } from './wire';
 import { pathSegment } from './links';
 import {
@@ -16,19 +17,11 @@ const ctx = detailsContext(JE);
 const internal: DetailsFeatures = ctx.own.features ??= {};
 
 const RELEASEDATE_CACHE_TTL = 60 * 60 * 1000; // 1 hour
-// With guards on, an answer also depends on what this user has played, and
-// nothing announces a change to that. Long enough to dedupe repeat calls.
+// With guards on, an answer also depends on what this user has played, and not
+// every change to that is heard of. Long enough to dedupe repeat calls.
 const RELEASEDATE_GUARDED_CACHE_TTL = 30 * 1000;
 const cacheTtl = () => (ctx.peer('spoilerBlur')?.hasAnyState?.() ? RELEASEDATE_GUARDED_CACHE_TTL : RELEASEDATE_CACHE_TTL);
 const releaseDateCache = new Map<string, { infos: ReleaseInfo[]; ts: number }>();
-/**
- * Lookups in flight, so a chip takes one over instead of starting another. A
- * details visit's prefetch has `visit` set and `claimed` once a chip took it
- * over; a chip's own lookup has no visit.
- */
-interface ReleaseLookup { promise: Promise<ReleaseInfo[]>; visit: VisitHandle | null; claimed: boolean; ctl: AbortController | null }
-const releaseLookups = new Map<string, ReleaseLookup>();
-
 // Spoiler Guard shapes these answers per user and per title; a lookup started
 // before a guard change compares this before it caches or draws anything.
 let guardRevision = 0;
@@ -37,7 +30,6 @@ function resetReleaseOwner(): void {
     guardRevision++;
     releaseOwner = null;
     releaseDateCache.clear();
-    dropUnclaimedLookups();
     document.querySelectorAll('.mediaInfoItem-releaseDate').forEach(chip => chip.remove());
 }
 function currentReleaseOwner(): () => boolean {
@@ -48,29 +40,24 @@ function currentReleaseOwner(): () => boolean {
     return releaseOwner;
 }
 
-function dropUnclaimedLookups(): void {
-    for (const entry of releaseLookups.values()) {
-        if (entry.visit && !entry.claimed) entry.ctl?.abort();
-    }
-    releaseLookups.clear();
-}
-/** Drops every answer on screen, cached or in flight: a guard or the user's country changed. */
+/** Drops every answer on screen, cached or in flight: a guard changed. */
 function forgetReleaseDates(): void {
     guardRevision++;
     releaseDateCache.clear();
-    dropUnclaimedLookups();
     document.querySelectorAll('.mediaInfoItem-releaseDate').forEach(chip => chip.remove());
 }
 window.addEventListener('je:spoiler-state-changed', forgetReleaseDates);
+// A guarded title was watched, or not any more: its page is drawn again and asks anew.
+let watchedRevision = 0;
+JE.core.lifecycle?.register('release-dates').addListener(window, 'je:spoiler-watched-changed', () => { watchedRevision++; releaseDateCache.clear(); });
 // A country the signed-in user picks in Elsewhere: listened for while that user is signed in.
 let regionListener: AbortController | null = null;
 function listenForRegionChange(): void {
     regionListener?.abort();
     regionListener = new AbortController();
-    window.addEventListener('je:elsewhere-region-changed', forgetReleaseDates, { signal: regionListener.signal });
+    window.addEventListener('je:elsewhere-region-changed', refreshReleaseDates, { signal: regionListener.signal });
 }
 listenForRegionChange();
-// Prefetches no chip has taken over are aborted with their visit's.
 JE.session?.onUserChange('release-dates', () => { resetReleaseOwner(); listenForRegionChange(); });
 
 const countryCode = (value: unknown): string => {
@@ -95,18 +82,14 @@ async function releaseRegion(): Promise<string> {
 class TmdbFailure extends Error {}
 /** TMDB data, null when TMDB has no such title; rejects with a TmdbFailure when the request failed. */
 function tmdbGet(path: string): Promise<unknown> {
-    const client = api();
-    const url = client.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-    return fetch(url, { headers: { Authorization: `MediaBrowser Token="${client.accessToken()}"` } })
-        .then((response): Promise<unknown> => response.ok ? response.json()
-            : response.status === 404 ? Promise.resolve(null) : Promise.reject(`API Error: ${response.status}`))
-        .catch((error: unknown) => {
-            console.error(`🪼 Jellyfin Enhanced: Release Date: TMDB request failed for ${path}`, error);
-            throw new TmdbFailure(String(error));
-        });
+    return JE.core.api.fetch(api().getUrl(`/JellyfinEnhanced/tmdb${path}`), { skipRetry: true }).catch((error: unknown) => {
+        if (num(field(error, 'status')) === 404) return null;
+        console.error(`🪼 Jellyfin Enhanced: Release Date: TMDB request failed for ${path}`, error);
+        throw new TmdbFailure(String(error));
+    });
 }
 
-async function resolveReleaseInfo(item: DetailsItem | null, userId: string | null): Promise<ReleaseInfo[]> {
+async function resolveReleaseInfo(itemId: string, item: DetailsItem | null, userId: string | null): Promise<ReleaseInfo[]> {
     const mediaType = item?.Type;
     if (!item) return [];
     if (mediaType === 'Movie') {
@@ -121,7 +104,7 @@ async function resolveReleaseInfo(item: DetailsItem | null, userId: string | nul
         // The show's TMDB id lives on the parent Series; the shared item cache
         // hands every module on the page the same fetch.
         // A series that could not be read rejects: unknown is not "no dates".
-        const seriesTmdbId = item.SeriesId ? (await lookupDetailsItem(JE.helpers, item.SeriesId, true, userId))?.ProviderIds.Tmdb : undefined;
+        const seriesTmdbId = item.SeriesId ? (await lookupSeriesIds(JE.helpers, itemId, item.SeriesId, userId))?.ProviderIds.Tmdb : undefined;
         if (!seriesTmdbId) return [];
         const show = pathSegment(seriesTmdbId);
         if (mediaType === 'Season') {
@@ -142,20 +125,26 @@ async function resolveReleaseInfo(item: DetailsItem | null, userId: string | nul
 /**
  * No dates is a valid outcome (most back-catalog items lack digital/physical
  * dates), so no chip is rendered rather than a dash. The hidden placeholder is
- * inserted synchronously so repeated observer calls dedupe against it.
+ * inserted synchronously so repeated observer calls dedupe against it. It also
+ * stays after a failed lookup: taking it out would be the change that makes the
+ * details page place its chips, and so ask, again.
  */
+const RETRY_AFTER_FAILURE = 60 * 1000;
+const failedLookups = new WeakMap<Element, number>();
 async function displayReleaseDate(itemId: string, container: HTMLElement): Promise<void> {
     const owner = currentReleaseOwner();
     const existing = container.querySelectorAll<HTMLElement>('.mediaInfoItem-releaseDate');
     if (existing.length > 0) {
-        if (existing[0]?.dataset.itemId === itemId) return;
+        const first = existing[0], failedAt = first && failedLookups.get(first);
+        // A page that is kept and shown again later may ask again after a failure.
+        if (first?.dataset.itemId === itemId && (failedAt === undefined || Date.now() - failedAt < RETRY_AFTER_FAILURE)) return;
         existing.forEach(element => element.remove());
     }
 
     const now = Date.now();
     const cached = releaseDateCache.get(itemId);
     if (cached && (now - cached.ts) < cacheTtl()) {
-        if (cached.infos.length > 0) renderReleaseDateChips(container, itemId, cached.infos);
+        container.append(...releaseDateChips(itemId, cached.infos));
         return;
     }
 
@@ -166,48 +155,31 @@ async function displayReleaseDate(itemId: string, container: HTMLElement): Promi
     container.appendChild(placeholder);
 
     const performFetch = async () => {
-        let entry: ReleaseLookup | undefined;
-        // A taken-over prefetch that fails after a user switch is not
-        // retried as the previous user; no failure is cached as "no dates".
-        const epoch = JE.session ? JE.session.getEpoch() : 0;
-        const revision = guardRevision;
-        let cutShort = false;
+        const revision = guardRevision, watchedThen = watchedRevision, room = [placeholder];
+        let painted = false;
         try {
             const userId = currentUserId();
-            const lookupNow = async () => resolveReleaseInfo(await lookupDetailsItem(JE.helpers, itemId, true, userId), userId);
-            // Take over the visit's prefetch (or a lookup in flight) instead of
-            // starting another; register this one so a later prefetch joins it.
-            entry = releaseLookups.get(itemId);
-            if (entry) entry.claimed = true;
-            else releaseLookups.set(itemId, entry = { promise: lookupNow(), visit: null, claimed: true, ctl: null });
-            const claimed = entry;
-            // A failed prefetch is never shown: look it up now instead.
-            const infos = claimed.visit
-                ? await claimed.promise.catch((error: unknown) => {
-                    if (!owner() || (JE.session && !JE.session.isCurrent(epoch))) {
-                        cutShort = true;
-                        throw error;
-                    }
-                    return lookupNow();
-                })
-                : await claimed.promise;
-            if (releaseLookups.get(itemId) === claimed) releaseLookups.delete(itemId);
-            const superseded = !owner() || revision !== guardRevision || (JE.session && !JE.session.isCurrent(epoch));
-            if (superseded) {
-                placeholder.remove();
-                return;
+            const item = await lookupDetailsItem(JE.helpers, itemId, true, userId);
+            // TMDB can take its time: room for the dates such an item has as a rule, two for a film, so that they do not wrap the row when they come.
+            placeholder.style.cssText = 'visibility: hidden; min-width: 7em;';
+            placeholder.textContent = '\u00a0';
+            if (item?.Type === 'Movie') {
+                const second = placeholder.cloneNode(true) as HTMLDivElement;
+                placeholder.after(second);
+                room.push(second);
             }
-            releaseDateCache.set(itemId, { infos, ts: now });
-            // The chips' small DOM write lands with the next frame's layout pass.
-            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-            if (!owner() || revision !== guardRevision || !placeholder.isConnected) { placeholder.remove(); return; } // navigated away while fetching
-            if (infos.length > 0) fillReleaseDateChips(placeholder, infos);
-            else placeholder.remove();
+            requestAnimationFrame(() => { painted = true; });
+            const infos = await resolveReleaseInfo(itemId, item, userId);
+            if (!owner() || revision !== guardRevision) { room.forEach(chip => { chip.remove(); }); return; }
+            if (watchedThen === watchedRevision) releaseDateCache.set(itemId, { infos, ts: now });
+            if (!placeholder.isConnected) return; // navigated away while fetching
+            fillReleaseDateChips(room, infos);
+            if (!painted) room.slice(infos.length).forEach(chip => { chip.remove(); });
         } catch (error) {
-            if (entry && releaseLookups.get(itemId) === entry) releaseLookups.delete(itemId);
-            placeholder.remove();
-            if (cutShort || !owner() || revision !== guardRevision || (JE.session && !JE.session.isCurrent(epoch))) return;
+            if (!owner() || revision !== guardRevision) { room.forEach(chip => { chip.remove(); }); return; }
+            if (!painted) room.forEach(chip => { chip.style.display = 'none'; });
             // Not cached: the next visit asks again.
+            failedLookups.set(placeholder, Date.now());
             if (!(error instanceof TmdbFailure)) console.error(`🪼 Jellyfin Enhanced: Release Date: Error fetching release info for ${itemId}:`, error);
         }
     };
@@ -244,11 +216,7 @@ function fillReleaseDateChip(chip: HTMLElement, info: ReleaseInfo): void {
     ensureReleaseDateIconFont();
     chip.classList.add(`je-release-date-${info.type}`);
     chip.title = JE.t(info.titleKey);
-    chip.style.display = 'inline-flex';
-    chip.style.alignItems = 'center';
-    chip.style.gap = '0.3em';
-    chip.style.whiteSpace = 'nowrap';
-    chip.style.margin = '0 1em 0 0 !important';
+    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 0.3em; white-space: nowrap;';
     const icon = document.createElement('span');
     icon.className = 'je-release-date-icon';
     icon.style.fontSize = 'inherit';
@@ -259,62 +227,51 @@ function fillReleaseDateChip(chip: HTMLElement, info: ReleaseInfo): void {
 }
 // Each date is its own flex sibling (like every other stat chip in this row),
 // so the row's flex-wrap breaks lines between whole chips.
-function fillReleaseDateChips(placeholder: HTMLElement, infos: ReleaseInfo[]): void {
-    const [first, ...rest] = infos;
-    if (!first) return;
-    fillReleaseDateChip(placeholder, first);
-    let anchor: HTMLElement = placeholder;
-    for (const info of rest) {
-        const chip = document.createElement('div');
-        chip.className = 'mediaInfoItem mediaInfoItem-releaseDate';
-        chip.dataset.itemId = placeholder.dataset.itemId ?? '';
+function fillReleaseDateChips(room: readonly HTMLElement[], infos: readonly ReleaseInfo[]): void {
+    let last = room[0];
+    infos.forEach((info, index) => {
+        const chip = room[index] ?? last?.cloneNode() as HTMLElement;
         fillReleaseDateChip(chip, info);
-        anchor.after(chip);
-        anchor = chip;
-    }
+        if (!chip.parentNode) last?.after(chip);
+        last = chip;
+    });
 }
-/** Cache-hit path, where there's no placeholder to fill. */
-function renderReleaseDateChips(container: HTMLElement, itemId: string, infos: ReleaseInfo[]): void {
-    for (const info of infos) {
+/** Where there's no placeholder to fill: the answer is known. */
+function releaseDateChips(itemId: string, infos: ReleaseInfo[]): HTMLElement[] {
+    return infos.map(info => {
         const chip = document.createElement('div');
         chip.className = 'mediaInfoItem mediaInfoItem-releaseDate';
         chip.dataset.itemId = itemId;
         fillReleaseDateChip(chip, info);
-        container.appendChild(chip);
-    }
+        return chip;
+    });
 }
 
 /**
- * Starts a details visit's release lookup before the chip is placed (the chip
- * takes it over). Nothing when a fresh answer is cached or a lookup is
- * already running. Through JE's request limiter.
+ * Asks again for what is on screen, for the country that counts now. The dates there stay until the new ones are known; what
+ * could not be asked goes, and the details page tries it once more.
  */
-function prefetchReleaseDate(itemId: string, rawItem: unknown, visit: VisitHandle): void {
-    currentReleaseOwner();
-    const cached = releaseDateCache.get(itemId);
-    if ((cached && (Date.now() - cached.ts) < cacheTtl()) || releaseLookups.has(itemId)) return;
-    const ctl = new AbortController();
-    const userId = currentUserId();
-    const item = decodeDetailsItem(rawItem);
-    const lookup = () => resolveReleaseInfo(item, userId);
-    const manager = JE.core?.api?.manager;
-    const promise = typeof manager?.withConcurrencyLimit === 'function'
-        ? manager.withConcurrencyLimit(lookup, { signal: ctl.signal })
-        : lookup();
-    // A chip that takes it over handles a failure itself.
-    promise.catch(() => {});
-    releaseLookups.set(itemId, { promise, visit, claimed: false, ctl });
+function refreshReleaseDates(): void {
+    guardRevision++;
+    releaseDateCache.clear();
+    const first = document.querySelector<HTMLElement>('#itemDetailPage:not(.hide) .mediaInfoItem-releaseDate');
+    const row = first?.parentElement, itemId = first?.dataset.itemId;
+    const shown = () => [...row?.querySelectorAll<HTMLElement>('.mediaInfoItem-releaseDate') ?? []].filter(chip => chip.dataset.itemId === itemId);
+    document.querySelectorAll('.mediaInfoItem-releaseDate').forEach(chip => { if (!row?.contains(chip)) chip.remove(); });
+    if (!itemId) return;
+    const owner = currentReleaseOwner(), revision = guardRevision, userId = currentUserId(), now = Date.now();
+    const show = (infos: ReleaseInfo[]) => {
+        const before = shown();
+        if (!owner() || revision !== guardRevision || !before.length) return;
+        before[0]?.before(...releaseDateChips(itemId, infos));
+        before.forEach(chip => { chip.remove(); });
+    };
+    void lookupDetailsItem(JE.helpers, itemId, true, userId)
+        .then(item => resolveReleaseInfo(itemId, item, userId))
+        .then(infos => {
+            if (owner() && revision === guardRevision) releaseDateCache.set(itemId, { infos, ts: now });
+            show(infos);
+        }, () => { show([]); });
 }
-
-/** Drops (aborting while queued) a visit's prefetches no chip took over. */
-function discardReleasePrefetch(visit: VisitHandle): void {
-    for (const [itemId, entry] of releaseLookups) {
-        if (entry.visit !== visit || entry.claimed) continue;
-        entry.ctl?.abort();
-        releaseLookups.delete(itemId);
-    }
-}
-
 internal.displayReleaseDate = displayReleaseDate;
-internal.prefetchReleaseDate = prefetchReleaseDate;
-internal.discardReleasePrefetch = discardReleasePrefetch;
+internal.refreshReleaseDates = refreshReleaseDates;

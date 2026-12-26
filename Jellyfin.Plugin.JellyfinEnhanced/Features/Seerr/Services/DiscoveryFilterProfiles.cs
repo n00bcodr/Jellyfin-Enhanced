@@ -40,7 +40,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
         // What a value is written with: encodeURIComponent's own characters, '%' escapes, and the ':', ',', '/' and '.'
         // the address leaves readable.
-        private static readonly Regex Value = new(@"^[A-Za-z0-9%._~:,/\-!*'()]{1,2000}$", RegexOptions.Compiled);
+        private static readonly Regex Value = new(@"^[A-Za-z0-9%._~:,/\-!*'()]{1,2000}\z", RegexOptions.Compiled);
 
         /// <summary>A user's saved profiles (<see cref="File"/>).</summary>
         public sealed class Store

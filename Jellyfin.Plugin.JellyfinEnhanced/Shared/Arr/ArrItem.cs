@@ -185,5 +185,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr {
         [JsonIgnore]
         [Newtonsoft.Json.JsonIgnore]
         public string? RootFolderPath { get; set; }
+
+        /// <summary>
+        /// Position of the instance among those configured for its <see cref="Source"/>. Names need not be unique, so
+        /// only this tells whose folder <see cref="RootFolderPath"/> is. Not serialized to clients.
+        /// </summary>
+        [JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        internal int InstancePosition { get; set; }
+
+        /// <summary>One caller's own item: what is worked out for them must not reach the shared one (<see cref="ArrReads"/>).</summary>
+        internal ArrItem Copy() => (ArrItem)MemberwiseClone();
     }
 }

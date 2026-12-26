@@ -1,5 +1,6 @@
 import { filled, idText, isRecord, list, num, record, records, str, type JsonRecord } from '../domain/json';
 import type { MediaType } from '../../host-details';
+import { dateLocale, dayMonthYear } from '../../../shared/date-locale';
 
 /** Jellyfin items carry their numbering under several names, depending on the version. */
 function firstInt(...values: unknown[]): number {
@@ -35,25 +36,27 @@ export function currentPosition(item: JsonRecord | null): { season: number | nul
     return { season: null, episode: null };
 }
 
-export interface ReportSeason { seasonNumber: number; id: string | null; episodes: Array<{ episodeNumber: number; title: string }> }
+export interface ReportSeason { seasonNumber: number; id: string | null }
+export interface ReportEpisode { episodeNumber: number; title: string }
 
 export function reportSeasons(reply: unknown): ReportSeason[] {
     return records(record(reply)?.Items)
-        .map(season => ({ seasonNumber: firstInt(season.IndexNumber, season.SeasonNumber, season.ParentIndexNumber), id: filled(season.Id), episodes: [] }))
+        .map(season => ({ seasonNumber: firstInt(season.IndexNumber, season.SeasonNumber, season.ParentIndexNumber), id: filled(season.Id) }))
         .filter(season => season.seasonNumber > 0);
 }
 
-export function reportEpisodes(reply: unknown): ReportSeason['episodes'] {
+export function reportEpisodes(reply: unknown): ReportEpisode[] {
+    // (One without a number of its own cannot be named to Seerr.)
     return records(record(reply)?.Items).map(episode => ({
-        episodeNumber: firstInt(episode.IndexNumber, episode.ParentIndexNumber, episode.Index),
+        episodeNumber: firstInt(episode.IndexNumber, episode.Index),
         title: filled(episode.Name) ?? filled(episode.Title) ?? '',
-    }));
+    })).filter(episode => episode.episodeNumber > 0);
 }
 
 /** A numbered stand-in when the server has no season list to offer. */
 export function inferredSeasons(item: JsonRecord | null): ReportSeason[] {
     const count = num(item?.SeasonCount) || list(item?.Seasons).length;
-    return Array.from({ length: count }, (_, index) => ({ seasonNumber: index + 1, id: null, episodes: [] }));
+    return Array.from({ length: count }, (_, index) => ({ seasonNumber: index + 1, id: null }));
 }
 
 /** The backdrop to show, from the item or from a parent it inherited one from. */
@@ -84,22 +87,20 @@ export function isResolved(status: unknown): boolean {
     return String(status) === '2' || String(status).toLowerCase() === 'resolved';
 }
 
-/** Who a person is in Seerr, by the first name it has for them. */
+/** Who a person is in Seerr, by the first name it has for them; never the e-mail address. */
 export function personName(person: unknown): string {
     const user = record(person);
-    return filled(user?.jellyfinUsername) ?? filled(user?.displayName) ?? filled(user?.username) ?? filled(user?.email) ?? '';
+    return filled(user?.jellyfinUsername) ?? filled(user?.displayName) ?? filled(user?.username) ?? '';
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** 04-Mar-2026 7:15 PM, in the viewer's time zone. */
+/** 04-Mar-2026 7:15 PM, in the viewer's language and time zone. */
 export function issueDate(value: unknown): string {
     const text = filled(value);
     if (!text) return '';
     const date = new Date(text);
     if (Number.isNaN(date.getTime())) return '';
-    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return `${String(date.getDate()).padStart(2, '0')}-${MONTHS[date.getMonth()]}-${date.getFullYear()} ${time}`;
+    const time = date.toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
+    return `${dayMonthYear(date)} ${time}`;
 }
 
 /** A TMDB id out of a URL-like field, in any of the shapes ExternalUrls has taken. */

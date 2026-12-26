@@ -105,7 +105,7 @@ public class CoreTagItemLooksTests
         controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
         using (var anonymous = JsonDocument.Parse(JsonSerializer.Serialize(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value)))
         {
-            Assert.Equal(JsonValueKind.Null, anonymous.RootElement.GetProperty("TagLookItemOverrides").ValueKind);
+            Assert.False(anonymous.RootElement.TryGetProperty("TagLookItemOverrides", out _));
         }
     }
 
@@ -186,7 +186,7 @@ public class CoreTagItemLooksTests
         Assert.True(legacy.LegacyAudioFacts);
         Assert.False(current.LegacyAudioFacts);
         Assert.NotEqual(legacy.Digest, current.Digest);
-        Assert.Equal("44", PosterTagSettings.ResolverVersion);
+        Assert.Equal("45", PosterTagSettings.ResolverVersion);
         Assert.Equal("flush", legacy.EdgeSpacing);
     }
 

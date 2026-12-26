@@ -39,20 +39,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services
                     && e.SaveReason != UserDataSaveReason.UpdateUserData
                     && e.SaveReason != UserDataSaveReason.Import) return;
 
-                var cfg = JellyfinEnhanced.Instance?.Configuration;
-                if (cfg?.ActivityFeedEnabled != true || cfg.ActivityFeedShowFavorited != true) return;
-
                 var item = e.Item;
                 if (item == null || e.UserId == Guid.Empty || e.UserData == null) return;
 
-                if (e.UserData?.IsFavorite == true)
+                if (e.UserData.IsFavorite)
                 {
+                    var cfg = JellyfinEnhanced.Instance?.Configuration;
+                    if (cfg?.ActivityFeedEnabled != true || !cfg.ActivityFeedShowFavorited) return;
                     _activityService.RecordFavorited(e.UserId, item.Id);
                 }
                 else
                 {
                     // Un-favorited (or never favorited, in which case this is a
-                    // no-op remove) -- drop it from the feed if present.
+                    // no-op remove) -- drop it from the feed if present, also
+                    // while the feed is off: it would come back with the feed.
                     _activityService.RemoveFavorited(e.UserId, item.Id);
                 }
             }

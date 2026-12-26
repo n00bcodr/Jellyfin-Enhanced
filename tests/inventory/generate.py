@@ -29,6 +29,14 @@ PRODUCTION = ROOT / 'Jellyfin.Plugin.JellyfinEnhanced'
 OUTPUT = ROOT / 'tests/docs/production-inventory.json'
 
 
+def production_files():
+    """The plugin's files outside build output (obj/, bin/) and min/, whose directories are not entered."""
+    for directory, names, files in os.walk(PRODUCTION):
+        # min/ (canopy K1): generated minified twins of the js/ outputs listed here, read only by the served bundle.
+        names[:] = [name for name in names if name not in ('obj', 'bin') and (name != 'min' or directory != str(PRODUCTION))]
+        yield from (Path(directory, name) for name in files)
+
+
 def inventory():
     project = ET.parse(PRODUCTION / 'JellyfinEnhanced.csproj')
     targets = []
@@ -43,14 +51,8 @@ def inventory():
               'files': [], 'routes': [], 'configuration_properties': [],
               'storage_references': [], 'scheduled_tasks': [], 'locales': []}
     # as_posix key: Path ordering is case-insensitive on Windows, so sort by string for identical output everywhere
-    for path in sorted(PRODUCTION.rglob('*'), key=lambda p: p.relative_to(ROOT).as_posix()):
-        if not path.is_file() or any(part in ('obj', 'bin') for part in path.relative_to(PRODUCTION).parts):
-            continue
-        # min/ (canopy K1): generated minified twins of the js/ outputs listed here, read only by the served bundle.
-        if path.relative_to(PRODUCTION).parts[0] == 'min':
-            continue
-        relative = path.relative_to(ROOT).as_posix()
-        if path.suffix not in ('.cs', '.js', '.html', '.css', '.json'):
+    for relative, path in sorted((p.relative_to(ROOT).as_posix(), p) for p in production_files()):
+        if path.suffix not in ('.cs', '.js', '.html', '.css', '.json') or not path.is_file():
             continue
         text = path.read_text(encoding='utf-8-sig')
         category = path.relative_to(PRODUCTION).parts[0]
@@ -59,16 +61,16 @@ def inventory():
         # public class named *Controller: a partial without a base list and a class deriving from a shared base
         # (JeControllerBase) count too. A base class whose name does not end in Controller contributes nothing.
         controllers = [(declaration.start(), next(iter(re.findall(r'\[Route\("([^"\n]*)"\)\]', declaration[1])), 'JellyfinEnhanced'))
-                       for declaration in re.finditer(r'((?:\[[^\n]+\]\s*)*)public\s+(?:sealed\s+|partial\s+)*class\s+\w+Controller\b', text)] if path.suffix == '.cs' else []
+                       for declaration in re.finditer(r'((?:\[[^\n]+\]\s*)*)public\s+(?:sealed\s+|partial\s+)*class\s+\w+Controller\b', text)] if path.suffix == '.cs' and re.search(r'class\s+\w+Controller\b', text) else []
         if controllers:
             # Each action's template is relative to its controller's class-level [Route];
-            # a controller without one falls back to JellyfinEnhanced.
-            for match in re.finditer(r'\[Http(Get|Post|Put|Delete|Patch|Head|Options)\("([^"\n]*)"\)\]', text):
+            # a controller without one falls back to JellyfinEnhanced. A bare [HttpPost] maps to the class route itself.
+            for match in re.finditer(r'\[Http(Get|Post|Put|Delete|Patch|Head|Options)(?:\("([^"\n]*)"\))?\]', text):
                 tail = text[match.end():]
                 method = re.search(r'\bpublic\s+(?:async\s+)?[^\n]+?\s+(\w+)\s*\(', tail)
                 attributes = tail[:method.start()] if method else ''
                 prefix = next((route for start, route in reversed(controllers) if start < match.start()), 'JellyfinEnhanced')
-                result['routes'].append({'verb': match[1].upper(), 'path': '/' + prefix.strip('/') + '/' + match[2],
+                result['routes'].append({'verb': match[1].upper(), 'path': '/' + prefix.strip('/') + ('/' + match[2] if match[2] else ''),
                                          'method': method[1] if method else None, 'file': relative,
                                          'following_attributes': re.findall(r'\[([^\n]+)\]', attributes)})
         if category == 'Configuration' and path.suffix == '.cs':
@@ -85,7 +87,7 @@ def inventory():
             literals = sorted({match[1] for match in re.finditer(r'''["']([^"'\n]{1,180}\.(?:json|xml|db|sqlite))["']''', text)})
             result['storage_references'].extend({'literal': literal, 'file': relative} for literal in literals)
         # Any plugin class implementing IScheduledTask, wherever it lives (Features/Platform/Services/StartupService.cs too).
-        if path.suffix == '.cs':
+        if path.suffix == '.cs' and 'IScheduledTask' in text:
             for task in re.finditer(r'\bclass\s+(\w+)[^{;]*?:[^{;]*?\bIScheduledTask\b', text):
                 result['scheduled_tasks'].append({'file': relative, 'class': task[1],
                     'key': next(iter(re.findall(r'\bKey\s*=>\s*"([^"]+)"', text)), None)})

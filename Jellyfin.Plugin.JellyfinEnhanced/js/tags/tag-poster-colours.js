@@ -586,6 +586,7 @@
         const data = ctx.getImageData(0, 0, w, h).data;
         return dominant(data, w, h);
       } catch (err) {
+        canvas = null;
         return failure(job, err);
       } finally {
         if (bitmap)

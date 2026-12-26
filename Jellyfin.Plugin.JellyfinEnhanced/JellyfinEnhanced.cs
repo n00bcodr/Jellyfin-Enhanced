@@ -4,6 +4,7 @@ global using JSortOrder = Jellyfin.Database.Implementations.Enums.SortOrder;
 
 using System.Globalization;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Plugins;
@@ -47,6 +48,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             _logger = logger;
             _analyticsReportingService = analyticsReportingService;
             _logger.Info($"{PluginName} v{Version} initialized. Plugin logs will be written to: {_logger.CurrentLogFilePath}");
+            LoadStoredConfiguration();
+            Shared.Library.LargeReadLog.Start(_logger);
+            ConfigurationChanged += DropServiceAnswers;
 
             var isStale = hostCompatibility.IsStale;
             if (hostCompatibility.IsHostUnsupported)
@@ -62,13 +66,84 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 _logger.Warning($"STALE PLUGIN BUILD: {hostCompatibility.GetCompatibilityMessage(isStale)}");
             }
 
-            // Set the User-Agent used by every Seerr/TMDB outbound HTTP call.
+            // Set the User-Agent used by every outbound HTTP call to Seerr and to the icon and style sheet hosts.
             // Cloudflare's Browser Integrity Check / Bot Fight Mode flags
-            // empty UA as bot �            Shared.Seerr.SeerrHttpHelper.UserAgent = $"JellyfinEnhanced/{Version}";
+            // empty UA as bot traffic.
+            Shared.Seerr.SeerrHttpHelper.UserAgent = $"JellyfinEnhanced/{Version}";
             CleanupOldScript();
             CheckPluginPages(applicationPaths, serverConfigurationManager, 1);
             BackfillMissingDefaultShortcuts();
             BackfillCustomTagRuleKey();
+        }
+
+        /// <summary>
+        /// Reads the stored configuration before anything asks for it. Jellyfin answers a file it cannot read (a slip in
+        /// an edit by hand, a write cut off by a power loss) by writing the defaults over it without a word, so such a
+        /// file is copied to <c>.corrupt-{ts}</c> beside it first.
+        /// </summary>
+        private void LoadStoredConfiguration()
+        {
+            var path = ConfigurationFilePath;
+            if (!File.Exists(path)) return;
+            KeepKeysFromOtherAccounts();
+            try
+            {
+                var stored = (PluginConfiguration)XmlSerializer.DeserializeFromFile(typeof(PluginConfiguration), path)!;
+                DropPreparedShortcuts(stored);
+                Configuration = stored;
+            }
+            catch (Exception ex)
+            {
+                var aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+                var reason = ex.InnerException?.Message ?? ex.Message;
+                try
+                {
+                    File.Copy(path, aside);
+                    OwnerOnlyFile.Tighten(aside);
+                    _logger.Error($"The settings in {path} could not be read ({reason}), so the default settings are used. The file was kept as {aside}: correct it, put it back under its own name while Jellyfin is stopped, and start Jellyfin.");
+                }
+                catch (Exception copyError)
+                {
+                    _logger.Error($"The settings in {path} could not be read ({reason}), so the default settings are used. The file could not be kept either: {copyError.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// The settings file has the keys of every service in it, and Jellyfin makes it for all accounts of the machine to
+        /// read. So have the copies kept of a damaged one.
+        /// </summary>
+        private void KeepKeysFromOtherAccounts()
+        {
+            void Failed(string problem) => _logger.Warning($"The settings with the keys of your services ({ConfigurationFilePath}) can be read by other accounts of this machine, and that could not be changed: {problem}");
+            OwnerOnlyFile.Tighten(ConfigurationFilePath, Failed);
+            OwnerOnlyFile.TightenAll(Path.GetDirectoryName(ConfigurationFilePath)!, Path.GetFileName(ConfigurationFilePath) + ".corrupt-*", Failed);
+        }
+
+        /// <inheritdoc />
+        public override void SaveConfiguration(PluginConfiguration config)
+        {
+            var isNew = !File.Exists(ConfigurationFilePath);
+            base.SaveConfiguration(config);
+
+            // Written in place: a file that exists keeps its rights.
+            if (isNew) KeepKeysFromOtherAccounts();
+        }
+
+        /// <summary>
+        /// The XML reader adds the file's shortcuts to the list a new configuration starts with. With the file's own behind
+        /// them, those are no duplicates that somebody stored, and no reason to write the file again at every start.
+        /// </summary>
+        private static void DropPreparedShortcuts(PluginConfiguration? stored)
+        {
+            var prepared = new PluginConfiguration().Shortcuts;
+            if (stored?.Shortcuts is not { } read || read.Count <= prepared.Count) return;
+            for (var i = 0; i < prepared.Count; i++)
+            {
+                if (read[i] is not { } first || first.Name != prepared[i].Name || first.Key != prepared[i].Key) return;
+            }
+
+            read.RemoveRange(0, prepared.Count);
         }
 
         /// <summary>
@@ -148,6 +223,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                         if (duplicatesDropped == 0 && missing.Count == 0 && malformed.Count == 0) return null;
 
                         config.Shortcuts = deduped;
+                        // Only the defaults the reader put in front were dropped: the file holds this very list already.
+                        if (originalShortcuts.Take(defaults.Count).Select(s => (s?.Name, s?.Key)).SequenceEqual(defaults.Select(d => ((string?)d.Name, (string?)d.Key)))
+                            && originalShortcuts.Skip(defaults.Count).SequenceEqual(deduped)) return null;
                         return config;
                     },
                     fullSave: false);
@@ -226,39 +304,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         // every build yields a distinct value even when the version is unchanged
         // (local dev/testing). Falls back to the bare version if the assembly
         // location can't be read (e.g. single-file hosting).
-        internal string ScriptCacheKey
-        {
-            get
-            {
-                var version = Version?.ToString() ?? "unknown";
-                try
-                {
-                    var location = typeof(JellyfinEnhanced).Assembly.Location;
-                    if (!string.IsNullOrEmpty(location) && File.Exists(location))
-                    {
-                        var ticks = new FileInfo(location).LastWriteTimeUtc.Ticks;
-                        return $"{version}-{ticks}";
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Fall through to the bare version below.
-                    _logger.Debug($"ScriptCacheKey: couldn't read assembly file metadata, using bare version: {ex.Message}");
-                }
+        // Read once, as the server starts (LivePushService): somebody can put a new DLL in place and restart later. The
+        // build that still runs would hand out its scripts under the new one's key, and browsers keep those for good.
+        internal string ScriptCacheKey => _scriptCacheKey ??= ReadScriptCacheKey();
+        private string? _scriptCacheKey;
 
-                return version;
+        private string ReadScriptCacheKey()
+        {
+            var version = Version?.ToString() ?? "unknown";
+            try
+            {
+                var location = typeof(JellyfinEnhanced).Assembly.Location;
+                if (!string.IsNullOrEmpty(location) && File.Exists(location))
+                {
+                    var ticks = new FileInfo(location).LastWriteTimeUtc.Ticks;
+                    return $"{version}-{ticks}";
+                }
             }
+            catch (Exception ex)
+            {
+                // Fall through to the bare version below.
+                _logger.Debug($"ScriptCacheKey: couldn't read assembly file metadata, using bare version: {ex.Message}");
+            }
+
+            return version;
         }
+
+        // A page can be opened while Jellyfin is still starting: it answers with 503 for the script then, and the page would
+        // stay without the plugin. The tag puts itself in anew after 1, 2, 4... up to 30 seconds, for some eight minutes, as
+        // the first script of the page nothing else can. Without > and quotation marks, for the tag is found again by a
+        // pattern (UpdateIndexHtml), and in the JavaScript of old televisions.
+        private const string AskAgain =
+            "var t=this,n=+t.getAttribute('data-try')||0;if(n<20)setTimeout(function(){var s=document.createElement('script');"
+            + "[].forEach.call(t.attributes,function(a){s.setAttribute(a.name,a.value)});s.setAttribute('data-try',n+1);"
+            + "if(t.parentNode)t.parentNode.replaceChild(s,t)},Math.min(30000,1000*Math.pow(2,n)))";
 
         // The single source of truth for the client-script tag. Consumed both by the
         // request-time injection middleware (ScriptInjectionStartupFilter) and by the
         // legacy on-disk index.html rewrite, so the two never drift. plugin.js reads
-        // the plugin/version/dev attributes off this tag.
+        // the plugin/version/dev/splash attributes off this tag. splash="off" spares every page the splash screen's script;
+        // an index.html rewritten on disk keeps saying it after the setting is changed, so the page looks at the setting too.
         internal string BuildScriptTag()
         {
             var cacheKey = ScriptCacheKey;
             var devMode = Configuration?.DevMode == true;
-            return $"<script plugin=\"{Name}\" version=\"{cacheKey}\" dev=\"{(devMode ? "true" : "false")}\" src=\"../JellyfinEnhanced/script?v={cacheKey}\" defer></script>";
+            // The readable script, which is not to be mistaken for the one a browser keeps for a year.
+            var address = devMode ? cacheKey + "-dev" : cacheKey;
+            var splash = Configuration?.EnableCustomSplashScreen == false ? " splash=\"off\"" : string.Empty;
+            return $"<script plugin=\"{Name}\" version=\"{cacheKey}\" dev=\"{(devMode ? "true" : "false")}\"{splash} src=\"../JellyfinEnhanced/script?v={address}\" onerror=\"{AskAgain}\" defer></script>";
         }
 
         public void InjectScript()
@@ -272,9 +365,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             base.OnUninstalling();
         }
 
-        // Config-save side effects: flush every Seerr-related cache (fixing a bad
-        // URL/key/blocklist must not take 10-30 minutes of cache TTL to appear
-        // fixed), and hand Server-Side Tag Cache OFF<->ON flips to the tag-cache
+        // Config-save side effects: flush every Seerr-related cache when a setting its
+        // answers came from changed (fixing a bad URL/key/blocklist must not take 10-30
+        // minutes of cache TTL to appear fixed; any other save leaves them, since the next
+        // page of every user would wait for Seerr again), and hand Server-Side Tag Cache OFF<->ON flips to the tag-cache
         // transition queue — turning it off must actually release the cache
         // memory, and turning it on must catch up on the off window right away
         // rather than serving a stale snapshot until the daily 3 AM refresh.
@@ -282,6 +376,40 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         {
             ArgumentNullException.ThrowIfNull(configuration);
             UpdateConfiguration(_ => configuration);
+        }
+
+        /// <summary>
+        /// Captures the Arr Search switches, the Sonarr and Radarr instances and their configuration generation as
+        /// one snapshot. It runs inside the configuration write lock, so a save cannot land between reading the
+        /// configuration and stamping it with a generation.
+        /// </summary>
+        internal Features.ArrSearch.Services.ArrSearchConfiguration CaptureArrSearchConfiguration()
+        {
+            lock (AnalyticsCredentialLock)
+                return Features.ArrSearch.Services.ArrInstanceConfiguration.Capture(Configuration);
+        }
+
+        // What the services' kept answers came from. Written inside the configuration write lock.
+        private string? _answersFrom;
+
+        /// <summary>
+        /// What Seerr, TMDB, Sonarr, Radarr and Shoko answered stays unless a setting they answered from changed. Subscribed
+        /// before anything else hears of a save: a page that is told of it asks at once, and must not get an answer of before.
+        /// </summary>
+        private void DropServiceAnswers(object? sender, BasePluginConfiguration saved)
+        {
+            // Inside the save: nothing here may make it fail.
+            try
+            {
+                if (saved is PluginConfiguration answering && _answersFrom == Shared.Seerr.ServiceAnswerSource.Of(answering)) return;
+                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.StatusTagsTrendingService.Invalidate();
+                Shared.Seerr.SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+                _logger.Info("Jellyfin Enhanced: Seerr, TMDB, Sonarr, Radarr or Shoko settings changed — Seerr caches cleared.");
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"Jellyfin Enhanced: failed to clear Seerr caches on config update: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -302,7 +430,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         internal bool UpdateConfiguration(Func<PluginConfiguration, BasePluginConfiguration?> build, Action<PluginConfiguration>? saved = null, bool fullSave = true)
         {
             bool tagCacheWasEnabled;
-            bool sourceRatingsWereConfigured;
+            (string? Key, bool Named) scoresBefore;
+            string librariesBefore;
+            string scenesBefore;
             bool analyticsWasEnabled;
             string awardsBefore;
             string leavingBefore;
@@ -330,17 +460,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 // unrelated config save (this method fires on every save).
                 var stored = Configuration;
                 tagCacheWasEnabled = stored.TagCacheServerMode;
-                sourceRatingsWereConfigured = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.SourceRatingsConfigured;
+                scoresBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.RatingSourceDemand(stored);
+                librariesBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ExcludedLibraries(stored);
+                scenesBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ScenesIdentity(stored);
                 analyticsWasEnabled = stored.AnalyticsEnabled;
                 awardsBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(stored);
                 leavingBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(stored);
+                _answersFrom = Shared.Seerr.ServiceAnswerSource.Of(stored);
 
                 var configuration = build(stored);
                 if (configuration == null) return false;
 
                 if (!fullSave)
                 {
+                    Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(configuration);
                     base.UpdateConfiguration(configuration);
+                    FollowAnalyticsSwitch(analyticsWasEnabled, onDisk: true);
                     if (Configuration is PluginConfiguration written) saved?.Invoke(written);
                     return true;
                 }
@@ -400,23 +535,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     _logger.Warning($"Jellyfin Enhanced: Tag Styles not saved ({styleError}); keeping the current styles.");
                 }
 
-                base.UpdateConfiguration(configuration);
+                Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(configuration);
+                // Before the switch is on for all who read it: writing it can take long, or fail.
+                if (!analyticsWasEnabled && configuration is PluginConfiguration { AnalyticsEnabled: true }) _analyticsReportingService.SwitchOnUnwritten = true;
+                var onDisk = false;
+                try
+                {
+                    base.UpdateConfiguration(configuration);
+                    onDisk = true;
+                }
+                finally
+                {
+                    // Before everything else a save brings about, which may wait for a file, and also when the
+                    // configuration could not be written: the switch has moved for all who read it.
+                    FollowAnalyticsSwitch(analyticsWasEnabled, onDisk);
+                }
+
                 if (Configuration is PluginConfiguration normalised) saved?.Invoke(normalised);
             }
             CheckPluginPages(_applicationPaths, _serverConfigurationManager, 1);
-
-            // The trending source (TMDB key, Seerr) or the switches may have changed.
-            Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.StatusTagsTrendingService.Invalidate();
-
-            try
-            {
-                Shared.Seerr.SeerrCaches.ClearAllSeerrCachesOnConfigChange();
-                _logger.Info("Jellyfin Enhanced: configuration updated — Seerr caches cleared.");
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"Jellyfin Enhanced: failed to clear Seerr caches on config update: {ex.Message}");
-            }
 
             // The transitions themselves run on a serialized background queue in
             // TagCacheService (the save request must not block behind cache work).
@@ -425,29 +562,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueServerModeTransition();
             }
 
+            // A tag type, native poster tags or the audio language sync may have
+            // been turned on (the idle cache comes back) or the last one off.
+            Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnAdminSettingsChanged();
+
             // The Logos switch, modes, region or maximum may have changed what cache entries carry.
             Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnLogoSettingsChanged();
-            Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnScenesSettingsChanged();
+            if (scenesBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ScenesIdentity(Configuration)) Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnScenesSettingsChanged();
             // Custom tag rules that match differently re-match the cache in the background.
             Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueCustomTagRefreshIfStale();
 
-            // Removing an MDBList key must also retire previously cached source scores.
-            // This waits on TagCacheService's rebuild lock, so a key change saved during
-            // a full rebuild blocks the save until it finishes (T1R-6: queue it if slow).
-            if (sourceRatingsWereConfigured != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.SourceRatingsConfigured)
-                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.RefreshRatingSourceAvailability();
+            // Removing an MDBList key also retires the scores the entries carry; a key or a named source that is new has them looked up.
+            if (Configuration != null && scoresBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.RatingSourceDemand(Configuration))
+                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueSourceRatings();
+
+            // The entries of a library that is kept out of the tag cache from now on go; those of one that is back are built.
+            if (librariesBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ExcludedLibraries(Configuration))
+                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueLibraryChange();
 
             if (awardsBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(Configuration))
             {
-                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.RefreshAwardAvailability();
-                // Turned on (or its providers changed) with nothing fetched yet: fetch now, not at the nightly run.
-                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueAwardsFirstRefresh();
+                // Turned on (or its providers changed) with nothing fetched yet: fetched now, not at the nightly run.
+                Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnAwardSettingsChanged();
             }
 
             // A new Leaving soon source (URL, key or names) is read in the background.
             if (leavingBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(Configuration))
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueLeavingRefresh();
 
+            return true;
+        }
+
+        // Runs under AnalyticsCredentialLock, so it waits for no file and no network.
+        private void FollowAnalyticsSwitch(bool wasEnabled, bool onDisk)
+        {
+            var isEnabled = Configuration?.AnalyticsEnabled == true;
             // ON->OFF: flag this install as opted out on the backend so it
             // drops out of every public view without deleting its history.
             // Queued (not bare Task.Run): a network call must never block a
@@ -458,8 +607,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // runs transitions strictly in save order, and each action
             // re-checks the CURRENT enabled state when it actually runs, so a
             // stale transition degrades to a no-op instead of undoing a newer one.
-            if (analyticsWasEnabled && Configuration?.AnalyticsEnabled != true)
+            if (wasEnabled && !isEnabled)
             {
+                _analyticsReportingService.SwitchOnUnwritten = false;
+                // Kept until the backend has it: a failed request is sent again later, after a restart too.
+                _analyticsReportingService.MarkOptOutPending();
                 QueueAnalyticsTransition("flag analytics opt-out", async () =>
                 {
                     var config = Configuration;
@@ -475,7 +627,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // hold values from before the disable, so the check can say "not
             // due" and skip sending, which would also leave opted_out=true on
             // the backend forever, since only a real report_stats call clears it.
-            if (!analyticsWasEnabled && Configuration?.AnalyticsEnabled == true)
+            if (!wasEnabled && isEnabled)
             {
                 // Consent boundary: clear pre-consent counters SYNCHRONOUSLY,
                 // before the enabled=true state is acted on by anything else.
@@ -484,12 +636,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 // queued transition and ship a previous consent window's
                 // counters with a months-old period start.
                 _analyticsReportingService.ResetCountersForConsentBoundary();
+            }
 
+            if (isEnabled && onDisk && _analyticsReportingService.SwitchOnUnwritten)
+            {
+                _analyticsReportingService.SwitchOnUnwritten = false;
+                _analyticsReportingService.ClearOptOutPending();
                 QueueAnalyticsTransition("send initial analytics report", () =>
                     _analyticsReportingService.ForceSendAsync(CancellationToken.None));
             }
-
-            return true;
         }
 
         /// <summary>
@@ -536,7 +691,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 });
             }
         }
+        // Read, changed and written as one: two at once would each write what the other did not know of.
+        private static readonly object IndexHtmlLock = new();
+
         private void CleanupOldScript()
+        {
+            lock (IndexHtmlLock) RemoveOldScript();
+        }
+
+        private void RemoveOldScript()
         {
             try
             {
@@ -554,7 +717,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 {
                     _logger.Info("Found old Jellyfin Enhanced script tag in index.html. Removing it now.");
                     content = regex.Replace(content, string.Empty);
-                    File.WriteAllText(indexPath, content);
+                    WholeFile.Replace(indexPath, content);
                     _logger.Info("Successfully removed old script tag.");
                 }
             }
@@ -563,22 +726,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 _logger.Error($"Error during cleanup of old script from index.html: {ex.Message}");
             }
         }
+
+        private static readonly object PluginPagesLock = new();
+
         private void CheckPluginPages(IApplicationPaths applicationPaths, IServerConfigurationManager serverConfigurationManager, int pluginPageConfigVersion)
         {
+            string? pluginPagesConfig = null;
             try
             {
-            string pluginPagesConfig = Path.Combine(applicationPaths.PluginConfigurationsPath, "Jellyfin.Plugin.PluginPages", "config.json");
-
-            JObject config = new JObject();
-            if (!File.Exists(pluginPagesConfig))
+            pluginPagesConfig = Path.Combine(applicationPaths.PluginConfigurationsPath, "Jellyfin.Plugin.PluginPages", "config.json");
+            // Two saves at once must not read the same file and drop each other's page.
+            lock (PluginPagesLock)
             {
-                FileInfo info = new FileInfo(pluginPagesConfig);
-                info.Directory?.Create();
-            }
-            else
-            {
-                config = JObject.Parse(File.ReadAllText(pluginPagesConfig));
-            }
+            // The file as it is, or null when there is none. One that does not parse is left alone (the catch below).
+            JObject? stored = File.Exists(pluginPagesConfig) ? JObject.Parse(File.ReadAllText(pluginPagesConfig)) : null;
+            JObject config = (JObject?)stored?.DeepClone() ?? new JObject();
 
             if (!config.ContainsKey("pages"))
             {
@@ -817,7 +979,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
             }
 
-            File.WriteAllText(pluginPagesConfig, config.ToString(Formatting.Indented));
+            // Written only for a change, and not made at all for a Plugin Pages that is not there and has no page to show.
+            var wanted = stored != null || pluginPagesAssembly != null || config.Value<JArray>("pages")!.Count > 0;
+            if (wanted && !JToken.DeepEquals(stored, config))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(pluginPagesConfig)!);
+                // Another plugin's file: it keeps the rights it has.
+                WholeFile.Replace(pluginPagesConfig, config.ToString(Formatting.Indented), madeByJellyfin: true);
+            }
 
             // Plugin Pages 3.0+ can register pages live. Older versions read config.json on restart.
             var pluginInterface = pluginPagesAssembly?.GetType("Jellyfin.Plugin.PluginPages.PluginInterface");
@@ -849,12 +1018,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
             }
             }
+            }
             catch (Exception ex)
             {
-                _logger.Error($"Error while updating Plugin Pages configuration: {ex.Message}");
+                _logger.Error($"Could not update the Plugin Pages configuration {pluginPagesConfig}: {ex.Message}");
             }
         }
         private void UpdateIndexHtml(bool inject)
+        {
+            lock (IndexHtmlLock) WriteIndexHtml(inject);
+        }
+
+        private void WriteIndexHtml(bool inject)
         {
             try
             {
@@ -891,7 +1066,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     _logger.Info($"Successfully removed the {PluginName} script from index.html during uninstall.");
                 }
 
-                File.WriteAllText(indexPath, content);
+                WholeFile.Replace(indexPath, content);
             }
             catch (Exception ex)
             {

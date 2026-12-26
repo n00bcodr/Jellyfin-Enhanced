@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
@@ -25,7 +24,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         /// <summary>Shared compact vocabulary, retaining the full label for colour identity.</summary>
         internal static string CompactLabel(string label)
         {
-            var audio = Regex.Match(label, @"^(.*) (\d+\.\d+(?:\.\d+)?)$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+            var audio = Regex.Match(label, @"^(.*) (\d+\.\d+(?:\.\d+)?)\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5));
             var key = audio.Success ? audio.Groups[1].Value : label;
             return QualityCompactLabels.Labels.TryGetValue(key, out var value)
                 ? value.Text + (audio.Success && value.KeepChannels ? " " + audio.Groups[2].Value : string.Empty)
@@ -71,6 +70,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         private const string WordStart = "(?<![A-Za-z0-9_])";
         private const string WordEnd = "(?![A-Za-z0-9_])";
         private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.Compiled;
+
+        // The detectors below are pure functions of a stream's own fields, asked once per stream, series, season and
+        // language: each remembers its answers by those fields (see PureMemo).
+        private const int MemoCapacity = 4096;
 
         /// <summary>Lowercase resolution tokens recognised in stream display titles (also the bare-WEB filename vocabulary).</summary>
         internal static readonly string[] ResolutionTokens = { "8k", "4320p", "4k", "2160p", "1440p", "1080p", "1080i", "720p", "576p", "576i", "480p", "480i", "360p", "404p", "384p", "520p" };
@@ -185,9 +188,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         internal static RangeFacts DetectRangeFacts(TagMediaStream video)
         {
             var type = (video.VideoRangeType ?? string.Empty).ToLowerInvariant();
-            if (RangeTypes.TryGetValue(type, out var known)) return known;
+            return RangeTypes.TryGetValue(type, out var known) ? known : TitleRanges.Get((type, video.VideoRange, video.DisplayTitle));
+        }
+
+        private static readonly PureMemo<(string Type, string? Coarse, string? Title), RangeFacts> TitleRanges = new(MemoCapacity, key => RangeFromTitle(key.Type, key.Coarse, key.Title));
+
+        private static RangeFacts RangeFromTitle(string type, string? videoRange, string? displayTitle)
+        {
             // An unrecognised type string still counts as a hint, after the title.
-            var title = JsText.ToLower((video.DisplayTitle ?? string.Empty) + " " + type);
+            var title = JsText.ToLower((displayTitle ?? string.Empty) + " " + type);
             // Jellyfin's DOVIInvalid says the Dolby Vision metadata is unusable: a DV word in the title cannot claim it.
             // A title naming a base layer too ("Dolby Vision HDR10") keeps it, as the structured DOVIWith… types do.
             if (type != "doviinvalid" && TitleDolbyVisionRegex.IsMatch(title))
@@ -197,7 +206,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             if (TitleHlgRegex.IsMatch(title)) return new("HLG", null, false);
             if (TitleHdrRegex.IsMatch(title)) return new("HDR", null, false);
             // Jellyfin's coarse VideoRange still says HDR or SDR when the type is unknown.
-            var coarse = (video.VideoRange ?? string.Empty).ToLowerInvariant();
+            var coarse = (videoRange ?? string.Empty).ToLowerInvariant();
             if (coarse == "hdr") return new("HDR", null, false);
             return new(null, null, TitleSdrRegex.IsMatch(title) || coarse == "sdr");
         }
@@ -290,7 +299,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         internal static List<string> DistinctValues(TagStreamData? data, string category, string? preferred, bool allSources = false, bool legacyAudio = false)
         {
             if (!allSources) data = SelectSource(data);
-            var values = legacyAudio && category == AudioInfo ? DetectDistinct(data?.Streams, legacyAudio: true) : data?.DistinctQualities ?? DetectDistinct(data?.Streams);
+            return DistinctValues(data, DistinctFacts(data, legacyAudio && category == AudioInfo), category, preferred);
+        }
+
+        /// <summary>Every track's facts, as the entry holds them or (earlier audio vocabulary, fixtures) derived from its streams.</summary>
+        internal static List<TagStreamQuality> DistinctFacts(TagStreamData? data, bool legacyAudio)
+            => legacyAudio ? DetectDistinct(data?.Streams, legacyAudio: true) : data?.DistinctQualities ?? DetectDistinct(data?.Streams);
+
+        /// <summary>The labels of one category among <paramref name="values"/> (<see cref="DistinctFacts"/> of <paramref name="data"/>), best first.</summary>
+        internal static List<string> DistinctValues(TagStreamData? data, List<TagStreamQuality> values, string category, string? preferred)
+        {
             var candidates = values.Where(value => value.Category == category).ToList();
             if (category == AudioInfo && !string.IsNullOrEmpty(preferred))
             {
@@ -418,7 +436,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
                     if (source is null) return new List<string>(0);
                     // Jellyfin's own 3D format first, else 3D release words in the file name as whole words, outside a
                     // closing release group ("3Days.To.Kill.2014.1080p.H264-MVC" is no 3D).
-                    var path = JsText.ToLower(MediaNamingTags.WithoutReleaseGroup(source.Path) ?? string.Empty);
+                    var path = Mentions(source.Path, "3d") ? JsText.ToLower(MediaNamingTags.WithoutReleaseGroup(source.Path)!) : string.Empty;
                     if (source.Is3D == true || (ContainsWord(path, "3d") && new[] { "hsbs", "fsbs", "htab", "ftab", "mvc" }.Any(word => ContainsWord(path, word))))
                     {
                         Add(qualities, "3D");
@@ -521,10 +539,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             return result;
         }
 
-        private sealed record AudioLabel(string? Value);
-        private static readonly ConditionalWeakTable<TagMediaStream, AudioLabel> LegacyAggregationAudio = new();
-        private static readonly ConditionalWeakTable<TagMediaStream, AudioLabel> AggregationAudio = new();
-
         /// <summary>Rank actual audio tracks for aggregation, retaining language fallback and each track's own channels.</summary>
         internal static string? DetectAggregationAudio(TagStreamData? data, string? preferred, bool legacyAudio = false)
         {
@@ -534,6 +548,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
 
         /// <summary>One track's own sound label: its codec with its own channels, or a bare surround layout, bed only (version 0: 7.1/5.1 buckets).</summary>
         private static string? TrackAudioLabel(TagMediaStream stream, bool legacyAudio)
+            => TrackAudioLabels.Get((stream.Codec, stream.Profile, stream.DisplayTitle, stream.ChannelLayout, stream.Channels, legacyAudio));
+
+        private static readonly PureMemo<(string? Codec, string? Profile, string? Title, string? Layout, int? Channels, bool Legacy), string?> TrackAudioLabels = new(MemoCapacity,
+            key => ReadTrackAudioLabel(new TagMediaStream { Type = "Audio", Codec = key.Codec, Profile = key.Profile, DisplayTitle = key.Title, ChannelLayout = key.Layout, Channels = key.Channels }, key.Legacy));
+
+        /// <summary>How many sound labels were read from a track's texts rather than remembered (tests).</summary>
+        internal static long TrackAudioLabelsRead => TrackAudioLabels.Computed;
+
+        private static string? ReadTrackAudioLabel(TagMediaStream stream, bool legacyAudio)
         {
             var track = new List<TagMediaStream>(1) { stream };
             var (codec, channels) = legacyAudio ? TruthfulLegacyAudio(DetectAudioCodec(track, true), DetectChannels(track), track) : (DetectAudioCodec(track), TrackChannels(stream));
@@ -596,14 +619,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             string? best = null;
             foreach (var stream in streams)
             {
-                var label = (legacyAudio ? LegacyAggregationAudio : AggregationAudio).GetValue(stream, item => new AudioLabel(TrackAudioLabel(item, legacyAudio))).Value;
+                var label = TrackAudioLabel(stream, legacyAudio);
                 if (label != null && (best == null || AggregationRank(label, AudioInfo) < AggregationRank(best, AudioInfo))) best = label;
             }
             return best;
         }
 
         /// <summary>Category priority shared by the container accumulator and native resolver; richer channels break audio ties.</summary>
-        internal static int AggregationRank(string label, string category)
+        internal static int AggregationRank(string label, string category) => AggregationRanks.Get((label, category));
+
+        private static readonly PureMemo<(string Label, string Category), int> AggregationRanks = new(MemoCapacity, key => ReadAggregationRank(key.Label, key.Category));
+
+        private static int ReadAggregationRank(string label, string category)
         {
             var order = category switch
             {
@@ -647,7 +674,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             if (edition is not null) Add(qualities, EditionPrefix + edition);
         }
 
-        private static int CategoryIndex(string label)
+        private static int CategoryIndex(string label) => CategoryIndexes.Get(label);
+
+        private static readonly PureMemo<string, int> CategoryIndexes = new(MemoCapacity, ReadCategoryIndex);
+
+        private static int ReadCategoryIndex(string label)
         {
             for (var i = 0; i < Categories.Length; i++)
                 if (Categories[i].Items.Length == 0 && label.StartsWith(Categories[i].Key + ":", StringComparison.Ordinal)) return i;
@@ -673,6 +704,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             return loose.Count > 0 ? loose : audioStreams;
         }
 
+        /// <summary>Few names hold the word at all: only those are taken apart.</summary>
+        private static bool Mentions(string? name, string word) => name?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
+
         private static IEnumerable<string?> EnumerateImaxSignals(TagStreamData data, List<TagMediaSource>? sources, List<TagMediaStream> streams)
         {
             // itemData = { Name, Path }: OriginalTitle/SortName/EditionTitle/ForcedSortName are absent.
@@ -682,7 +716,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
                 foreach (var source in sources)
                 {
                     // A release group closing the file name ("…H264-IMAX") is a name, not an IMAX claim.
-                    yield return MediaNamingTags.WithoutReleaseGroup(source?.Path);
+                    yield return Mentions(source?.Path, "imax") ? MediaNamingTags.WithoutReleaseGroup(source!.Path) : null;
                     yield return source?.Name;
                 }
             }
@@ -766,11 +800,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         private static string CodecTitle(string? title) =>
             CodecSpellingRegex.Replace(JsText.ToLower(title ?? string.Empty), m => m.Groups[1].Success ? m.Groups[1].Value + m.Groups[2].Value : m.Groups[3].Value + m.Groups[4].Value);
 
-        private static string? DetectCodec(TagMediaStream video)
+        private static string? DetectCodec(TagMediaStream video) => VideoCodecs.Get((video.Codec, video.CodecTag, video.DisplayTitle));
+
+        private static readonly PureMemo<(string? Codec, string? Tag, string? Title), string?> VideoCodecs = new(MemoCapacity, key => ReadCodec(key.Codec, key.Tag, key.Title));
+
+        private static string? ReadCodec(string? streamCodec, string? streamTag, string? title)
         {
             var needles = CurrentCodecNeedles;
-            var codec = JsText.ToLower(video.Codec ?? string.Empty);
-            var codecTag = JsText.ToLower(video.CodecTag ?? string.Empty);
+            var codec = JsText.ToLower(streamCodec ?? string.Empty);
+            var codecTag = JsText.ToLower(streamTag ?? string.Empty);
             foreach (var (needle, label) in needles)
             {
                 if (codec.Contains(needle, StringComparison.Ordinal)) return label;
@@ -783,7 +821,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
 
             // A title only names a codec as a whole word ("NAV1GATOR" is no AV1), written with or without
             // its dot or hyphen ("H.264", "VC-1", "MPEG-2").
-            var displayTitle = CodecTitle(video.DisplayTitle);
+            var displayTitle = CodecTitle(title);
             foreach (var (needle, label) in needles)
             {
                 if (ContainsWord(displayTitle, needle)) return label;
@@ -859,7 +897,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
         private static readonly (Regex Codec, string[] Labels)[] Carriers =
         {
             (new("^(?:e-?ac-?3|ddp)", Options), new[] { "Dolby Digital+", "DD+ ATMOS" }),
-            (new("^ac-?3$", Options), new[] { "Dolby Digital" }),
+            (new("^ac-?3\\z", Options), new[] { "Dolby Digital" }),
             (new("^(?:truehd|mlp)", Options), new[] { "TRUEHD", "TRUEHD ATMOS" }),
             (new("^(?:dts|dca)", Options), new[] { "DTS", "DTS-HD", "DTS-HD MA", "DTS-HD HRA", "DTS-X" }),
             (new("^flac", Options), new[] { "FLAC" }),
@@ -1013,6 +1051,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             return null;
         }
 
+        private static readonly Regex StubRegex = new(@"\.disc(?:$|\s*\|)", Options);
+
         private static string? DetectStub(TagStreamData data, List<TagMediaSource>? sources)
         {
             var signals = new List<string?>(2 + ((sources?.Count ?? 0) * 2)) { data.ItemName, data.ItemPath };
@@ -1026,7 +1066,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             }
 
             var context = JsText.ToLower(JoinNonEmpty(signals));
-            if (!Regex.IsMatch(context, @"\.disc(?:$|\s*\|)", Options)) return null;
+            if (!StubRegex.IsMatch(context)) return null;
             if (ContainsAny(context, "bluray", "blu-ray", "bdrip", "bd-rip", "bdremux")) return "BluRay";
             if (ContainsAny(context, "hddvd", "hd-dvd", "hd dvd")) return "HD DVD";
             if (context.Contains("dvd", StringComparison.Ordinal)) return "DVD";

@@ -64,7 +64,7 @@ const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const num = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
 
 /** The overview as the page reads it: unknown fields dropped, a wrong shape is an empty part. */
-export function overviewOf(value: unknown): ReclaimerrOverview {
+function overviewOf(value: unknown): ReclaimerrOverview {
     const data = isRecord(value) ? value : {};
     return {
         problems: Array.isArray(data.problems) ? data.problems.filter((p): p is string => typeof p === 'string' && p !== '') : [],
@@ -117,11 +117,11 @@ function holdText(reason: OverviewReason, p: OverviewPainter): string {
 function overviewRow(p: OverviewPainter, title: string, itemId: string | null | undefined, year: number | null | undefined, chipText: string, chipLevel: string, details: readonly string[]): HTMLElement {
     const el = document.createElement('div');
     el.className = 'je-ls-row';
-    el.innerHTML = `<div class="je-ls-name${itemId ? '' : ' plain'}"${itemId ? ' role="link" tabindex="0"' : ''} title="${p.esc(title)}">${p.esc(title)}</div>`
+    el.innerHTML = `<div class="je-ls-name${itemId ? ' focusable' : ' plain'}"${itemId ? ' role="link" tabindex="0"' : ''} title="${p.esc(title)}">${p.esc(title)}</div>`
         + (year ? `<span class="je-ls-year">(${p.esc(year)})</span>` : '')
         + `<span class="je-ls-chip ${p.esc(chipLevel)}">${p.esc(chipText)}</span>`
         + (details.length ? `<div class="je-ls-sub">${p.esc(details.join(' · '))}</div>` : '');
-    if (itemId) p.linkTo(el, itemId);
+    if (itemId) { el.dataset.key = itemId; p.linkTo(el, itemId); }
     return el;
 }
 

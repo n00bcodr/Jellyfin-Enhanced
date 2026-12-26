@@ -49,7 +49,7 @@ public sealed class IntegrationReclaimerrTests : IDisposable
     /// <summary>A fake Reclaimerr: <see cref="Routes"/> answers by "METHOD path" (query included), else <c>{}</c>.</summary>
     private sealed class Reclaimerr : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         public string Url { get; }
         public string Version { get; set; } = "0.6.15";
         public List<Hit> Seen { get; } = new();
@@ -57,13 +57,7 @@ public sealed class IntegrationReclaimerrTests : IDisposable
 
         public Reclaimerr()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            Url = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Url + "/");
-            _listener.Start();
+            (_listener, Url) = Loopback.Listen();
             _ = Task.Run(async () =>
             {
                 while (true)
@@ -96,7 +90,7 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         public void Dispose() => _listener.Close();
     }
 
-    private (ReclaimerrActions Actions, LeavingSoonService Leaving) Setup(Reclaimerr server, bool requests = true)
+    private (ReclaimerrActions Actions, LeavingSoonService Leaving) Setup(Reclaimerr server, bool requests = true, UnansweredRequests? slow = null)
     {
         var config = _f.Plugin.Configuration;
         config.ReclaimerrEnabled = true;
@@ -108,12 +102,12 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         config.ReclaimerrUserHeader = "Remote-User";
         var services = new ServiceCollection();
         LeavingSoonService.AddHttpClient(services);
-        var clients = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
-        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon-" + Guid.NewGuid().ToString("N") + ".json"), _library.Object, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5), Now = () => Fixed };
+        var clients = slow?.Clients ?? services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon-" + Guid.NewGuid().ToString("N") + ".json"), _library.Object, _f.Core.Logger) { Timeout = Until.Hang, Now = () => Fixed };
         // No Leaving soon service in the tag cache: an action's queued publish would otherwise write into the fixture's folder
         // while it is deleted (these tests read the facts from the Leaving soon service itself).
         var cache = new TagCacheService(_library.Object, _f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _f.Core.Logger, new MatroskaLanguageCache(_f.Core.Paths.Object, _f.Core.Logger));
-        return (new ReclaimerrActions(clients, leaving, cache, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5), Now = () => Fixed }, leaving);
+        return (new ReclaimerrActions(clients, leaving, cache, _f.Core.Logger) { Timeout = Until.Hang, Now = () => Fixed }, leaving);
     }
 
     private PluginConfiguration Config => _f.Plugin.Configuration;
@@ -243,10 +237,10 @@ public sealed class IntegrationReclaimerrTests : IDisposable
 
         Assert.Null(leaving.Status(Config).LastError);
         long Day(int d) => new DateTimeOffset(2026, 12, d, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
-        Assert.Equal((Day(1), 4, false, 5_000_000_000L), (leaving.Get(film.Id, Config)!.DeleteAt, leaving.CollectionOf(film.Id, Config), leaving.IsVersionOnly(film.Id, Config), leaving.SizeOf(film.Id, Config)));
-        // One version of a merged movie: the version's own item and the movie the library shows, both as one version, with that copy's size.
-        Assert.Equal((Day(2), 5, true, 3_221_225_472L), (leaving.Get(uhd.Id, Config)!.DeleteAt, leaving.CollectionOf(uhd.Id, Config), leaving.IsVersionOnly(uhd.Id, Config), leaving.SizeOf(uhd.Id, Config)));
-        Assert.Equal((Day(2), 5, true, 3_221_225_472L), (leaving.Get(merged.Id, Config)!.DeleteAt, leaving.CollectionOf(merged.Id, Config), leaving.IsVersionOnly(merged.Id, Config), leaving.SizeOf(merged.Id, Config)));
+        Assert.Equal((Day(1), 4), (leaving.Get(film.Id, Config)!.DeleteAt, leaving.CollectionOf(film.Id, Config)));
+        // One version of a merged movie: the version's own item and the movie the library shows.
+        Assert.Equal((Day(2), 5), (leaving.Get(uhd.Id, Config)!.DeleteAt, leaving.CollectionOf(uhd.Id, Config)));
+        Assert.Equal((Day(2), 5), (leaving.Get(merged.Id, Config)!.DeleteAt, leaving.CollectionOf(merged.Id, Config)));
         Assert.Equal((Day(3), 6), (leaving.Get(show.Id, Config)!.DeleteAt, leaving.CollectionOf(show.Id, Config)));
         // A schedule (manual or an approved request's) is listed by its id negated; a blocked one waits for an administrator.
         Assert.Equal((Day(5), -11), (leaving.Get(scheduled.Id, Config)!.DeleteAt, leaving.CollectionOf(scheduled.Id, Config)));
@@ -260,7 +254,8 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         Assert.Equal(6, listed.Count);
         Assert.Contains(merged.Id, listed);
         Assert.DoesNotContain(uhd.Id, listed);
-        Assert.Null(leaving.SizeOf(scheduled.Id, Config));
+        var sizes = leaving.Listed(Config, _ => true).ToDictionary(t => t.ItemId, t => t.Size);
+        Assert.Equal((6, 5_000_000_000L, 3_221_225_472L, null), (sizes.Count, sizes[film.Id], sizes[merged.Id], sizes[scheduled.Id]));
     }
 
     [Fact]
@@ -806,19 +801,28 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         }, issues);
     }
 
-    [Fact]
-    public async Task A_Reclaimerr_that_stops_answering_mid_audit_is_said_once_instead_of_timing_out_per_user()
+    // It runs into the check's own time, or everybody is told at once that nothing answers there (SilentServiceHandler).
+    [Theory]
+    [InlineData(false)][InlineData(true)]
+    public async Task A_Reclaimerr_that_stops_answering_mid_audit_is_said_once_instead_of_timing_out_per_user(bool foundOut)
     {
         var a = Guid.NewGuid(); var b = Guid.NewGuid();
         using var server = new Reclaimerr();
         server.Answer("GET /api/v1", "{\"granted_scopes\":[\"candidates:manage\",\"scheduled_deletions:manage\",\"delete_requests:manage\",\"media:read\",\"users:manage\"]}");
         server.Answer("GET /api/v1/users?limit=1000&offset=0", AuditUsers(("a_user", a, true), ("b_user", b, true)));
-        server.Routes["GET /api/account/me"] = _ => { Thread.Sleep(1500); return (200, "{\"role\":\"user\",\"permissions\":[\"request\"]}"); };
-        var (actions, _) = Setup(server);
-        actions.Timeout = TimeSpan.FromMilliseconds(500);
+        var asked = 0;
+        var slow = new UnansweredRequests { Unanswered = request => request.RequestUri!.AbsolutePath == "/api/account/me" };
+        var (actions, _) = Setup(server, slow: slow);
+        // The account check, which follows the user list, gets no answer and runs into its timeout.
+        slow.Sending = request =>
+        {
+            if (slow.Unanswered(request)) asked++;
+            if (foundOut && slow.Unanswered(request)) throw new HttpRequestException(HttpRequestError.ConnectionError, "silent", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut));
+            actions.Timeout = request.RequestUri!.AbsolutePath == "/api/v1/users" ? TimeSpan.FromMilliseconds(1) : Until.Hang;
+        };
         var result = await actions.AuditUsersAsync(Config, new List<(Guid, string, bool)> { (a, "A", false), (b, "B", false) }, CancellationToken.None);
         Assert.Contains("did not answer", Assert.Single(result.Issues));
-        Assert.Single(server.Seen, s => s.Path == "/api/account/me");
+        Assert.Equal(1, asked);
         Assert.All(result.Users, u => Assert.False(u.Checked));
     }
 
@@ -1003,13 +1007,12 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         using var slow = new Reclaimerr();
         slow.Answer("GET /api/v1", scopes);
         slow.Answer("GET /api/v1/users?limit=1000&offset=0", AuditUsers(("a_user", a, true), ("b_user", b, true)));
-        slow.Routes["GET /api/account/me"] = hit =>
-        {
-            if (hit.User == ReclaimerrActions.NoAccountName) Thread.Sleep(1500);
-            return (401, "{\"detail\":\"Not authenticated\"}");
-        };
-        var (second, _) = Setup(slow);
-        second.Timeout = TimeSpan.FromMilliseconds(500);
+        slow.Answer("GET /api/account/me", "{\"detail\":\"Not authenticated\"}", 401);
+        static bool AboutTheServer(HttpRequestMessage request) => request.Headers.Any(h => h.Value.Contains(ReclaimerrActions.NoAccountName));
+        var unanswered = new UnansweredRequests { Unanswered = AboutTheServer };
+        var (second, _) = Setup(slow, slow: unanswered);
+        // The question about the server follows the account's: only that one runs into a timeout.
+        unanswered.Sending = request => second.Timeout = request.RequestUri!.AbsolutePath == "/api/account/me" && !AboutTheServer(request) ? TimeSpan.FromMilliseconds(1) : Until.Hang;
         var quiet = await second.AuditUsersAsync(Config, users, CancellationToken.None);
         // Reclaimerr did answer the account (with a refusal): what got no answer was the question about the server, and that is what is said.
         Assert.Equal("Reclaimerr refused the trusted-proxy sign-in for an account (HTTP 401: Not authenticated) and then did not answer when asked whether it takes this server's sign-in at all, so no user's Request permission was checked. Run the audit again.", Assert.Single(quiet.Issues));
@@ -1339,7 +1342,8 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         var services = new ServiceCollection();
         LeavingSoonService.AddHttpClient(services);
         var clients = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
-        return new ReclaimerrOverview(clients, _f.Core.Logger) { Timeout = TimeSpan.FromSeconds(5), Now = () => Fixed };
+        var leaving = new LeavingSoonService(clients, Path.Combine(_f.Core.Root, "leaving-soon.json"), null, _f.Core.Logger);
+        return new ReclaimerrOverview(clients, leaving, _f.Core.Logger) { Timeout = Until.Hang, Now = () => Fixed };
     }
 
     private const string Held = "{\"id\":7,\"media_type\":\"series\",\"scope\":\"season\",\"season_number\":2,\"title\":\"Show\",\"year\":2020,\"size_bytes\":5,\"auto_delete_state\":\"blocked\",\"auto_delete_eligible_at\":\"2026-11-01T00:00:00Z\","
@@ -1443,13 +1447,13 @@ public sealed class IntegrationReclaimerrTests : IDisposable
     }
 
     [Fact]
-    public void Two_titles_with_one_name_are_kept_apart_and_a_version_only_removal_says_so()
+    public void Two_titles_with_one_name_are_kept_apart_and_the_files_of_one_are_told_together_unless_asked_for()
     {
         var rows = JsonDocument.Parse("[{\"id\":\"a\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:00:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":841}},"
             + "{\"id\":\"b\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:01:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":438631,\"movie_version_id\":7}},"
             + "{\"id\":\"c\",\"type\":\"candidate.deleted\",\"occurred_at\":\"2026-11-01T00:02:00Z\",\"actor\":{\"type\":\"system\"},\"payload\":{\"title\":\"Dune\",\"media_type\":\"movie\",\"tmdb_id\":438631,\"movie_version_id\":8}}]").RootElement.EnumerateArray();
-        var kept = ReclaimerrOverview.Distinct(ReclaimerrOverview.ParseRemoved(rows)).ToList();
-        Assert.Equal(2, kept.Count);
-        Assert.Contains(kept, k => k.VersionOnly);
+        var removed = ReclaimerrOverview.ParseRemoved(rows);
+        Assert.Equal(["c", "a"], ReclaimerrOverview.Distinct(removed, _ => null).Select(r => r.Id));
+        Assert.Equal(["c", "b", "a"], ReclaimerrOverview.Distinct(removed, r => r.FileId).Select(r => r.Id));
     }
 }

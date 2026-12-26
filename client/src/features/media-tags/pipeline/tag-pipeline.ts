@@ -1,31 +1,64 @@
 import { apiClient, hasApiClient, type TagApiClient, type TagRuntimeBridge, type UrlParams } from '../host';
 import type { PipelineApi } from './contract';
-import { createDeltaSync } from './delta-sync';
 import type { JsonRecord } from './dto';
+import { createHeldEntries } from './held-entries';
 import { createItemFacts } from './item-facts';
+import { createKeptCards } from './kept-cards';
+import { followSettings } from './live-tags';
 import { createLookFacts } from './look-facts';
 import { createQueue } from './queue';
+import { createRecentEntries } from './recent-entries';
 import { createRenderers } from './renderers';
+import { createReviewRatings } from './review-ratings';
 import { createScan } from './scan';
 import { createSeriesLookup } from './series-lookup';
-import { createServerCache } from './server-cache';
-import { createPipelineState, logPrefix, type PipelineFns } from './state';
+import { createPipelineState, logPrefix, OVERLAYS, type PipelineFns, TAGGED_ATTRIBUTES } from './state';
 
 // The pipeline modules reach the feature host (../host.ts) only through this file: they import these types from
 // here and get apiClient/hasApiClient through `deps` (feature-boundaries rule 1).
 export type { TagApiClient, TagRuntimeBridge, UrlParams };
 
+/** How often a start waits for the shared body observer, and how many times: a minute in all. */
+const START_RETRY_MS = 100;
+const MAX_POSTPONED_STARTS = 600;
+/**
+ * Among the subscribers that hear of new cards before they are painted: after Hidden Content (10), which hides
+ * cards that then get no tags.
+ */
+const BODY_PRIORITY = 5;
+
+const OVERLAY_SELECTOR = OVERLAYS.map(name => `.${name}-overlay-container`).join(', ');
+const TAGGED_SELECTOR = TAGGED_ATTRIBUTES.map(name => `[${name}]`).join(', ');
+
+/**
+ * Key identifying the page the current URL shows, for telling a page
+ * change from the search page rewriting its `query` parameter: path and
+ * hash route plus every query parameter except `query`, which only the
+ * search box uses (a details page's identity lives in `id`, a list's in
+ * `parentId`/`genreId`/..., so those still count as a change).
+ * */
+function navigationRoute(): string {
+    const url = new URL(window.location.href);
+    const [hashPath, hashQuery = ''] = url.hash.split('?');
+    const params = new URLSearchParams(hashQuery);
+    for (const [name, value] of url.searchParams) params.append(name, value);
+    params.delete('query');
+    params.sort();
+    return `${url.pathname}${hashPath}?${params}`;
+}
+
 /**
  * @file Unified tag pipeline for Jellyfin Enhanced
  * Replaces the 5 independent scan/fetch/queue loops in the tag systems with a single
- * pipeline: ONE scan → ONE batch fetch → shared first-episode/series cache → fan out to renderers.
+ * pipeline: find the cards on screen → ask the server for their items in one request → fan out to renderers.
  *
  * Each tag module (genre, language, quality, rating) registers a pure renderer function.
  * The pipeline handles all scanning, fetching, caching, and scheduling.
  *
  * The pipeline is split by concern (frontend.md §1b): state.ts holds the shared mutable state and
- * constants; item-facts, renderers, series-lookup, server-cache, delta-sync, look-facts, scan and queue are
- * `create*(s, JE, deps)` factories over that state. A call into another module goes through `deps`, which
+ * constants; scan (with scan-order) finds cards and draws them from held-entries, which asks the server and hands the
+ * last visit's to recent-entries, while kept-cards carries finished tags from a page to the next one that shows the card; queue, with series-lookup and item-facts, is the way for items the server's index
+ * does not have. Each is a `create*(s, JE, deps)` factory over that state. A call into another module goes through `deps`, which
  * createTagPipeline fills before any of them runs, so the modules never import each other.
  * @param JE - The tag runtime bridge.
  */
@@ -37,22 +70,32 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
         createItemFacts(s, JE, deps),
         createRenderers(s, JE, deps),
         createSeriesLookup(s, JE, deps),
-        createServerCache(s, JE, deps),
-        createDeltaSync(s, JE, deps),
+        createHeldEntries(s, JE, deps),
+        createRecentEntries(s, JE, deps),
+        createReviewRatings(s),
         createLookFacts(s, JE, deps),
+        createKeptCards(s, JE, deps),
         createScan(s, JE, deps),
         createQueue(s, JE, deps),
     );
 
     // ── Lifecycle ──────────────────────────────────────────────────────
 
+    /** Starts already put off because the shared body observer was not there yet. */
+    let postponedStarts = 0;
+
     /**
      * Initialize the tag pipeline: register mutation observer, navigation handler, and inject base CSS.
      * */
     function initialize(): void {
         if (!JE.helpers?.onBodyMutation) {
-            console.warn(`${logPrefix} helpers.onBodyMutation not available, retrying...`);
-            setTimeout(initialize, 100);
+            postponedStarts++;
+            if (postponedStarts > MAX_POSTPONED_STARTS) {
+                console.error(`${logPrefix} helpers.onBodyMutation never became available; tags stay off`);
+                return;
+            }
+            if (postponedStarts === 1) console.warn(`${logPrefix} helpers.onBodyMutation not available, retrying...`);
+            setTimeout(initialize, START_RETRY_MS);
             return;
         }
         if (s.pipelineStarted) return;
@@ -67,17 +110,7 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
         s.startWhenRendererRegisters = false;
         s.pipelineStarted = true;
 
-        // Register as body mutation subscriber at priority 0 (after hidden-content and prefetch).
-        // Only trigger scans when nodes were actually added to the DOM — ignore attribute
-        // changes, text changes, and hover/focus effects which cause jank if we scan on each.
-        JE.helpers.onBodyMutation('tag-pipeline', (mutations) => {
-            for (let i = 0; i < mutations.length; i++) {
-                if (mutations[i]?.addedNodes.length) {
-                    deps.scheduleScan();
-                    return;
-                }
-            }
-        }, { priority: 0 });
+        JE.helpers.onBodyMutation('tag-pipeline', deps.onPageAdditions, { priority: BODY_PRIORITY });
 
         // Cards reused in place for another item (see releaseReusedCards):
         // one attribute observer for the page, never one per card. It hears
@@ -91,9 +124,8 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
             if (observer instanceof MutationObserver) deps.adoptIdentityObserver(observer);
         }
 
-        // Also trigger on navigation
         if (JE.helpers.onNavigate) {
-            s.lastNavigationRoute = deps.navigationRoute();
+            s.lastNavigationRoute = navigationRoute();
             JE.helpers.onNavigate(() => {
                 // jellyfin-web rewrites the URL's `query` parameter on every
                 // keystroke in the search box (#/search?query=a → ?query=ab),
@@ -103,26 +135,20 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
                 // and the batch in flight for cards still on screen may as well
                 // finish. Anything else (another path, another item id) is a
                 // real page change.
-                const route = deps.navigationRoute();
+                const route = navigationRoute();
                 if (route === s.lastNavigationRoute) return;
                 s.lastNavigationRoute = route;
                 // Invalidate any in-flight batch processing (don't reset isProcessing
                 // directly — let stale batches finish naturally and discard results)
                 deps.advanceBatchGeneration();
-                s.scanGeneration++;
-                // Cancelled work is not processed: surviving/re-attached cards
-                // must be eligible for the scan scheduled below.
-                for (const entry of [...s.requestQueue, ...s.activeBatch]) s.processedCards.delete(entry.el);
                 s.firstEpisodeCache.clear();
                 s.parentSeriesCache.clear();
+                const cancelled = [...s.requestQueue, ...s.activeBatch].map(({ el }) => el);
                 s.requestQueue = [];
-                // The discarded queue must not leave a debounce behind. The
-                // next scan schedules a fresh fetch for its released cards.
+                // The discarded queue must not leave a debounce behind.
                 if (s.fetchTimer) clearTimeout(s.fetchTimer);
                 s.fetchTimer = null;
-                // Pick up any new items added since last load
-                deps.scheduleNavigationRefresh();
-                deps.scheduleScan();
+                deps.pageLeft(cancelled);
             });
         }
 
@@ -161,7 +187,7 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
                 @supports (container-type: inline-size) {
                     .je-tag-host { container-type: inline-size; }
                     html:not(.layout-mobile) .je-tag-host .quality-overlay-container { gap: calc(clamp(1px, 1.8cqw, 4px) * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
-                    html:not(.layout-mobile) .je-tag-host :is(.quality-overlay-label, .language-chip) {
+                    html:not(.layout-mobile) .je-tag-host .quality-overlay-label, html:not(.layout-mobile) .je-tag-host .language-chip {
                         font-size: calc(clamp(9px, 6.6cqw, 13.6px) * var(--je-tag-scale, 1));
                         padding: calc(clamp(0px, 0.6cqw, 2px) * var(--je-tag-scale, 1)) calc(clamp(4px, 4.2cqw, 10px) * var(--je-tag-scale, 1));
                         border-radius: calc(clamp(2px, 2.4cqw, 5px) * var(--je-tag-scale, 1));
@@ -204,17 +230,56 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
             }
         }
 
-        // Load server cache then do initial scan.
-        // Cards may have been processed during the async load (via mutation observer),
-        // so clear processedCards after load to rescan with the server cache available.
-        deps.loadServerCache().then(() => {
-            s.processedCards = new WeakSet();
-            deps.runScan();
-        });
-
+        const firstPosters = JE.loader?.firstView?.();
+        if (firstPosters) deps.holdDrawing(firstPosters);
+        start();
         console.log(`${logPrefix} Initialized`);
     }
 
+
+    /** Take in the cards on the page: drawn from the last visit where it knows them, and asked for. */
+    function start(): void {
+        deps.loadRecent();
+        deps.scanPage();
+    }
+
+    /**
+     * Forget every tag entry, here and in the browser's store, and take the tags drawn from them off the page: what
+     * they were stripped by has changed. The next scan asks for the cards on the page again.
+     * @param signedOut - Their user is gone.
+     */
+    function forgetDrawnTags(signedOut = false): void {
+        deps.dropRecent(signedOut);
+        forgetFacts();
+        clearProcessed();
+        // The markers go too: a scan skips a card that says it is tagged.
+        try {
+            document.querySelectorAll(OVERLAY_SELECTOR).forEach((el) => el.remove());
+            document.querySelectorAll(TAGGED_SELECTOR).forEach((el) => { for (const name of TAGGED_ATTRIBUTES) el.removeAttribute(name); });
+            // Pills, dots, hover copies and caption outlets carry no
+            // group wrapper class: the layout controller drops them.
+            JE.core.tagLayout?.clearAll();
+        } catch (err) {
+            console.warn(`${logPrefix} Could not clear the tags on the page:`, err);
+        }
+    }
+
+    /** Forget every tag entry and what the renderers made from one (e.g. quality's serverQualityCache). */
+    function forgetFacts(): void {
+        deps.forgetEntries();
+        for (const renderer of s.renderers.values()) {
+            try { renderer.onServerCacheRefresh?.(null); } catch (err) { console.warn(`${logPrefix} A renderer could not drop its tag data:`, err); }
+        }
+    }
+
+    /** Take every card as new, and give up what was on its way for them. */
+    function clearProcessed(): void {
+        deps.resetCards();
+        s.requestQueue = [];
+        deps.advanceBatchGeneration();
+        s.firstEpisodeCache.clear();
+        s.parentSeriesCache.clear();
+    }
 
     // ── Expose API ─────────────────────────────────────────────────────
 
@@ -223,45 +288,41 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
         initialize,
         getFirstEpisode: deps.getFirstEpisode,
         getParentSeries: deps.getParentSeries,
-        lookupServerEntries: deps.lookupServerEntries,
         rememberItemFacts: deps.rememberItemFacts,
         peekItemFacts: deps.peekItemFacts,
         itemFactsExpiry: deps.itemFactsExpiry,
         lookupItemFacts: deps.lookupItemFacts,
         peekSeasonFacts: deps.peekSeasonFacts,
         /**
-         * The caller-filtered server tag-cache entry already in memory for an
+         * The user's tag entry already in memory for an
          * item, without fetching (the status renderer reads parent facts, the
          * tag look lock reads an item's library and genres). The shared entry
          * is read-only; a memory miss is null.
          * @param itemId - Normalised item id.
          * */
-        peekServerEntry(itemId: string): JsonRecord|null { return s.serverCache?.get(itemId) || null; },
+        peekServerEntry(itemId: string): JsonRecord|null { return deps.heldEntry(itemId)?.entry ?? null; },
         /** @param name - Renderer name (e.g. 'quality'). */
         getRenderer(name: string) { return s.renderers.get(name); },
         /** The item data an item's cards are matched on by tag look rules (server entry, remembered, else fetched). */
         itemLookFacts: deps.itemLookFacts,
-        /**
-         * Every server tag-cache entry in memory (empty without one).
-         * */
-        serverEntries(): Iterable<JsonRecord> { return s.serverCache ? s.serverCache.values() : []; },
+        /** Every tag entry in memory: those of the cards seen last. */
+        serverEntries: deps.heldEntries,
         waitForServerCache: deps.waitForServerCache,
         /** End the running waitForServerCache() (it resolves false). */
         stopWaitingForServerCache() { s.serverCacheWait++; },
         /**
-         * Review rating averages that came with the server cache, once the
-         * load or refresh in flight has settled: Map<"mediaType:tmdbKey",
-         * average>, or null when the server cache (or the poster chips) is
-         * off — the user review tags then ask /reviews/ratings themselves.
+         * Review rating averages that came with the tag entries, once the
+         * requests in flight are answered: Map<"mediaType:tmdbKey",
+         * average>, or null when none came (the server's index or the poster chips are
+         * off) — the user review tags then ask /reviews/ratings themselves.
          * */
         getReviewRatings(): Promise<Map<string, number>|null> {
-            return (s.loadInFlight || s.refreshInFlight || Promise.resolve()).then(() => s.reviewRatings);
+            return deps.asksAnswered().then(() => s.reviewRatings);
         },
         /**
          * The review rating averages already at hand, without waiting.
          * */
         peekReviewRatings(): Map<string, number>|null { return s.reviewRatings; },
-        /** @returns Bumped each time the review rating averages are replaced. */
         /** @returns performance.now() when the request behind the current review averages started (0 = none). */
         getReviewRatingsRequestedAt(): number { return s.reviewRatingsRequestedAt; },
         /**
@@ -277,137 +338,58 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
          */
         onReviewRatingsChanged(listener: (changed: Set<string>|null) => void) { s.reviewRatingsListeners.add(listener); },
         // For reinitialize support
-        clearProcessed() {
-            s.processedCards = new WeakSet(); // Create fresh WeakSet so all cards get re-scanned
-            s.requestQueue = [];
-            deps.advanceBatchGeneration();
-            s.scanGeneration++; // a scan chain waiting on the stored copy would render into the old set
-            s.firstEpisodeCache.clear();
-            s.parentSeriesCache.clear();
-        },
-        // Bust the server cache so the next scan re-fetches everything through the
-        // spoiler-strip pipeline. Used after toggling Spoiler Guard so newly-eligible
-        // items lose their cached unstripped tag data.
+        clearProcessed,
         /**
-         * @param [options] - reuseStored keeps the
-         *   browser's stored copy as the source (a user switch: the incoming
-         *   user's own copy is still theirs); by default the copy is dropped
-         *   and rewritten from a full download, because its per-user strip is
-         *   what a Spoiler Guard toggle just changed.
+         * Ask for every card's tags anew, and take the ones on the page off meanwhile: this user just changed what
+         * Spoiler Guard strips from them.
          */
-        async invalidateServerCache(options?: {reuseStored?: boolean}) {
-            // Not started (no tag type enabled): no cache or overlays to replace.
+        async invalidateServerCache() {
             s.tagStripRevision = null;
+            // Not started (no tag type enabled): nothing asked for or drawn.
             if (!s.pipelineStarted) return;
-            // Hold a flag for the duration of the reload so concurrent scheduleScan()
-            // calls (from the body MutationObserver during the await) no-op instead of
-            // processing cards against the empty cache. processedCards is reset a
-            // SECOND time after load so cards partially marked during await re-scan.
-            s.isInvalidating = true;
-            try {
-                deps.dropServerCache();
-                s.tagStripRevision = null;
-                s.processedCards = new WeakSet();
-                s.requestQueue = [];
-                deps.advanceBatchGeneration();
-                s.scanGeneration++;
-                s.firstEpisodeCache.clear();
-                s.parentSeriesCache.clear();
-                // Clear each renderer's derived cache (e.g. quality's serverQualityCache)
-                // so it recomputes from the refreshed, spoiler-stripped server data.
-                for (const [, renderer] of s.renderers) {
-                    if (renderer.onServerCacheRefresh) {
-                        try { renderer.onServerCacheRefresh(null); } catch {}
-                    }
-                }
-                // Remove overlays ALREADY in the DOM and clear the per-card "tagged"
-                // markers. Without this the re-scan skips cards it considers processed,
-                // so genre/quality/rating overlays inserted BEFORE Spoiler Guard was
-                // enabled linger on unwatched-episode cards until a full page reload.
-                // Mirrors what each feature's own reinitialize does.
-                try {
-                    document.querySelectorAll(
-                        '.quality-overlay-container, .rating-overlay-container, '
-                        + '.genre-overlay-container, .language-overlay-container, '
-                        + '.age-rating-overlay-container, .status-overlay-container, .awards-overlay-container, .logo-overlay-container, .custom-overlay-container'
-                    ).forEach(function (el) { el.remove(); });
-                    document.querySelectorAll<HTMLElement>(
-                        '[data-je-quality-tagged], [data-je-rating-tagged], '
-                        + '[data-je-genre-tagged], [data-je-language-tagged], '
-                        + '[data-je-age-rating-tagged], [data-je-status-tagged], [data-je-awards-tagged], [data-je-logo-tagged], [data-je-custom-tagged]'
-                    ).forEach(function (el) {
-                        delete el.dataset.jeQualityTagged;
-                        delete el.dataset.jeRatingTagged;
-                        delete el.dataset.jeGenreTagged;
-                        delete el.dataset.jeLanguageTagged;
-                        delete el.dataset.jeAgeRatingTagged;
-                        delete el.dataset.jeStatusTagged;
-                        delete el.dataset.jeAwardsTagged;
-                        delete el.dataset.jeLogoTagged;
-                        delete el.dataset.jeCustomTagged;
-                    });
-                    // Pills, dots, hover copies and caption outlets carry no
-                    // group wrapper class: the layout controller drops them.
-                    JE.core.tagLayout?.clearAll();
-                } catch (domErr) {
-                    console.warn(`${logPrefix} overlay cleanup during invalidate failed:`, domErr);
-                }
-                const forceDownload = !options?.reuseStored;
-                if (deps.anyTagTypeEnabled()) {
-                    s.deferredLoad = null;
-                    await deps.loadServerCache({ forceDownload });
-                    s.processedCards = new WeakSet();
-                } else {
-                    // Every tag type is off: load when one is turned on (registerRenderer),
-                    // still as a fresh download if any skipped reload needed one.
-                    s.deferredLoad = { forceDownload: forceDownload || !!s.deferredLoad?.forceDownload };
-                }
-            } catch (e) {
-                console.warn(`${logPrefix} invalidateServerCache failed:`, e);
-            } finally {
-                s.isInvalidating = false;
-            }
-            try {
-                deps.runScan();
-            } catch (e) {
-                console.warn(`${logPrefix} post-invalidate scan failed:`, e);
-            }
+            forgetDrawnTags();
+            deps.scanPage();
         },
         scheduleScan: deps.scheduleScan,
+        scanIfDue: deps.scanIfDue,
+        redraw: deps.redraw,
+        askAnew: deps.askAnew,
     };
 
-    Object.assign(deps, { initialize, api });
+    Object.assign(deps, { initialize, forgetDrawnTags, api });
     JE.tagPipeline = api;
+    followSettings(JE, (anew) => {
+        s.indexOff = false;
+        if (!s.pipelineStarted) return;
+        // An entry of the server's index and the item's own tag data can differ. Each card keeps what it shows until its
+        // new tags are there: the renderers, which register again now, have every card looked at.
+        if (anew) {
+            forgetFacts();
+            s.lookFacts = null;
+            deps.outdateAll();
+        }
+        deps.loadRecent();
+    });
 
 
-    // The server tag cache is fetched per user (spoiler-stripped for that
-    // user), so it must not survive a user switch. Reset synchronously here;
-    // the full invalidate-and-reload (which also strips stale DOM overlays)
-    // runs once the new user's data is live — reloading at reset time would
-    // race the credential swap. The stored copy is per user as well: the
-    // outgoing user's is deleted when the incoming user's opens.
+    // Tag entries are one user's: they, what the store keeps of them, the tags on the page and everything on its way
+    // go before the credentials change. Cards are looked at again once the new user's settings are live (below).
     JE.session?.onUserChange('tag-pipeline', () => {
-        deps.dropServerCache();
+        forgetDrawnTags(true);
         s.tagStripRevision = null;
+        s.indexOff = false;
         // The outgoing user's remembered tag look facts; the incoming user's
         // stored copy loads (owner checked) on first use.
         s.lookFacts = null;
         s.reviewRatings = null;
+        s.reviewRevision = null;
         s.reviewRatingsRequestedAt = 0;
-        s.skipStoreThisSession = false;
-        s.perCardThisSession = false;
-        api.clearProcessed();
     });
 
     document.addEventListener('je:user-data-loaded', () => {
         // The incoming user's layout, density and hide-on-hover choice.
         JE.reinitializeTagLayout?.();
-        // The incoming user's tag types registered during the switch and
-        // already started loading their cache: don't drop it and load again.
-        const startedThisSwitch = s.loadStartedForEpoch !== null && s.loadStartedForEpoch === JE.session?.getEpoch?.();
-        s.loadStartedForEpoch = null;
-        if (startedThisSwitch) return;
-        api.invalidateServerCache({ reuseStored: true }).catch(() => {});
+        if (s.pipelineStarted) start();
     });
 
 

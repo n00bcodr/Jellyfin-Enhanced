@@ -218,8 +218,8 @@ public class CustomTagRulesTests
         {
             var series = new Series { Id = Guid.NewGuid(), Name = "Show", CommunityRating = 8, CriticRating = 90, OfficialRating = "TV-14" };
             var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
-            var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
-            var own = new Episode { Id = Guid.NewGuid(), Name = "Own", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 2, ParentIndexNumber = 1, CriticRating = 40, OfficialRating = "TV-PG" };
+            var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
+            var own = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Own", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 2, ParentIndexNumber = 1, CriticRating = 40, OfficialRating = "TV-PG" };
             library.Items.AddRange(new BaseItem[] { series, season, episode, own });
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
             cache.BuildFullCache(null, CancellationToken.None);
@@ -257,7 +257,7 @@ public class CustomTagRulesTests
             var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
             library.Items.AddRange(new BaseItem[] { series, season });
             for (var start = 1; start <= 9; start += 2)
-                library.Items.Add(new Episode { Id = Guid.NewGuid(), Name = $"E{start}", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id,
+                library.Items.Add(new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = $"E{start}", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id,
                     ParentIndexNumber = 1, IndexNumber = start, IndexNumberEnd = start + 1, DateCreated = DateTime.UtcNow.AddDays(-1), PremiereDate = DateTime.UtcNow.AddDays(-30 + start) });
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
             cache.BuildFullCache(null, CancellationToken.None);
@@ -320,8 +320,8 @@ public class CustomTagRulesTests
         BaseItem.LibraryManager = library.Mock.Object;
         try
         {
-            var first = new Movie { Id = Guid.NewGuid(), Name = "First", Genres = ["Drama"] };
-            var second = new Movie { Id = Guid.NewGuid(), Name = "Second", Genres = ["Comedy"] };
+            var first = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "First", Genres = ["Drama"] };
+            var second = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Second", Genres = ["Comedy"] };
             library.Items.AddRange(new BaseItem[] { first, second });
             var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
@@ -358,7 +358,10 @@ public class CustomTagRulesTests
             var series = new Series { Id = Guid.NewGuid(), Name = "Show", Genres = ["Drama"] };
             var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
             var own = new Season { Id = Guid.NewGuid(), Name = "Season 2", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 2, Genres = ["Documentary"] };
-            library.Items.AddRange(new BaseItem[] { series, season, own });
+            // What an episode is counts for its season only while the series says nothing.
+            var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1, Genres = ["Crime"],
+                Sources = [new() { MediaStreams = [new() { Type = MediaBrowser.Model.Entities.MediaStreamType.Video, Height = 1080 }] }] };
+            library.Items.AddRange(new BaseItem[] { series, season, own, episode });
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
             cache.BuildFullCache(null, CancellationToken.None);
             string[]? Genres(BaseItem item) => cache.TryGetEntry(item.Id, out var entry) ? entry.Genres : throw new InvalidOperationException(item.Name);
@@ -370,11 +373,12 @@ public class CustomTagRulesTests
             Assert.Equal(["Comedy"], Genres(season));
             Assert.Equal(["Documentary"], Genres(own)); // its own genres stay
 
-            // A series that had no genres gets its first: the season that showed the empty list takes them too.
+            // A series that had no genres gets its first: the season that showed its first episode's takes them too.
             series.Genres = [];
             cache.EnqueueUpdate(series.Id);
             Flush(cache);
-            Assert.Empty(Genres(season) ?? []);
+            Assert.Equal(["Crime"], Genres(season));
+            Assert.Equal(Genres(season), cache.BuildEntryOnDemand(season)!.Genres);
             series.Genres = ["Drama"];
             cache.EnqueueUpdate(series.Id);
             Flush(cache);
@@ -407,11 +411,11 @@ public class CustomTagRulesTests
         var series = new TagCacheEntry { Type = "Series", QualityEpisodeIds = ["e1", "e2"], AudioLanguages = ["en", "ja"], PartialAudioLanguages = ["en", "ja"], SubtitleLanguages = ["en", "ja"] };
         var entries = new Dictionary<string, TagCacheEntry> { ["e1"] = english, ["e2"] = japanese };
         var filter = typeof(TagCacheService).GetMethod("FilterQuality", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var filtered = (TagCacheEntry)filter.Invoke(cache, new object?[] { series, new HashSet<string> { "e1" }, entries, null, null })!;
+        var filtered = (TagCacheEntry)filter.Invoke(cache, new object?[] { series, (ItemAccess)new HashSet<string> { "e1" }, entries, null, null })!;
         Assert.Equal(["en"], filtered.AudioLanguages);
         Assert.Null(filtered.PartialAudioLanguages); // English is on every episode this user can see
         Assert.Equal(["en"], filtered.SubtitleLanguages);
-        var everyone = (TagCacheEntry)filter.Invoke(cache, new object?[] { series, new HashSet<string> { "e1", "e2" }, entries, null, null })!;
+        var everyone = (TagCacheEntry)filter.Invoke(cache, new object?[] { series, (ItemAccess)new HashSet<string> { "e1", "e2" }, entries, null, null })!;
         Assert.Same(series, everyone);
     }
 
@@ -428,7 +432,7 @@ public class CustomTagRulesTests
         {
             var series = new Series { Id = Guid.NewGuid(), Name = "Show", CommunityRating = 8, CriticRating = 90, OfficialRating = "TV-14" };
             var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
-            var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
+            var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
             library.Items.AddRange(new BaseItem[] { series, season, episode });
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
             using var native = new PosterTagDataProvider(cache, library.Mock.Object, null!, null!, null!, f.Core.Logger);
@@ -463,20 +467,24 @@ public class CustomTagRulesTests
         BaseItem.LibraryManager = library.Mock.Object;
         try
         {
-            var tagged = new Movie { Id = Guid.NewGuid(), Name = "Tagged", Tags = ["4k remaster"] };
-            var member = new Movie { Id = Guid.NewGuid(), Name = "Member" };
-            var plain = new Movie { Id = Guid.NewGuid(), Name = "Plain", Tags = ["Other"] };
+            var tagged = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Tagged", Tags = ["4k remaster"] };
+            var member = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member" };
+            var plain = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Plain", Tags = ["Other"] };
             var series = new Series { Id = Guid.NewGuid(), Name = "Show", Tags = ["4K Remaster"] };
             var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
-            var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
+            var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
             var boxSet = new BoxSet { Id = Guid.NewGuid(), Name = "Criterion", LinkedChildren = [new LinkedChild { ItemId = member.Id }] };
-            library.Items.AddRange(new BaseItem[] { tagged, member, plain, series, season, episode, boxSet });
+            // A collection kept as a folder in the library: its film is in it, not linked.
+            var inside = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Inside" };
+            var folder = new BoxSet { Id = Guid.NewGuid(), Name = "Criterion", Children = [inside] };
+            library.Items.AddRange(new BaseItem[] { tagged, member, plain, series, season, episode, boxSet, inside, folder });
 
             using var cache = new TagCacheService(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
             cache.BuildFullCache(null, CancellationToken.None);
 
             Assert.Equal(new[] { Id("tag", "4k remaster") }, TagsOf(cache, tagged));
             Assert.Equal(new[] { Id("collection", "criterion") }, TagsOf(cache, member));
+            Assert.Equal(new[] { Id("collection", "criterion") }, TagsOf(cache, inside));
             Assert.Null(TagsOf(cache, plain));
             // Seasons and episodes take their series' tags.
             foreach (var item in new BaseItem[] { series, season, episode }) Assert.Equal(new[] { Id("tag", "4k remaster") }, TagsOf(cache, item));
@@ -488,6 +496,16 @@ public class CustomTagRulesTests
             Flush(cache);
             Assert.Null(TagsOf(cache, member));
             Assert.Equal(new[] { Id("collection", "criterion") }, TagsOf(cache, plain));
+
+            // A film put into a collection that is a folder, and into a folder in it: Jellyfin need not save the collection then.
+            var group = new Folder { Id = Guid.NewGuid(), Name = "Phase 1", ParentId = folder.Id };
+            var late = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Late", ParentId = group.Id };
+            (group.Children, folder.Children) = ([late], [inside, group]);
+            library.Items.AddRange(new BaseItem[] { group, late });
+            cache.EnqueueUpdate(late.Id);
+            Flush(cache);
+            Flush(cache); // the collection it is in, queued by the first
+            Assert.Equal(new[] { Id("collection", "criterion") }, TagsOf(cache, late));
 
             // A series whose own tags change patches its seasons and episodes.
             series.Tags = [];
@@ -525,9 +543,9 @@ public class CustomTagRulesTests
         BaseItem.LibraryManager = library.Mock.Object;
         try
         {
-            var member = new Movie { Id = Guid.NewGuid(), Name = "Member", Tags = ["Signed"] };
+            var member = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member", Tags = ["Signed"] };
             var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
-            var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
+            var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
             var box = new BoxSet { Id = Guid.NewGuid(), Name = "Hidden Box", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }] };
             library.Items.AddRange(new BaseItem[] { member, series, episode, box });
             var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
@@ -560,7 +578,7 @@ public class CustomTagRulesTests
             Assert.Equal(both, cache.GetCustomTags(member, admin));
             Assert.Equal(new[] { Id("collection", "Hidden Box") }, cache.GetCustomTags(episode, admin));
             Assert.True(cache.TryGetEntry(member.Id, out var shared));
-            Assert.Equal(new[] { Id("tag", "Signed") }, cache.FilterCustomTagsForUser(shared, member.Id, viewer).CustomTags);
+            Assert.Equal(new[] { Id("tag", "Signed") }, cache.FilterForUser(shared, member.Id, viewer).CustomTags);
 
             // A delta with nothing new still reports the viewer's current revision.
             var cursor = cache.GetCacheForUser(viewer, out _, out var timestamp, out _).Values.Max(e => e.LastUpdated);
@@ -570,13 +588,13 @@ public class CustomTagRulesTests
             // Shared serialized bytes are never served across the two access sets.
             var adminItems = cache.GetShareableCacheForUser(admin, out _, out _, out _, out var shareKey);
             Assert.NotNull(shareKey);
-            cache.StoreSerializedItems(shareKey!, JsonSerializer.SerializeToUtf8Bytes(adminItems), adminItems.Count);
+            cache.StoreSerializedItems(shareKey!, TagCachePieces.Of(adminItems, JsonSerializerOptions.Default), adminItems.Count);
             Assert.False(cache.TryGetSerializedItems(viewer, out _, out _, out var sharedRevision, out _, out _, out _));
             Assert.Equal(hiddenRevision, sharedRevision);
 
             // Native posters: the pinned data (and so the poster cache identity) follows the viewer's access.
             var resolver = new SpoilerUserResolver(f.Core.Manager, library.Mock.Object, f.Core.Logger, null!);
-            using var native = new PosterTagDataProvider(cache, library.Mock.Object, new SpoilerTagDataStripper(library.Mock.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
+            using var native = new PosterTagDataProvider(cache, library.Mock.Object, SeriesProgressFake.Stripper(library.Mock.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
                 new PosterTagReviewRatings(f.Core.Manager, new PosterTagUserCache(Mock.Of<IUserManager>()), f.Core.Logger), f.Core.Logger);
             var viewerPinned = native.GetPinnedSnapshot(member.Id, viewer)!;
             var adminPinned = native.GetPinnedSnapshot(member.Id, admin)!;
@@ -600,7 +618,7 @@ public class CustomTagRulesTests
             public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
             {
                 Reading.Set();
-                Hold?.Wait(TimeSpan.FromSeconds(10));
+                Hold?.Wait(Until.Hang);
                 return [];
             }
         }
@@ -646,7 +664,7 @@ public class CustomTagRulesTests
         var other = new Held.Movie { Id = Guid.NewGuid(), Name = "Other", Tags = ["festival"], Hold = movie.Hold };
         library.Setup(l => l.GetItemById(other.Id)).Returns(other);
         var inFlight = (Task<TagCacheEntry?>)getOrBuild.Invoke(native, [other, CancellationToken.None])!;
-        Assert.True(other.Reading.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(other.Reading.Wait(Until.Hang));
         Patch(Rule("tag", "festival", "Festival"));
         movie.Hold.Set();
         Assert.Equal(new[] { Id("tag", "festival", "fixture-key") }, (await inFlight)!.CustomTags);
@@ -681,11 +699,20 @@ public class CustomTagRulesTests
         Assert.DoesNotContain(config.CustomTagRuleKey, json);
         using (var document = JsonDocument.Parse(json))
         {
-            var rules = document.RootElement.GetProperty("CustomTagRules").EnumerateArray().ToList();
-            Assert.Equal(2, rules.Count);
-            Assert.Equal(new[] { "Id", "Label", "Icon" }, rules[0].EnumerateObject().Select(p => p.Name));
-            Assert.Equal(CustomTagMatcher.For(config).Ids, rules.Select(r => r.GetProperty("Id").GetString()));
-            Assert.Equal(new[] { "Boxed", "Signed" }, rules.Select(r => r.GetProperty("Label").GetString()));
+            // Who is not signed in is not even told the labels.
+            Assert.Equal(authenticated, document.RootElement.TryGetProperty("CustomTagRules", out var named));
+            var rules = authenticated ? named.EnumerateArray().ToList() : [];
+            if (authenticated)
+            {
+                Assert.Equal(2, rules.Count);
+                Assert.Equal(new[] { "Id", "Label", "Icon" }, rules[0].EnumerateObject().Select(p => p.Name));
+                Assert.Equal(CustomTagMatcher.For(config).Ids, rules.Select(r => r.GetProperty("Id").GetString()));
+                Assert.Equal(new[] { "Boxed", "Signed" }, rules.Select(r => r.GetProperty("Label").GetString()));
+            }
+            else
+            {
+                Assert.DoesNotContain("Boxed", json);
+            }
         }
 
         var privateJson = JsonSerializer.Serialize(Assert.IsType<JsonResult>(privateController.GetPrivateConfig()).Value);
@@ -714,7 +741,7 @@ public class CustomTagRulesTests
         f.Plugin.Configuration.TagCacheServerMode = true;
         Directory.CreateDirectory(f.Core.ConfigRoot);
         var library = new Library();
-        var signed = new Movie { Id = Guid.NewGuid(), Name = "Signed", Tags = ["Signed"] };
+        var signed = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Signed", Tags = ["Signed"] };
         library.Items.Add(signed);
         TagCacheService Create() => new(library.Mock.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
         var refreshAll = typeof(TagCacheService).GetMethod("RefreshAllCustomTags", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -752,8 +779,8 @@ public class CustomTagRulesTests
         // membership, and with an unrelated rebuild in the same batch. A read before the collection
         // pass must not make the snapshot's matches count as reconciled.
         f.Plugin.Configuration.CustomTagRules = CustomTagRuleSet.Normalize(new[] { Rule("tag", "signed", "Signed copy"), Rule("collection", "Box", "Box") });
-        var boxed = new Movie { Id = Guid.NewGuid(), Name = "Boxed" };
-        var other = new Movie { Id = Guid.NewGuid(), Name = "Other" };
+        var boxed = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Boxed" };
+        var other = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Other" };
         var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new LinkedChild { ItemId = boxed.Id }] };
         var unreconciled = typeof(TagCacheService).GetField("_collectionMatchesUnreconciled", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var previous = BaseItem.LibraryManager;
@@ -796,7 +823,7 @@ public class CustomTagRulesTests
         using var reloaded = Create();
         reloaded.LoadFromDisk();
         Assert.True(reloaded.TryGetEntry(signed.Id, out _));
-        Assert.True(SpinWait.SpinUntil(() => TagsOf(reloaded, signed) == null, TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(() => TagsOf(reloaded, signed) == null, Until.Hang));
     }
 
     private static PluginConfiguration NativeConfig() => new()

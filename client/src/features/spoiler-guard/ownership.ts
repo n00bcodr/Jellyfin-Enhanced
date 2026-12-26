@@ -1,4 +1,4 @@
-import type { SpoilerHost } from './host';
+import type { SpoilerHost, SpoilerSurface } from './host';
 /** Each installed component owns its listeners and timers; state.ts alone owns policy state. */
 export function own(JE: SpoilerHost, name: string, navigation = true) {
     let controller = new AbortController();
@@ -35,4 +35,31 @@ export function own(JE: SpoilerHost, name: string, navigation = true) {
     }
     return { lease, reset, track, later, listen, dispose() { disposed = true; reset(); unregister?.(); } };
 }
-export type Ownership = ReturnType<typeof own>;
+
+/** Runs `ready` once Spoiler Guard's list is loaded and usable (`whenLoaded`, then `je:spoiler-state-changed`). */
+export function whenListReady(
+    JE: SpoilerHost,
+    internal: Pick<SpoilerSurface, 'whenLoaded' | 'isLoadOk'>,
+    owner: ReturnType<typeof own>,
+    alive: () => boolean,
+    ready: () => void,
+    settled?: () => void
+): () => void {
+    const token = owner.lease();
+    let stopped = false, unlisten: (() => void) | null = null;
+    const stop = () => { stopped = true; unlisten?.(); unlisten = null; };
+    const active = () => !stopped && token.current() && JE.pluginConfig?.SpoilerBlurEnabled === true && alive();
+    const wait = () => {
+        if (!active()) { stop(); return; }
+        settled?.();
+        unlisten ??= owner.listen(window, 'je:spoiler-state-changed', () => {
+            if (!active()) { stop(); return; }
+            if (internal.isLoadOk()) { stop(); ready(); }
+        });
+    };
+    void internal.whenLoaded().then(() => {
+        if (!active()) { stop(); return; }
+        if (internal.isLoadOk()) { stop(); ready(); } else wait();
+    }, wait);
+    return stop;
+}

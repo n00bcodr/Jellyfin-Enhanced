@@ -22,6 +22,11 @@
     return el instanceof type ? el : null;
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/features/media-tags/admin/format.ts
   var fmt = (text, params) => {
     let out = String(text);
@@ -31,7 +36,6 @@
     }
     return out;
   };
-  var escapeText = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   // client/src/features/media-tags/admin/values.ts
   function isObject(value) {
@@ -175,7 +179,7 @@
 
   // client/src/features/media-tags/admin/custom-rules-editor.ts
   var tr = fmt;
-  var trHtml = (key, params) => escapeText(String(tr(key, params)));
+  var trHtml = (key, params) => escapeHtml(tr(key, params));
   var customHtml = () => `<div id="customTagRules" class="je-ct-rules" role="table" aria-describedby="customTagRulesHelp">
                                         <div class="je-ct-row je-ct-head" role="row">
                                             <span role="columnheader">${trHtml("Match")}</span><span role="columnheader">${trHtml("Tag or collection")}</span><span role="columnheader">${trHtml("Label")}</span><span role="columnheader">${trHtml("Icon")}</span><span role="columnheader"><span class="je-ct-sr">${trHtml("Remove")}</span></span>

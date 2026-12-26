@@ -1,5 +1,7 @@
+import { isOwnAddress } from '../../core/http-url';
 import { safeExternalUrl } from './url-domain';
 import { decodeItem } from './item-domain';
+import { trimItemCache, type ItemCache } from './item-cache';
 import type { HelpersBridge, SharedCore, SharedClient } from './host';
 import { createLegacyHeaderCheck } from './header-lookup';
 import { createCustomElement } from './dom';
@@ -63,7 +65,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
     }
 
     // Shared cache for item payloads to deduplicate cross-module api().getItem calls
-    const itemCache = new Map<string, { item: Record<string, unknown> | null; ts: number; promise: Promise<Record<string, unknown> | null> | null }>();
+    const itemCache: ItemCache = new Map();
     let generation = 0;
     let scope = '';
     function identity() {
@@ -81,12 +83,14 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
     }
     const ITEM_CACHE_TTL_MS = 30000; // 30s -- long enough for batch prefetch to warm cache before tag systems scan
 
-    // Protected Seerr avatars require authenticated blob fetches because a
-    // plain <img> cannot attach Jellyfin auth headers. Keep one shared cache
-    // for the Requests page and Seerr More Info modal.
+    // A plain <img> cannot send Jellyfin's sign-in, so protected Seerr avatars are fetched and shown as blobs.
+    // One cache for the Requests page and Seerr's More Info window.
     let avatarGeneration = 0;
     const avatarObjectUrlCache = new Map<string, string>();
     const avatarFetchPromises = new Map<string, Promise<string>>();
+    // Who has no picture, and when to ask again: a list is drawn many times on a visit, and Seerr would be asked each time.
+    const avatarMissingUntil = new Map<string, number>();
+    const AVATAR_MISSING_MS = 10 * 60 * 1000;
 
     function getAvatarAuthHeaders() {
         const token = api().accessToken?.() || '';
@@ -96,17 +100,8 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
     }
 
     function isSafeAvatarUrl(url: unknown): url is string {
-        if (!url || typeof url !== 'string') return false;
-        if (url.startsWith('/') || url.startsWith('blob:')) return true;
-
-        try {
-            const parsed = new URL(url, window.location.origin);
-            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return true;
-            if (parsed.protocol === 'data:') return /^data:image\//i.test(url);
-        } catch {
-            return false;
-        }
-        return false;
+        // The server sends a path of its own for every picture (SeerrAvatarPath.cs); a picture elsewhere would tell its host who looks.
+        return !!url && typeof url === 'string' && (url.startsWith('blob:') || isOwnAddress(url));
     }
 
     async function resolveProtectedAvatarUrl(avatarUrl: string): Promise<string> {
@@ -115,11 +110,14 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         if (!isSafeAvatarUrl(avatarUrl)) return '';
         if (!avatarUrl.startsWith('/JellyfinEnhanced/proxy/avatar')) return avatarUrl;
         if (avatarObjectUrlCache.has(avatarUrl)) return avatarObjectUrlCache.get(avatarUrl) || '';
+        if ((avatarMissingUntil.get(avatarUrl) ?? 0) > Date.now()) return '';
         if (avatarFetchPromises.has(avatarUrl)) return avatarFetchPromises.get(avatarUrl) || '';
 
         const fetchPromise = Promise.resolve().then(async () => {
             try {
                 const response = await fetch(api().getUrl(avatarUrl), { headers: getAvatarAuthHeaders() });
+                if (!current() || avatarEpoch !== avatarGeneration) return '';
+                if (response.status === 404) avatarMissingUntil.set(avatarUrl, Date.now() + AVATAR_MISSING_MS);
                 if (!response.ok) return '';
                 const blob = await response.blob();
                 if (!current() || avatarEpoch !== avatarGeneration) return '';
@@ -138,7 +136,8 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
     }
 
     function hydrateAvatarImages(container: ParentNode) {
-        const avatarImgs = container.querySelectorAll<HTMLImageElement>('img.je-request-avatar[data-avatar-src]');
+        // One that is filled in stays as it is: setting its address again would load it again.
+        const avatarImgs = container.querySelectorAll<HTMLImageElement>('img.je-request-avatar[data-avatar-src]:not([src])');
         avatarImgs.forEach(async (img) => {
             const sourceUrl = img.getAttribute('data-avatar-src');
             if (!sourceUrl) {
@@ -169,6 +168,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         }
         avatarObjectUrlCache.forEach((objectUrl) => URL.revokeObjectURL(objectUrl));
         avatarObjectUrlCache.clear();
+        avatarMissingUntil.clear();
     }
 
     // Item lookups are keyed `${userId}:${itemId}` so they can't collide
@@ -176,7 +176,6 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
     // entries fetched with a token that is about to be revoked). Avatars are
     // the Seerr-linked user's own.
     JE.session?.onUserChange('helpers', invalidate);
-    window.addEventListener('beforeunload', invalidate);
 
     /**
      * Deduplicated item fetch with short TTL cache, dropped when Spoiler Guard changes
@@ -190,6 +189,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
      * @returns {Promise<object|null>}
      */
     window.addEventListener('je:spoiler-state-changed', () => { generation++; itemCache.clear(); });
+    JE.core?.lifecycle?.register('item-cache').addListener(window, 'je:spoiler-watched-changed', () => { itemCache.clear(); });
 
     async function getItemCached(itemId: string, options: {userId?: string; ttlMs?: number; forceRefresh?: boolean} = {}) {
         if (!itemId) return null;
@@ -218,6 +218,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
                 const item = decodeItem(value);
                 if (itemCache.get(key)?.promise === promise) {
                     itemCache.set(key, { item, ts: Date.now(), promise: null });
+                    trimItemCache(itemCache, ITEM_CACHE_TTL_MS);
                 }
                 return item;
             })
@@ -229,7 +230,6 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         itemCache.set(key, { item: null, ts: now, promise });
         return promise;
     }
-
 
     /**
      * Debounce a function call
@@ -402,14 +402,15 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         if (buttonsTray?.hasAttribute('data-je-header-fallback') && buttonsTray.previousElementSibling?.matches('.MuiBox-root')) {
             buttonsTray = buttonsTray.previousElementSibling;
         }
-        // Other plugins (e.g. Moonfin) can put their own button here; never host inside one.
-        const isInteractive = buttonsTray?.matches('button, a, [role="button"]');
-        if (buttonsTray && !isInteractive) {
+        // Other plugins put a button (Moonfin) or a box with a click handler of its own (the badge strip of
+        // Achievement Badges) here. Only Jellyfin's tray hosts JE's buttons: inside anything else a press on
+        // one of them would press that too.
+        if (buttonsTray?.matches('.MuiBox-root:not(button, a, [role="button"])')) {
             attachDrawerAutoClose(buttonsTray);
             return buttonsTray;
         }
 
-        // Fallback: a container we own (foreign button before the user menu, or no user menu).
+        // Fallback: a container we own (something foreign before the user menu, or no user menu).
         let container = toolbar.querySelector<HTMLElement>(':scope > .headerRight');
         if (!container) {
             container = document.createElement('div');
@@ -513,7 +514,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         sidebarNavEntries.set(id, entry);
         if (!sidebarNavSubscribed) {
             sidebarNavSubscribed = true;
-            const subscription = JE.core.dom.onBodyMutation('sidebar-nav-watcher', checkSidebarNavEntries);
+            const subscription = JE.core.dom.onBodyMutation('sidebar-nav-watcher', checkSidebarNavEntries, { outsideCards: true });
             sidebarUnsubscribe = () => subscription.unsubscribe();
         }
         return () => {
@@ -555,10 +556,11 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
      * when animation frames are suspended. The returned handle owns cleanup.
      * @param {string} id - Unique lifecycle/subscriber ID.
      * @param {string} selector - Selector for this feature's placeholders.
-     * @param {Function} callback - Reconcile the currently active placeholder.
+     * @param {Function} callback - Reconcile the currently active placeholder. With `passMatches` it is given the
+     *   NodeList this flush has just queried, current only during that call: use it before changing the page.
      * @returns {object} Lifecycle handle with teardown().
      */
-    function observeTabContainers(id: string, selector: string, callback: () => void) {
+    function observeTabContainers(id: string, selector: string, callback: (matches?: NodeListOf<Element>) => void, options?: { passMatches?: boolean }) {
         const lifecycle = JE.core.lifecycle.register(id);
         lifecycle.teardown();
         let pending = false;
@@ -568,7 +570,8 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
             if (disposed || !pending) return;
             pending = false;
             const ancestors = new Set<Element>();
-            document.querySelectorAll(selector).forEach(element => {
+            const matches = document.querySelectorAll(selector);
+            matches.forEach(element => {
                 getTabAncestors(element).forEach(ancestor => ancestors.add(ancestor));
             });
             if (ancestors.size !== observed.size || [...ancestors].some(el => !observed.has(el))) {
@@ -579,7 +582,8 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
                     observed.add(el);
                 });
             }
-            callback();
+            if (options?.passMatches) callback(matches);
+            else callback();
         };
         const schedule = () => {
             if (pending || disposed) return;
@@ -587,7 +591,7 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
             JE.core.dom.afterNextPaint(flush);
         };
         const observer = lifecycle.track(new MutationObserver(schedule));
-        lifecycle.track(JE.core.dom.onBodyMutation(id, schedule));
+        lifecycle.track(JE.core.dom.onBodyMutation(id, schedule, { outsideCards: true }));
         lifecycle.track(JE.core.navigation.onNavigate(schedule));
         lifecycle.track(() => {
             disposed = true;
@@ -670,36 +674,6 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         return a;
     }
 
-    // Icon-only buttons we inject into .itemExternalLinks (Letterboxd, Seerr,
-    // Radarr/Sonarr/Bazarr) need to match the height of Jellyfin's native
-    // text-only IMDb/TMDB/Trakt buttons there — a fixed px/em guess only fits
-    // one theme, so measure the real native button instead. Reads rendered
-    // box height, not font-size/line-height: some themes give these buttons
-    // an explicit height while zeroing out font-size/color on the label
-    // itself (rendering it some other way), which would read as 0.
-    const ownExternalLinkClasses = ['letterboxd-link', 'seerr-link', 'arr-link', 'arr-tag-link'];
-
-    /**
-     * Px content height Jellyfin's native external-link buttons (IMDb/TMDB/Trakt)
-     * currently render at, so icon-only buttons in the same row can match it.
-     * @param {number} [fallback=18] - px to use if no native button is found yet.
-     * @returns {number}
-     */
-    function getExternalLinkIconSize(fallback = 18) {
-        const container = document.querySelector('#itemDetailPage:not(.hide) .itemExternalLinks');
-        if (!container) return fallback;
-        const native = [...container.querySelectorAll('a')].find(a =>
-            !ownExternalLinkClasses.some(cls => a.classList.contains(cls))
-        );
-        if (!native) return fallback;
-        const rect = native.getBoundingClientRect();
-        const cs = getComputedStyle(native);
-        const verticalChrome = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
-            + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
-        const contentHeight = rect.height - (Number.isFinite(verticalChrome) ? verticalChrome : 0);
-        return Number.isFinite(contentHeight) && contentHeight > 0 ? contentHeight : fallback;
-    }
-
     /**
      * The Jellyfin header currently on screen: the legacy .skinHeader, or the
      * MUI app bar on Jellyfin 12 (where .skinHeader is hidden, zero height).
@@ -777,7 +751,6 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         removeCSS: (...args: Parameters<SharedCore['ui']['removeCss']>) => JE.core.ui.removeCss(...args), // (core)
         escHtml: (...args: Parameters<SharedCore['ui']['escapeHtml']>) => JE.core.ui.escapeHtml(...args), // (core)
         createExternalLink,
-        getExternalLinkIconSize,
         getHeaderElement,
         getHeaderBottom,
         isSafeAvatarUrl,
@@ -790,8 +763,4 @@ export function createHelpers(JE: HelpersBridge, api: () => SharedClient) {
         getBodySubscriberCount: () => JE.core.dom.getBodySubscriberCount(), // (core)
         isAdmin
     };
-
-    console.log('🪼 Jellyfin Enhanced: Helpers initialized successfully');
-
-
 }

@@ -1,10 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Library;
 
@@ -60,8 +60,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private readonly Logger _logger;
         private readonly PluginSecretFile _secret;
 
-        private readonly ConcurrentDictionary<Guid, string> _mintCache = new();
-        private readonly ConcurrentDictionary<Guid, string> _cookieCache = new();
+        private readonly BoundedMap<Guid, string> _mintCache = new(8192);
+        private readonly BoundedMap<Guid, string> _cookieCache = new(8192);
         private readonly object _mapLock = new();
         private Dictionary<string, Guid>? _markerMap;
         private DateTime _mapBuiltAt = DateTime.MinValue;
@@ -94,20 +94,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// </summary>
         public string MintCookie(Guid userId)
         {
-            return _cookieCache.GetOrAdd(userId, id =>
-            {
-                var bytes = HMACSHA256.HashData(_secret.Get(), Encoding.UTF8.GetBytes(CookieVersion + "|" + id.ToString("N")));
-                return id.ToString("N") + "." + Convert.ToHexString(bytes, 0, CookieSignatureBytes).ToLowerInvariant();
-            });
+            return _cookieCache.GetOrAdd(userId, SignedCookie);
         }
 
-        /// <summary>The user a cookie value names when the server signed it; false for anything else.</summary>
+        private string SignedCookie(Guid userId)
+        {
+            var bytes = HMACSHA256.HashData(_secret.Get(), Encoding.UTF8.GetBytes(CookieVersion + "|" + userId.ToString("N")));
+            return userId.ToString("N") + "." + Convert.ToHexString(bytes, 0, CookieSignatureBytes).ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// The user a cookie value names when the server signed it; false for anything else. Anyone can send one with a
+        /// request for a picture, so what it names is remembered only by who mints it for a user signed in.
+        /// </summary>
         public bool TryReadCookie(string? value, out Guid userId)
         {
             userId = Guid.Empty;
             var dot = value?.IndexOf('.') ?? -1;
             if (value == null || dot < 0 || !Guid.TryParseExact(value.AsSpan(0, dot), "N", out var id) || id == Guid.Empty) return false;
-            var expected = Encoding.ASCII.GetBytes(MintCookie(id));
+            var expected = Encoding.ASCII.GetBytes(_cookieCache.TryGetValue(id, out var minted) ? minted : SignedCookie(id));
             if (!CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(value.ToLowerInvariant()))) return false;
             userId = id;
             return true;
@@ -151,6 +156,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             marker = tag.Substring(sentinelStart + MarkerSentinel.Length);
             return true;
         }
+
+        /// <summary>How many users' cookies are remembered (tests).</summary>
+        internal int CookiesRememberedForTest => _cookieCache.Count;
 
         /// <summary>
         /// Forces the next resolution to rebuild the marker→user map. Called
@@ -209,10 +217,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     var map = new Dictionary<string, Guid>(StringComparer.Ordinal);
                     var collided = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var user in _userManager.GetUsers())
+                    // The ids alone (see RequestIdentityService.TryGetSingleUserId): requests for pictures wait here.
+                    foreach (var id in _userManager.GetUsersIds())
                     {
-                        var m = MintMarker(user.Id);
-                        if (!map.TryAdd(m, user.Id))
+                        var m = MintMarker(id);
+                        if (!map.TryAdd(m, id))
                         {
                             // Astronomically unlikely (48-bit pairwise), but a
                             // collision must never MIS-attribute: drop both

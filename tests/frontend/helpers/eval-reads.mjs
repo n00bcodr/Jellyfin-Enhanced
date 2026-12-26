@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { settle } from './runtime/clock.mjs';
 import { createHarness, jsRoot } from './harness.mjs';
 
 /** The ordered component modules (js/component-scripts.json without its "//" notes). */
@@ -139,7 +140,7 @@ export async function recordEvalReads(modules, { pluginConfig = {} } = {}) {
       // load, which is reported as a failure.
       record.reads.delete('core.sharedModules');
     }
-    await new Promise(done => setTimeout(done, 50));
+    await settle();
   } finally {
     try { h.close(); } catch (error) { failures.push(`teardown: ${error?.errors?.map(String).join('; ') ?? error}`); }
   }

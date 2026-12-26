@@ -20,7 +20,8 @@ const ITEM_KEY = 'TagLookItemOverrides';
 
 /** One server-wide item look edit: the look to keep (null removes it) and what the server held when the user acted. */
 export interface ItemEdit { value: JsonValue; expected: JsonValue; acknowledge: boolean }
-export interface StoreEvent { type: 'state' | 'saved'; values?: Config | undefined; theirs?: boolean | undefined }
+/** `previous` is what each saved field held before, for the configuration page's undo. */
+export interface StoreEvent { type: 'state' | 'saved'; values?: Config | undefined; previous?: Config | undefined; theirs?: boolean | undefined }
 export type StoreView = (event: StoreEvent) => void;
 export interface SessionMark { generation: number; owner: string | null }
 
@@ -31,8 +32,8 @@ export interface StoreDeps {
     isSecret(key: string): boolean;
     /** The look rules (core/tag-look.js), for server-wide item look edits. */
     tagLook(): AdminTagLook;
-    /** The configuration page follows along (its Display card, the sidebar's unsaved mark). */
-    announce(detail: { type: string; values: Config | null; state: StoreState }): void;
+    /** The configuration page follows along (its quick actions, the sidebar's unsaved mark, the list of changes). */
+    announce(detail: { type: string; values: Config | null; previous: Config | null; state: StoreState }): void;
     /** The session ended: tear down the live view. */
     onReset(): void;
     /** A failed save's report. */
@@ -108,6 +109,10 @@ export function createSaveStore(deps: StoreDeps) {
         hold: null,
     };
 
+    /** What was saved while each configuration read was on its way (readConfiguration). */
+    const reads = new Set<Config>();
+    const savedDuringReads = (values: Config): void => { for (const read of reads) Object.assign(read, copy(values)); };
+
     // Queue whole-document operations immediately, including during their first flush.
     let holdTail: Promise<void> | null = null;
 
@@ -120,7 +125,7 @@ export function createSaveStore(deps: StoreDeps) {
     function notify(event: StoreEvent): void {
         for (const view of Array.from(store.views)) view(event);
         try {
-            deps.announce({ type: event.type, values: event.values || null, state: store.state });
+            deps.announce({ type: event.type, values: event.values || null, previous: event.previous || null, state: store.state });
         } catch { /* no DOM events (tests without a document) */ }
     }
 
@@ -137,6 +142,7 @@ export function createSaveStore(deps: StoreDeps) {
     function resetSession(): void {
         store.generation++;
         clearTimer();
+        reads.clear();
         store.saving = null;
         store.values.clear();
         store.base.clear();
@@ -154,17 +160,23 @@ export function createSaveStore(deps: StoreDeps) {
         notify({ type: 'state' });
     }
 
-    /** The edits belong to whoever is signed in now; anything else is dropped first. */
-    function checkSession(): void {
+    /**
+     * The edits belong to whoever is signed in now; anything else is dropped first. While that cannot be read
+     * ('') they stay with their owner, and nothing new starts until it can.
+     * @returns Who is signed in, or '' while it cannot be read.
+     */
+    function checkSession(): string {
         const now = deps.identity();
+        if (!now) return '';
         if (store.owner !== null && store.owner !== now) resetSession();
         store.owner = now;
+        return now;
     }
 
     /** The session a request starts in, to compare with when it answers. */
     function sessionMark(): SessionMark {
-        checkSession();
-        return { generation: store.generation, owner: store.owner };
+        const owner = checkSession();
+        return { generation: store.generation, owner };
     }
 
     /**
@@ -173,8 +185,14 @@ export function createSaveStore(deps: StoreDeps) {
      * JE.session has not reported yet resets the session here and the old answer is dropped.
      */
     function sameSession(mark: SessionMark): boolean {
+        const now = checkSession();
+        return mark.generation === store.generation && now !== '' && mark.owner === now;
+    }
+
+    /** Whether the answer to a request of `mark` still counts for the edits kept here: they have the same owner, even while who is signed in cannot be read. */
+    function sameEdits(mark: SessionMark): boolean {
         checkSession();
-        return mark.generation === store.generation && mark.owner === store.owner;
+        return mark.generation === store.generation;
     }
 
     /** Whether some edit is not on the server yet (queued, on its way or failed). */
@@ -182,6 +200,23 @@ export function createSaveStore(deps: StoreDeps) {
 
     /** The fields a reload must not replace: queued, on their way, failed or refused. */
     const protectedFields = (): Set<string> => new Set(store.values.keys());
+
+    /**
+     * Read the configuration for a page. An answer can be older than a save that went through while it was
+     * on its way: what was saved (or taken from another administrator) meanwhile replaces what it says.
+     * @param read
+     * @returns The configuration, or null when the answer is not a settings document.
+     */
+    async function readConfiguration(read: () => Promise<unknown>): Promise<Config | null> {
+        const saved: Config = {};
+        reads.add(saved);
+        try {
+            const fresh = configOf(await read());
+            return fresh && { ...fresh, ...saved };
+        } finally {
+            reads.delete(saved);
+        }
+    }
 
     /** Apply only the user's pending item operations to a fresh server list. */
     function rebaseItemEdits(raw: JsonValue | undefined): JsonValue {
@@ -216,7 +251,14 @@ export function createSaveStore(deps: StoreDeps) {
      */
     function flush(): Promise<boolean> {
         clearTimer();
-        checkSession();
+        if (!checkSession()) {
+            // Not sent for no one: the edits stay, shown as not saved, for Retry.
+            if (!store.saving && store.values.size) {
+                store.failed = Array.from(store.values.keys()).filter(key => !store.conflicts.has(key));
+                setState('error');
+            }
+            return Promise.resolve(false);
+        }
         // The configuration page's whole-document Save is on its way: save after it, on top of what it wrote.
         if (store.hold) {
             const hold = store.hold;
@@ -262,6 +304,7 @@ export function createSaveStore(deps: StoreDeps) {
             }
             store.itemFlight = { value: sent.get(ITEM_KEY), edits: itemEdits };
         }
+        const previous: Config = Object.fromEntries(Array.from(sent.keys()).filter(key => store.base.has(key)).map(key => [key, copy(store.base.get(key))]));
         setState('saving');
         let refused = false;
         const saving = (async (): Promise<boolean> => {
@@ -269,7 +312,7 @@ export function createSaveStore(deps: StoreDeps) {
                 if (!host) throw new Error('No Media Tags page is open to save from');
                 const result = await host.patch(changes, expected);
                 // Signed out (or someone else signed in, or another server) meanwhile: not this session's any more.
-                if (!sameSession(mark)) return false;
+                if (!sameEdits(mark)) return false;
                 const answered = result && typeof result === 'object' ? configOf(Reflect.get(result, 'values')) : null;
                 if (!answered || Array.from(sent.keys()).some(key => !Object.prototype.hasOwnProperty.call(answered, key))) {
                     throw new Error('Media Tags save returned an incomplete acknowledgement');
@@ -301,7 +344,8 @@ export function createSaveStore(deps: StoreDeps) {
                 store.failed = [];
                 const values: Config = {};
                 for (const key of sent.keys()) values[key] = savedValue(key);
-                notify({ type: 'saved', values });
+                savedDuringReads(values);
+                notify({ type: 'saved', values, previous });
                 return true;
             } catch (err) {
                 const rejection = await rejectionOf(err);
@@ -312,7 +356,7 @@ export function createSaveStore(deps: StoreDeps) {
                 const conflicts = conflictKeys.length && conflictKeys.every(key => sent.has(key)) ? rawConflicts : null;
                 const unwritten = (!!conflicts && Object.keys(conflicts).length > 0)
                     || (typeof rejection?.error === 'string' && rejection.error.includes(ITEM_KEY));
-                if (!sameSession(mark)) return false;
+                if (!sameEdits(mark)) return false;
                 // Only a definitive rejection establishes that this request did not write.
                 // Unknown outcomes retain the next intent and require acknowledgement,
                 // even when a subsequent edit cancels its apparent delta.
@@ -336,7 +380,7 @@ export function createSaveStore(deps: StoreDeps) {
         })();
         store.saving = saving;
         return saving.then((ok) => {
-            if (!sameSession(mark)) return false;
+            if (!sameEdits(mark)) return false;
             // Refused fields wait for a choice; the others in that request still save.
             if (refused) return flush();
             if (!ok) setState('error');
@@ -369,7 +413,10 @@ export function createSaveStore(deps: StoreDeps) {
                 if (key === ITEM_KEY) { store.itemEdits.clear(); store.itemMode = null; }
             }
         }
-        if (!mine) notify({ type: 'saved', values: theirs, theirs: true });
+        if (!mine) {
+            savedDuringReads(theirs);
+            notify({ type: 'saved', values: theirs, theirs: true });
+        }
         return flush();
     }
 
@@ -386,7 +433,8 @@ export function createSaveStore(deps: StoreDeps) {
         const queued = new Promise<void>(resolve => { releaseQueue = resolve; });
         holdTail = queued;
         const requireOwner = () => {
-            if (!sameSession(mark)) {
+            const now = checkSession();
+            if (mark.generation !== store.generation || (now && mark.owner && now !== mark.owner)) {
                 const error = new Error('Media Tags action belongs to a previous session');
                 error.name = 'AbortError';
                 throw error;
@@ -414,7 +462,7 @@ export function createSaveStore(deps: StoreDeps) {
                     }
                     requireOwner();
                     // Not an account change (which ends silently): the write is refused and its caller says so.
-                    if (!mark.owner) throw new Error('Nothing was saved: who is signed in could not be read');
+                    if (!mark.owner || !checkSession()) throw new Error('Nothing was saved: who is signed in could not be read');
                 },
             };
             try {
@@ -468,7 +516,7 @@ export function createSaveStore(deps: StoreDeps) {
 
     return {
         store, notify, setState, resetSession, checkSession, sessionMark, sameSession,
-        hasPending, protectedFields, flush, resolveConflicts, holdSaves, schedule, recordItemEdit,
+        hasPending, protectedFields, readConfiguration, flush, resolveConflicts, holdSaves, schedule, recordItemEdit,
     };
 }
 export type SaveStore = ReturnType<typeof createSaveStore>;

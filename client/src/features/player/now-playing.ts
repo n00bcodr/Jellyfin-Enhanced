@@ -1,12 +1,9 @@
 import { playerHost } from './host';
-import { decodeItem, decodeItems, decodeSessions, decodeSegments, type Item, type Stream, type PlayingSession, type MediaSegment } from './wire';
+import { ownPlayingSession } from './wire';
 import { createPlayerLifetime } from './lifetime';
 const { JE, ApiClient, ctx } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'now-playing');
 const logPrefix = '🪼 Jellyfin Enhanced: Now Playing:';
-  const DURATION_TOLERANCE_SECONDS = 2;
-  const TICKS_PER_SECOND = 10000000;
-
   function normalizeId(id: unknown) {
     return id ? String(id).replace(/-/g, '').toLowerCase() : null;
   }
@@ -34,28 +31,27 @@ const logPrefix = '🪼 Jellyfin Enhanced: Now Playing:';
       if (!userId || !deviceId) return null;
       const sessions = await ApiClient.ajax({
         type: 'GET',
-        url: ApiClient.getUrl('/Sessions', { ControllableByUserId: userId }),
+        // By the device: of the sessions somebody may control, one without an open socket is left out.
+        url: ApiClient.getUrl('/Sessions', { DeviceId: deviceId }),
         dataType: 'json'
       });
-      if (!lease.current() || !Array.isArray(sessions)) return null;
-      const matches = decodeSessions(sessions).filter(s => s?.DeviceId === deviceId && s?.NowPlayingItem?.Id);
-      if (matches.length !== 1) return null;
-      const item = matches[0]?.NowPlayingItem;
-      if (!item) return null;
-      if (video && item.RunTimeTicks && Number.isFinite(video.duration)
-        && Math.abs(item.RunTimeTicks / TICKS_PER_SECOND - video.duration) > DURATION_TOLERANCE_SECONDS) {
-        return null;
-      }
-      return normalizeId(item.Id);
+      if (!lease.current()) return null;
+      return normalizeId(ownPlayingSession(sessions, deviceId, video?.duration)?.NowPlayingItem.Id);
     } catch (e) {
       console.debug(`${logPrefix} Session probe failed`, e);
       return null;
     }
   }
 
-  /** Stream URL, then page route, then server session; null if none identifies it. */
+  /**
+   * Item Jellyfin's player in this page names; null unless it is what the video shows. Not on a TV: finding the player means
+   * going through all of Jellyfin's modules, which a slow processor would do while the picture stops.
+   */
+  const itemIdFromPage = (video?: HTMLVideoElement | null) => video && !JE.core.ui.isTvLayout() ? ctx.own.player?.playing?.(video)?.itemId ?? null : null;
+
+  /** Stream URL, then page route, then the page's own player, then server session; null if none identifies it. */
   async function resolveItemId(video?: HTMLVideoElement | null) {
-    return itemIdFromSource(video) || itemIdFromRoute() || await itemIdFromSession(video);
+    return itemIdFromSource(video) || itemIdFromRoute() || itemIdFromPage(video) || await itemIdFromSession(video);
   }
 
   ctx.own.nowPlaying = { normalizeId, itemIdFromSource, itemIdFromRoute, itemIdFromSession, resolveItemId };

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import { resolve } from 'node:path';
 import { deferred, plain } from '../../../helpers/harness.mjs';
-import { LIBRARY, serverPatch, setup } from '../../../helpers/admin-tags-page.mjs';
+import { LIBRARY, serverPatch, sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
+
+const { setup } = sharedAdminPage({ sections: ['rules', 'item-looks'] });
 
 for (const remote of ['add', 'edit']) test(`Rules queued edits retain an unrelated concurrent ${remote}`, async t => {
   const A = '00000000000000000000000000000001', B = '00000000000000000000000000000002';

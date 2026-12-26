@@ -13,7 +13,7 @@
 //   R9-fail-renders-empty   renders an empty state: assigns markup/text holding a "no results"/"empty" literal or
 //                           key, or calls a render function with [].
 // `console.*` logging is not an error channel: the user still sees the empty state.
-import { calleeName, lastName, lineOf, propertyName, receiverOf, scopeName, snippet, ts, unwrap, walk } from './lib.mjs';
+import { calleeName, lastName, lineOf, propertyName, receiverOf, scopeName, snippet, ts, unwrap, walk, nodesOf } from './lib.mjs';
 
 const ERROR_NAME = /error|fail|toast|retry|reject|unavailable|offline|stale/i;
 const ERROR_TEXT = /error|fail|unavailable|offline|could ?n.?t|could_not|unable|retry|try again/i;
@@ -88,7 +88,7 @@ function isNotOk(condition) {
 /** Failure branches in a file: { node (for the scope name), region (the code that runs on failure) }. */
 export function failureBranches(sf) {
   const out = [];
-  walk(sf, node => {
+  for (const node of nodesOf(sf, ts.SyntaxKind.TryStatement, ts.SyntaxKind.CallExpression, ts.SyntaxKind.IfStatement)) {
     if (ts.isTryStatement(node) && node.catchClause && containsAsyncWork(node.tryBlock)) {
       out.push({ node: node.catchClause, region: node.catchClause.block });
     } else if (ts.isCallExpression(node) && calleeName(node) === 'catch' && receiverOf(node) && node.arguments[0]) {
@@ -97,7 +97,7 @@ export function failureBranches(sf) {
     } else if (ts.isIfStatement(node) && isNotOk(node.expression)) {
       out.push({ node, region: node.thenStatement });
     }
-  });
+  }
   return out;
 }
 

@@ -24,7 +24,7 @@ define({
                 'API key from Seerr. (Settings &gt; General Settings &gt; API Key)') },
             { type: 'custom', html: keyRow('jellyseerr_TMDB_API_KEY', 'TMDB_API_KEY', 'TMDB API Key', 'jellyseerrTmdbStatusIndicator',
                 '<button type="button" class="testTmdbBtn jea-btn">Test</button>',
-                'Your API key from The Movie DB (TMDB). <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">How to?</a><br/>TMDB API key for automatic movie collection requests and Seerr Collection Results. Shared with Elsewhere Settings') },
+                'Your API key from The Movie DB (TMDB). <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">How to?</a><br/>TMDB API key for automatic movie collection requests and Seerr Collection Results. Shared with Elsewhere Settings') },
             { type: 'group', title: 'Advanced URL Mappings', items: [
                 { id: 'jellyseerrUrlMappings', type: 'textarea', manual: true, rows: 4, label: 'Seerr URL Mappings',
                   placeholder: 'https://jellyfin.mydomain.com|https://jellyseerr.mydomain.com',
@@ -35,7 +35,7 @@ define({
                 { type: 'button', id: 'validateSeerrMappingsBtn', label: 'Validate Mappings' },
                 { type: 'custom', html: '<div id="seerrMappingsValidationResult" style="display: none;"></div>' }
             ] },
-            { type: 'note', html: '<b>Jellyfin Enhanced is not affiliated with Seerr.</b> Seerr is an independent project. This plugin only uses Seerr\'s public API to integrate request and discovery features into Jellyfin. Please report plugin issues to the <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/issues" target="_blank" rel="noopener">Jellyfin Enhanced issue tracker</a>, not the Seerr team.' }
+            { type: 'note', html: '<b>Jellyfin Enhanced is not affiliated with Seerr.</b> Seerr is an independent project. This plugin only uses Seerr\'s public API to integrate request and discovery features into Jellyfin. Please report plugin issues to the <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/issues" target="_blank" rel="noopener noreferrer">Jellyfin Enhanced issue tracker</a>, not the Seerr team.' }
         ]
     },
 
@@ -46,7 +46,7 @@ define({
               desc: 'Enhance Jellyfin search by showing results from Seerr.<br/>This allows users to discover and request missing movies and shows directly from Jellyfin.' },
             { id: 'jellyseerrAllowedTagExclusionPatterns', prop: 'JellyseerrAllowedTagExclusionPatterns', type: 'textarea', rows: 3,
               label: 'Ignore matching allowed tags for Seerr', placeholder: '^JE Arr Tag: \\d+-.+$',
-              desc: 'Enter one .NET regular expression per line. All Seerr and TMDB parental checks in JE (searches, details, requests and lookups) ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags. If a line is not a valid pattern, every allowed tag applies and the server log names the line.<br/>Jellyfin library rules, blocked tags and rating limits still apply.' },
+              desc: 'Enter one .NET regular expression per line. All Seerr and TMDB parental checks in JE (searches, details, requests and lookups) ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags.<br/>Jellyfin library rules, blocked tags and rating limits still apply.' },
             { id: 'jellyseerrSearchExcludeLibraryItems', prop: 'JellyseerrSearchExcludeLibraryItems', type: 'toggle', label: 'Exclude search items already in library',
               desc: 'Hide Seerr search results that already exist in your Jellyfin library (the ones marked as available), including shows where only some seasons are in the library.<br/>If disabled, available items are shown and link to the media item in the library.' },
             { type: 'custom', html: '<div class="jea-note jea-note-warn" id="je-search-exclude-library-warning" style="display:none;"><strong>Warning:</strong> A movie in the library in a lower quality won\'t appear to request in higher quality like 4K, and a show with only some seasons won\'t appear to request the rest. Missing seasons can still be requested with the <strong>Request More</strong> button on the show\'s page, and anything can still be requested directly in Seerr.</div>' },
@@ -172,7 +172,7 @@ define({
                 '<div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestRootFolder">Root Folder</label><select id="autoMovieRequestRootFolder" name="autoMovieRequestRootFolder" class="jea-input"></select></div>' +
                 '<div class="je-setting-description" data-desc-for="autoMovieRequestRootFolder"><div class="fieldDescription">These settings are only used when Quality Profile Mode is set to "Custom".</div></div>' +
               '</div>' },
-            { type: 'note', html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
+            { type: 'note', html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank" rel="noopener noreferrer">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank" rel="noopener noreferrer">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
         ]
     },
 
@@ -202,17 +202,17 @@ define({
     'seerr-watchlist': {
         title: 'Watchlist', icon: 'bookmark_added',
         items: [
-            { type: 'note', html: 'A <strong>Jellyfin watchlist</strong> is the list kept by KefinTweaks (items a user has "liked"). Each user also has a <strong>Seerr watchlist</strong>. These settings decide how the two lists follow each other. <strong>Adding</strong> and <strong>removing</strong> are chosen separately. Each sync runs from Jellyfin Dashboard &gt; Scheduled Tasks.<br/><strong>Note:</strong> Requires <a class="je-bold-link" href="https://github.com/ranaldsgift/KefinTweaks" target="_blank">KefinTweaks</a> to actually show the Jellyfin watchlist. <span class="je-installed-badge" data-plugin="kefintweaks"><i class="material-icons" aria-hidden="true">check_circle</i>KefinTweaks detected</span>' },
+            { type: 'note', html: 'A <strong>Jellyfin watchlist</strong> is the list kept by KefinTweaks (items a user has "liked"). Each user also has a <strong>Seerr watchlist</strong>. These settings decide how the two lists follow each other. <strong>Adding</strong> and <strong>removing</strong> are chosen separately. Each sync runs from Jellyfin Dashboard &gt; Scheduled Tasks.<br/><strong>Note:</strong> Requires <a class="je-bold-link" href="https://github.com/ranaldsgift/KefinTweaks" target="_blank" rel="noopener noreferrer">KefinTweaks</a> to actually show the Jellyfin watchlist. <span class="je-installed-badge" data-plugin="kefintweaks"><i class="material-icons" aria-hidden="true">check_circle</i>KefinTweaks detected</span>' },
             { type: 'group', title: 'Adding items', open: true, items: [
                 { type: 'note', html: 'Choose which direction new items travel. Turn on both to have a new item added on either side appear on the other.' },
                 { id: 'addRequestedMediaToWatchlist', prop: 'AddRequestedMediaToWatchlist', type: 'toggle', label: 'Requested media goes on the requester\'s watchlist',
                   desc: 'Something a user requests through Seerr Search here goes on that user\'s Seerr watchlist as soon as the request is made, and on their Jellyfin watchlist when it arrives in your library. This is independent of the two adding options below. Changing it needs a Jellyfin restart.' },
-                { id: 'syncJellyseerrWatchlist', prop: 'SyncJellyseerrWatchlist', type: 'toggle', label: 'Seerr → Jellyfin: add Seerr watchlist items to Jellyfin',
+                { id: 'syncJellyseerrWatchlist', prop: 'SyncJellyseerrWatchlist', type: 'toggle', label: 'Seerr to Jellyfin: add Seerr watchlist items to Jellyfin',
                   desc: 'Items a user adds to their Seerr watchlist are added to their Jellyfin watchlist (only if the item is in your library).<br/>Runs in Scheduled Tasks &gt; "Sync Watchlist from Seerr to Jellyfin".' },
-                { id: 'syncJellyfinWatchlistToSeerr', prop: 'SyncJellyfinWatchlistToSeerr', type: 'toggle', label: 'Jellyfin → Seerr: add Jellyfin watchlist items to Seerr',
+                { id: 'syncJellyfinWatchlistToSeerr', prop: 'SyncJellyfinWatchlistToSeerr', type: 'toggle', label: 'Jellyfin to Seerr: add Jellyfin watchlist items to Seerr',
                   desc: 'Items a user adds to their Jellyfin watchlist are added to their Seerr watchlist.<br/>Runs in Scheduled Tasks &gt; "Sync Watchlist from Jellyfin to Seerr".' },
                 { id: 'preventWatchlistReAddition', prop: 'PreventWatchlistReAddition', type: 'toggle', default: true, label: 'Don\'t re-add items a user removed from Jellyfin',
-                  desc: 'An item from Seerr is put on a user\'s Jellyfin watchlist only once. If they remove it, the Seerr → Jellyfin sync will not put it back.' },
+                  desc: 'An item from Seerr is put on a user\'s Jellyfin watchlist only once. If they remove it, the sync from Seerr to Jellyfin will not put it back.' },
                 // Clamped to 1..3650 on save; shown only while the toggle above is on and the removal mode below leaves
                 // something to re-add (updateWatchlistMemoryVisibility in page/dependencies.ts).
                 { id: 'watchlistMemoryRetentionDays', manual: true, type: 'number', min: 1, max: 3650, step: 1, label: 'Remember removed items for (days)',
@@ -222,8 +222,8 @@ define({
                 { type: 'note', html: 'Decide whose removals count. Removing an item, or <strong>watching it</strong> (KefinTweaks drops watched items from the Jellyfin watchlist), is a removal. Only items that were on <strong>both</strong> lists are ever removed, so something added on one side and not yet synced is never deleted.' },
                 { id: 'watchlistRemovalSync', prop: 'WatchlistRemovalSync', type: 'select', default: 'jellyfin', label: 'When an item is removed from a watchlist',
                   options: [
-                      ['jellyfin', 'Jellyfin decides: removed from Jellyfin → also removed from Seerr'],
-                      ['seerr', 'Seerr decides: removed from Seerr → also removed from Jellyfin'],
+                      ['jellyfin', 'Jellyfin decides: removed from Jellyfin, so also removed from Seerr'],
+                      ['seerr', 'Seerr decides: removed from Seerr, so also removed from Jellyfin'],
                       ['both', 'Both stay in sync: a removal on either side is copied to the other'],
                       ['off', 'Never remove anything automatically']
                   ],
@@ -243,7 +243,7 @@ define({
                 '<div class="jea-group-body">' +
                   '<div class="fieldDescription">Select users to exclude from Seerr import. Blocked users will never be looked up or imported. No API calls are made for them.</div>' +
                   '<div id="blockedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div>' +
-                  '<div id="blockedUsersScrollHint" style="display: none;">▼ scroll for more</div>' +
+                  '<div id="blockedUsersScrollHint" style="display: none;"><span class="je-sign">▼</span> scroll for more</div>' +
                 '</div>' +
               '</details>' +
               '<input id="jellyseerrImportBlockedUsers" type="hidden" value=""/>' },
@@ -271,7 +271,7 @@ define({
               desc: 'How long Seerr API responses (search, discovery, recommendations) are cached. Default: 10 minutes.' },
             { id: 'jellyseerrUserIdCacheTtlMinutes', prop: 'JellyseerrUserIdCacheTtlMinutes', type: 'number', min: 1, default: 30, label: 'User ID Cache TTL (min)',
               toConfig: (v) => Math.trunc(v) || 30,
-              desc: 'How long the Jellyfin → Seerr user ID mapping is cached. Default: 30 minutes.' }
+              desc: 'How long JE remembers which Jellyfin user is which Seerr user. Default: 30 minutes.' }
         ]
     }
 });

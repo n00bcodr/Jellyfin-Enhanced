@@ -20,14 +20,38 @@ function detectTagClipping(options = {}) {
   const CARD_END = '.cardBox, .card, .listItem, .je-mtp-card, .je-tie-card';
   const findings = [];
   const intentional = [];
-  const round = (r) => ({ x: +r.left.toFixed(1), y: +r.top.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) });
-  const painted = (el) => {
-    for (let a = el; a; a = a.parentElement) {
-      const s = getComputedStyle(a);
-      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
-      if (a.matches(CARD_END)) break;
+  // Nothing is written while the page is inspected: each element's styles and box are read once.
+  const styles = new Map();
+  const styleOf = (el) => {
+    let s = styles.get(el);
+    if (!s) {
+      const { display, visibility, opacity, overflowX, overflowY } = getComputedStyle(el);
+      styles.set(el, s = { display, visibility, opacity, overflowX, overflowY });
     }
-    const r = el.getBoundingClientRect();
+    return s;
+  };
+  const boxes = new Map();
+  const boxOf = (el) => {
+    let r = boxes.get(el);
+    if (!r) boxes.set(el, r = el.getBoundingClientRect());
+    return r;
+  };
+  const round = (r) => ({ x: +r.left.toFixed(1), y: +r.top.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) });
+  const visible = new Map();
+  /** Displayed, visible and opaque to some degree, with every ancestor up to the card's box. */
+  const shows = (el) => {
+    let yes = visible.get(el);
+    if (yes === undefined) {
+      const s = styleOf(el);
+      yes = !(s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0)
+        && (el.matches(CARD_END) || !el.parentElement || shows(el.parentElement));
+      visible.set(el, yes);
+    }
+    return yes;
+  };
+  const painted = (el) => {
+    if (!shows(el)) return false;
+    const r = boxOf(el);
     return r.width > 0 && r.height > 0;
   };
   const outside = (r, b, x = true, y = true) => (x && (r.left < b.left - tol || r.right > b.right + tol))
@@ -39,12 +63,13 @@ function detectTagClipping(options = {}) {
     return s.textOverflow === 'ellipsis' && clips(s.overflowX) && /nowrap|pre/.test(s.whiteSpace)
       && !/flex|grid|contents/.test(s.display);
   };
+  // One range for every text: the browser keeps each range it ever made up to date with every later change of the page.
+  const range = document.createRange();
   const lineCount = (el) => {
     const tops = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!node.textContent.trim() || node.parentElement.closest('.genre-text') && getComputedStyle(node.parentElement.closest('.genre-text')).position === 'absolute') continue;
-      const range = document.createRange();
       range.selectNodeContents(node);
       for (const b of range.getClientRects()) {
         if (b.width < 0.5 || b.height < 0.5) continue;
@@ -71,7 +96,7 @@ function detectTagClipping(options = {}) {
     };
     if (chip.closest('[data-je-overflow]')) { intentional.push({ ...id, type: 'hidden-overflow' }); continue; }
     if (!painted(chip)) continue;
-    const r = chip.getBoundingClientRect();
+    const r = boxOf(chip);
     const fitted = !!chip.closest('[data-je-fit-width]');
     shown.push({ chip, holder, host, r, id });
     if (chip.matches('.je-tag-more')) intentional.push({ ...id, type: 'more-chip' });
@@ -79,11 +104,11 @@ function detectTagClipping(options = {}) {
 
     // (a) cut by a clipping ancestor, up to the card's own box.
     for (let a = chip.parentElement; a; a = a.parentElement) {
-      const s = getComputedStyle(a);
+      const s = styleOf(a);
       if (s.display !== 'contents') {
         const x = clips(s.overflowX), y = clips(s.overflowY);
-        if ((x || y) && outside(r, a.getBoundingClientRect(), x, y)) {
-          (fitted ? intentional : findings).push({ ...id, type: 'ancestor-clip', ancestor: a.className.split(' ')[0], rect: round(r), clip: round(a.getBoundingClientRect()) });
+        if ((x || y) && outside(r, boxOf(a), x, y)) {
+          (fitted ? intentional : findings).push({ ...id, type: 'ancestor-clip', ancestor: a.className.split(' ')[0], rect: round(r), clip: round(boxOf(a)) });
           break;
         }
       }
@@ -106,11 +131,11 @@ function detectTagClipping(options = {}) {
       if (lines > 1) findings.push({ ...id, type: 'wrapped', lines, rect: round(r) });
     }
     // (e) outside the card's image (captions live below it, inside their strip).
-    if (host && outside(r, host.getBoundingClientRect())) findings.push({ ...id, type: 'outside-card', rect: round(r), image: round(host.getBoundingClientRect()) });
+    if (host && outside(r, boxOf(host))) findings.push({ ...id, type: 'outside-card', rect: round(r), image: round(boxOf(host)) });
     // (f) its own group box is narrower or shorter than the chip.
     const group = chip.closest('[data-je-group]');
-    if (group && group.contains(chip) && getComputedStyle(group).display !== 'contents' && outside(r, group.getBoundingClientRect())) {
-      findings.push({ ...id, type: 'container-trim', rect: round(r), container: round(group.getBoundingClientRect()) });
+    if (group && group.contains(chip) && styleOf(group).display !== 'contents' && outside(r, boxOf(group))) {
+      findings.push({ ...id, type: 'container-trim', rect: round(r), container: round(boxOf(group)) });
     }
   }
   // (d) chips of different slots on the same card overlapping.
@@ -144,4 +169,12 @@ function clippingConfigurations() {
   return out;
 }
 
-module.exports = { detectTagClipping, clippingConfigurations };
+const CORNER_STACK = new Set(['tl', 'tr', 'bl', 'br']);
+/**
+ * Whether a finding is among Corners' four corner stacks. These keep the geometry tags had before layouts (pinned
+ * pixel for pixel for legacy settings): they are not fitted against each other or a short image, so with every group
+ * on, a 140px episode still or the larger sizes make them meet. Everything else is fitted and must be clean.
+ */
+const isCornerStacks = (layout, finding) => layout === 'corners' && CORNER_STACK.has(finding.slot) && (!finding.other || CORNER_STACK.has(finding.other.slot));
+
+module.exports = { detectTagClipping, clippingConfigurations, isCornerStacks };

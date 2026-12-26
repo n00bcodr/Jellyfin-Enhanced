@@ -11,6 +11,8 @@ public sealed class BootstrapResponse
     public required string UserId { get; init; }
     public required BootstrapPublicConfig PublicConfig { get; init; }
     public required BootstrapPrivateConfig? PrivateConfig { get; init; }
+    /// <summary>Whether this user may read active-streams/sessions.</summary>
+    public required bool ActiveStreamsAllowed { get; init; }
     public required bool HasCustomTabs { get; init; }
     public required bool HasPluginPages { get; init; }
     public required BootstrapUserDocuments UserSettings { get; init; }
@@ -22,6 +24,19 @@ public sealed class BootstrapResponse
     /// </summary>
     public required IReadOnlyList<BootstrapComponentGroup>? ComponentGroups { get; init; }
     public required BootstrapPrefetched Prefetched { get; init; }
+    /// <summary>How current this answer is (docs/rewrite/live.md).</summary>
+    public required BootstrapLive Live { get; init; }
+}
+
+/// <summary>Opaque marks a page compares: they say that something changed, never what.</summary>
+public sealed class BootstrapLive
+{
+    /// <summary>Build, configuration and the caller's own data, as GET live and the X-JE-Live header give them.</summary>
+    public required string Stamp { get; init; }
+    /// <summary>Changes with a setting that pages are not told but that answers may depend on.</summary>
+    public required string Answers { get; init; }
+    /// <summary>What the browser binds to what it keeps of this user's pages between two page loads. Empty: it keeps nothing.</summary>
+    public required string Kept { get; init; }
 }
 
 /// <summary>One entry of js/component-groups.json, named as the file names it.</summary>
@@ -52,7 +67,9 @@ public sealed class BootstrapUserDocuments
 /// <summary>Existing settings plus the request-derived administrator flag.</summary>
 public sealed class BootstrapSettings : JellyfinEnhancedUserSettings
 {
-    public required bool IsAdmin { get; init; }
+    // Kept from the reader of the user's file: what stands there under this name says nothing.
+    [System.Runtime.Serialization.IgnoreDataMember]
+    public required bool IsAdmin { get; set; }
 }
 
 public sealed class BootstrapPrefetched

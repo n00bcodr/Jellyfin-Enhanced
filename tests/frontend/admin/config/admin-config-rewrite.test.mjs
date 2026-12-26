@@ -1,20 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createRequire } from 'node:module';
-import { bootGenerated, config, pageHtml, repo, servedEngine, settle } from '../../helpers/admin-config-page.mjs';
+import { bootGenerated, config, pageHtml, repo, servedEngine, settle, sharePage, shareSections } from '../../helpers/admin-config-page.mjs';
+import { atRest } from '../../helpers/config-page.mjs';
+import { advance, until } from '../../helpers/runtime/clock.mjs';
 
 const require = createRequire(import.meta.url);
 const baseline = JSON.parse(readFileSync(join(repo, 'tests/fixtures/admin-config-baseline.json'), 'utf8'));
 
-/** A domain module, bundled from its TypeScript source, as the page bundles it. */
+/** A domain module, bundled from its TypeScript source, as the page bundles it. All are built together, once. */
+const DOMAIN = ['custom-tabs.ts', 'shortcuts.ts', 'config-values.ts', 'http.ts', 'whats-new.ts', 'write-scope.ts'];
+let built;
 async function domain(path) {
-  const { outputFiles } = require('esbuild').buildSync({ entryPoints: [join(repo, 'client/src/admin/config/domain', path)], bundle: true, write: false, format: 'esm', platform: 'neutral' });
-  return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].text).toString('base64'));
+  built ??= require('esbuild').buildSync({
+    entryPoints: DOMAIN.map(name => join(repo, 'client/src/admin/config/domain', name)), outdir: join(repo, 'client'), bundle: true, write: false, format: 'esm', platform: 'neutral',
+  }).outputFiles;
+  const file = built.find(output => basename(output.path) === path.replace('.ts', '.js'));
+  assert.ok(file, `${path} is in the list above`);
+  return import('data:text/javascript;base64,' + Buffer.from(file.text).toString('base64'));
 }
 
-const boot = (t, options) => { const h = bootGenerated(options); t.after(() => h.close()); return h; };
+/** Past the 400 ms a change waits for the next one, and the save itself. */
+const savedNow = async h => { await advance(600); await settle(h.window); await atRest(h.window); };
+
+/**
+ * A new page, for tests of its start or of its first load. The runner keeps every after hook until the file ends, so
+ * this one lets go of its closed page (about 30 MB each).
+ */
+function boot(t, options) {
+  let page = bootGenerated(options);
+  t.after(() => { page.close(); page = null; });
+  return page;
+}
+/** The page this file's tests hand on, shown with the test's settings. */
+const shown = sharePage();
+/** A new page that starts with the test's answers and is then shown: for what the page asks only when it starts, or for settings that come late. */
+const started = async (t, { wait = 40, ...options }) => { const h = boot(t, options); await h.ready(); h.show(); await settle(h.window, wait); return h; };
+const sections = shareSections();
 
 test('ADMIN-CONFIG-01: the page never blocks on a synchronous request and starts when the engine arrives', async t => {
   const h = boot(t, { engine: 'hold', saved: { ShowFileSizes: true } });
@@ -22,13 +46,13 @@ test('ADMIN-CONFIG-01: the page never blocks on a synchronous request and starts
   assert.equal(h.calls.xhr, 0, 'no XMLHttpRequest at all');
   assert.equal(h.calls.engineRequests, 1, 'one request for the engine');
   assert.equal(h.page().getAttribute('aria-busy'), 'true', 'the wait is announced');
-  assert.equal(h.document.querySelector('[data-role="content"]').style.visibility, 'hidden', 'no half-built page is shown');
+  assert.equal(h.document.querySelector('[data-role="content"]').style.display, 'none', 'no half-built page is shown');
   assert.ok(h.document.querySelector('[data-je-section]'), 'not mounted yet');
   h.held.release();
   await h.ready();
   assert.equal(h.document.querySelector('[data-je-section]'), null, 'every section is mounted');
   assert.equal(h.page().hasAttribute('aria-busy'), false);
-  assert.equal(h.document.querySelector('[data-role="content"]').style.visibility, '');
+  assert.equal(h.document.querySelector('[data-role="content"]').style.display, '');
   assert.ok(h.document.getElementById('showFileSizes'), 'controls exist');
 });
 
@@ -50,10 +74,10 @@ test('ADMIN-CONFIG-01: a page shown before the engine arrives still loads its se
   await settle(h.window);
   h.show();
   await settle(h.window);
-  assert.equal(h.calls.gets, 0, 'nothing can load yet');
+  assert.equal(h.calls.gets, 1, 'the settings are asked for while the engine is still on its way');
   h.held.release();
   await h.ready();
-  assert.equal(h.calls.gets, 1, 'the show is replayed once');
+  assert.equal(h.calls.gets, 1, 'the show is replayed once, with what was asked for');
   assert.equal(h.document.getElementById('showFileSizes').checked, true);
   assert.equal(h.document.getElementById('TMDB_API_KEY').value, 'k');
 });
@@ -63,13 +87,18 @@ for (const [engine, what] of [['missing', 'a failed request'], ['empty', 'an emp
     const h = boot(t, { engine, saved: { ShowFileSizes: true } });
     const reports = [];
     h.window.console.error = (...args) => reports.push(args.map(String).join(' '));
+    // As the startup script leaves it where a What's New card was seen before; this page is parsed, so it ran before the card was there.
+    const room = () => h.document.querySelector('[data-je-room]').style;
+    Object.assign(room(), { display: '', minHeight: '583px' });
+    h.show();
     await h.ready();
+    assert.equal(room().display, 'none', 'no empty card below the message');
     if (engine === 'partial') assert.match(reports.join(' '), /defined no sections/, 'refused before mounting anything');
     const banner = h.document.querySelector('.je-admin-load-error');
     assert.ok(banner, 'the failure is visible');
     assert.equal(banner.getAttribute('role'), 'alert');
     assert.match(banner.textContent, /Saved settings are not affected/);
-    assert.equal(h.document.querySelector('[data-role="content"]').style.visibility, '', 'the message is not hidden with the page');
+    assert.equal(h.document.querySelector('[data-role="content"]').style.display, '', 'the message is not hidden with the page');
     h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
     await settle(h.window);
     assert.equal(h.calls.puts.length, 0);
@@ -80,6 +109,7 @@ for (const [engine, what] of [['missing', 'a failed request'], ['empty', 'an emp
     await settle(h.window);
     assert.equal(h.document.querySelector('.je-admin-load-error'), null);
     assert.ok(h.document.querySelector('.jea-layout'), 'the page started');
+    assert.equal(h.document.getElementById('showFileSizes').checked, true, 'with the saved settings, as it was shown before');
   });
 }
 
@@ -92,15 +122,16 @@ test('ADMIN-CONFIG-01: a view dropped during the wait does not start', async t =
   h.window.console.error = (...args) => reports.push(args);
   h.held.release();
   await settle(h.window, 80);
-  assert.equal(h.calls.gets, 0);
+  assert.equal(h.calls.gets, 1, 'only what was asked for as the view opened');
   assert.equal(h.document.querySelector('.jea-layout'), null);
   assert.deepEqual(reports, [], 'a dropped view is not a failure');
   assert.equal(view.querySelector('.je-admin-load-error'), null);
 });
 
-test('ADMIN-CONFIG-02: a failed read hides the spinner, says so, and Save cannot write the empty form over the saved settings', async t => {
+test('ADMIN-CONFIG-02: a failed read hides the spinner, says so, and a change cannot write the empty form over the saved settings', async t => {
   let fail = true;
-  const h = boot(t, { saved: { ShowFileSizes: true, TMDB_API_KEY: 'keep-me', Unknown: 1 }, getConfig: async () => { if (fail) throw new Error('offline'); return { ShowFileSizes: true, TMDB_API_KEY: 'keep-me', Unknown: 1 }; } });
+  const stored = { ShowFileSizes: true, TMDB_API_KEY: 'keep-me', Unknown: 1 };
+  const h = boot(t, { saved: stored, getConfig: async () => { if (fail) throw new Error('offline'); return { ...stored }; } });
   await h.ready();
   h.window.console.error = () => {};
   h.show();
@@ -108,27 +139,27 @@ test('ADMIN-CONFIG-02: a failed read hides the spinner, says so, and Save cannot
   assert.equal(h.calls.hidden, h.calls.loading, 'the spinner is not left running');
   const warning = h.document.getElementById('je-probe-warning');
   assert.notEqual(warning.style.display, 'none', 'the failure is visible');
-  assert.match(h.document.getElementById('je-probe-warning-msg').textContent, /saving is disabled/);
-  h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await settle(h.window);
+  assert.match(h.document.getElementById('je-probe-warning-msg').textContent, /changes are not saved/);
+  h.document.getElementById('showFileSizes').click();
+  await savedNow(h);
   assert.equal(h.calls.puts.length, 0, 'nothing was written');
-  assert.match(h.document.querySelector('.jea-dialog').textContent, /nothing was saved/, 'the administrator is told why');
-  h.document.querySelector('.jea-dialog [data-r="1"]').click();
-  // Retry reads again, and Save works.
+  assert.match(h.document.getElementById('jeChangesText').textContent, /did not load, so changes are not saved/, 'the administrator is told why');
+  // Retry reads again, and a change saves.
   fail = false;
   h.document.getElementById('je-probe-retry-btn').click();
   await settle(h.window);
   assert.equal(h.document.getElementById('TMDB_API_KEY').value, 'keep-me');
   assert.equal(warning.style.display, 'none');
-  h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
-  await settle(h.window, 120);
-  assert.equal(h.calls.puts.length, 1);
+  assert.equal(h.document.getElementById('jeChangesBar').hidden, true, 'the warning goes with it');
+  h.document.getElementById('showFileSizes').click();
+  await savedNow(h);
+  assert.deepEqual(h.calls.patches, [{ Changes: { ShowFileSizes: false }, Expected: { ShowFileSizes: true } }]);
   assert.equal(h.calls.puts[0].TMDB_API_KEY, 'keep-me');
   assert.equal(h.calls.puts[0].Unknown, 1, 'fields this page does not know survive a save');
 });
 
 test('ADMIN-CONFIG-02: Apply all plugin settings cannot write the empty form either', async t => {
-  const h = boot(t, { getConfig: async n => { if (n === 1) throw new Error('offline'); return { TMDB_API_KEY: 'keep-me' }; } });
+  const h = boot(t, { getConfig: async n => { if (n <= 2) throw new Error('offline'); return { TMDB_API_KEY: 'keep-me' }; } });
   await h.ready();
   h.window.console.error = () => {};
   h.show();
@@ -141,9 +172,8 @@ test('ADMIN-CONFIG-02: Apply all plugin settings cannot write the empty form eit
 });
 
 test('ADMIN-CONFIG-03: showing the page again does not stack handlers on its own controls', async t => {
-  const h = boot(t, { saved: {} });
-  await h.ready();
-  for (let i = 0; i < 4; i++) { h.show(); await settle(h.window); }
+  const h = await shown(t);
+  for (let i = 0; i < 3; i++) { h.show(); await settle(h.window); }
   const previews = () => h.calls.ajax.filter(r => /usage\/preview/.test(r.url)).length;
   h.document.getElementById('analyticsPreviewBtn').click();
   await settle(h.window);
@@ -156,7 +186,7 @@ test('ADMIN-CONFIG-04: dropping the view releases what it registered outside its
   h.show();
   await settle(h.window);
   const unload = () => { const e = new h.window.Event('beforeunload', { cancelable: true }); h.window.dispatchEvent(e); return e.defaultPrevented; };
-  h.document.querySelector('.je-save-dock').classList.add('je-dirty');
+  h.document.getElementById('showFileSizes').checked = true;
   assert.equal(unload(), true, 'unsaved changes warn while the view is live');
   h.page().dispatchEvent(new h.window.Event('viewdestroy'));
   assert.equal(unload(), false, 'a dropped view no longer blocks leaving');
@@ -169,12 +199,45 @@ test('ADMIN-CONFIG-04: dropping the view releases what it registered outside its
   assert.equal(click.defaultPrevented, false);
 });
 
-test('ADMIN-CONFIG-08: an older read finishing last does not overwrite a newer one', async t => {
-  const answers = [];
-  const h = boot(t, { getConfig: () => new Promise(resolve => answers.push(resolve)) });
+test('dropping the view also releases the scroll listeners of the elements around its header', async t => {
+  const h = boot(t);
+  const around = h.page();
+  around.style.overflowY = 'auto';
   await h.ready();
   h.show();
   await settle(h.window);
+  const scrolled = async top => {
+    around.scrollTop = top;
+    around.dispatchEvent(new h.window.Event('scroll'));
+    await settle(h.window);
+    return h.document.querySelector('.je-sticky-header').classList.contains('je-is-scrolled');
+  };
+  assert.equal(await scrolled(50), true);
+  assert.equal(await scrolled(0), false);
+  around.dispatchEvent(new h.window.Event('viewdestroy'));
+  assert.equal(await scrolled(50), false, 'nothing of the dropped view listens any more');
+});
+
+test('reading the settings again adds no scroll listener to the blocked users list, and its hint still follows', async t => {
+  const h = boot(t, { getUsers: async () => [{ Id: 'a'.repeat(32), Name: 'Pat' }] });
+  await h.ready();
+  const list = h.document.getElementById('blockedUsersContainer');
+  const hint = h.document.getElementById('blockedUsersScrollHint');
+  let added = 0;
+  const add = list.addEventListener;
+  list.addEventListener = function(type, ...rest) { if (type === 'scroll') added++; return add.call(this, type, ...rest); };
+  Object.defineProperties(list, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
+  for (let i = 0; i < 3; i++) { h.show(); await settle(h.window); }
+  assert.equal(added, 0);
+  assert.equal(hint.style.display, 'block');
+  list.scrollTop = 200;
+  list.dispatchEvent(new h.window.Event('scroll'));
+  assert.equal(hint.style.display, 'none');
+});
+
+test('ADMIN-CONFIG-08: an older read finishing last does not overwrite a newer one', async t => {
+  const answers = [];
+  const h = await started(t, { getConfig: () => new Promise(resolve => answers.push(resolve)) });
   h.show();
   await settle(h.window);
   assert.equal(answers.length, 2);
@@ -186,10 +249,7 @@ test('ADMIN-CONFIG-08: an older read finishing last does not overwrite a newer o
 });
 
 test('ADMIN-CONFIG-05: a failing service sorts first on the status dashboard', async t => {
-  const h = boot(t, { saved: { MdblistRatingsEnabled: true, MdblistApiKey: 'k' }, ajax: r => { if (/mdblist-ratings\/account-status/.test(r.url)) throw Object.assign(new Error('x'), { status: 502 }); return undefined; } });
-  await h.ready();
-  h.show();
-  await settle(h.window, 120);
+  const h = await shown(t, { wait: 120, saved: { MdblistRatingsEnabled: true, MdblistApiKey: 'k' }, ajax: r => { if (/mdblist-ratings\/account-status/.test(r.url)) throw Object.assign(new Error('x'), { status: 502 }); return undefined; } });
   const cards = [...h.document.querySelectorAll('#je-service-dashboard .je-service-card')];
   assert.ok(cards.length > 1, 'other services are listed too');
   assert.ok(cards[0].classList.contains('je-state-error'), cards.map(c => c.className).join(' | '));
@@ -197,17 +257,37 @@ test('ADMIN-CONFIG-05: a failing service sorts first on the status dashboard', a
 });
 
 test('ADMIN-CONFIG-06: Seerr import errors from the server reach the page', async t => {
-  const h = boot(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k' } });
-  await h.ready();
-  h.show();
-  await settle(h.window);
+  const h = await shown(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k' } });
   h.window.console.error = () => {};
   h.window.ApiClient.fetch = async () => { throw { status: 502, responseText: JSON.stringify({ errors: ['seerr answered 500'] }) }; };
   h.document.getElementById('btnImportJellyseerrUsers').click();
   const result = h.document.getElementById('importUsersResult');
-  for (let i = 0; i < 200 && !/seerr answered/.test(result.textContent); i++) await settle(h.window, 5);
+  await until(() => /seerr answered/.test(result.textContent), 'the failure was shown');
   assert.match(result.textContent, /Import failed/);
   assert.match(result.textContent, /seerr answered 500/);
+});
+
+test('an import of users that was refused or not answered is told in the words of the server', async t => {
+  const h = await shown(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k' } });
+  h.window.console.error = () => {};
+  const result = h.document.getElementById('importUsersResult');
+  for (const [status, body] of [[502, { error: 'Seerr gave no clear answer.', errors: ['No usable answer'] }], [429, { error: 'Please wait before retrying.' }]]) {
+    h.window.ApiClient.fetch = async () => { throw { status, responseText: JSON.stringify(body) }; };
+    h.document.getElementById('btnImportJellyseerrUsers').click();
+    await until(() => result.textContent.includes(body.error), `status ${status} was told`);
+    assert.equal(result.textContent, [body.error, ...(body.errors ?? [])].join(''), 'and nothing about the configuration');
+  }
+  // The connection broke, or a proxy in front of Jellyfin gave up: the server goes on with the import.
+  const gone = new Response('<html>524</html>', { status: 524 });
+  for (const [failure, expected] of [[new TypeError('Failed to fetch'), /^Jellyfin's answer did not arrive\. The import may still be running.*If they do not appear, check the Seerr configuration and the API key\.$/], [gone, /^Jellyfin's answer did not arrive/],
+    [{ status: 504, responseText: '<html>504</html>' }, /^Jellyfin's answer did not arrive/], [{ status: 504, responseText: '{"message":"upstream timed out"}' }, /^Jellyfin's answer did not arrive/],
+    [{ status: 502, responseText: '{"error":"Bad Gateway"}' }, /^Jellyfin's answer did not arrive/], [{ status: 408, responseText: '' }, /^Jellyfin's answer did not arrive/], [{ status: 500, responseText: 'Error processing request.' }, /^Import failed\. Check Seerr configuration/]]) {
+    h.window.ApiClient.fetch = async () => { throw failure; };
+    result.textContent = '';
+    h.document.getElementById('btnImportJellyseerrUsers').click();
+    await until(() => result.textContent, `${failure.status ?? failure} was told`);
+    assert.match(result.textContent, expected);
+  }
 });
 
 test('the older Media Tags address forwards with its tab and group, and other addresses stay', async t => {
@@ -230,57 +310,41 @@ test('the older Media Tags address forwards with its tab and group, and other ad
 });
 
 test('preservation: the page keeps every control, section, per-user flag and setting id of the baseline', () => {
-  const { JSDOM } = require('jsdom');
-  const dom = new JSDOM(pageHtml(), { runScripts: 'outside-only' });
-  try {
-    dom.window.eval(servedEngine());
-    dom.window.JEAdmin.mount(dom.window.document, { shell: false });
-    const doc = dom.window.document;
-    const ids = [...doc.querySelectorAll('[id]')].map(e => e.id).filter(id => id !== 'jeAdminCss').sort();
-    assert.deepEqual(ids, baseline.renderedIds);
-    assert.deepEqual(Object.keys(dom.window.JEAdmin.sections), baseline.sections);
-    assert.deepEqual([...doc.querySelectorAll('.jea-badge')].map(b => b.closest('.jea-row').querySelector('input,select,textarea')?.id).sort(), baseline.perUserBadges);
-    assert.deepEqual([...doc.querySelectorAll('.je-main-feature input')].map(e => e.id).sort(), baseline.mainToggles);
-  } finally { dom.window.close(); }
+  const { document: doc, JEAdmin } = sections();
+  const ids = [...doc.querySelectorAll('[id]')].map(e => e.id).filter(id => id !== 'jeAdminCss').sort();
+  assert.deepEqual(ids, baseline.renderedIds);
+  assert.deepEqual(Object.keys(JEAdmin.sections), baseline.sections);
+  assert.deepEqual([...doc.querySelectorAll('.jea-badge')].map(b => b.closest('.jea-row').querySelector('input,select,textarea')?.id).sort(), baseline.perUserBadges);
+  assert.deepEqual([...doc.querySelectorAll('.je-main-feature input')].map(e => e.id).sort(), baseline.mainToggles);
 });
 
 test('preservation: defaults, conversions and field order survive collect', () => {
-  const { JSDOM } = require('jsdom');
-  const dom = new JSDOM(pageHtml(), { runScripts: 'outside-only' });
-  try {
-    dom.window.eval(servedEngine());
-    dom.window.JEAdmin.mount(dom.window.document, { shell: false });
-    dom.window.JEAdmin.load({});
-    const out = dom.window.JEAdmin.collect({ Kept: 'x' });
-    assert.deepEqual(JSON.parse(JSON.stringify(out)), baseline.collectedFromEmpty);
-    // A cleared number takes its default, not zero.
-    const fields = [];
-    const walk = items => items.forEach(i => (i.type === 'group' ? walk(i.items) : fields.push(i)));
-    Object.values(dom.window.JEAdmin.sections).forEach(s => walk(s.items || s.fields || []));
-    const numbers = fields.filter(f => f.type === 'number' && f.prop && !f.manual && f.default && !f.toConfig);
-    assert.ok(numbers.length > 0);
-    numbers.forEach(f => { dom.window.document.getElementById(f.id).value = ''; });
-    const cleared = dom.window.JEAdmin.collect({});
-    numbers.forEach(f => assert.equal(cleared[f.prop], f.default, f.prop));
-  } finally { dom.window.close(); }
+  const { document, JEAdmin } = sections();
+  JEAdmin.load({});
+  const out = JEAdmin.collect({ Kept: 'x' });
+  assert.deepEqual(JSON.parse(JSON.stringify(out)), baseline.collectedFromEmpty);
+  // A cleared number takes its default, not zero.
+  const fields = [];
+  const walk = items => items.forEach(i => (i.type === 'group' ? walk(i.items) : fields.push(i)));
+  Object.values(JEAdmin.sections).forEach(s => walk(s.items || s.fields || []));
+  const numbers = fields.filter(f => f.type === 'number' && f.prop && !f.manual && f.default && !f.toConfig);
+  assert.ok(numbers.length > 0);
+  numbers.forEach(f => { document.getElementById(f.id).value = ''; });
+  const cleared = JEAdmin.collect({});
+  numbers.forEach(f => assert.equal(cleared[f.prop], f.default, f.prop));
 });
 
 test('an emptied arr Tag Prefix stores the prefix the field suggests, which is the server default', () => {
   const serverDefault = /ArrTagsPrefix = "([^"]*)";/.exec(readFileSync(join(repo, 'Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs'), 'utf8'))[1];
-  const { JSDOM } = require('jsdom');
-  const dom = new JSDOM(pageHtml(), { runScripts: 'outside-only' });
-  try {
-    dom.window.eval(servedEngine());
-    dom.window.JEAdmin.mount(dom.window.document, { shell: false });
-    dom.window.JEAdmin.load({ ArrTagsPrefix: 'Mine: ' });
-    const field = dom.window.document.getElementById('arrTagsPrefix');
-    assert.equal(field.value, 'Mine: ');
-    field.value = '';
-    assert.equal(dom.window.JEAdmin.collect({}).ArrTagsPrefix, field.placeholder);
-    assert.equal(field.placeholder, serverDefault);
-    dom.window.JEAdmin.load({ ArrTagsPrefix: '' });
-    assert.equal(field.value, serverDefault, 'a stored empty prefix shows as the default it is saved as');
-  } finally { dom.window.close(); }
+  const { document, JEAdmin } = sections();
+  JEAdmin.load({ ArrTagsPrefix: 'Mine: ' });
+  const field = document.getElementById('arrTagsPrefix');
+  assert.equal(field.value, 'Mine: ');
+  field.value = '';
+  assert.equal(JEAdmin.collect({}).ArrTagsPrefix, field.placeholder);
+  assert.equal(field.placeholder, serverDefault);
+  JEAdmin.load({ ArrTagsPrefix: '' });
+  assert.equal(field.value, serverDefault, 'a stored empty prefix shows as the default it is saved as');
 });
 
 test('the generated page has no handwritten script, no synchronous load and no literal the host would rewrite', () => {
@@ -336,8 +400,39 @@ test('shortcut rules: stored names, taken keys and clashes', async () => {
   assert.match(shortcutClash(speed, 'K', all, keyOf), /Jellyfin player/);
   assert.match(shortcutClash(speed, '/', all, keyOf), /Open Search/);
   assert.equal(shortcutClash(all.find(e => e.Name === 'OpenSearch'), 'K', all, keyOf), null, 'player keys stay free for global shortcuts');
+  for (const mark of ['?', '\u061f', 'Ctrl+\uff1f']) assert.match(shortcutClash(speed, mark, all, keyOf), /opens the Enhanced panel/);
+  assert.match(shortcutClash(speed, '5', all, keyOf), /Jump to % of video/);
+  assert.equal(shortcutClash(speed, '5', all, e => (e.Name === 'JumpToPercentage' ? '' : e.Key)), null, 'free while the jump is off');
+  assert.match(shortcutClash(speed, speed.Key, all, e => (e.Name === 'OpenSearch' ? speed.Key : e.Key)), /Open Search/, 'its own default, taken meanwhile');
+  assert.equal(shortcutClash(all.find(e => e.Name === 'ResetPlaybackSpeed'), 'R', all, keyOf), null, 'the one default two shortcuts share');
   assert.deepEqual(shortcutEntries([{ Name: 'a', Key: 'b', Extra: 1 }, { Name: 1 }, null]), [{ Name: 'a', Key: 'b', Extra: 1 }]);
   assert.deepEqual(shortcutEntries('nope'), []);
+});
+
+test('the shortcut grid does not restore a default key that another action took meanwhile', async t => {
+  const h = await shown(t, { saved: { Shortcuts: [{ Name: 'GoToDashboard', Key: 'X', Category: 'Global' }, { Name: 'OpenSearch', Key: 'D', Category: 'Global' }] } });
+  const row = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => /Go to Dashboard/.test(r.textContent));
+  const key = () => row().querySelector('.je-sc-key').textContent;
+  const press = name => row().querySelector('.je-sc-key').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  assert.equal(key(), 'X');
+  press('Backspace');
+  assert.equal(key(), 'X');
+  assert.match(h.document.getElementById('shortcut-error-comment').textContent, /'D' is already used by 'Open Search'/);
+  press('Delete');
+  assert.equal(key(), 'Disabled');
+  row().querySelector('.je-sc-btn').click();
+  assert.equal(key(), 'Disabled', 'the enable button asks the same');
+});
+
+test('Escape leaves a key of the shortcut grid as it is', async t => {
+  const h = await shown(t, {});
+  const chip = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => /Open Search/.test(r.textContent)).querySelector('.je-sc-key');
+  const pressed = chip();
+  pressed.focus();
+  assert.match(pressed.textContent, /Press a key/);
+  pressed.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(chip().textContent, '/');
+  assert.notEqual(h.document.activeElement, pressed);
 });
 
 test('configuration values keep their mapping and bounds', async () => {
@@ -386,14 +481,11 @@ test('What\'s New lists new Media Tags settings with a link to their tab', async
 });
 
 test('What\'s New on the live page routes Media Tags settings through the tab', async t => {
-  const h = boot(t, { saved: {}, ajax: r => {
+  const h = await shown(t, { wait: 100, ajax: r => {
     if (/whats-new/.test(r.url) && r.type === 'GET') return { pluginVersion: '1.2', newSettings: { showFileSizes: '1.2', tagLayout: '1.2' }, mediaTags: { tagLayout: { page: 'x', tab: 'layout', group: null } } };
     if (/\/Plugins$/.test(r.url)) return [];
     return undefined;
   } });
-  await h.ready();
-  h.show();
-  await settle(h.window, 100);
   const banner = h.document.getElementById('je-whats-new-banner');
   assert.ok(banner, 'the banner is drawn');
   assert.match(banner.textContent, /Layout defaults/);
@@ -424,31 +516,35 @@ test('the served script is the engine, then the per-user list, then the sections
 });
 
 test('What\'s New: a new schema setting has to join the lexical index', () => {
-  const { JSDOM } = require('jsdom');
-  const dom = new JSDOM(pageHtml(), { runScripts: 'outside-only' });
-  try {
-    dom.window.eval(servedEngine());
-    const ids = [];
-    const walk = items => items.forEach(item => { if (item.type === 'group') walk(item.items); else if (item.id) ids.push(item.id); });
-    Object.values(dom.window.JEAdmin.sections).forEach(section => walk(section.items || section.fields || []));
-    const known = new Set([...baseline.whatsNewSchemaIds, ...baseline.schemaIdsNeverAnnounced]);
-    assert.deepEqual(ids.filter(id => !id.endsWith('--mirror') && !known.has(id)), [], 'add these to the index in client/src/admin/config/sections-entry.ts');
-  } finally { dom.window.close(); }
+  const { JEAdmin } = sections();
+  const ids = [];
+  const walk = items => items.forEach(item => { if (item.type === 'group') walk(item.items); else if (item.id) ids.push(item.id); });
+  Object.values(JEAdmin.sections).forEach(section => walk(section.items || section.fields || []));
+  const known = new Set([...baseline.whatsNewSchemaIds, ...baseline.schemaIdsNeverAnnounced]);
+  assert.deepEqual(ids.filter(id => !id.endsWith('--mirror') && !known.has(id)), [], 'add these to the index in client/src/admin/config/sections-entry.ts');
 });
 
 /** A page whose settings are loaded, with Seerr usable and confirmations held open by the test. */
-async function loadedPage(t, options = {}) {
-  const h = boot(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored' }, ...options });
-  await h.ready();
-  h.show();
-  await settle(h.window);
+async function loadedPage(t, options = {}, page = shown) {
+  const h = await page(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored' }, ...options });
   h.confirmations = [];
+  h.realConfirm = h.window.JEAdmin.confirm;
   h.window.JEAdmin.confirm = () => new Promise(resolve => h.confirmations.push(resolve));
-  h.writes = () => ({ puts: h.calls.puts.length, posts: h.calls.ajax.filter(r => r.type === 'POST').map(r => new URL(r.url).pathname) });
+  h.writes = () => ({ puts: h.calls.puts.length, posts: h.calls.ajax.filter(r => r.type === 'POST').map(r => new URL(r.url).pathname).filter(p => p !== '/JellyfinEnhanced/admin/settings') });
   h.dialogs = () => [...h.document.querySelectorAll('.jea-dialog')].map(d => d.textContent);
   h.submit = () => h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
+  /** Apply what waits for it, and confirm. */
+  h.apply = async () => {
+    h.document.getElementById('jeApplyBtn').click();
+    await settle(h.window);
+    assert.equal(h.confirmations.length, 1, 'the confirmation is open');
+    h.confirmations.shift()(true);
+  };
   return h;
 }
+
+/** The Media Tags tab's own module, as the page finds it. */
+const mediaTags = adminTags => window => { window.JellyfinEnhanced = { adminTags }; };
 
 const SWITCHES = {
   token: h => { h.identity.token = 'token-b'; },
@@ -458,30 +554,91 @@ const SWITCHES = {
   'replaced client': h => { h.window.ApiClient = { ...h.window.ApiClient }; },
 };
 
-for (const [name, change] of Object.entries(SWITCHES)) {
-  test(`ATB-R2-001: Apply all plugin settings resumed after a change of ${name} sends nothing and says nothing`, async t => {
-    const h = await loadedPage(t);
+test('ATB-R2-001: Apply all plugin settings resumed after a change of token, user, server or client sends nothing and says nothing', async t => {
+  const h = await loadedPage(t);
+  const identity = { ...h.identity }, client = h.window.ApiClient;
+  const askThenConfirm = async (name, change) => {
+    const asked = h.confirmations.length;
     h.document.getElementById('resetAllUserSettingsBtn').click();
     await settle(h.window);
-    assert.equal(h.confirmations.length, 1, 'the confirmation is open');
+    assert.equal(h.confirmations.length, asked + 1, `${name}: the confirmation is open`);
     change(h);
-    h.confirmations[0](true);
+    h.confirmations.at(-1)(true);
     await settle(h.window, 60);
-    assert.deepEqual(h.writes(), { puts: 0, posts: [] });
-    assert.deepEqual(h.dialogs(), [], 'no notice for the old account');
-    assert.equal(h.calls.hidden, h.calls.loading, 'no spinner left behind');
-  });
-}
+  };
+  for (const [name, change] of Object.entries(SWITCHES)) {
+    await askThenConfirm(name, change);
+    assert.deepEqual(h.writes(), { puts: 0, posts: [] }, `${name}: nothing is sent`);
+    assert.deepEqual(h.dialogs(), [], `${name}: no notice for the old account`);
+    assert.equal(h.calls.hidden, h.calls.loading, `${name}: no spinner left behind`);
+    Object.assign(h.identity, identity);
+    h.window.ApiClient = client;
+  }
+  // Each change alone kept the page silent: with the first account back, it still applies.
+  await askThenConfirm('no change', () => {});
+  assert.deepEqual(h.writes(), { puts: 0, posts: ['/JellyfinEnhanced/reset-all-users-settings'] });
+});
 
 test('ATB-R2-001 control: the same account confirming Apply all plugin settings still saves, resets and reports', async t => {
   const h = await loadedPage(t);
+  h.window.JEAdmin.confirm = h.realConfirm;
+  h.document.getElementById('showFileSizes').click();
+  h.document.getElementById('resetAllUserSettingsBtn').click();
+  await settle(h.window);
+  assert.match(h.dialogs().join(), /Are you sure/);
+  assert.deepEqual(h.writes().posts, [], 'nothing for the users before the answer');
+  h.document.querySelector('.jea-dialog [data-r="1"]').click();
+  await settle(h.window, 80);
+  assert.equal(h.writes().puts, 1);
+  assert.deepEqual(h.writes().posts, ['/JellyfinEnhanced/reset-all-users-settings']);
+  const order = h.calls.ajax.filter(r => r.type === 'POST').map(r => new URL(r.url).pathname);
+  assert.deepEqual(order, ['/JellyfinEnhanced/admin/settings', '/JellyfinEnhanced/reset-all-users-settings'], 'saved first, so the users get what is on screen');
+  assert.match(h.dialogs().join(), /Applied to all users/);
+});
+
+test('Apply all plugin settings and Apply the above say how many users could not be updated', async t => {
+  const h = await loadedPage(t, { ajax: r => (/reset-all-users-settings$/.test(r.url)
+    ? { success: true, userCount: 1, totalUsers: 3, skippedSettingsUserIds: ['a'], skippedHcUserIds: ['a', 'b'], skippedSpoilerGuardUserIds: ['b'] }
+    : /apply-user-settings$/.test(r.url) ? { success: true, userCount: 2, applied: 1, unsupported: [], skippedUserIds: ['a'] } : undefined) });
   h.document.getElementById('resetAllUserSettingsBtn').click();
   await settle(h.window);
   h.confirmations[0](true);
   await settle(h.window, 80);
-  assert.equal(h.writes().puts, 1);
-  assert.ok(h.writes().posts.includes('/JellyfinEnhanced/reset-all-users-settings'));
-  assert.match(h.dialogs().join(), /saved and applied to all users successfully/);
+  assert.match(h.dialogs().at(-1), /updated for 2 users/);
+  assert.doesNotMatch(h.dialogs().at(-1), /to all users/);
+  h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props: ['ShowFileSizes'], labels: ['Show file sizes'] } }));
+  await settle(h.window);
+  h.confirmations[1](true);
+  await settle(h.window, 80);
+  assert.match(h.dialogs().at(-1), /to 2 user\(s\).*updated for 1 user\./s);
+});
+
+test('Apply the above says that the subtitle style also replaces colours users picked, and only when it is among the settings', async t => {
+  const h = await loadedPage(t);
+  const asked = [];
+  h.window.JEAdmin.confirm = message => { asked.push(String(message)); return Promise.resolve(false); };
+  for (const props of [['ShowFileSizes'], ['ShowFileSizes', 'DefaultSubtitleStyle']]) {
+    h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props, labels: props } }));
+    await settle(h.window);
+  }
+  assert.equal(asked.length, 2);
+  assert.doesNotMatch(asked[0], /subtitle/i);
+  assert.match(asked[1], /also for users who picked subtitle colours of their own/);
+});
+
+test('Apply all plugin settings and Apply the above send nothing when the settings on screen could not be saved', async t => {
+  const h = await loadedPage(t, { ajax: r => { if (/admin\/settings$/.test(r.url)) throw Object.assign(new Error('400'), { status: 400, json: async () => ({ error: 'not accepted here' }) }); return undefined; } });
+  h.document.getElementById('showFileSizes').click();
+  h.document.getElementById('resetAllUserSettingsBtn').click();
+  await settle(h.window);
+  h.confirmations[0](true);
+  await settle(h.window, 80);
+  h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props: ['ShowFileSizes'], labels: ['Show file sizes'] } }));
+  await settle(h.window);
+  h.confirmations[1](true);
+  await settle(h.window, 80);
+  assert.deepEqual(h.writes(), { puts: 0, posts: [] });
+  assert.equal(h.dialogs().filter(d => /Show file sizes was not saved: not accepted here/.test(d)).length, 2, h.dialogs().join(' | '));
 });
 
 test('ATB-R2-001: Apply the above resumed after an account change sends nothing and says nothing; the same account applies', async t => {
@@ -496,6 +653,9 @@ test('ATB-R2-001: Apply the above resumed after an account change sends nothing 
   assert.deepEqual(h.dialogs(), []);
   // Control.
   h.identity.token = 'token-a';
+  h.show();
+  await settle(h.window);
+  h.document.getElementById('showFileSizes').click();
   apply(h);
   await settle(h.window);
   h.confirmations[1](true);
@@ -509,9 +669,10 @@ for (const [action, start] of [
   ['Apply all plugin settings', h => h.document.getElementById('resetAllUserSettingsBtn').click()],
   ['Apply the above', h => h.document.dispatchEvent(new h.window.CustomEvent('jea-apply-selected', { detail: { props: ['ShowFileSizes'], labels: ['x'] } }))],
 ]) {
-  test(`ATB-R2-001: an account change while ${action} reads the configuration stays silent`, async t => {
+  test(`ATB-R2-001: an account change while ${action} saves what is on screen stays silent`, async t => {
     let release;
-    const h = await loadedPage(t, { getConfig: async n => { if (n === 2) await new Promise(r => { release = r; }); return { TMDB_API_KEY: 'stored' }; } });
+    const h = await loadedPage(t, { ajax: async r => { if (/admin\/settings$/.test(r.url)) await new Promise(resolve => { release = resolve; }); return undefined; } });
+    h.document.getElementById('showFileSizes').click();
     start(h);
     await settle(h.window);
     h.confirmations[0](true);
@@ -519,15 +680,18 @@ for (const [action, start] of [
     h.identity.token = 'token-b';
     release();
     await settle(h.window, 60);
-    assert.deepEqual(h.writes(), { puts: 0, posts: [] });
+    assert.deepEqual(h.writes(), { puts: 1, posts: [] }, 'only the save that was already sent');
     assert.deepEqual(h.dialogs(), [], 'no error notice for the old account');
     assert.equal(h.calls.hidden, h.calls.loading, 'the spinner is cleared');
   });
 }
 
-test('ATB-R2-001: an account change while Save reads the configuration writes nothing', async t => {
+test('ATB-R2-001: an account change while a save reads the configuration writes nothing', async t => {
   let current;
   const h = await loadedPage(t, { getConfig: async n => { if (n === 2) { await new Promise(r => { current = r; }); } return { TMDB_API_KEY: 'stored' }; } });
+  h.document.getElementById('showFileSizes').click();
+  // Waits for Apply, so what the server holds is read before anything is sent.
+  h.document.getElementById('maintenanceModeMessage').value = 'typed';
   h.submit();
   await settle(h.window);
   h.identity.token = 'token-b';
@@ -535,30 +699,44 @@ test('ATB-R2-001: an account change while Save reads the configuration writes no
   await settle(h.window, 60);
   assert.deepEqual(h.writes(), { puts: 0, posts: [] });
   assert.deepEqual(h.dialogs(), []);
-  // Save is usable again for whoever is signed in.
-  assert.equal(h.document.querySelector('.je-save-dock-btn').disabled, false);
+  // The page is read again for whoever is signed in, and saves for them.
+  assert.equal(h.document.getElementById('showFileSizes').checked, false, 'the old account\'s change is gone');
+  assert.equal(h.document.getElementById('jeChangesBar').hidden, true);
+  h.document.getElementById('showFileSizes').click();
+  await savedNow(h);
+  assert.deepEqual(h.calls.patches.map(p => p.Changes), [{ ShowFileSizes: true }]);
+});
+
+test('ATB-R2-001: a change made for one account is not saved as the next one', async t => {
+  const h = await loadedPage(t);
+  h.document.getElementById('showFileSizes').click();
+  h.identity.userId = 'user-b';
+  await savedNow(h);
+  assert.deepEqual(h.calls.patches, []);
+  assert.equal(h.document.getElementById('showFileSizes').checked, false, 'the page shows what is stored');
 });
 
 test('ATB-R2-001: an account change after the configuration write stops every follow-on write and notice', async t => {
   let h;
   h = await loadedPage(t, { onPut: () => { h.identity.token = 'token-b'; } });
-  h.document.getElementById('maintenanceModeEnabled').checked = true;
+  h.document.getElementById('maintenanceModeEnabled').click();
   h.document.body.classList.add('je-has-customtabs-compat');
-  const dirty = h.document.querySelector('.je-save-dock');
-  dirty.classList.add('je-dirty');
-  h.submit();
+  await savedNow(h);
+  await h.apply();
   await settle(h.window, 80);
   assert.equal(h.writes().puts, 1, 'the write that was already sent');
   assert.deepEqual(h.writes().posts, [], 'no Custom Tabs write, no maintenance switch or broadcast');
   assert.deepEqual(h.dialogs(), []);
+  assert.equal(h.document.getElementById('jeChangesBar').hidden, true, 'nothing is said to the next account');
   assert.equal(h.calls.ajax.filter(r => /\/Plugins\/fbacd0b6/.test(r.url)).length, 0, 'not even the Custom Tabs read');
 });
 
 test('ATB-R2-001: an account change during the maintenance switch stops its broadcast', async t => {
   let h;
   h = await loadedPage(t, { ajax: r => { if (/MaintenanceMode\/Enable/.test(r.url)) h.identity.token = 'token-b'; return undefined; } });
-  h.document.getElementById('maintenanceModeEnabled').checked = true;
-  h.submit();
+  h.document.getElementById('maintenanceModeEnabled').click();
+  await savedNow(h);
+  await h.apply();
   await settle(h.window, 80);
   assert.deepEqual(h.writes().posts, ['/JellyfinEnhanced/MaintenanceMode/Enable']);
   assert.deepEqual(h.dialogs(), []);
@@ -567,7 +745,8 @@ test('ATB-R2-001: an account change during the maintenance switch stops its broa
 test('ATB-R2-001: work waiting in the save queue keeps the account that asked for it', async t => {
   let start;
   const queue = new Promise(resolve => { start = resolve; });
-  const h = await loadedPage(t, { globals: { JellyfinEnhanced: { adminTags: { holdSaves: async fn => { await queue; return fn(); } } } } });
+  const h = await loadedPage(t, { prepare: mediaTags({ holdSaves: async fn => { await queue; return fn(); } }) });
+  h.document.getElementById('showFileSizes').click();
   h.submit();
   await settle(h.window);
   h.identity.token = 'token-b';
@@ -577,10 +756,12 @@ test('ATB-R2-001: work waiting in the save queue keeps the account that asked fo
   assert.deepEqual(h.dialogs(), []);
 });
 
-test('ATB-R2-001 control: the same account saving maintenance mode still reaches every follow-on write', async t => {
+test('ATB-R2-001 control: the same account applying maintenance mode still reaches every follow-on write', async t => {
   const h = await loadedPage(t);
-  h.document.getElementById('maintenanceModeEnabled').checked = true;
-  h.submit();
+  h.document.getElementById('maintenanceModeEnabled').click();
+  await savedNow(h);
+  assert.deepEqual(h.writes(), { puts: 0, posts: [] }, 'it waits for Apply');
+  await h.apply();
   await settle(h.window, 120);
   assert.equal(h.writes().puts, 1);
   assert.deepEqual(h.writes().posts, ['/JellyfinEnhanced/MaintenanceMode/Enable', '/JellyfinEnhanced/MaintenanceMode/Broadcast']);
@@ -591,6 +772,9 @@ test('ATB-R2-001: an account change during the Custom Tabs read leaves the tab l
   const tabs = { Tabs: [] };
   h = await loadedPage(t, { ajax: r => { if (/\/Plugins\/fbacd0b6/.test(r.url) && r.type === 'GET' && h?.armed) { h.identity.token = 'token-b'; return tabs; } return undefined; } });
   h.document.body.classList.add('je-has-customtabs-compat');
+  h.document.getElementById('calendarPageEnabled').click();
+  h.document.getElementById('calendarUseCustomTabs').click();
+  h.document.getElementById('calendarAutoCreateCustomTab').click();
   h.armed = true;
   h.submit();
   await settle(h.window, 80);
@@ -615,6 +799,7 @@ test('ATB-R2-001: the Seerr import after a save does not run as the next account
   h = await loadedPage(t, { onPut: () => { h.identity.token = 'token-b'; } });
   let imports = 0;
   h.window.ApiClient.fetch = async () => { imports++; return {}; };
+  h.document.getElementById('showFileSizes').click();
   const result = h.document.getElementById('importUsersResult');
   const button = h.document.getElementById('btnImportJellyseerrUsers');
   button.click();
@@ -625,11 +810,11 @@ test('ATB-R2-001: the Seerr import after a save does not run as the next account
   assert.equal(button.disabled, false);
 });
 
-test('ATB-R2-001: the Seerr import stops when the account changes as its save finishes', async t => {
-  const h = await loadedPage(t);
+test('ATB-R2-001: the Seerr import stops when the account changes while its save asks the server', async t => {
+  let h;
+  h = await loadedPage(t, { getConfig: async n => { if (n === 2) h.identity.token = 'token-b'; return { TMDB_API_KEY: 'stored' }; } });
   let imports = 0;
   h.window.ApiClient.fetch = async () => { imports++; return {}; };
-  h.window.Dashboard.processPluginConfigurationUpdateResult = () => { h.identity.token = 'token-b'; };
   h.document.getElementById('btnImportJellyseerrUsers').click();
   await settle(h.window, 100);
   assert.equal(imports, 0);
@@ -655,14 +840,14 @@ test('ATB-R2-001 control: the same account still sees its import result', async 
   h.window.ApiClient.fetch = async () => ({ usersImported: 3, totalUsers: 4, errors: [] });
   const result = h.document.getElementById('importUsersResult');
   h.document.getElementById('btnImportJellyseerrUsers').click();
-  for (let i = 0; i < 100 && !result.textContent; i++) await settle(h.window, 5);
+  await until(() => result.textContent, 'the result was shown');
   assert.match(result.textContent, /Imported 3 new user\(s\) out of 4/);
 });
 
 test('a scope from the Media Tags tab decides too, and no-argument tabs still get the page\'s own check', async t => {
   let stale = false;
   const scope = { isCurrent: () => !stale, throwIfStale() { if (stale) throw Object.assign(new Error('old'), { name: 'AbortError' }); } };
-  const h = await loadedPage(t, { globals: { JellyfinEnhanced: { adminTags: { holdSaves: fn => fn(scope) } } } });
+  const h = await loadedPage(t, { prepare: mediaTags({ holdSaves: fn => fn(scope) }) });
   h.document.getElementById('resetAllUserSettingsBtn').click();
   await settle(h.window);
   stale = true;
@@ -671,7 +856,7 @@ test('a scope from the Media Tags tab decides too, and no-argument tabs still ge
   assert.deepEqual(h.writes(), { puts: 0, posts: [] }, 'the tab\'s scope alone expired');
   assert.deepEqual(h.dialogs(), []);
   // A tab that passes no scope.
-  const old = await loadedPage(t, { globals: { JellyfinEnhanced: { adminTags: { holdSaves: fn => fn() } } } });
+  const old = await loadedPage(t, { prepare: mediaTags({ holdSaves: fn => fn() }) });
   old.document.getElementById('resetAllUserSettingsBtn').click();
   await settle(old.window);
   old.identity.userId = 'user-b';
@@ -682,7 +867,8 @@ test('a scope from the Media Tags tab decides too, and no-argument tabs still ge
 
 test('work the Media Tags tab refuses before it starts ends silently and writes nothing', async t => {
   const refused = async () => { throw Object.assign(new Error('Media Tags action belongs to a previous session'), { name: 'AbortError' }); };
-  const h = await loadedPage(t, { globals: { JellyfinEnhanced: { adminTags: { holdSaves: refused } } } });
+  const h = await loadedPage(t, { prepare: mediaTags({ holdSaves: refused }) });
+  h.document.getElementById('showFileSizes').click();
   h.submit();
   await settle(h.window);
   h.document.getElementById('resetAllUserSettingsBtn').click();
@@ -770,10 +956,90 @@ test('the watchlist re-add rows follow the removal mode and the toggle, and stay
   assert.deepEqual(state(), { toggleRow: true, daysRow: true, daysDescription: true });
 });
 
+test('a dependency pass and a refresh read the setting descriptions together, not with one search of the page per setting', async t => {
+  const h = await loadedPage(t);
+  const searches = [];
+  for (const name of ['querySelector', 'querySelectorAll']) {
+    const query = h.window.Document.prototype[name];
+    h.window.Document.prototype[name] = function (selector) { if (/data-desc-for/.test(selector)) searches.push(selector); return query.call(this, selector); };
+  }
+  const toggle = h.document.getElementById('spoilerBlurEnabled');
+  const description = h.document.querySelector('.je-setting-description[data-desc-for="spoilerBlurIntensity"]');
+  searches.length = 0;
+  for (const on of [true, false]) {
+    toggle.checked = on;
+    toggle.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    assert.equal(description.classList.contains('jea-dep-hidden'), !on, 'the description follows its parent toggle');
+  }
+  assert.ok(searches.length > 0, 'the passes ran');
+  assert.deepEqual(searches.filter(selector => /data-desc-for=/.test(selector)), []);
+});
+
+test('a pass over the dependent settings writes only what it changes', async t => {
+  const h = await loadedPage(t);
+  const names = ['class', 'style', 'title', 'disabled', 'hidden', 'data-dep-disabled', 'data-lock'];
+  const watch = new h.window.MutationObserver(() => {});
+  watch.observe(h.page(), { subtree: true, attributeFilter: names, attributeOldValue: true });
+  const toggle = h.document.getElementById('spoilerBlurEnabled'), child = h.document.getElementById('spoilerBlurIntensity');
+  for (const on of [true, false, true]) {
+    toggle.checked = on;
+    toggle.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    const records = watch.takeRecords();
+    assert.equal(child.disabled, !on, 'the settings under the toggle follow it');
+    assert.ok(records.some(({ target }) => target === child), 'which is written');
+    // What a record wrote is what the next one of the same attribute found, or what the element has now.
+    const again = records.filter(({ target, attributeName, oldValue }, i) => {
+      const next = records.slice(i + 1).find(later => later.target === target && later.attributeName === attributeName);
+      const wrote = next ? next.oldValue : target.getAttribute(attributeName);
+      return oldValue === wrote || !['disabled', 'hidden'].includes(attributeName) && !oldValue && !wrote;   // an empty class or style is none
+    });
+    assert.deepEqual(again.map(({ target, attributeName }) => `${attributeName} of ${target.id || target.className || target.tagName}`), []);
+  }
+});
+
+test('the list of installed plugins locks the settings that need a missing one, and nothing else is gone over again', async t => {
+  let answer;
+  const list = new Promise(resolve => { answer = resolve; });
+  const h = await started(t, { saved: { ...SEERR, BookmarksEnabled: true }, ajax: request => (request.url.endsWith('/Plugins') ? list : undefined) });
+  const locked = () => Object.fromEntries(['bookmarksUsePluginPages', 'bookmarksUseCustomTabs', 'autoSkipIntro'].map(id => [id, depHint(h, id).hint]));
+  assert.deepEqual(locked(), { bookmarksUsePluginPages: null, bookmarksUseCustomTabs: null, autoSkipIntro: null }, 'nobody knows yet');
+  const passes = [], query = h.window.Document.prototype.querySelectorAll;
+  h.window.Document.prototype.querySelectorAll = function (selector) { if (/\[data-desc-for\]/.test(selector)) passes.push(selector); return query.call(this, selector); };
+  answer([{ Name: 'Plugin Pages', Status: 'Active' }]);
+  await settle(h.window);
+  assert.deepEqual(locked(), { bookmarksUsePluginPages: null, bookmarksUseCustomTabs: 'Install Custom Tabs plugin to enable', autoSkipIntro: 'Install Intro Skipper or TheIntroDB plugin to enable' });
+  assert.match(h.document.getElementById('je-optional-plugins').textContent, /Plugin Pages/);
+  assert.deepEqual(passes, [], 'the settings under a parent do not depend on plugins');
+  // Going over everything after all changes nothing.
+  const cards = () => [...h.document.querySelectorAll('#JellyfinEnhancedForm fieldset')].map(card => card.outerHTML);
+  const before = cards(), icons = h.document.getElementById('metadataIconsEnabled');
+  icons.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.ok(passes.length > 0, 'which this does');
+  assert.deepEqual(cards().filter((card, i) => card !== before[i]), []);
+});
+
+test('the list of installed plugins that comes when the settings cannot be read still locks what is not set up', async t => {
+  const h = await started(t, { getConfig: () => Promise.reject(new Error('offline')), ajax: request => (request.url.endsWith('/Plugins') ? [] : undefined) });
+  assert.ok(h.document.getElementById('dep-banner-jellyseerr-tab'), 'the Seerr tab says what it waits for');
+  assert.equal(h.document.getElementById('spoilerBlurIntensity').disabled, true, 'a setting waits for its parent');
+  assert.equal(depHint(h, 'bookmarksUseCustomTabs').hint, 'Install Custom Tabs plugin to enable');
+});
+
+test('the harness answers an id selector with the element the page has under that id', async t => {
+  const h = await loadedPage(t);
+  const elements = [...h.document.querySelectorAll('[id]')];
+  assert.ok(elements.length > 500);
+  // Every element answers to its own id, so no id is there twice and the id map cannot pick another one than a search would.
+  assert.deepEqual(elements.filter(element => h.document.querySelector('#' + element.id) !== element).map(element => element.id), []);
+  assert.equal(h.document.querySelector('#noSuchId'), null);
+});
+
 test('the removal mode is saved as chosen and loaded back', async t => {
   const h = await loadedPage(t, { saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored', WatchlistRemovalSync: 'both' } });
   assert.equal(h.document.getElementById('watchlistRemovalSync').value, 'both');
-  h.document.getElementById('watchlistRemovalSync').value = 'off';
+  const mode = h.document.getElementById('watchlistRemovalSync');
+  mode.value = 'off';
+  mode.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   h.submit();
   await settle(h.window, 80);
   assert.equal(h.calls.puts.length, 1);
@@ -812,7 +1078,7 @@ test('the *arr tab has the Maintainerr, Reclaimerr and Leaving soon cards, Servi
   const h = await loadedPage(t, {
     saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored', LeavingSoonMaintainerrUrl: 'http://maintainerr:6246', LeavingSoonMaintainerrApiKey: 'stored-key' },
     ajax: (request) => request.url.includes('/admin/leaving-soon') ? (request.url.endsWith('/refresh') ? refreshed : status) : undefined,
-  });
+  }, started);
   await settle(h.window, 20);
   // A card's title without its icon (an icon card's legend holds the icon's ligature text).
   const title = c => [...c.querySelector('legend').childNodes].filter(node => !node.classList?.contains('material-icons')).map(node => node.textContent).join('').trim();
@@ -860,13 +1126,80 @@ test('the *arr tab has the Maintainerr, Reclaimerr and Leaving soon cards, Servi
   assert.equal(saved.LeavingSoonMaintainerrUrl, 'http://maintainerr:6246');
 });
 
+test('applying a removal tool address, saving its switch and undoing it read the state again, also while a read is on its way', async t => {
+  let configured = false, answer = null;
+  const status = () => ({ Configured: configured, Maintainerr: configured, HomeRow: 'off', Items: 2, Dated: 0, LastSuccess: 1, LastError: null });
+  const h = await loadedPage(t, { ajax: (request) => (!request.url.includes('/admin/leaving-soon') ? undefined
+    : answer ? new Promise(resolve => { answer = resolve; }) : status()) }, started);
+  const line = () => h.document.getElementById('maintainerrStatusLine').textContent;
+  const reads = () => h.calls.ajax.filter(r => /leaving-soon$/.test(r.url)).length;
+  await settle(h.window, 20);
+  assert.match(line(), /No source set/);
+  // The read answers with what was stored before the apply.
+  answer = () => {};
+  h.document.querySelector('.jellyfin-tab-button[data-tab="services"]').click();
+  await settle(h.window, 20);
+  const before = answer, stale = status();
+  const url = h.document.getElementById('LeavingSoonMaintainerrUrl');
+  url.value = 'http://maintainerr:6246';
+  url.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  h.submit();
+  await settle(h.window, 60);
+  await h.apply();
+  configured = true;
+  await settle(h.window, 60);
+  answer = null;
+  assert.equal(h.server.config.LeavingSoonMaintainerrUrl, 'http://maintainerr:6246');
+  before(stale);
+  await settle(h.window, 20);
+  assert.match(line(), /^2 item\(s\) leaving/);
+  // A setting that saves by itself, and its undo.
+  const known = reads();
+  h.document.getElementById('LeavingSoonHomeRow').click();
+  h.submit();
+  await settle(h.window, 60);
+  assert.equal(reads(), known + 1);
+  h.document.getElementById('jeUndoBtn').click();
+  await settle(h.window, 60);
+  assert.ok(reads() > known + 1, 'after the undo');
+  // Another setting does not.
+  const now = reads();
+  h.document.getElementById('showFileSizes').click();
+  h.submit();
+  await settle(h.window, 60);
+  assert.equal(reads(), now);
+});
+
+test('Clear all client caches holds no other save while it asks, and does nothing for the next account', async t => {
+  let held = 0;
+  const h = await loadedPage(t, { prepare: mediaTags({ holdSaves: fn => { held++; return fn({ isCurrent: () => true, throwIfStale: () => {} }); } }) });
+  const clear = () => h.document.getElementById('clearTagCachesQuickBtn').click();
+  const sent = () => h.calls.ajax.filter(r => r.type === 'POST' && /ClearLocalStorageTimestamp/.test(r.data)).length;
+  held = 0;
+  clear();
+  await settle(h.window);
+  assert.equal(h.confirmations.length, 1);
+  assert.equal(held, 0, 'the question holds nothing');
+  h.identity.token = 'token-b';
+  h.confirmations[0](true);
+  await settle(h.window, 60);
+  assert.equal(sent(), 0);
+  h.identity.token = 'token-a';
+  clear();
+  await settle(h.window);
+  h.confirmations[1](true);
+  await settle(h.window, 60);
+  assert.equal(held, 1);
+  assert.equal(sent(), 1);
+});
+
 test('the Overview lists Maintainerr as not set up without an address, and the card says what is missing', async t => {
-  const h = await loadedPage(t, { ajax: (request) => request.url.includes('/admin/leaving-soon') ? { Configured: false, Maintainerr: false, HomeRow: 'off', Items: 0, Dated: 0 } : undefined });
+  const h = await loadedPage(t, { ajax: (request) => request.url.includes('/admin/leaving-soon') ? { Configured: false, Maintainerr: false, HomeRow: 'off', Items: 0, Dated: 0 } : undefined }, started);
   await settle(h.window, 20);
   const dashboard = h.document.querySelector('#je-service-dashboard [data-status-id="maintainerr"]');
   assert.ok(dashboard);
   assert.match(dashboard.textContent, /Not set up/);
-  assert.equal(h.document.getElementById('maintainerrStatusLine').textContent, 'No source set. Turn on Maintainerr or Reclaimerr, enter its address and save.');
+  assert.equal(h.document.getElementById('maintainerrStatusLine').textContent, 'No source set. Turn on Maintainerr or Reclaimerr, enter its address and click Apply.');
   assert.equal(h.document.getElementById('maintainerrRefreshBtn').disabled, true);
 });
 
@@ -874,7 +1207,7 @@ test('Maintainerr and Reclaimerr are one choice: turning one on turns the other 
   const h = await loadedPage(t, {
     saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored', LeavingSoonMaintainerrUrl: 'http://maintainerr:6246', ReclaimerrUrl: 'http://reclaimerr:8000', ReclaimerrToken: 'rcl_x' },
     ajax: (request) => request.url.includes('/admin/leaving-soon') ? { Configured: true, Maintainerr: true, Provider: 'maintainerr', HomeRow: 'off', Items: 0, Dated: 0 } : undefined,
-  });
+  }, started);
   await settle(h.window, 20);
   const $ = id => h.document.getElementById(id);
   const hidden = id => !!$(id).closest('.jea-dep-hidden');
@@ -901,15 +1234,30 @@ test('Maintainerr and Reclaimerr are one choice: turning one on turns the other 
   flip('LeavingSoonMaintainerrEnabled', true);
   await settle(h.window, 5);
   assert.equal($('ReclaimerrEnabled').checked, false, 'and the other way round');
+  flip('ReclaimerrEnabled', true);
+  await savedNow(h);
+  assert.equal(h.server.config.LeavingSoonMaintainerrEnabled, false, 'both switches are saved');
+  assert.equal(h.server.config.ReclaimerrEnabled, true);
+  flip('LeavingSoonMaintainerrEnabled', true);
+  await savedNow(h);
+  assert.deepEqual(h.calls.patches.at(-1).Changes, { LeavingSoonMaintainerrEnabled: true, ReclaimerrEnabled: false });
+  for (const [id, value] of [['ReclaimerrApiKey', 'rcl_y'], ['ReclaimerrUserHeader', 'Remote-Name']]) {
+    $(id).value = value;
+    $(id).dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  }
   h.submit();
   await settle(h.window, 40);
-  const saved = h.calls.puts.at(-1);
-  assert.equal(saved.LeavingSoonMaintainerrEnabled, true);
-  assert.equal(saved.ReclaimerrEnabled, false);
-  assert.equal(saved.ReclaimerrToken, 'rcl_x', 'the token field writes ReclaimerrToken');
-  assert.equal(saved.ReclaimerrUserHeader, 'Remote-User');
+  assert.equal(h.server.config.ReclaimerrToken, 'rcl_x', 'the token waits for Apply');
+  await h.apply();
+  await settle(h.window, 40);
+  assert.equal(h.server.config.ReclaimerrToken, 'rcl_y', 'the token field writes ReclaimerrToken');
+  assert.equal(h.server.config.ReclaimerrUserHeader, 'Remote-Name');
   assert.ok(dashboard(), 'the Overview lists the removal tool');
 });
+
+const RECLAIMERR_STATUS = { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 0, Dated: 0 };
+/** A shared page whose removal tool, asked for when the page starts, is Reclaimerr. */
+const withReclaimerr = sharePage({ ajax: request => (request.url.includes('/admin/leaving-soon') ? RECLAIMERR_STATUS : undefined) });
 
 // Upstream da3d9ee9: Import Jellyfin users runs Reclaimerr's own import through the token; nothing goes into the form.
 test('Import Jellyfin users sends the ticked permissions and pages, from either copy of the card, and says what Reclaimerr did', async t => {
@@ -917,14 +1265,14 @@ test('Import Jellyfin users sends the ticked permissions and pages, from either 
   const h = await loadedPage(t, {
     saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored', ReclaimerrEnabled: true, LeavingSoonMaintainerrEnabled: false, ReclaimerrUrl: 'http://reclaimerr:8000', ReclaimerrToken: 'rcl_x' },
     ajax: (request) => {
-      if (request.url.includes('/admin/leaving-soon')) return { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 0, Dated: 0 };
+      if (request.url.includes('/admin/leaving-soon')) return RECLAIMERR_STATUS;
       if (request.url.includes('/reclaimerr/import-users')) {
         if (answer instanceof Error) throw answer;
         return answer;
       }
       return undefined;
     },
-  });
+  }, withReclaimerr);
   await settle(h.window, 20);
   const $ = id => h.document.getElementById(id);
   const ticks = (id) => [...h.document.querySelectorAll('#' + id + ' input')].filter(box => box.checked).map(box => box.value);
@@ -940,7 +1288,8 @@ test('Import Jellyfin users sends the ticked permissions and pages, from either 
   // No page ticked: nothing is asked or sent.
   for (const page of ['requests', 'candidates', 'settings']) set('reclaimerrNewPages', page, false);
   let asked = 0;
-  h.window.confirm = () => { asked++; return false; };
+  let yes = false;
+  h.window.JEAdmin.confirm = async () => { asked++; return yes; };
   $('reclaimerrImportUsersBtn').click();
   await settle(h.window, 10);
   assert.equal($('reclaimerrImportUsersLine').textContent, 'Pick at least one page.');
@@ -952,7 +1301,7 @@ test('Import Jellyfin users sends the ticked permissions and pages, from either 
   assert.equal(asked, 1);
   assert.equal(sent().length, 0);
 
-  h.window.confirm = () => true;
+  yes = true;
   $('reclaimerrImportUsersBtn').click();
   await settle(h.window, 20);
   assert.equal(sent().length, 1);
@@ -992,14 +1341,14 @@ test('the User audit draws its answer as text into both copies of the Reclaimerr
   const h = await loadedPage(t, {
     saved: { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k', TMDB_API_KEY: 'stored', ReclaimerrEnabled: true, LeavingSoonMaintainerrEnabled: false, ReclaimerrUrl: 'http://reclaimerr:8000', ReclaimerrToken: 'rcl_x' },
     ajax: (request) => {
-      if (request.url.includes('/admin/leaving-soon')) return { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 0, Dated: 0 };
+      if (request.url.includes('/admin/leaving-soon')) return RECLAIMERR_STATUS;
       if (request.url.includes('/reclaimerr/user-audit')) {
         if (answer instanceof Error) throw answer;
         return answer;
       }
       return undefined;
     },
-  });
+  }, withReclaimerr);
   await settle(h.window, 20);
   const $ = id => h.document.getElementById(id);
   assert.equal($('reclaimerrAuditBtn').closest('details').querySelector('summary').textContent, 'User audit');
@@ -1035,8 +1384,7 @@ test('the User audit draws its answer as text into both copies of the Reclaimerr
 
 // The Custom Tabs link stays inside the web client, so it keeps a reverse proxy's base path.
 test('the Custom Tabs configuration link is relative to the current web client', async t => {
-  const h = boot(t, {});
-  await h.ready();
+  const h = await shown(t);
   const links = [...h.document.querySelectorAll('a.je-custom-tabs-link')];
   assert.ok(links.length > 0);
   for (const link of links) assert.equal(link.getAttribute('href'), '#/configurationpage?name=Custom%20Tabs');
@@ -1052,8 +1400,7 @@ const regionNotes = h => [...h.document.querySelectorAll('.je-region-source-note
 const elsewhereCard = h => [...h.document.querySelectorAll('#je-features-dashboard *')].map(el => el.textContent).find(text => /^Elsewhere \(streaming providers\)/.test(text)) ?? '';
 const SEERR = { JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test', JellyseerrApiKey: 'k' };
 test('without a TMDB key, Seerr unlocks Elsewhere and the poster icons; per-season providers still need TMDB', async t => {
-  const h = boot(t, { saved: { ...SEERR, TMDB_API_KEY: '', ElsewhereEnabled: true } });
-  await h.ready(); h.show(); await settle(h.window);
+  const h = await shown(t, { saved: { ...SEERR, TMDB_API_KEY: '', ElsewhereEnabled: true } });
   assert.deepEqual(depHint(h, 'elsewhereEnabled'), { disabled: false, hint: null });
   assert.deepEqual(depHint(h, 'showElsewhereOnJellyseerr'), { disabled: false, hint: null });
   assert.deepEqual(depHint(h, 'ElsewhereUseSeerrRegion'), { disabled: false, hint: null });
@@ -1063,25 +1410,59 @@ test('without a TMDB key, Seerr unlocks Elsewhere and the poster icons; per-seas
   assert.doesNotMatch(elsewhereCard(h), /missing|neither/i);
 });
 test('with neither a TMDB key nor Seerr, Elsewhere asks for one of them and the Seerr region asks for Seerr', async t => {
-  const h = boot(t, { saved: { TMDB_API_KEY: '', ElsewhereEnabled: true } });
-  await h.ready(); h.show(); await settle(h.window);
+  const h = await shown(t, { saved: { TMDB_API_KEY: '', ElsewhereEnabled: true } });
   assert.deepEqual(depHint(h, 'elsewhereEnabled'), { disabled: true, hint: 'Add a TMDB API Key or enable Seerr to use' });
   assert.deepEqual(depHint(h, 'showElsewhereOnJellyseerr'), { disabled: true, hint: 'Add a TMDB API Key or enable Seerr to use' });
   assert.deepEqual(depHint(h, 'ElsewhereUseSeerrRegion'), { disabled: true, hint: 'Enable Seerr to use' });
   assert.deepEqual(regionNotes(h), ['none', 'none', 'none']);
   assert.match(elsewhereCard(h), /Enabled but neither a TMDB API key nor Seerr is configured/);
   // A TMDB key alone: everything TMDB-backed unlocks and the notes stay hidden.
-  const k = boot(t, { saved: { ...SEERR, TMDB_API_KEY: 'key', ElsewhereEnabled: true } });
-  await k.ready(); k.show(); await settle(k.window);
+  const k = await shown(t, { saved: { ...SEERR, TMDB_API_KEY: 'key', ElsewhereEnabled: true } });
   assert.deepEqual(depHint(k, 'ElsewhereSeasonProviders'), { disabled: false, hint: null });
   assert.deepEqual(regionNotes(k), ['none', 'none', 'none']);
 });
 test('the Seerr region switch is off by default, saved with the form, and announced as new', async t => {
-  const h = boot(t, { saved: { ...SEERR, TMDB_API_KEY: 'key', ElsewhereEnabled: true } });
-  await h.ready(); h.show(); await settle(h.window);
+  const h = await shown(t, { saved: { ...SEERR, TMDB_API_KEY: 'key', ElsewhereEnabled: true } });
   const box = h.document.getElementById('ElsewhereUseSeerrRegion');
   assert.equal(box.checked, false);
   assert.match(box.closest('label').textContent, /Use each user's Seerr streaming region/);
+});
+
+test('a changed per-user setting offers Apply the above, which posts just that setting and then goes', async t => {
+  const h = await loadedPage(t);
+  h.window.JEAdmin.confirm = h.realConfirm;
+  h.document.getElementById('showFileSizes').click();
+  await settle(h.window);
+  const banner = h.document.getElementById('showFileSizes').closest('fieldset').querySelector('.jea-apply');
+  const offered = () => h.window.getComputedStyle(banner).display !== 'none' && !banner.hidden;
+  assert.ok(offered());
+  assert.match(banner.textContent, /Show file sizes/);
+  banner.querySelector('.jea-apply-sel').click();
+  await settle(h.window);
+  h.document.querySelector('.jea-dialog [data-r="1"]').click();
+  await settle(h.window, 80);
+  assert.deepEqual(h.calls.ajax.filter(r => /apply-user-settings/.test(r.url)).map(r => JSON.parse(r.data)), [{ properties: ['ShowFileSizes'] }]);
+  assert.equal(offered(), false);
+});
+
+test('a Sonarr instance added on the page is saved as an instance document', async t => {
+  const h = await loadedPage(t);
+  h.document.getElementById('addSonarrInstance').click();
+  await settle(h.window);
+  const card = h.document.querySelector('#sonarrInstancesList .arr-instance-card');
+  for (const [field, value] of [['url', 'http://sonarr.test:8989'], ['apikey', 'abc']]) {
+    const input = card.querySelector(`.arr-instance-${field}`);
+    input.value = value;
+    input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  }
+  h.submit();
+  await settle(h.window, 80);
+  assert.equal(h.calls.puts.length, 0, 'an address and its key wait for Apply');
+  await h.apply();
+  await settle(h.window, 80);
+  assert.equal(h.calls.puts.length, 1);
+  const [{ Url, ApiKey }] = JSON.parse(h.calls.puts[0].SonarrInstances);
+  assert.deepEqual({ Url, ApiKey }, { Url: 'http://sonarr.test:8989', ApiKey: 'abc' });
 });
 
 // Upstream 03875081 (#1101): the scale of the item-details ratings row; unknown stored values read as 0-100.
@@ -1091,13 +1472,137 @@ test('the MDBList rating scale loads as stored, unknown values as 0-100, and is 
   assert.deepEqual([...scale.options].map(o => o.value), ['100', '10', '5', 'source']);
   assert.equal(scale.value, '5');
   scale.value = '10';
+  scale.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   h.submit();
   await settle(h.window, 80);
   assert.equal(h.calls.puts.length, 1);
   assert.equal(h.calls.puts[0].MdblistRatingsScale, '10');
-  const k = await loadedPage(t, { saved: { MdblistRatingsEnabled: true, MdblistRatingsScale: '7' } });
-  assert.equal(k.document.getElementById('mdblistRatingsScale').value, '100');
+  const load = async stored => { h.server.config = { MdblistRatingsEnabled: true, MdblistRatingsScale: stored }; h.show(); await settle(h.window); return scale.value; };
+  assert.equal(await load('7'), '100');
   // Upstream b18e5a18: each source's own scale.
-  const s = await loadedPage(t, { saved: { MdblistRatingsEnabled: true, MdblistRatingsScale: 'source' } });
-  assert.equal(s.document.getElementById('mdblistRatingsScale').value, 'source');
+  assert.equal(await load('source'), 'source');
+});
+
+test('MDBList rows under switches that are off stay hidden after pressing Test beside the TMDB key', async t => {
+  const fetchRows = ['mdblistFetchReserve'];
+  const syncRows = [
+    'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource',
+    'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource',
+    'mdblistRatingsOverwriteExisting',
+  ];
+  const allRows = [...fetchRows, ...syncRows];
+  const h = await loadedPage(t, {
+    saved: {
+      TMDB_API_KEY: 'stored',
+      MdblistRatingsEnabled: true,
+      MdblistRatingsFetchEnabled: false,
+      MdblistRatingsAutoSyncEnabled: false,
+    },
+  });
+  const doc = h.document;
+  const rowOf = id => {
+    const control = doc.getElementById(id);
+    return control.closest('.checkboxContainer, .inputContainer, .selectContainer') || control.closest('label');
+  };
+  const descOf = id => doc.querySelector(`.je-setting-description[data-desc-for="${id}"]`);
+  const visible = ids => ids.filter(id => !rowOf(id).classList.contains('jea-dep-hidden') || !descOf(id).classList.contains('jea-dep-hidden'));
+  const disabled = ids => ids.filter(id => doc.getElementById(id).disabled);
+  const testTmdb = async () => {
+    const before = h.calls.ajax.filter(r => r.url.includes('/tmdb/validate')).length;
+    doc.querySelector('.testTmdbBtn').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await settle(h.window, 60);
+    assert.equal(h.calls.ajax.filter(r => r.url.includes('/tmdb/validate')).length, before + 1, 'the TMDB test ran');
+  };
+  const flip = (id, on) => {
+    const el = doc.getElementById(id);
+    el.checked = on;
+    el.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  };
+
+  assert.deepEqual(visible(allRows), [], 'all six rows start hidden while both switches are off');
+  await testTmdb();
+  assert.deepEqual(visible(allRows), [], 'pressing Test beside the TMDB key keeps all six rows hidden');
+  assert.deepEqual(disabled(allRows), allRows, 'all six controls stay disabled while both switches are off');
+
+  flip('mdblistRatingsFetchEnabled', true);
+  await testTmdb();
+  assert.deepEqual(visible(allRows), fetchRows, 'only Fetch Task Reserve shows while only Fetch is on');
+  assert.deepEqual(disabled(allRows), syncRows);
+
+  flip('mdblistRatingsFetchEnabled', false);
+  flip('mdblistRatingsAutoSyncEnabled', true);
+  await testTmdb();
+  assert.deepEqual(visible(allRows), syncRows, 'only the five sync rows show while only Sync is on');
+  assert.deepEqual(disabled(allRows), fetchRows);
+
+  // Turning the main switch off holds all six rows hidden and disabled even while both sub-switches are on.
+  flip('mdblistRatingsFetchEnabled', true);
+  assert.deepEqual(visible(allRows), allRows, 'all six rows are free once every parent is on');
+  assert.deepEqual(disabled(allRows), []);
+
+  flip('mdblistRatingsEnabled', false);
+  assert.deepEqual(visible(allRows), [], 'turning the main switch off hides all six rows even with both sub-switches on');
+  assert.deepEqual(disabled(allRows), allRows, 'turning the main switch off disables all six controls');
+  await testTmdb();
+  assert.deepEqual(visible(allRows), [], 'pressing Test with the main switch off keeps all six rows hidden');
+  assert.deepEqual(disabled(allRows), allRows, 'pressing Test with the main switch off keeps all six controls disabled');
+
+  // Switching the main switch back on frees them again; turning one sub-switch off while main is off holds only its rows when main returns.
+  flip('mdblistRatingsEnabled', true);
+  assert.deepEqual(visible(allRows), allRows, 'switching the main switch back on frees all six rows');
+  assert.deepEqual(disabled(allRows), []);
+
+  flip('mdblistRatingsEnabled', false);
+  flip('mdblistRatingsFetchEnabled', false);
+  assert.deepEqual(visible(allRows), [], 'main off and Fetch off still holds all six rows hidden');
+  assert.deepEqual(disabled(allRows), allRows);
+  flip('mdblistRatingsEnabled', true);
+  assert.deepEqual(visible(allRows), syncRows, 'with Fetch turned off while main was off, only Sync rows become free');
+  assert.deepEqual(disabled(allRows), fetchRows);
+  flip('mdblistRatingsFetchEnabled', true);
+  assert.deepEqual(visible(allRows), allRows, 'turning Fetch on after main frees the Fetch row too');
+  assert.deepEqual(disabled(allRows), []);
+
+  // Opening the page directly with the main switch off and both sub-switches on.
+  const off = await loadedPage(t, {
+    saved: {
+      TMDB_API_KEY: 'stored',
+      MdblistRatingsEnabled: false,
+      MdblistRatingsFetchEnabled: true,
+      MdblistRatingsAutoSyncEnabled: true,
+    },
+  });
+  const offRowOf = id => {
+    const control = off.document.getElementById(id);
+    return control.closest('.checkboxContainer, .inputContainer, .selectContainer') || control.closest('label');
+  };
+  const offDescOf = id => off.document.querySelector(`.je-setting-description[data-desc-for="${id}"]`);
+  const offVisible = ids => ids.filter(id => !offRowOf(id).classList.contains('jea-dep-hidden') || !offDescOf(id).classList.contains('jea-dep-hidden'));
+  const offDisabled = ids => ids.filter(id => off.document.getElementById(id).disabled);
+  const offTestTmdb = async () => {
+    const before = off.calls.ajax.filter(r => r.url.includes('/tmdb/validate')).length;
+    off.document.querySelector('.testTmdbBtn').dispatchEvent(new off.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await settle(off.window, 60);
+    assert.equal(off.calls.ajax.filter(r => r.url.includes('/tmdb/validate')).length, before + 1, 'the TMDB test ran');
+  };
+  const offFlip = (id, on) => {
+    const el = off.document.getElementById(id);
+    el.checked = on;
+    el.dispatchEvent(new off.window.Event('change', { bubbles: true }));
+  };
+
+  assert.deepEqual(offVisible(allRows), [], 'at page open with main off and both sub-switches on, all six rows are hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'at page open with main off and both sub-switches on, all six controls are disabled');
+  await offTestTmdb();
+  assert.deepEqual(offVisible(allRows), [], 'after pressing Test on that page, all six rows stay hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test on that page, all six controls stay disabled');
+  offFlip('mdblistRatingsEnabled', true);
+  assert.deepEqual(offVisible(allRows), allRows, 'turning main on frees all six rows when both sub-switches were already on');
+  assert.deepEqual(offDisabled(allRows), []);
+  offFlip('mdblistRatingsEnabled', false);
+  assert.deepEqual(offVisible(allRows), [], 'turning main off again hides all six rows');
+  assert.deepEqual(offDisabled(allRows), allRows, 'turning main off again disables all six controls');
+  await offTestTmdb();
+  assert.deepEqual(offVisible(allRows), [], 'after pressing Test again, all six rows stay hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test again, all six controls stay disabled');
 });

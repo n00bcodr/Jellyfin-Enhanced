@@ -1,14 +1,14 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { record, decodeLibraryItem, decodeSeerrItem, decodeSeerrSearch, type HiddenItem, type ListedItem } from './model';
-import type { PageState, Group, SearchResult, PageSurface } from './page-model';
-import { host, registry, type HiddenHost } from './host';
+import { installOnce, onDispose, selectionLease } from './host';
+import type { PageState } from './page-model';
+import { host, registry } from './host';
+import { holdFocus } from '../shared/modal-focus';
 /**
  * @file Hidden Content Page — shared page state, scope-label helpers, and the
  * styled unhide-confirmation dialog.
  * Split from hidden-content-page.js (code motion; bodies verbatim). Loads
- * first: owns the state object and parse-time sidebar/Plugin-Pages detection
- * that every other hidden-content-page-* module reads.
+ * first of the page's modules: owns the state object every other
+ * hidden-content-page-* module reads. The parse-time sidebar/Plugin-Pages
+ * detection they read is hidden-content-page-entry.ts's, which loads before them.
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-state'))return;
@@ -16,11 +16,6 @@ import { host, registry, type HiddenHost } from './host';
 
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
-
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector<HTMLElement>(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.HiddenContentPage"]'
-  );
 
   // ============================================================
   // State
@@ -31,6 +26,8 @@ import { host, registry, type HiddenHost } from './host';
     previousPage: null,
     searchQuery: '',
     scopedOnly: false,
+    groupsOpen: false,
+    openGroups: new Map(),
     locationSignature: null,
     locationTimer: null,
     _customTabContainer: null,
@@ -38,7 +35,8 @@ import { host, registry, type HiddenHost } from './host';
     // read-only via a toolbar dropdown. All of these stay inert/empty for non-admins.
     adminIsAdmin: null,          // tri-state: null = not yet resolved, then true/false (false only when authoritative)
     adminUsers: null,            // cached dropdown list: [{ userId, userName, count }]; null = needs (re)fetch
-    adminUsersLoading: false,    // guards against concurrent user-list fetches
+    knownAdminUsers: null,
+    adminUsersLoading: null,     // guards against concurrent user-list fetches
     selectedAdminUserId: null,   // null = viewing own list; otherwise the target user's N-id
     adminEditMode: false,        // when viewing another user, allow editing (unhiding) their items
     adminUserName: '',           // display name of the selected user (for the header badge)
@@ -46,6 +44,7 @@ import { host, registry, type HiddenHost } from './host';
     adminItemsUserId: null,      // which user adminItems belongs to (guards against showing stale items)
     adminLoadError: false,       // true when the selected user's items failed to load (vs genuinely empty)
     adminLoadToken: 0,           // increments per fetch so stale responses are ignored
+    guardChangedAt: null,
   };
 
   // The admin gate and the cross-user view are resolved for the signed-in
@@ -54,10 +53,11 @@ import { host, registry, type HiddenHost } from './host';
   host.JellyfinEnhanced.session?.onUserChange('hidden-content-page', () => {
     state._customTabContainer?.replaceChildren();
     document.querySelectorAll('#je-hidden-content-container,#je-hidden-content-container-tab').forEach(el=>el.replaceChildren());
-    state.searchQuery='';state.scopedOnly=false;
+    state.searchQuery='';state.scopedOnly=false;state.groupsOpen=false;state.openGroups.clear();
     state.adminIsAdmin = null;
     state.adminUsers = null;
-    state.adminUsersLoading = false;
+    state.knownAdminUsers = null;
+    state.adminUsersLoading = null;
     state.selectedAdminUserId = null;
     state.adminEditMode = false;
     state.adminUserName = '';
@@ -116,7 +116,7 @@ import { host, registry, type HiddenHost } from './host';
     const closeDialog = () => {
             release();
       overlay.remove();
-      document.removeEventListener('keydown', escHandler);
+      releaseFocus();
     };
 
     const buttons = document.createElement('div');
@@ -144,19 +144,13 @@ import { host, registry, type HiddenHost } from './host';
       if (e.target === overlay) closeDialog();
     });
 
-    const escHandler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDialog();
-    };
-    document.addEventListener('keydown', escHandler);
-
     const release=onDispose(JE,closeDialog);
-        document.body.appendChild(overlay);
+    document.body.appendChild(overlay);
+    const releaseFocus = holdFocus(JE, dialog, closeDialog);
   }
 
   Object.assign(internal, {
     state,
-    sidebar,
-    pluginPagesExists,
     scopeBadgeText,
     scopeUnhideText,
     POSTER_MAX_WIDTH,

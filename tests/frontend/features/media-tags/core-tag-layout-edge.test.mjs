@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // Corners edge spacing: Default (6px), Tight (3px) and Flush (0px) for all
 // nine anchors, settings resolution and legacy promotion, the host marker the
@@ -17,35 +17,23 @@ const entry = () => ({
   StreamData: { Streams: [{ Type: 'Video', Codec: 'hevc', Height: 2160, DisplayTitle: '4K HEVC' }], Sources: [{ Path: 'Movie (2020).mkv', Name: 'Movie (2020)' }], ItemName: 'Movie', ItemPath: 'Movie (2020).mkv' },
 });
 
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js'],
+  start: ['Quality', 'Rating', 'AgeRating'],
+  html: () => card(),
+  settings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none' },
+});
+
 /** The real renderers and layout controller over one card. */
-function setup(t, { settings = {}, plugin = {} } = {}) {
-  const renderers = new Map();
-  const h = createHarness({
-    html: card(),
-    JE: {
-      currentSettings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
-  });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
+function setup(t, options) {
+  const h = page(t, options), { renderers } = h;
   const host = () => h.document.querySelector('.je-tag-host');
-  return Object.assign(h, {
-    layout: JE.core.tagLayout, host,
+  return {
+    ...h,
+    host,
     render() { for (const [, r] of renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(host(), entry(), ID); },
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
-  });
+  };
 }
 
 /** Corners profile putting quality on one anchor, the other groups off. */

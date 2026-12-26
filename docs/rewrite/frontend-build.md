@@ -84,7 +84,7 @@ the shared-modules mutation test); it never reports type errors here.
 **Upgrading tsc-rs** is an exact pin, never a range: change `tscRsVersion` in
 `scripts/typecheck-tool.mjs` and the `tsc-rs` version in `package.json` together,
 run `npm install`, then `node scripts/typecheck-selftest.mjs` (the `tool` gate runs
-it too). Land the bump only when it passes: it applies 121 planted type errors to
+it too). Land the bump only when it passes: it applies 129 planted type errors to
 the tree they were recorded on (`tests/typecheck/planted.json`, recorded from
 TypeScript 6.0.3), checks a fixture per strictness option in `client/tsconfig.json`
 (`tests/typecheck/fixtures/`) and the clean tree, and fails on any missed or extra
@@ -123,10 +123,21 @@ concatenates the scripts listed in `js/component-scripts.json`: all of them, or 
 the builder also writes a minified twin, `min/js/<path>` plus `min/js/<path>.map`:
 the same source and wrapper with esbuild `minify`, an external map without
 `sourcesContent` (the server copies each source's text from the readable map, so
-`bundle.js.map` still carries the TypeScript). Only the bundle reads `min/`; the
-readable `js/**` files stay what the per-file loader, dev tooling and tests use, and
-both are in the ledger and checked by `--check`. `JE_TEST_MIN_TWINS=1` makes the
-jsdom harness run the twins instead, to check that minifying changed no behaviour.
+`bundle.js.map` still carries the TypeScript). The five scripts a page loads by their
+own address before the bundle (`startScripts` in `scripts/client-build.mjs`: the loader,
+the contracts, the translations, the splash screen, the login image) have a twin too, with
+a complete map: the server sends it in their place, except in dev mode. Nothing else reads
+`min/`; the readable `js/**` files stay what the per-file loader, dev tooling and tests use,
+and both are in the ledger and checked by `--check`. `JE_TEST_MIN_TWINS=1` makes the
+jsdom harness run the twins instead, to check that minifying changed no behaviour; CI's
+frontend job runs the suite that way too.
+
+The twins are ASCII: a browser keeps a script's source text for the life of the page
+and stores it at one byte per character only while no character is above U+00FF.
+esbuild writes the escapes in strings, templates and names, so the maps' columns stay
+right, but it copies a regular expression literal as written. Write such a character
+there as `\uXXXX`, or use `new RegExp('...')` when that is unreadable
+(`bootstrap-manifest.test.mjs` names a twin that breaks this).
 
 The bundle is sent pre-compressed (brotli, else gzip, by `Accept-Encoding`, with
 `Vary: Accept-Encoding`) and a strong `ETag` per representation; a matching
@@ -150,8 +161,8 @@ embedded resource through `Infrastructure/Assets/PackedResources` by its plain
 name, packed or not, and nothing else asks the assembly for one (a test refuses
 it): a direct read of a packed resource finds nothing and looks like a missing
 file. The admin section scripts and the data files that other features find by
-enumerating resource names stay unpacked. `client/assembly-budget.json` is the
-budget for what the DLL embeds (`PackedResourcesTests`), a ratchet like the
+enumerating resource names stay unpacked. `client/assembly-budget.json` limits
+what the DLL embeds (`PackedResourcesTests`), set high on purpose like the
 bundle's.
 
 Feature hosts build their context with `featureContext` from `host/context.ts`,
@@ -207,11 +218,25 @@ harness does it in `load()`, Playwright specs through `provideFeatureContext`).
 
 `client/bundle-budget.json` caps the served bundle's identity body, raw and gzip
 -9 (`tests/backend/Api/BundleBudgetTests.cs` in the backend suite, and
-`scripts/restructure-gates.sh size`). It is a ratchet: lower `limits` freely; a
-new `history` entry that raises either limit must give a `reason`.
+`scripts/restructure-gates.sh size`). Its limits are far above today's size on
+purpose: no page downloads the whole body and a browser keeps what it fetched for
+a year per version, so they only catch an accident. A new `history` entry that
+raises either limit must give a `reason`.
+What users feel is limited separately and tightly:
 `scripts/bundle-budgets.json` (upstream abcaa16d's file) caps what a cold Home
-load asks for under the component-group loader, in three scenarios: the groups,
-their modules and their raw and gzip bytes
+load asks for under the component-group loader, in four scenarios: the groups,
+their modules and their raw and gzip bytes. It also caps each file that a first
+load fetches beside the bundle: the loader (`plugin.js`) first, and also the splash
+screen and the login image, which only a server with that switch on sends.
+`limits.firstLoad` caps all of it together with stock settings: moving code from the
+bundle into the loader does not make a visitor wait less. The bundle of the
+stock settings, core, the loader and the script of the words have no room in modules
+and raw bytes; the words and the contract, which get a line with each text or setting,
+have 10 per cent. Packed, the bundle and the loader have 64 bytes over the size that
+the last history entry measured, since the same code can pack a little larger. The
+limits do not follow a saving by themselves: whoever saves something lowers them.
+`limits.ahead` caps what comes right after a first load, the code of a title's page;
+nobody waits for that part, so its limit is generous and only catches an accident
 (`tests/frontend/bootstrap/bootstrap-bundle-budget.test.mjs`;
 `node scripts/bundle-budgets.mjs` prints today's numbers).
 

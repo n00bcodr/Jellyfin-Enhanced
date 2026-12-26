@@ -56,15 +56,23 @@ function hiddenDoc(value: unknown): Record<string, string[]> | null {
     return doc;
 }
 
+/** How long a dragged colour rests before the rest of the page follows it. */
+const RESTS_MS = 150;
+
+let editor: TagStylesEditor | null = null;
+
 installSection((A, JE) => {
-    let editor: TagStylesEditor | null = null;
     let last = '';
+    /** The hidden and renamed tags the editor was last drawn with. */
+    let marked = '';
+    const marksOf = (ctx: PageContext): string => JSON.stringify([ctx.config.TagHiddenValues, ctx.config.TagTextOverrides]);
 
     /** Load the stored document into the editor (first draw and page shown again). */
     function load(ctx: PageContext): void {
         if (!editor) return;
         editor.load(ctx.config.TagStyleOverrides, ctx.config.TagStylePreset);
         last = editor.snapshot();
+        marked = marksOf(ctx);
     }
 
     A.registerSection({
@@ -128,8 +136,8 @@ installSection((A, JE) => {
              * and previews follow at once (the public configuration they read is updated too).
              */
             const setHiddenDoc = (doc: Record<string, string[]> | null, ages: string[]): void => {
-                ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
                 if (JE.pluginConfig) Object.assign(JE.pluginConfig, { TagHiddenValues: doc, TagHiddenAgeRatings: ages });
+                ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
                 // Redraw every group's tags (a renderer that never registered has nothing drawn).
                 for (const name of RENDERERS) JE.core.tagRenderer?.reinitialize?.(name);
             };
@@ -148,7 +156,7 @@ installSection((A, JE) => {
                     ctx.snack(message, () => {
                         setHiddenDoc(before, beforeAges);
                         editor?.refreshHidden();
-                    });
+                    }, () => find(ctx.root, '#tagStyleHide'));
                 },
             };
             /**
@@ -156,8 +164,8 @@ installSection((A, JE) => {
              * and previews on this page follow at once through the public configuration.
              */
             const setTextDoc = (docText: string | null): void => {
-                ctx.setMany({ TagTextOverrides: docText }, { redraw: false });
                 if (JE.pluginConfig) Object.assign(JE.pluginConfig, { TagTextOverrides: docText });
+                ctx.setMany({ TagTextOverrides: docText }, { redraw: false });
                 for (const name of TEXT_RENDERERS) JE.core.tagRenderer?.reinitialize?.(name);
             };
             const textStore: TextStore = {
@@ -172,7 +180,7 @@ installSection((A, JE) => {
                     ctx.snack(text ? A.fmt('{name} now reads "{text}"', { name: label.name, text }) : A.fmt('{name} shows its own text again', { name: label.name }), () => {
                         setTextDoc(before);
                         editor?.refreshHidden();
-                    });
+                    }, () => find(ctx.root, '#tagStyleText'));
                 },
             };
             const own = create(ctx.root, customLabels, () => ctx.isCurrent(), hiddenStore, textStore);
@@ -183,16 +191,20 @@ installSection((A, JE) => {
                 const link = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-je-colours-group]') : null;
                 if (link && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ''));
             }, { signal: ctx.signal });
-            /** Save the editor's document when an edit changed it. */
-            const changed = (): void => {
+            let resting: ReturnType<typeof setTimeout> | undefined;
+            /** Save the editor's document when an edit changed it. `live`: a colour is being dragged. */
+            const changed = (live: boolean): void => {
                 const now = own.snapshot();
                 if (now === last) return;
                 last = now;
-                ctx.setMany({ TagStyleOverrides: own.serialize(), TagStylePreset: own.settings().preset }, { redraw: false });
+                ctx.setMany({ TagStyleOverrides: own.serialize(), TagStylePreset: own.settings().preset }, { redraw: false, live });
+                // The rest of the page follows a dragged colour when it rests.
+                clearTimeout(resting);
+                if (live) resting = setTimeout(() => ctx.refresh({ controls: false }), RESTS_MS);
             };
             const editorEl = find(body, '#tagStyleEditor');
-            editorEl?.addEventListener('click', changed);
-            editorEl?.addEventListener('input', changed);
+            // (A select says input before the change that its handler edits the document on.)
+            for (const type of ['click', 'input', 'change']) editorEl?.addEventListener(type, () => changed(type === 'input'));
             body.querySelector('#tagStyleResetAll')?.addEventListener('click', async () => {
                 const ok = await ctx.confirm(A.fmt('Every group and label colour goes back to the Default preset.'), A.fmt('Reset all colours'));
                 if (!ok) return;
@@ -217,10 +229,13 @@ installSection((A, JE) => {
                 input?.scrollIntoView?.({ block: 'center' });
                 input?.focus();
             });
-            editor?.refreshHidden();
+            // A changed colour is the editor's own, drawn already; hidden and renamed tags are not.
+            const marks = marksOf(ctx);
+            if (marks !== marked) editor?.refreshHidden();
+            marked = marks;
         },
     });
 });
 
-// The quality tag images card (upstream sections/quality-images.js) loads with this tab's module.
-installQualityImages();
+// The quality tag images card (upstream sections/quality-images.js) loads with this tab's module, and shows its tags in the editor's colours.
+installQualityImages((label) => editor?.coloursOf('quality', label) ?? {});

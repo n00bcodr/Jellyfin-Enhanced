@@ -23,7 +23,7 @@ export function decodeLocaleCodes(value: unknown): string[] {
     return value.filter((code): code is string => typeof code === 'string');
 }
 
-export const CUSTOM_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+const CUSTOM_DISPLAY_NAMES: Readonly<Record<string, string>> = {
     'pr': 'Pirate',
     'en-GB': 'English (United Kingdom)',
     'en-US': 'English (United States)',

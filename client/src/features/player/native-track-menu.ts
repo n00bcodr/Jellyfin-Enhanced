@@ -1,8 +1,11 @@
 import type { PlayerContext, TrackKind } from './context';
-import { decodeItem, decodeSegments, decodeSessions, type MediaSegment, type Stream, type PlayingSession } from './wire';
-import { normalizeItemId, parseItemIdFromVideosSrc } from './identity';
+import { osdElement } from '../shared/osd-playback';
+import { createUnseenMenus } from './unseen-menu';
+/** What the player's settings menu has and no track menu does. */
+const SETTINGS_MENU_ITEMS = ['stats', 'aspectratio', 'playbackrate', 'quality', 'repeatmode', 'suboffset']
+    .map(id => `button[data-id="${id}"]`).join(', ');
 export function createTrackMenu(context: PlayerContext) {
- const { JE, ApiClient, lifetime, getVideo, getCurrentVideoItemId, tWithFallback } = context;
+ const { JE, lifetime, getVideo, getCurrentVideoItemId } = context;
     // ── Native OSD track menus ───────────────────────────────────────────────
     //
     // Cycling subtitle/audio tracks drives Jellyfin's own action sheet. Doing that
@@ -107,7 +110,7 @@ export function createTrackMenu(context: PlayerContext) {
      * @returns {string}
      */
     function osdButtonTitle(selector: string) {
-        const btn = document.querySelector<HTMLElement>(selector);
+        const btn = osdElement(selector);
         return ((btn && btn.getAttribute('title')) || '').trim();
     }
 
@@ -174,14 +177,28 @@ export function createTrackMenu(context: PlayerContext) {
     }
 
     /**
+     * What a press that opens the menu of `buttonSelector` does while a sheet is open: that menu itself is closed,
+     * another one is left alone, and nothing is stacked on either.
+     * @returns False when no sheet is open.
+     */
+    function handleOpenSheet(buttonSelector: string): boolean {
+        const own = findOpenSheetByTitle(osdButtonTitle(buttonSelector));
+        if (own) return closeActionSheet(own);
+        return Array.from(document.querySelectorAll<HTMLElement>('.actionSheet')).some(s => isRendered(s) && !isClosing(s));
+    }
+
+    /**
      * Clicks an OSD button and resolves with the dialog container of the sheet it opened —
      * waiting for the sheet to exist rather than assuming a delay.
      * @param {string} buttonSelector
+     * @param expectedTitle The menu's title, '' when it is not known.
+     * @param theirs For the settings menu, which has no title and is known by its items: told each other sheet that
+     *   opens in the meantime (a track menu), and the wait goes on.
      * @returns {Promise<Element|null>} The new sheet's container, or null if none appeared.
      */
-    function openOsdMenu(buttonSelector: string, expectedTitle: string, timeout = 3000) {
+    function openOsdMenu(buttonSelector: string, expectedTitle: string, timeout = 3000, theirs?: (container: Element) => void) {
         const before = new Set<Element>(document.querySelectorAll<HTMLElement>('.dialogContainer'));
-        const btn = /** @type {HTMLElement|null} */ (document.querySelector<HTMLElement>(buttonSelector));
+        const btn = /** @type {HTMLElement|null} */ (osdElement(buttonSelector));
         if (!btn) return Promise.resolve(null);
         activate(btn);
         // Accept only a container that did not exist before the click — a dismissed sheet would
@@ -196,6 +213,11 @@ export function createTrackMenu(context: PlayerContext) {
             signal: lifetime.lease().signal,
             predicate: (el) => {
                 if (before.has(el) || !el.querySelector<HTMLElement>('.actionSheetContent')) return false;
+                if (theirs && !el.querySelector(SETTINGS_MENU_ITEMS)) {
+                    before.add(el);
+                    theirs(el);
+                    return false;
+                }
                 if (!expectedTitle) return true;
                 const t = el.querySelector<HTMLElement>('.actionSheetTitle');
                 return !!t && (t.textContent || '').trim() === expectedTitle;
@@ -276,7 +298,7 @@ export function createTrackMenu(context: PlayerContext) {
             .then(container => {
                 if (!lease.current()) return;
                 if (!container) {
-                    if (!document.querySelector<HTMLElement>(buttonSelector)) {
+                    if (!osdElement(buttonSelector)) {
                         console.warn(`🪼 Jellyfin Enhanced: ${buttonSelector} is not present; cannot cycle tracks.`);
                     } else {
                         console.warn(`🪼 Jellyfin Enhanced: ${buttonSelector} menu did not open in time.`);
@@ -308,12 +330,11 @@ export function createTrackMenu(context: PlayerContext) {
         if (!JE.isVideoPage?.() || pendingMenuOpen) return null;
         const selector = 'button.btnSubtitles';
         const title = osdButtonTitle(selector);
-        const style = document.createElement('style');
-        style.textContent = '.dialogContainer, .dialogBackdrop, .actionSheet { opacity:0 !important; transition:none !important; }';
-        document.head.appendChild(style);
+        const unseen = createUnseenMenus();
+        unseen.awaitNext();
         const opening = (async () => {
             closeActionSheet();
-            const container = await openOsdMenu(selector, title);
+            const container = unseen.found(await openOsdMenu(selector, title));
             if (!container) return null;
             const checked = Array.from(container.querySelectorAll<HTMLElement>('.actionSheetMenuItem'))
                 .filter(item => /^-?\d+$/.test(item.getAttribute('data-id') || ''))
@@ -333,12 +354,11 @@ export function createTrackMenu(context: PlayerContext) {
             return null;
         } finally {
             if (pendingMenuOpen === pending) pendingMenuOpen = null;
-            // After the sheet's exit animation, or it would flash visible while closing.
-            setTimeout(() => style.remove(), 400);
+            unseen.done();
         }
     }
 
 lifetime.onReset(() => { lastCycled.subtitle = lastCycled.audio = null; pendingMenuOpen = null; });
-return { cycleTrackMenu, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
+return { cycleTrackMenu, handleOpenSheet, openOsdMenu, activate, closeActionSheet, readActiveSubtitleIndex };
 }
 export type TrackMenu = ReturnType<typeof createTrackMenu>;

@@ -66,30 +66,33 @@ test('SEERR-CORE-19: old query refresh after typing or navigation cannot restart
  await h.JE.jellyseerr.fetchAndRenderResults('film',{skipCache:true});assert.equal(h.searchCalls.length,0);
 });
 
-for (const transition of ['query','account','unchanged']) test('SEERR-CORE-16: delayed 4K refresh respects '+transition,async t=>{
- const h=await setup(t);const callbacks=[];const realTimer=h.window.setTimeout.bind(h.window);
+test('a 4K request says that it is on its way without asking Seerr for the search again, and says why when it was not made',async t=>{
+ const h=await setup(t);let fail;const said=[];h.JE.toast=text=>said.push(text);h.JE.jellyseerrAPI.shouldShowAdvanced=()=>false;
  h.window.history.replaceState(null,'','#/search?query=film');
- h.window.setTimeout=(fn,ms,...args)=>ms===1000?(callbacks.push(()=>fn(...args)),100000+callbacks.length):realTimer(fn,ms,...args);
- h.JE.jellyseerrAPI.shouldShowAdvanced=()=>false;
- h.JE.jellyseerrAPI.requestMedia=async()=>({id:7});
- const popup=h.document.createElement('div');popup.className='jellyseerr-4k-popup';
- popup.innerHTML='<button class="jellyseerr-4k-popup-item" data-action="request4k" data-tmdb-id="42" data-media-type="movie">4K</button>';
- h.document.body.append(popup);popup.querySelector('button').click();await flush();await flush();
- assert.equal(callbacks.length,1);
- if(transition==='query')h.input.value='other';
- if(transition==='account'){h.changeIdentity();await delay(h,15);}
- h.searchCalls.length=0;callbacks[0]();await flush();
- assert.equal(h.searchCalls.length,transition==='unchanged'?1:0);
+ h.JE.jellyseerrAPI.requestMedia=()=>new Promise((resolve,reject)=>{fail=reject;h.answer=resolve;});
+ const press=()=>{const popup=h.document.createElement('div');popup.className='jellyseerr-4k-popup';
+  popup.innerHTML='<button class="jellyseerr-4k-popup-item" data-action="request4k" data-tmdb-id="42" data-media-type="movie">4K</button>';
+  h.document.body.append(popup);popup.querySelector('button').click();return popup;};
+ h.searchCalls.length=0;
+ press();await flush();h.answer({id:7});await delay(h,1500);
+ assert.deepEqual(h.searchCalls,[],'the row stays as it is');assert.deepEqual(said.splice(0),['jellyseerr_toast_4k_requested']);
+ press();await flush();fail({status:403,responseJSON:{message:'No 4K'}});await flush();await flush();
+ assert.match(said[0],/^jellyseerr_not_requested .*No 4K/);
 });
 
-test('the 4K request item says Requesting and, after a failure, Request in 4K from the translations',async t=>{
- const h=await setup(t);let fail;h.JE.jellyseerrAPI.shouldShowAdvanced=()=>false;
- h.JE.jellyseerrAPI.requestMedia=()=>new Promise((_,reject)=>{fail=reject;});
- const popup=h.document.createElement('div');popup.className='jellyseerr-4k-popup';
- popup.innerHTML='<button class="jellyseerr-4k-popup-item" data-action="request4k" data-tmdb-id="42" data-media-type="movie">4K</button>';
- h.document.body.append(popup);const item=popup.querySelector('button');item.click();await flush();
- assert.equal(item.textContent,'jellyseerr_btn_requesting');
- fail(new Error('down'));await flush();await flush();
- assert.equal(item.textContent,'jellyseerr_btn_request_4k');
+for (const name of ['AbortError','TimeoutError']) test(`search pages that arrived before a page ended with ${name} are not skipped`,async t=>{
+ const h=await setup(t);let load;const failed=new Set([3]);
+ h.JE.jellyseerrAPI.search=async(_query,page)=>{h.searchCalls.push(page);if(failed.delete(page))throw Object.assign(new Error('stopped'),{name});return {results:[{id:page,mediaType:'movie',title:`Film ${page}`}],page,totalPages:3};};
+ h.JE.seamlessScroll={setupInfiniteScroll:(_state,_selector,run)=>{load=run;},cleanupInfiniteScroll(){},cardsNeeded:()=>40};
+ // A plain row and plain cards: which pages end up in it is what counts.
+ const card=item=>Object.assign(h.document.createElement('div'),{className:'card',textContent:item.title});
+ Object.assign(h.JE.jellyseerrUI,{createJellyseerrCard:card,renderJellyseerrResults:results=>{
+  h.document.querySelector('.searchResults').insertAdjacentHTML('beforeend','<div class="jellyseerr-section"><div class="itemsContainer"></div></div>');
+  h.document.querySelector('.jellyseerr-section .itemsContainer').append(...results.map(card));}});
+ h.input.value='films';h.inputEvent();
+ for(let i=0;i<40&&!load;i++)await delay(h,50);
+ h.searchCalls.length=0;
+ await load({pageBudget:2}).catch(()=>{});await load({pageBudget:2});
+ const cards=[...h.document.querySelectorAll('.jellyseerr-section .card')].map(card=>card.textContent);
+ for(const page of [1,2,3])assert.equal(cards.filter(text=>text.includes(`Film ${page}`)).length,1,`page ${page} is shown once`);
 });
-

@@ -1,7 +1,15 @@
 import { apiClient, mediaTagsContext, type TagRuntimeBridge } from '../host';
 import { isRecord, text } from '../pipeline/dto';
+import { guardWindow } from '../second-press';
+import { pressOnce } from '../../../core/ui/held-key';
+import { closeOnBack, holdFocus } from './dialog-focus';
 import CSS from './maintainerr-item-menu.css';
+import { aboutToPress } from '../../shared/about-to-press';
 import { createCustomElement } from '../../shared/dom';
+import { shortDate } from '../../shared/date-locale';
+import { addMenuRows, leavesHeld, noteMenu, pageItemType } from '../../shared/item-menu';
+import { liveFeature } from '../../shared/live-feature';
+import { createRemovalStates } from './removal-states';
 
 // Removal actions in Jellyfin's item menu (the ⋮ action sheet of the detail
 // page and of cards), for whichever removal tool is on (Maintainerr or
@@ -33,7 +41,9 @@ import { createCustomElement } from '../../shared/dom';
 // `capture` here, so the page holds one pair of listeners for both), the rows
 // are added once the sheet is in the document, and a row id the menu does
 // not know makes the sheet simply close while the row's own click handler
-// runs. Re-check this with Jellyfin's private item-menu changes (IE-1).
+// runs. Re-check this with Jellyfin's private item-menu changes (IE-1). What
+// the tool has on the item is asked for as the pointer or the focus reaches the
+// button, so the menu opens with the rows in it.
 //
 // The output js/tags/tag-item-menu.js carries this module after the Media
 // Tags row (the bundle's load order is pinned, so it has no script of its own).
@@ -45,14 +55,15 @@ import { createCustomElement } from '../../shared/dom';
 interface MenuContext {
     /** Normalised id. */
     itemId: string;
-    /** The card's data-type, or the fetched item's. */
-    type: string | null;
-    /** The detail page's item, being read. */
-    item: Promise<unknown> | null;
     /** The ⋮ button or card (focus returns there). */
     opener: HTMLElement | null;
+    /** What the rows depend on, being read; null for an item without any. */
+    facts: Promise<MenuFacts | null>;
     ts: number;
 }
+
+/** Who asks, the item's type and what the tool has on it. */
+interface MenuFacts { type: string; admin: boolean; state: MaintainerrItemState }
 
 /** GET maintainerr/item/{id} and every action's answer (MaintainerrItemState). */
 export interface MaintainerrItemState {
@@ -77,18 +88,21 @@ export interface UndoAction { path: string; body: Readonly<Record<string, unknow
 export interface MaintainerrMenu {
     inject(): Promise<void>;
     /** The day chooser: postpone (or, for Reclaimerr, change the date), or with mode 'mark' schedule a removal. */
-    postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode?: 'postpone' | 'mark', mediaSourceId?: string, copyInfo?: CopyInfo | null): void;
+    postpone(itemId: string, state: MaintainerrItemState, opener: { focus(): void } | null, mode?: 'postpone' | 'mark', mediaSourceId?: string, copyInfo?: CopyInfo | null,
+        chosen?: (deleteAt: number, send: () => Promise<MaintainerrItemState | null>) => void): void;
     /** Run one action against the tool in use, then tell the user (with Undo when there is an opposite). */
     act(path: string, body: Readonly<Record<string, unknown>>, doneKey: string, undo: UndoAction | null): Promise<MaintainerrItemState | null>;
     ROWS: Readonly<{ mark: string; keep: string; postpone: string; request: string }>;
 }
 
-/** A refused request: the server's reason (its {error}) as the message, and the HTTP status. */
+/** A refused request: the server's reason (its {error}) as the message, the HTTP status, and its {code} when it gives no reason. */
 class RequestError extends Error {
-    constructor(message: string, readonly status: number | undefined) {
+    constructor(message: string, readonly status: number | undefined, readonly code: string | null = null) {
         super(message);
     }
 }
+/** What someone who is no administrator reads when Reclaimerr did not take a removal request: the server tells them no more. */
+const UNTOLD: Readonly<Record<string, string>> = { removal_request_failed: 'reclaimerr_request_failed', removal_request_refused: 'reclaimerr_request_refused' };
 
 /** The menu, and the capture the item menu's click and contextmenu listener hands every press to. */
 export interface MaintainerrMenuParts { menu: MaintainerrMenu; capture(e: Event): void }
@@ -109,6 +123,8 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
 
     let context: MenuContext | null = null;
     let adminCheck: Promise<boolean> | null = null;
+    /** Closes the open day chooser. */
+    let closeChooser: (() => void) | null = null;
 
     /** The server offers the actions (the switch and a Maintainerr or Reclaimerr address) or removal requests. */
     function enabled(): boolean {
@@ -124,6 +140,13 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
     function dayToIso(day: string): string | null {
         const d = new Date(`${day}T12:00:00`);
         return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+    }
+
+    /** The local calendar day (yyyy-mm-dd) some days after an instant, as a date field and dayToIso read it. */
+    function localDay(ms: number, days: number): string {
+        const d = new Date(ms);
+        d.setDate(d.getDate() + days);
+        return `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     /** The signed-in user is an administrator (asked once per signed-in user). */
@@ -147,26 +170,74 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         return id ? normalizeId(id) : null;
     }
 
-    /** Remember the item whose menu is about to open. */
-    function capture(e: Event): void {
-        const el = e.target instanceof Element ? e.target : null;
-        if (!el || el.closest('.actionSheet, .dialogContainer, .je-mt-backdrop')) return;
-        const more = el.closest<HTMLElement>('.btnMoreCommands');
-        if (more && more.closest('#itemDetailPage')) {
+    /** The type of a detail page's item when the page does not tell it. */
+    async function readType(itemId: string): Promise<string | null> {
+        const item: unknown = await (JE.helpers?.getItemCached?.(itemId) ?? apiClient().getItem(apiClient().getCurrentUserId(), itemId));
+        return isRecord(item) ? text(item.Type) : null;
+    }
+
+    /** What the tool has on the items; other settings or another user drop it. */
+    const states = createRemovalStates(
+        async (itemId) => stateOf(await request('GET', `item/${itemId}`)),
+        () => `${exactDates()}|${String(JE.pluginConfig?.MaintainerrActionsAvailable)}|${String(JE.pluginConfig?.RemovalRequestsAvailable)}`);
+
+    /** What the rows of an item's menu depend on, or null when it gets none. Asks the server at most once a minute for an item. */
+    async function readFacts(itemId: string, shownType: string | null): Promise<MenuFacts | null> {
+        if (!enabled() || (shownType && !TYPES.has(shownType))) return null;
+        const type = shownType ?? await readType(itemId);
+        if (!type || !TYPES.has(type)) return null;
+        const admin = await isAdmin();
+        // Anyone signed in may ask for a removal (Reclaimerr, as their linked account); the rest is administrators only.
+        if (!admin && JE.pluginConfig?.RemovalRequestsAvailable !== true) return null;
+        const state = await states.read(itemId);
+        return state ? { type, admin, state } : null;
+    }
+
+    /** The item a ⋮ button (or, with `anywhere`, a card) is for; null for a button that names none, undefined for anything else. */
+    function pressed(el: Element, anywhere: boolean): { itemId: string; type: string | null; opener: HTMLElement } | null | undefined {
+        if (el.closest('.actionSheet, .dialogContainer, .je-mt-backdrop')) return undefined;
+        const more = el.closest<HTMLElement>('.btnMoreCommands'), page = more?.closest('#itemDetailPage');
+        if (more && page) {
             const itemId = detailItemId();
-            if (!itemId) { context = null; return; }
-            const userId = apiClient().getCurrentUserId();
-            context = { itemId, type: null, item: apiClient().getItem(userId, itemId).catch(() => null), opener: more, ts: Date.now() };
-            return;
+            return itemId ? { itemId, type: pageItemType(page, itemId), opener: more } : null;
         }
-        const button = e.type === 'contextmenu' ? el : el.closest<HTMLElement>('button[data-action="menu"]');
-        if (!button) return;
+        const button = anywhere ? el : el.closest<HTMLElement>('button[data-action="menu"]');
+        if (!button) return undefined;
         const card = button.closest<HTMLElement>('.card[data-id], .listItem[data-id], [data-id][data-type]');
         const itemId = card ? normalizeId(card.dataset.id || '') : null;
-        if (!itemId) { if (e.type !== 'contextmenu') context = null; return; }
-        const opener = e.type === 'contextmenu' ? card : button instanceof HTMLElement ? button : null;
-        context = { itemId, type: card?.dataset.type || null, item: null, opener, ts: Date.now() };
+        if (!card || !itemId) return anywhere ? undefined : null;
+        return { itemId, type: card.dataset.type || null, opener: !anywhere && button instanceof HTMLElement ? button : card };
     }
+
+    /** Remember the item whose menu is about to open. */
+    function capture(e: Event): void {
+        if (leavesHeld(e, context?.opener)) context = null;
+        const press = e.target instanceof Element ? pressed(e.target, e.type === 'contextmenu') : undefined;
+        if (press === undefined) return;
+        if (!press) { context = null; return; }
+        const facts = readFacts(press.itemId, press.type);
+        facts.catch(() => { /* told where the rows are added */ });
+        context = { itemId: press.itemId, opener: press.opener, facts, ts: Date.now() };
+    }
+
+    /** The pointer or the focus has reached a ⋮ button: ask now what its menu will need. */
+    function approach(e: Event): void {
+        if (!enabled() || !(e.target instanceof Element)) return;
+        const near = pressed(e.target, false);
+        if (near?.type) readFacts(near.itemId, near.type).catch(() => { /* asked again by the press */ });
+    }
+    liveFeature(JE, {
+        // (Whether the tool can be used is something the server works out.)
+        name: 'removal-menu', answers: true, enabled,
+        start(undo) {
+            const life = new AbortController(), { signal } = life;
+            undo(() => { life.abort(); });
+            document.addEventListener('pointerover', approach, { capture: true, passive: true, signal });
+            document.addEventListener('focusin', approach, { capture: true, signal });
+            window.addEventListener('je-leaving-soon-changed', () => { states.forget(); }, { signal });
+            return () => { states.forget(); };
+        }
+    })();
 
     /** The action sheet on screen (the newest visible one). */
     function activeScroller(): HTMLElement | null {
@@ -207,17 +278,6 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         return button;
     }
 
-    /** Keep a sheet anchored on screen after rows made it taller. */
-    function fitSheet(scroller: HTMLElement): void {
-        const sheet = scroller.closest<HTMLElement>('.actionSheet, .dialog');
-        if (!sheet) return;
-        const top = parseFloat(sheet.style.top);
-        if (!Number.isFinite(top)) return;
-        const viewport = document.documentElement.clientHeight || window.innerHeight || 0;
-        const overflow = top + sheet.offsetHeight - (viewport - 10);
-        if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
-    }
-
     /** One plugin request. Rejects with a RequestError whose message is the server's reason. */
     async function request(method: 'GET' | 'POST', path: string, body?: Readonly<Record<string, unknown>>): Promise<unknown> {
         const client = apiClient();
@@ -231,14 +291,14 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             });
         } catch (err: unknown) {
             const failure = isRecord(err) ? err : {};
-            let reason: string | null = null;
+            let reason: string | null = null, code: string | null = null;
             try {
                 const answer: unknown = typeof failure.json === 'function' ? await (failure.json as () => Promise<unknown>)() : null;
-                reason = isRecord(answer) ? text(answer.error) : null;
+                if (isRecord(answer)) { reason = text(answer.error); code = text(answer.code); }
             } catch { /* no body */ }
             const status = typeof failure.status === 'number' ? failure.status : undefined;
             const message = reason || (status ? `HTTP ${status}` : String(text(failure.message) ?? err));
-            throw new RequestError(message, status);
+            throw new RequestError(message, status, code);
         }
     }
 
@@ -271,6 +331,7 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         const lease = JE.session?.createLease?.();
         try {
             const state = stateOf(await request('POST', path, body));
+            const itemId = text(body.itemId);
             // Another user signed in meanwhile: their screen gets no toast about this one's action.
             if (lease && !lease.isCurrent()) return state;
             // A removal request that is already waiting: say whose it is, nothing was filed again.
@@ -278,6 +339,8 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             if (waiting) { JE.toast?.(JE.escapeHtml(JE.t(waiting === 'mine' ? 'maintainerr_already_requested_mine' : 'maintainerr_already_requested'))); return state; }
             // Anything showing what is leaving (the Leaving soon page) reloads.
             try { window.dispatchEvent(new CustomEvent('je-leaving-soon-changed')); } catch { /* no event support */ }
+            // A request's answer does not say whether another may follow: that is asked again.
+            if (itemId) states.put(itemId, path === 'request' ? null : state);
             JE.toast?.(withDays(doneKey, state), undefined, undo ? {
                 action: {
                     label: JE.t('maintainerr_undo'),
@@ -287,8 +350,10 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             return state;
         } catch (err: unknown) {
             console.warn(LOG, path, 'failed:', err);
+            states.forget();
             if (lease && !lease.isCurrent()) return null;
-            JE.toast?.(JE.escapeHtml(JE.t('maintainerr_failed', { error: err instanceof Error ? err.message : '' })), 6000);
+            const untold = err instanceof RequestError && err.code ? UNTOLD[err.code] : undefined;
+            JE.toast?.(JE.escapeHtml(untold ? JE.t(untold) : JE.t('maintainerr_failed', { error: err instanceof Error ? err.message : '' })), 6000, { failed: true });
             return null;
         }
     }
@@ -310,9 +375,11 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
      * schedules a removal (Reclaimerr: the same chooser, with a date). The tool's logo, the day it leaves now, and a
      * preview of the day a choice sets; no footer (upstream fc9b58ea): the close button or Escape closes it. A series or
      * season kept in several Sonarr copies (`copyInfo`) also gets a choice of which copy a mark removes (upstream 253bdf78).
+     * `chosen`: who shows the new day before it is sent.
      */
-    function postpone(itemId: string, state: MaintainerrItemState, opener: HTMLElement | null, mode: 'postpone' | 'mark' = 'postpone', mediaSourceId?: string, copyInfo: CopyInfo | null = null): void {
-        document.getElementById('je-mt-dialog')?.remove();
+    function postpone(itemId: string, state: MaintainerrItemState, opener: { focus(): void } | null, mode: 'postpone' | 'mark' = 'postpone', mediaSourceId?: string, copyInfo: CopyInfo | null = null,
+        chosen: (deleteAt: number, send: () => Promise<MaintainerrItemState | null>) => void = (_, send) => { void send(); }): void {
+        closeChooser?.();
         JE.core.ui?.injectCss?.('je-maintainerr-menu', CSS);
         const backdrop = document.createElement('div');
         backdrop.className = 'je-mt-backdrop';
@@ -321,13 +388,14 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         dialog.className = 'je-mt-dialog';
         dialog.setAttribute('role', 'dialog');
         dialog.setAttribute('aria-modal', 'true');
+        dialog.tabIndex = -1;
         dialog.setAttribute('aria-labelledby', 'je-mt-title');
         const days = daysLeft(state.DeleteAt);
         const exact = exactDates();
         // The logo of the tool this acts on (Reclaimerr or Maintainerr).
         const tool = exact ? 'reclaimerr' : 'maintainerr';
         dialog.innerHTML = '<div class="je-mt-head"><h2 id="je-mt-title" class="je-mt-title"><img class="je-mt-logo" alt="" width="34" height="34" /><span class="je-mt-titletext"></span></h2>'
-            + '<button type="button" class="je-mt-x" aria-label="Close"><i class="material-icons" aria-hidden="true">close</i></button></div>'
+            + '<button type="button" class="je-mt-x" aria-label="' + JE.escapeHtml(JE.t('awards_close')) + '"><i class="material-icons" aria-hidden="true">close</i></button></div>'
             + (mode === 'mark' && (copyInfo?.copies.length ?? 0) > 1 ? '<div class="je-mt-section"><label class="je-mt-copylabel"><span class="je-mt-copytext"></span><select class="je-mt-copy"></select></label></div>' : '')
             + '<div class="je-mt-current"><i class="material-icons" aria-hidden="true">event</i><div><p class="je-mt-hint"></p><div class="je-mt-when"></div></div></div>'
             + '<div class="je-mt-section"><div class="je-mt-quick"></div></div>'
@@ -371,20 +439,27 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         const copyMissing = (): boolean => { if (copySelect && copySelect.value === '') { copySelect.focus(); return true; } return false; };
         const quick = dialog.querySelector<HTMLElement>('.je-mt-quick');
         const input = dialog.querySelector<HTMLInputElement>('.je-mt-input');
-        const shortDate = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        const dayOf = (ms: number): string => shortDate(new Date(ms));
         // The day it leaves now, or today for a removal not yet scheduled: what a day count is added to.
         const known = typeof state.DeleteAt === 'number' && Number.isFinite(state.DeleteAt);
         const base = known ? state.DeleteAt as number : Date.now();
         const whenEl = dialog.querySelector('.je-mt-when');
-        if (whenEl) { if (known) whenEl.textContent = shortDate(base); else whenEl.remove(); }
+        if (whenEl) { if (known) whenEl.textContent = dayOf(base); else whenEl.remove(); }
         let armed = false;
         const previewEl = dialog.querySelector<HTMLElement>('.je-mt-preview');
         /** Show the day an action would set, or nothing. */
-        const preview = (ms: number | null): void => { if (previewEl) previewEl.textContent = ms === null ? '' : JE.t('reclaimerr_new_date', { date: shortDate(ms) }); };
-        const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+        const preview = (ms: number | null): void => { if (previewEl) previewEl.textContent = ms === null ? '' : JE.t('reclaimerr_new_date', { date: dayOf(ms) }); };
+        const releaseFocus = holdFocus(backdrop, dialog, () => Array.from(dialog.querySelectorAll<HTMLElement>('button, input, select')), JE.core.ui);
+        const onKey = (e: KeyboardEvent): void => { closeOnBack(e, close, JE.core.ui); };
+        const closing = guardWindow(backdrop);
         const close = (): void => {
+            closing();
+            releaseFocus();
             backdrop.remove();
             document.removeEventListener('keydown', onKey, true);
+            window.removeEventListener('hashchange', close);
+            closeChooser = null;
+            pressOnce();
             try { opener?.focus?.(); } catch { /* gone */ }
         };
         const markUndo: UndoAction = { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' };
@@ -397,7 +472,8 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
                 void act('mark', exact ? { itemId, date: at, ...version, ...copyPart() } : { itemId, ...version }, 'maintainerr_marked', markUndo);
                 return;
             }
-            void act('postpone', count === null ? { itemId } : { itemId, days: count }, count === null ? 'maintainerr_reset' : 'maintainerr_postponed', null);
+            if (count === null) void act('postpone', { itemId }, 'maintainerr_reset', null);
+            else chosen(base + count * DAY_MS, () => act('postpone', { itemId, days: count }, 'maintainerr_postponed', null));
         };
         const runDate = (day: string): void => {
             const iso = dayToIso(day);
@@ -405,7 +481,7 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             if (mode === 'mark' && copyMissing()) return;
             close();
             if (mode === 'mark') void act('mark', { itemId, date: iso, ...version, ...copyPart() }, 'maintainerr_marked', markUndo);
-            else void act('postpone', { itemId, date: iso }, 'maintainerr_postponed', null);
+            else chosen(new Date(iso).getTime(), () => act('postpone', { itemId, date: iso }, 'maintainerr_postponed', null));
         };
         for (const count of QUICK_DAYS) {
             const b = document.createElement('button');
@@ -431,17 +507,21 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
         const dateInput = dialog.querySelector<HTMLInputElement>('.je-mt-date');
         if (dateInput) {
-            const tomorrow = Date.now() + DAY_MS;
             // Reclaimerr moves a cleanup candidate only later than its deadline; a scheduled deletion (negative id) either way.
-            const floor = (state.CollectionId ?? 0) > 0 && state.DeleteAt ? Math.max(Date.now(), state.DeleteAt) + DAY_MS : tomorrow;
-            dateInput.min = new Date(floor).toISOString().slice(0, 10);
-            dateInput.value = new Date(Date.now() + (mode === 'mark' || days === null ? 30 : Math.max(days, 1)) * DAY_MS).toISOString().slice(0, 10);
-            dialog.querySelector('.je-mt-applydate')?.addEventListener('click', () => { if (dateInput.value) runDate(dateInput.value); else dateInput.focus(); });
+            dateInput.min = localDay((state.CollectionId ?? 0) > 0 && state.DeleteAt ? Math.max(Date.now(), state.DeleteAt) : Date.now(), 1);
+            const intended = localDay(Date.now(), mode === 'mark' || days === null ? 30 : days);
+            dateInput.value = intended > dateInput.min ? intended : dateInput.min;
+            dialog.querySelector('.je-mt-applydate')?.addEventListener('click', () => {
+                if (!dateInput.value) dateInput.focus();
+                else if (dateInput.reportValidity()) runDate(dateInput.value);
+            });
             dateInput.addEventListener('input', () => { const iso = dayToIso(dateInput.value); preview(iso ? new Date(iso).getTime() : null); });
         }
         dialog.querySelector('.je-mt-x')?.addEventListener('click', close);
         backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
         document.addEventListener('keydown', onKey, true);
+        window.addEventListener('hashchange', close);
+        closeChooser = close;
         backdrop.appendChild(dialog);
         document.body.appendChild(backdrop);
         const first = quick?.firstElementChild;
@@ -453,7 +533,10 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
     async function inject(): Promise<void> {
         const scroller = activeScroller();
         if (!scroller) return;
+        noteMenu(scroller);
         const existing = Array.from(scroller.querySelectorAll<HTMLElement>(ROW_SELECTOR));
+        // The menu of several chosen items: the long press on the first of them began the choosing, it opened no menu of its own.
+        if (scroller.querySelector('[data-id="selectall"]')) context = null;
         const ctx = context;
         if (!scroller.querySelector(ITEM_ROW_SELECTOR) || !ctx || Date.now() - ctx.ts > CONTEXT_TTL_MS) {
             for (const row of existing) if (!ctx || row.dataset.jeItemId !== ctx.itemId) row.remove();
@@ -461,33 +544,22 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
         }
         if (existing.some((row) => row.dataset.jeItemId === ctx.itemId)) return;
         for (const row of existing) row.remove();
-        if (!enabled()) return;
-        let type = ctx.type;
-        if (!type && ctx.item) {
-            const read = await ctx.item;
-            type = isRecord(read) ? text(read.Type) : null;
-            if (context !== ctx || !scroller.isConnected) return;
-        }
-        if (!type || !TYPES.has(type)) return;
         // One ⋮ press, one item menu: a later sheet never gets rows for this item.
         context = null;
         const lease = JE.session?.createLease?.();
-        const admin = await isAdmin();
-        // Anyone signed in may ask for a removal (Reclaimerr, as their linked account); the rest is administrators only.
-        if (!admin && JE.pluginConfig?.RemovalRequestsAvailable !== true) return;
-        let state: MaintainerrItemState | null = null;
+        let facts: MenuFacts | null = null;
         try {
-            state = stateOf(await request('GET', `item/${ctx.itemId}`));
+            facts = await ctx.facts;
         } catch (err: unknown) {
             // 404: the actions are off on the server (or it does not know the item); no rows.
             if (!(err instanceof RequestError && err.status === 404)) console.warn(LOG, 'could not read the item state:', err);
             return;
         }
         if (lease && !lease.isCurrent()) return;
-        if (!state || !state.Supported || !scroller.isConnected || scroller.querySelector(ROW_SELECTOR)) return;
+        if (!facts || !facts.state.Supported || !scroller.isConnected || scroller.querySelector(ROW_SELECTOR)) return;
+        const { type, admin, state: current } = facts;
         const itemId = ctx.itemId;
         const opener = ctx.opener;
-        const current = state;
         const rows: HTMLButtonElement[] = [];
         const exact = exactDates();
         if (!admin) {
@@ -504,14 +576,19 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             rows.push(keep, later);
         } else {
             const mark = buildRow(scroller, ROWS.mark, 'auto_delete', JE.t('maintainerr_mark'));
+            // A series or season kept in several Sonarr copies (HD and UHD): the dialog asks which to remove.
+            let copies: Promise<CopyInfo | null> | null = null;
+            const readCopies = (): Promise<CopyInfo | null> => copies ??= request('GET', `item/${itemId}/copies`).then(copiesOf, (err: unknown) => {
+                console.warn(LOG, 'could not read the copies:', err);
+                copies = null; // the press asks again
+                return null;
+            });
+            const hasCopies = exact && (type === 'Series' || type === 'Season');
+            if (hasCopies) aboutToPress(mark, () => { void readCopies(); });
             mark.addEventListener('click', () => {
                 setTimeout(() => { void (async () => {
                     const version = pickedVersion(opener);
-                    // A series or season kept in several Sonarr copies (HD and UHD): the dialog asks which to remove.
-                    let copyInfo: CopyInfo | null = null;
-                    if (exact && (type === 'Series' || type === 'Season')) {
-                        try { copyInfo = copiesOf(await request('GET', `item/${itemId}/copies`)); } catch (err: unknown) { console.warn(LOG, 'could not read the copies:', err); }
-                    }
+                    const copyInfo = hasCopies ? await readCopies() : null;
                     // Reclaimerr schedules for an exact day: choose it (30 days is only the default).
                     if (exact) postpone(itemId, current, opener, 'mark', version.mediaSourceId, copyInfo);
                     else void act('mark', { itemId, ...version }, 'maintainerr_marked', { path: 'unmark', body: { itemId }, doneKey: 'maintainerr_kept' });
@@ -519,13 +596,8 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             });
             rows.push(mark);
         }
-        const anchor = scroller.querySelector('[data-id="je-media-tags"], [data-id="share"]');
-        for (const row of rows) {
-            row.dataset.jeItemId = itemId;
-            if (anchor) anchor.before(row);
-            else scroller.appendChild(row);
-        }
-        fitSheet(scroller);
+        for (const row of rows) row.dataset.jeItemId = itemId;
+        addMenuRows(scroller, rows, scroller.querySelector('[data-id="je-media-tags"], [data-id="share"]'));
     }
 
     let scheduled = false;
@@ -548,8 +620,8 @@ export function createMaintainerrMenu(JE: TagRuntimeBridge): MaintainerrMenuPart
             scheduled = false;
             inject().catch((err) => console.warn(LOG, 'could not add the Maintainerr rows to the item menu:', err));
         });
-    }, { priority: 1 });
-    JE.session?.onUserChange?.('maintainerr-item-menu', () => { context = null; adminCheck = null; });
+    }, { priority: 1, outsideCards: true });
+    JE.session?.onUserChange?.('maintainerr-item-menu', () => { closeChooser?.(); context = null; adminCheck = null; states.forget(); });
 
     // The removal actions are not specific to one tool: JE.removalMenu is the name to use, JE.maintainerrMenu the earlier one.
     const menu: MaintainerrMenu = { inject, postpone, act, ROWS };

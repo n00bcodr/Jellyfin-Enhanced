@@ -1,5 +1,6 @@
 (() => {
-"use strict";(()=>{var O=Object.defineProperty;var v=(n,r)=>{for(var o in r)O(n,o,{get:r[o],enumerable:!0})};function k(n,r,o){let t=r.core?.featureContext;if(typeof t!="function")throw new Error(`${n}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return t(n,r,o)}function q(n){let r=window.JellyfinEnhanced;if(!r)return;let o=r.core??(r.core={}),t=o.sharedModules;t||(t=Object.create(null),Object.defineProperty(o,"sharedModules",{value:t,configurable:!0,writable:!0,enumerable:!1}));for(let[i,s]of Object.entries(n))t[i]??(t[i]=s)}var j={};v(j,{runtime:()=>w});function w(n){if(n.P.runtime)return n.P.runtime;let{JE:r,P:o,host:t}=n,i=0,s=!1,b=t.location.pathname+t.location.hash,u=new Map,g=[],f=()=>{let e=t.ApiClient,l=r.session?.getEpoch(),d=()=>typeof e?.serverId=="function"?e.serverId():e?.serverId,p=e?.getCurrentUserId(),c=e?.serverAddress?.(),m=e?.getUrl("/"),D=e?.accessToken?.(),E=d();return{current:()=>!s&&t.ApiClient===e&&(l===void 0||r.session?.isCurrent(l)===!0)&&e?.getCurrentUserId()===p&&e?.serverAddress?.()===c&&e?.getUrl("/")===m&&e?.accessToken?.()===D&&d()===E}},a={cleanup(e){g.push(e)},installed:new Set,mutations:new Map,captureIdentity:f,capture(e){let l=i,d=f(),p=b=t.location.pathname+t.location.hash,c=o.state?._customTabContainer||document.getElementById("je-downloads-container"),m=e?(u.get(e)||0)+1:0;return e&&u.set(e,m),{current:()=>!s&&i===l&&(!e||u.get(e)===m)&&d.current()&&t.location.pathname+t.location.hash===p&&(!c||c.isConnected&&!c.closest(".hide, [hidden]")&&(!c.closest(".tabContent")||c.closest(".tabContent")?.classList.contains("is-active")===!0))}},invalidate(){i++,o.state&&(o.state.isLoading=!1,o.state.searchDebounceTimer!==null&&(clearTimeout(o.state.searchDebounceTimer),o.state.searchDebounceTimer=null))},listen(e,l,d,p=!1){e.addEventListener(l,d,p),g.push(()=>e.removeEventListener(l,d,p))},dispose(){s=!0,a.invalidate(),g.splice(0).forEach(e=>e()),o.state?.pollTimer&&(clearInterval(o.state.pollTimer),o.state.pollTimer=null)}};o.runtime=a;let h=()=>{t.location.pathname+t.location.hash!==b&&a.invalidate()};return a.listen(t,"hashchange",h),a.listen(t,"popstate",h),a.listen(t,"je:navigate",h),a.listen(document,"viewhide",e=>{e.target instanceof Element&&(e.target.id==="je-downloads-page"||e.target.contains(o.state?._customTabContainer||document.getElementById("je-downloads-container")))&&a.invalidate()}),r.core?.lifecycle?.register("arr-requests-page").track(()=>a.dispose()),a}var y={};v(y,{downloadsHost:()=>x});function x(){var i;let n=window,r=n.JellyfinEnhanced;if(!r)throw new Error("Downloads loaded before Jellyfin Enhanced");let o=k("downloads",r,{facades:["downloadsPage","initializeDownloadsPage"],internalSlots:["requestsPage"],internalsObject:()=>r.internals||(r.internals={})}),t=(i=o.own).requestsPage||(i.requestsPage={});return{JE:r,P:t,host:n,ctx:o,getApi:()=>{if(!n.ApiClient)throw new Error("API client unavailable");return n.ApiClient}}}q({"features/downloads/runtime":j,"features/downloads/host":y});var C=`
+"use strict";(()=>{var A=Object.defineProperty;var C=(n,e)=>{for(var r in e)A(n,r,{get:e[r],enumerable:!0})};function T(n,e,r){let o=e.core?.featureContext;if(typeof o!="function")throw new Error(`${n}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);return o(n,e,r)}function E(n){let e=window.JellyfinEnhanced;if(!e)return;let r=e.core??(e.core={}),o=r.sharedModules;o||(o=Object.create(null),Object.defineProperty(r,"sharedModules",{value:o,configurable:!0,writable:!0,enumerable:!1}));for(let[a,s]of Object.entries(n))o[a]??(o[a]=s)}var y={};C(y,{runtime:()=>v});var P="je-downloads-container";function M(n){if(!n.pageVisible)return null;let e=document.getElementById("je-downloads-page");return e&&!e.classList.contains("hide")?e.querySelector(`#${P}`):null}function H(n){let e=n._customTabContainer;return e&&document.contains(e)&&!window.location.hash.includes("userpluginsettings")?e:null}function j(n){return M(n)??H(n)??document.getElementById(P)}var D=n=>/^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(n),N=30*6e4;function v(n){if(n.P.runtime)return n.P.runtime;let{JE:e,P:r,host:o}=n,a=0,s=!1,p=()=>o.document?D(o.location.hash)?"home":o.location.pathname+o.location.hash:null,g=p(),l=new Map,h=[],q=()=>{let t=o.ApiClient,d=e.session?.getEpoch(),c=()=>typeof t?.serverId=="function"?t.serverId():t?.serverId,b=t?.getCurrentUserId(),u=t?.serverAddress?.(),m=t?.getUrl("/"),f=t?.accessToken?.(),O=c();return{current:()=>!s&&!!o.document&&o.ApiClient===t&&(d===void 0||e.session?.isCurrent(d)===!0)&&t?.getCurrentUserId()===b&&t?.serverAddress?.()===u&&t?.getUrl("/")===m&&t?.accessToken?.()===f&&c()===O}},i={cleanup(t){h.push(t)},installed:new Set,captureIdentity:q,capture(t){let d=a,c=q(),b=g=p(),u=r.state?j(r.state):document.getElementById("je-downloads-container"),m=t?(l.get(t)||0)+1:0;t&&l.set(t,m);let f=()=>!s&&c.current()&&(!u||u.isConnected&&!u.closest(".hide, [hidden]")&&(!u.closest(".tabContent")||u.closest(".tabContent")?.classList.contains("is-active")===!0))&&p()===b;return{here:f,current:()=>a===d&&(!t||l.get(t)===m)&&f()}},invalidate(){a++,r.state&&(r.state.isLoading=!1)},listen(t,d,c,b=!1){t.addEventListener(d,c,b),h.push(()=>t.removeEventListener(d,c,b))},dispose(){s=!0,i.invalidate(),h.splice(0).forEach(t=>t()),r.state?.pollTimer&&(clearInterval(r.state.pollTimer),r.state.pollTimer=null)}};r.runtime=i;let w=()=>{p()!==g&&i.invalidate()};return i.listen(o,"hashchange",w),i.listen(o,"popstate",w),i.listen(o,"je:navigate",w),i.listen(document,"viewhide",t=>{t.target instanceof Element&&(t.target.id==="je-downloads-page"||t.target.contains(r.state?j(r.state):document.getElementById("je-downloads-container")))&&i.invalidate()}),e.core?.lifecycle?.register("arr-requests-page").track(()=>i.dispose()),i}var k={};C(k,{downloadsHost:()=>x});function x(){var a;let n=window,e=n.JellyfinEnhanced;if(!e)throw new Error("Downloads loaded before Jellyfin Enhanced");let r=T("downloads",e,{facades:["downloadsPage","initializeDownloadsPage","requestsTabBadge"],internalSlots:["requestsPage"],internalsObject:()=>e.internals||(e.internals={})}),o=(a=r.own).requestsPage||(a.requestsPage={});return{JE:e,P:o,host:n,ctx:r,getApi:()=>{if(!n.ApiClient)throw new Error("API client unavailable");return n.ApiClient}}}E({"features/downloads/runtime":y,"features/downloads/host":k});var L=`
+        :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
         .je-msym-rounded {
             font-family: 'JE Material Symbols Rounded';
             font-weight: normal;
@@ -36,15 +37,16 @@
         }
         .je-downloads-section h2 .je-section-icon {
             font-size: 1.15em;
-            /* centred on the lowercase letters rather than the capitals */
+
             position: relative;
             top: 0.06em;
         }
         .je-downloads-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+          grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
           gap: 1.1em;
         }
+        .je-requests-more { margin-top: 1.1em; }
         .je-download-card, .je-request-card {
             background: rgba(128,128,128,0.1);
             border-radius: 0.25em;
@@ -99,15 +101,18 @@
             flex-wrap: wrap;
             margin-top: auto;
         }
-        .je-download-badge, .je-request-status {
+        .je-download-badge {
           font-size: 0.72rem;
           padding: 0.3rem 0.6rem;
           border-radius: 999px;
           text-transform: uppercase;
           font-weight: 700;
           color: #fff;
+
+          box-shadow: inset 0 0 0 10em rgba(0,0,0,0.55);
         }
         .je-arr-badge {
+          box-shadow: none;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -205,12 +210,18 @@
         }
         .je-request-title-link {
             cursor: pointer;
+            color: inherit;
+            text-decoration: none;
         }
-        .je-request-title-link:hover {
+        .je-request-title-link:hover,
+        .je-request-title-link:focus-visible,
+        .layout-tv .je-request-title-link:focus {
             text-decoration: underline;
         }
-        .je-request-status {
-            flex-shrink: 0;
+        .je-request-title-link:focus-visible,
+        .layout-tv .je-request-title-link:focus {
+            outline: 2px solid currentColor;
+            outline-offset: -2px;
         }
         .je-request-meta {
           display: flex;
@@ -242,7 +253,6 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.25);
         }
         .je-request-watch-btn:hover { opacity: 0.9; }
         .je-request-watch-btn .material-icons { font-size: 20px; }
@@ -268,7 +278,7 @@
           filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
         }
         .je-request-external-links:empty { display: none; }
-        .je-request-approve-btn, .je-request-decline-btn, .je-request-remove-btn {
+        .je-request-approve-btn, .je-request-decline-btn, .je-request-remove-btn, .je-request-options-btn {
           border: none;
           padding: 0.45em;
           border-radius: 50%;
@@ -278,21 +288,24 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.25);
           margin-left: 6px;
         }
         .je-request-approve-btn { background: #4caf50; color: #fff; }
         .je-request-decline-btn { background: #f44336; color: #fff; }
-        .je-request-approve-btn:hover { background: #43a047; }
-        .je-request-decline-btn:hover { background: #e53935; }
+        .je-request-approve-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #43a047; }
+        .je-request-decline-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #e53935; }
+        .je-request-options-btn { background: rgba(255,255,255,0.12); color: inherit; }
+        .je-request-options-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: rgba(255,255,255,0.25); }
         .je-request-remove-btn { background: rgba(255,255,255,0.12); color: #ff8a80; }
-        .je-request-remove-btn:hover { background: #c62828; color: #fff; }
+        .je-request-remove-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #c62828; color: #fff; }
         .je-request-approve-btn .material-icons,
         .je-request-decline-btn .material-icons,
+        .je-request-options-btn .material-icons,
         .je-request-remove-btn .material-icons { font-size: 20px; }
-        .je-request-approve-btn:disabled,
-        .je-request-decline-btn:disabled,
-        .je-request-remove-btn:disabled { opacity: 0.5; cursor: default; }
+        .je-request-approve-btn:disabled, .je-request-approve-btn[aria-disabled="true"],
+        .je-request-decline-btn:disabled, .je-request-decline-btn[aria-disabled="true"],
+        .je-request-options-btn:disabled, .je-request-options-btn[aria-disabled="true"],
+        .je-request-remove-btn:disabled, .je-request-remove-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
         .je-issues-section h2 {
           font-size: 1.5em;
           margin-bottom: 1em;
@@ -318,6 +331,13 @@
           flex-wrap: wrap;
           gap: 0.4em;
           min-width: 0;
+        }
+        .je-skeleton-text.je-issue-untitled {
+          display: inline-block;
+          width: 9em;
+          max-width: 100%;
+          margin: 0;
+          vertical-align: middle;
         }
         .je-issue-title {
           font-weight: 600;
@@ -371,8 +391,8 @@
           border-radius: 999px;
           border: 1px solid rgba(255,255,255,0.12);
         }
-        .je-issue-status-open { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-issue-status-resolved { background: rgba(34, 197, 94, 0.25); color: #f0f9ff; border-color: rgba(34, 197, 94, 0.5); }
+        .je-issue-status-open { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-issue-status-resolved { background: rgba(34, 197, 94, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(34, 197, 94, 0.5); }
         .je-issue-type-chip {
           font-size: 0.7em;
           font-weight: 700;
@@ -382,7 +402,7 @@
           border-radius: 999px;
           background: rgba(59, 130, 246, 0.25);
           border: 1px solid rgba(59, 130, 246, 0.5);
-          color: #f0f9ff;
+          color: rgba(var(--je-ink) / .96);
         }
         .je-pagination {
             display: flex;
@@ -426,37 +446,48 @@
           letter-spacing: 0.02em;
           font-size: 0.72rem;
           text-transform: uppercase;
-          background: rgba(255, 255, 255, 0.08);
-          border: 1px solid rgba(255, 255, 255, 0.12);
+          background: rgba(var(--je-ink) / 0.08);
+          border: 1px solid rgba(var(--je-ink) / 0.18);
+          color: rgba(var(--je-ink) / .96);
         }
-        .je-requests-status-chip.je-chip-available { background: rgba(34, 197, 94, 0.25); color: #f0f9ff; border-color: rgba(34, 197, 94, 0.5); }
-        .je-requests-status-chip.je-chip-partial { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-requests-status-chip.je-chip-processing { background: rgba(59, 130, 246, 0.25); color: #f0f9ff; border-color: rgba(59, 130, 246, 0.5); }
-        .je-requests-status-chip.je-chip-requested { background: rgba(168, 85, 247, 0.25); color: #f0f9ff; border-color: rgba(168, 85, 247, 0.5); }
-        .je-requests-status-chip.je-chip-pending { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-requests-status-chip.je-chip-rejected,
-        .je-requests-status-chip.je-chip-declined { background: rgba(248, 113, 113, 0.25); color: #f0f9ff; border-color: rgba(248, 113, 113, 0.5); }
-        .je-requests-status-chip.je-chip-blocklisted { background: rgba(245, 158, 11, 0.25); color: #f0f9ff; border-color: rgba(245, 158, 11, 0.5); }
-        .je-requests-status-chip.je-chip-deleted { background: rgba(220, 38, 38, 0.22); color: #ffe4e6; border-color: rgba(248, 113, 113, 0.55); }
-        .je-requests-status-chip.je-chip-coming-soon { background: rgba(156, 39, 176, 0.25); color: #f0f9ff; border-color: rgba(156, 39, 176, 0.5); }
+        .je-requests-status-chip.je-chip-available { background: rgba(34, 197, 94, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(34, 197, 94, 0.5); }
+        .je-requests-status-chip.je-chip-partial { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-requests-status-chip.je-chip-processing { background: rgba(59, 130, 246, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(59, 130, 246, 0.5); }
+        .je-requests-status-chip.je-chip-requested { background: rgba(168, 85, 247, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(168, 85, 247, 0.5); }
+        .je-requests-status-chip.je-chip-pending { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-requests-status-chip.je-chip-declined { background: rgba(248, 113, 113, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(248, 113, 113, 0.5); }
+        .je-requests-status-chip.je-chip-blocklisted { background: rgba(245, 158, 11, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(245, 158, 11, 0.5); }
+        .je-requests-status-chip.je-chip-deleted { background: rgba(220, 38, 38, 0.22); color: rgba(var(--je-ink) / .96); border-color: rgba(248, 113, 113, 0.55); }
+        .je-requests-status-chip.je-chip-coming-soon { background: rgba(156, 39, 176, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(156, 39, 176, 0.5); }
         .je-requests-status-chip.je-chip-orphaned { background: rgba(148, 163, 184, 0.14); color: #aab4c4; border: 1px dashed rgba(148, 163, 184, 0.6); }
         .je-request-card-orphaned { opacity: 0.82; }
         .je-request-card-orphaned .je-request-poster { filter: grayscale(0.7); }
         .je-release-date-chip {
           display: inline-flex;
           align-items: center;
-          padding: 0.25rem 0.5rem;
+          padding: 0.3rem 0.6rem;
           margin-left: 0.5rem;
           border-radius: 999px;
-          font-weight: 600;
+          font-weight: 700;
           letter-spacing: 0.02em;
-          font-size: 0.68rem;
+          font-size: 0.72rem;
           text-transform: uppercase;
           background: rgba(156, 39, 176, 0.25);
           border: 1px solid rgba(156, 39, 176, 0.5);
-          color: #f0f9ff;
+          color: rgba(var(--je-ink) / .96);
         }
-        .je-release-date-icon { font-size: 1em; margin-right: 3px; vertical-align: middle; line-height: 1; }
+
+        .je-release-date-icon { font-size: 1em; margin-right: 3px; vertical-align: middle; line-height: 1; transform: translateY(0.05em); }
+
+        .je-request-chips {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.5rem;
+          margin-top: 0.7rem;
+        }
+        .je-request-chips > .je-requests-status-chip { margin-top: 0; }
+        .je-request-chips > .je-release-date-chip { margin-left: 0; }
         .je-release-date-chip sup,
         .je-requests-status-chip sup,
         .je-request-title sup {
@@ -465,10 +496,6 @@
           margin-bottom: 1em;
           margin-right: 0.25em;
           text-transform: lowercase;
-        }
-        .je-refresh-btn:hover {
-          opacity: 1 !important;
-          background: rgba(255,255,255,0.1) !important;
         }
         .je-downloads-controls {
           display: flex;
@@ -524,6 +551,12 @@
         .je-downloads-search-toggle.active {
           opacity: 1;
           background: rgba(255,255,255,0.15);
+        }
+        @media (forced-colors: active) {
+          .je-downloads-tab.emby-button.active, .je-requests-tab.emby-button.active, .je-issues-tab.emby-button.active,
+          .je-downloads-search-toggle.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+          .je-download-progress { outline: 1px solid CanvasText; }
+          .je-download-progress-bar { forced-color-adjust: none; }
         }
         .je-downloads-search-toggle .material-icons {
           font-size: 20px;
@@ -584,15 +617,15 @@
           from { transform: rotate(0deg); }
           to { transform: rotate(360deg); }
         }
-    `;function P(n){let{JE:r,P:o,host:t,getApi:i}=n,s=w(n);if(s.installed.has("styles"))return;s.installed.add("styles");let b=C;function u(){document.getElementById("je-downloads-styles")||(r.core.ui.injectCss("je-downloads-styles",b),g())}function g(){let a=(r.themer?.getThemeVariables()||{}).primaryAccent||"#00a4dc";r.core.ui.injectCss("je-downloads-theme-colors",`
+    `;function S(n){let{JE:e,P:r}=n,o=v(n);if(o.installed.has("styles"))return;o.installed.add("styles");let a=L;function s(g=!0){document.getElementById("je-downloads-styles")||e.core.ui.injectCss("je-downloads-styles",a),g&&!document.getElementById("je-downloads-theme-colors")&&p()}function p(){let l=(e.themer?.getThemeVariables()||{}).primaryAccent||"#00a4dc";e.core.ui.injectCss("je-downloads-theme-colors",`
       .je-requests-tab.emby-button.active,
       .je-issues-tab.emby-button.active,
       .je-downloads-tab.emby-button.active {
-        background: ${a} !important;
-        border-color: ${a} !important;
+        background: ${l} !important;
+        border-color: ${l} !important;
       }
       .je-request-watch-btn {
-        background: ${a} !important;
+        background: ${l} !important;
       }
-    `)}o.injectStyles=u}P(x());})();
+    `)}r.injectStyles=s}S(x());})();
 })();

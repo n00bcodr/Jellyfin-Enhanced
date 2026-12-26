@@ -114,6 +114,29 @@ public class CdnAssetPinningTests
         Assert.Equal(1, transport.Calls);
     }
 
+    // The route is anonymous, so what an unknown path leaves behind is what anyone can make the server keep.
+    [Fact]
+    public async Task UnknownBundledPathsLeaveNothingInMemory()
+    {
+        using var f = new CoreFixture();
+        using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("network used"));
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        var kept = (System.Collections.IDictionary)typeof(CdnAssetService).GetField("_bundledCache", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+        var controller = JE.Tests.ApiAssetTests.Controller(f, service);
+        var unknown = new[] { "ibb/{0}", "mdblist-logos/{0}.png", "locales/{0}.json", "award-logos/{0}" }
+            .SelectMany(path => Enumerable.Range(0, 5).Select(_ => string.Format(path, "x" + Guid.NewGuid().ToString("N")))).ToArray();
+        foreach (var path in unknown)
+        {
+            var parts = path.Split('/', 2);
+            Assert.IsNotType<Microsoft.AspNetCore.Mvc.FileContentResult>(await controller.GetCdnAsset(parts[0], parts[1], CancellationToken.None));
+            Assert.False(kept.Contains(path), path);
+        }
+        // A shipped asset is still read once.
+        var logo = await service.GetAsync("award-logos", "oscar", false, CancellationToken.None);
+        Assert.NotNull(logo);
+        Assert.Same(logo, await service.GetAsync("award-logos", "oscar", false, CancellationToken.None));
+    }
+
     // Upstream 79b9f611: a conditional request gets a 304 for a validator that matches (weakly), not for any header
     // the tag merely appears in.
     [Fact]

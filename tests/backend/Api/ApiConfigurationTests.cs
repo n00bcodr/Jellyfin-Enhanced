@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Settings;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard;
@@ -85,10 +86,57 @@ public class ApiConfigurationTests
         Assert.DoesNotContain("SECRET_", json);
         Assert.DoesNotContain("private-sonarr", json);
         using var document = JsonDocument.Parse(json);
-        Assert.True(document.RootElement.GetProperty("TmdbEnabled").GetBoolean());
-        Assert.True(document.RootElement.GetProperty("MdblistEnabled").GetBoolean());
+        foreach (var service in new[] { "TmdbEnabled", "MdblistEnabled" })
+        {
+            Assert.Equal(authenticated, document.RootElement.TryGetProperty(service, out var on));
+            if (authenticated) Assert.True(on.GetBoolean());
+        }
+
         Assert.Equal(authenticated, json.Contains("private-seerr", StringComparison.Ordinal));
         Assert.Equal(authenticated, json.Contains("private-mapping-sentinel", StringComparison.Ordinal));
+    }
+
+    // Before the sign-in: the page's own notices, and the switches that say which code to download while the user types.
+    [Fact]
+    public void AVisitorWhoIsNotSignedInGetsWhatTheSignInPageShowsAndNoOtherText()
+    {
+        using var fixture = new ApiPluginFixture();
+        var config = fixture.Plugin.Configuration;
+        config.EnableLoginImage = config.JellyseerrEnabled = config.MaintenanceModeEnabled = true;
+        config.MaintenanceModeMessage = "Back at nine";
+        config.SplashScreenImageUrl = "https://pictures.invalid/splash.png";
+        config.ElsewhereCustomBrandingText = config.ArrTagsPrefix = config.DEFAULT_PROVIDERS = "inside-sentinel";
+        config.JellyseerrUrls = "http://private-seerr.invalid:5055";
+        var maintenance = new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<ISessionManager>(), fixture.Core.Paths.Object, fixture.Core.Logger);
+        var controller = ApiAssetTests.Controller(fixture.Core, maintenance);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        var visitor = JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value);
+        Assert.True(visitor.GetProperty("EnableLoginImage").GetBoolean());
+        Assert.True(visitor.GetProperty("JellyseerrEnabled").GetBoolean());
+        Assert.Equal("Back at nine", visitor.GetProperty("MaintenanceModeMessage").GetString());
+        string[] shown = ["MaintenanceModeMessage", "MaintenanceModeEndsAt"];
+        Assert.All(visitor.EnumerateObject().Where(setting => !shown.Contains(setting.Name)), setting => Assert.True(setting.Value.ValueKind is JsonValueKind.True or JsonValueKind.False, setting.Name));
+        Assert.DoesNotContain("inside-sentinel", visitor.GetRawText());
+        Assert.DoesNotContain("pictures.invalid", visitor.GetRawText());
+        Assert.DoesNotContain("private-seerr", visitor.GetRawText());
+    }
+
+    [Theory]
+    [InlineData(false, "User", true)]
+    [InlineData(true, "User", false)]
+    [InlineData(true, "Administrator", true)] // who reads it in the settings anyway
+    public void WhoIsShutOutOfSeerrDoesNotGetItsAddress(bool shutOut, string role, bool given)
+    {
+        using var fixture = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        fixture.Plugin.Configuration.JellyseerrUrls = "http://private-seerr.invalid:5055";
+        fixture.Plugin.Configuration.JellyseerrUrlMappings = "http://private-seerr.invalid:5055|https://seerr.invalid";
+        if (shutOut) fixture.Plugin.Configuration.JellyseerrImportBlockedUsers = user.ToString("N");
+        var maintenance = new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<ISessionManager>(), fixture.Core.Paths.Object, fixture.Core.Logger);
+        var controller = ApiAssetTests.Controller(fixture.Core, maintenance);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", user.ToString()), new Claim(ClaimTypes.Role, role)], "test"));
+        var json = JsonSerializer.Serialize(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value);
+        Assert.Equal(given, json.Contains("private-seerr", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -110,6 +158,80 @@ public class ApiConfigurationTests
             Assert.Contains("private-radarr-instance", json);
         }
         else Assert.Equal("{}", json);
+    }
+
+    // Jellyfin's role says who is an administrator. Looking the user up as well was most of the time a page's start took.
+    [Theory]
+    [InlineData("Administrator", false, true, 0)]
+    [InlineData("User", false, false, 0)]
+    [InlineData("a role of a later Jellyfin", true, true, 1)]
+    [InlineData("a role of a later Jellyfin", false, false, 1)]
+    public void TheUserIsLookedUpForTheirRightsOnlyWhenJellyfinsRoleSaysNothing(string role, bool permitted, bool admin, int lookups)
+    {
+        using var fixture = new ApiPluginFixture();
+        fixture.Plugin.Configuration.SonarrUrl = "http://private-sonarr.invalid:8989";
+        var user = new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        Jellyfin.Data.UserEntityExtensions.SetPermission(user, Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator, permitted);
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var controller = ApiAssetTests.Controller(fixture.Core, users.Object);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role), new Claim("Jellyfin-UserId", user.Id.ToString())], "test"));
+        Assert.Equal(admin, JsonSerializer.Serialize(Assert.IsType<JsonResult>(controller.GetPrivateConfig()).Value) != "{}");
+        users.Verify(u => u.GetUserById(It.IsAny<Guid>()), Times.Exactly(lookups));
+    }
+
+    // The page leaves the splash screen's script alone where the tag says that there is none.
+    [Fact]
+    public void TheScriptTagSaysWhenThereIsNoSplashScreen()
+    {
+        using var fixture = new ApiPluginFixture();
+        fixture.Plugin.Configuration.EnableCustomSplashScreen = false;
+        Assert.Contains(" splash=\"off\" src=", fixture.Plugin.BuildScriptTag(), StringComparison.Ordinal);
+        fixture.Plugin.Configuration.EnableCustomSplashScreen = true;
+        Assert.DoesNotContain("splash", fixture.Plugin.BuildScriptTag(), StringComparison.Ordinal);
+    }
+
+    // The two modes give out different files, and outside dev mode a browser keeps its one for a year.
+    [Fact]
+    public void TheMainScriptHasAnAddressOfItsOwnInDevelopmentMode()
+    {
+        using var fixture = new ApiPluginFixture();
+        static string Address(string tag) => System.Text.RegularExpressions.Regex.Match(tag, "src=\"([^\"]+)\"").Groups[1].Value;
+        var key = fixture.Plugin.ScriptCacheKey;
+        Assert.Equal($"../JellyfinEnhanced/script?v={key}", Address(fixture.Plugin.BuildScriptTag()));
+        fixture.Plugin.Configuration.DevMode = true;
+        var tag = fixture.Plugin.BuildScriptTag();
+        Assert.Equal($"../JellyfinEnhanced/script?v={key}-dev", Address(tag));
+        Assert.Contains($" version=\"{key}\"", tag, StringComparison.Ordinal);
+        Assert.False(Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services.OtherBuildScript.IsOther($"{key}-dev", key));
+    }
+
+    // Everybody's page reads the start scripts in front of Jellyfin's first view: they go out minified. A developer reads
+    // the readable ones, and so does whoever gets the component scripts one by one because the bundle failed.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartScriptsGoOutMinifiedExceptInDevelopmentMode(bool devMode)
+    {
+        using var fixture = new ApiPluginFixture();
+        fixture.Plugin.Configuration.DevMode = devMode;
+        string Resource(string path) => $"Jellyfin.Plugin.JellyfinEnhanced.{path.Replace('/', '.')}";
+        async Task<string> Text(Stream? stream)
+        {
+            using var reader = new StreamReader(stream ?? throw new InvalidOperationException("no such file"));
+            return await reader.ReadToEndAsync();
+        }
+        foreach (var path in new[] { "js/plugin.js", "js/contracts/bootstrap.js", "js/enhanced/translations.js", "js/others/splashscreen.js", "js/extras/login-image.js", "js/others/splashscreen.js.map" })
+        {
+            var controller = ApiAssetTests.Controller(fixture.Core);
+            var answer = path == "js/plugin.js" ? controller.GetMainScript() : controller.GetScript(path["js/".Length..]);
+            var served = await Text(Assert.IsType<FileStreamResult>(answer).FileStream);
+            if (!devMode) Assert.Equal(path.EndsWith(".map", StringComparison.Ordinal) ? "no-cache" : "public, max-age=31536000, immutable", controller.Response.Headers.CacheControl.ToString());
+            Assert.Equal(await Text(PackedResources.Open(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly, Resource(devMode ? path : "min/" + path))), served);
+        }
+
+        var component = Assert.IsType<FileStreamResult>(ApiAssetTests.Controller(fixture.Core).GetScript("core/api-client.js")).FileStream;
+        Assert.Equal(await Text(PackedResources.Open(typeof(Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced).Assembly, Resource("js/core/api-client.js"))), await Text(component));
     }
 
     [Fact]

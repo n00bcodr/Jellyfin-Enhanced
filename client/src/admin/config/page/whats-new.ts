@@ -1,15 +1,17 @@
-import { mediaTagsSurface } from '../../../host/admin-config-host';
 import type { PageModules } from './modules';
 import { humanizeSettingId, mediaTagsLocations, mediaTagsWhatsNewEntries } from '../domain/whats-new';
 import { asObject, shown, text } from '../domain/config';
-import { asHtml, asSelect, needHtml, plainLabel } from './dom';
+import { asHtml, materialIcon, needHtml, plainLabel } from './dom';
+import { whatsNewList } from './whats-new-list';
+import { ROOM, rememberRoom } from '../whats-new-room';
 import type { WhatsNewEntry, WhatsNewSetting } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type WhatsNewDeps = Pick<PageModules, 'context' | 'mediaTagsTab' | 'serviceStatus' | 'tabs'>;
 
 export function createWhatsNew(m: WhatsNewDeps) {
-    const { ApiClient, lifecycle } = m.context;
+    const { ApiClient, lifecycle, page } = m.context;
+    const cardShown = rememberRoom(lifecycle);
 
         /**
          * Build the Integration Health checklist inside #je-checklist.
@@ -76,15 +78,22 @@ export function createWhatsNew(m: WhatsNewDeps) {
             });
         }
 
+        /** Counts the questions, and Dismiss: an answer from before either is out of date. */
+        let asked = 0;
+
         function checkWhatsNew() : void {
+            const question = ++asked;
             ApiClient.ajax({
                 type: 'GET',
                 url: ApiClient.getUrl('/JellyfinEnhanced/whats-new'),
                 dataType: 'json'
             }).then(function(response) {
+                // Another copy of the page may be open by now, with cards and badges of its own.
+                if (question !== asked || lifecycle.disposed) return;
                 const data = asObject(response);
                 var pluginVersion = text(data.pluginVersion);
-                if (!pluginVersion) return;
+                // Nothing is new, or it was dismissed, perhaps on another device since this page was opened.
+                if (!pluginVersion) { showNoNews(); return; }
 
                 // Drop ids that no longer exist in this build (renamed/removed).
                 const newSettings = asObject(data.newSettings);
@@ -100,7 +109,6 @@ export function createWhatsNew(m: WhatsNewDeps) {
                 const mediaTags = mediaTagsLocations(data.mediaTags);
                 var onMain = new Set(perSetting.map(function(f) { return f.id; }));
                 var moved = Object.keys(newSettings).filter(function(id) { return !onMain.has(id) && mediaTags[id]; });
-                var je = mediaTagsSurface();
                 var movedEntries = mediaTagsWhatsNewEntries(moved, mediaTags);
 
                 var versions = perSetting.map(function(f) { return f.version; }).concat(moved.map(function(id) { return shown(newSettings[id]); }));
@@ -112,6 +120,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
                 jeWatchMediaTagsBadges(new Map(Object.keys(newSettings).map(function(id) { return [id, shown(newSettings[id])]; })));
             }).catch(function(err) {
                 console.warn('[JE] whats-new check failed:', err);
+                if (question === asked && !lifecycle.disposed) dropRoom();
             });
         }
 
@@ -170,18 +179,29 @@ export function createWhatsNew(m: WhatsNewDeps) {
         }
 
         function dismissWhatsNew() : void {
+            asked++;
             ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('/JellyfinEnhanced/whats-new/dismiss') })
                 .catch(function(err) { console.warn('[JE] whats-new dismiss failed:', err); });
+            showNoNews();
+        }
+
+        function showNoNews() : void {
             renderWhatsNewBanner([], '', null);
             // Acknowledged: the Media Tags tab's badges go with the form's, and a later redraw does not bring them back.
             _jeMtNewSettings = new Map();
             renderWhatsNewBadges([]);
         }
 
+        /** The empty card the page came with goes: the real one takes its place, or nothing is known of what is new. */
+        function dropRoom() : void {
+            page.querySelector(ROOM)?.remove();
+        }
+
         function renderWhatsNewBanner(unseen: readonly WhatsNewEntry[], pluginVersion: string, singleVersion: string | null) : void {
             var existing = asHtml(document.getElementById('je-whats-new-banner'));
             if (existing) existing.remove();
-            if (!pluginVersion) return;
+            dropRoom();
+            if (!pluginVersion) { cardShown(null); return; }
 
             var banner = document.createElement('div');
             banner.id = 'je-whats-new-banner';
@@ -192,7 +212,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             closeBtn.className = 'je-whats-new-close';
             closeBtn.title = 'Dismiss';
             closeBtn.setAttribute('aria-label', 'Dismiss');
-            closeBtn.innerHTML = '&#x2715;';
+            closeBtn.appendChild(materialIcon('close'));
             closeBtn.addEventListener('click', dismissWhatsNew);
             banner.appendChild(closeBtn);
 
@@ -214,7 +234,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             var heading = document.createElement('strong');
             heading.textContent = unseen.length === 0
                 ? ("No new settings in v" + pluginVersion + '.')
-                : (singleVersion ? ("What's new in v" + singleVersion + ':') : "What's new since you last checked:");
+                : (singleVersion ? ('New in v' + singleVersion) : 'New since you last checked');
             headingRow.appendChild(heading);
             if (pluginVersion) {
                 var releaseLink = document.createElement('a');
@@ -226,37 +246,26 @@ export function createWhatsNew(m: WhatsNewDeps) {
                 releaseLink.target = '_blank';
                 releaseLink.rel = 'noopener noreferrer';
                 releaseLink.className = 'je-whats-new-release-link';
-                var releaseLinkIcon = document.createElement('i');
-                releaseLinkIcon.className = 'material-icons';
-                releaseLinkIcon.setAttribute('aria-hidden', 'true');
-                releaseLinkIcon.textContent = 'open_in_new';
-                releaseLink.appendChild(releaseLinkIcon);
-                releaseLink.appendChild(document.createTextNode('Read the release notes for entire changelog'));
+                releaseLink.append(materialIcon('open_in_new'), 'Release notes');
                 headingRow.appendChild(releaseLink);
             }
             body.appendChild(headingRow);
 
             if (unseen.length > 0) {
-                var list = document.createElement('div');
-                list.className = 'je-whats-new-list';
-                unseen.forEach(function(f) {
-                    var chip = document.createElement('button');
-                    chip.type = 'button';
-                    chip.className = 'je-whats-new-chip';
-                    chip.textContent = f.tabLabel + ' > ' + f.title;
-                    chip.addEventListener('click', function() {
-                        // Settings on the Media Tags tab: open it at their section, in place.
-                        if (f.mediaTags) m.mediaTagsTab.jeOpenMediaTags(f.mediaTags.section, f.mediaTags.group, true);
-                        else m.tabs.jeJumpToTab(f.tab, f.selector, f.flashSelectors);
-                    });
-                    list.appendChild(chip);
+                const { list, summary, toggle } = whatsNewList(unseen, pluginVersion, entry => {
+                    // Settings on the Media Tags tab: open it at their section, in place.
+                    if (entry.mediaTags) m.mediaTagsTab.jeOpenMediaTags(entry.mediaTags.section, entry.mediaTags.group, true);
+                    else m.tabs.jeJumpToTab(entry.tab, entry.selector, entry.flashSelectors);
                 });
+                heading.after(summary);
+                headingRow.appendChild(toggle);
                 body.appendChild(list);
             }
 
             banner.appendChild(body);
             var overview = asHtml(document.getElementById('overview'));
             if (overview) overview.insertBefore(banner, overview.firstChild);
+            cardShown(banner);
         }
 
         /** New settings (id -> the version they arrived in); the ones drawn on the Media Tags tab are badged from it. */
@@ -302,11 +311,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             if (!container) return;
             var badge = document.createElement('span');
             badge.className = 'je-new-badge';
-            var badgeIcon = document.createElement('i');
-            badgeIcon.className = 'material-icons';
-            badgeIcon.setAttribute('aria-hidden', 'true');
-            badgeIcon.textContent = 'auto_awesome';
-            badge.appendChild(badgeIcon);
+            badge.appendChild(materialIcon('auto_awesome'));
             badge.appendChild(document.createTextNode(version ? ('New in v' + version) : 'New'));
             container.appendChild(badge);
         }
@@ -361,13 +366,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             return ids.length > 0 && ids.every(function(id) { return newIdSet.has(id); });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         checkHostCompat,
         checkWhatsNew,
         renderChecklist,

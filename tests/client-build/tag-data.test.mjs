@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { buildClient, repositoryRoot } from '../../scripts/client-build.mjs';
 import { synchronizeTagData, tagDataArtifacts } from '../../scripts/tag-data.mjs';
+import { fixtureConfig, fixtureGlobals } from './helpers/fixture-config.mjs';
 
 const plugin = 'Jellyfin.Plugin.JellyfinEnhanced';
 const status = 'client/src/features/media-tags/types/status';
@@ -16,7 +17,8 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   for (const script of ['tag-data.mjs', 'generate_status_vocabulary.py', 'generate_quality_compact.py']) put(`scripts/${script}`, readFileSync(join(repositoryRoot, 'scripts', script)));
-  put('client/tsconfig.json', readFileSync(join(repositoryRoot, 'client/tsconfig.json')));
+  put('client/tsconfig.json', fixtureConfig());
+  put('client/src/fixture-globals.d.ts', fixtureGlobals);
   put(`${plugin}/js/tags/status-vocabulary.json`, '{"thresholds":{"dayMs":86400000}}');
   put(`${plugin}/js/tags/quality-compact.json`, '{"Dolby Digital":["DD",true]}');
   put('client/entries/tags.json', JSON.stringify({'js/tags/status-vocabulary.js': `${status}/entry.ts`, 'js/core/tag-layout.js': `${quality}/quality-entry.ts`}));

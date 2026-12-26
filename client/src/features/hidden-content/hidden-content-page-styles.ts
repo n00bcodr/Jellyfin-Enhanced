@@ -1,5 +1,5 @@
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { host, registry, type HiddenHost } from './host';
+import { installOnce } from './host';
+import { host, registry } from './host';
 import hiddenContentPageCss from './hidden-content-page.css';
 /**
  * @file Hidden Content Page — page CSS and its injector.

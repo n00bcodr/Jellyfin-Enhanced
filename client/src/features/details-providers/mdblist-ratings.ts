@@ -3,24 +3,25 @@
  * from MdblistService's server cache: GET /JellyfinEnhanced/mdblist-ratings/{type}/{tmdbId}.
  * Display only; MdblistRatingsSyncTask fills Jellyfin's own rating fields.
  */
+import { escapeHtml } from '../../core/ui/escape-html';
 import { bridge, currentUserId } from './host';
 import type { MdblistBridge } from './host';
-import { detailPageHook, detailsLease, hashItemId, lookupDetailsItem, removeFirst } from './page';
+import type { Undo } from '../../core/live';
+import { liveFeature } from '../shared/live-feature';
+import { detailsLease, hashItemId, lookupDetailsItem, removeFirst, visibleDetailPage } from './page';
+import { lookupSeriesIds } from './series-ids';
+import { holdPlace, onDetailsDrawn } from '../shared/details-drawn';
 import { externalLink, pathSegment } from './links';
-import { RUNTIME_PATTERN, configuredSources, decodeMdblistEntry, isUnconfirmed, mdblistBadges, mdblistScale, resolveProviderTarget } from './provider-domain';
+import { MDBLIST_DEFAULT_ORDER, RUNTIME_PATTERN, configuredSources, decodeMdblistEntry, isUnconfirmed, mdblistBadges, mdblistScale, resolveProviderTarget } from './provider-domain';
 import type { MdblistEntry } from './provider-domain';
 
 const JE = bridge<MdblistBridge>('MDBList ratings');
-const enabled = () => !!JE.pluginConfig?.MdblistRatingsEnabled && !!JE.pluginConfig.MdblistRatingsShowOnItemDetails;
 
-JE.initializeMdblistRatingsScript = function initializeMdblistRatingsScript() {
-    if (!enabled()) {
-        console.log('🪼 Jellyfin Enhanced: MDBList Ratings feature disabled.');
-        return;
-    }
+function initializeMdblistRatingsScript(undo: Undo): () => void {
     const logPrefix = '🪼 Jellyfin Enhanced: MDBList Ratings:';
     const sectionClass = 'je-mdblist-ratings-section';
-    const escapeHtml = (value: string) => (typeof JE.escapeHtml === 'function' ? JE.escapeHtml(value) : String(value));
+    /** Counts what changes the answers (a guard: the server decides whether a title's ratings are shown): one from before is void. */
+    let revision = 0;
 
     function injectCss(): void {
         const styleId = 'je-mdblist-ratings-styles';
@@ -58,9 +59,15 @@ JE.initializeMdblistRatingsScript = function initializeMdblistRatingsScript() {
                     height: 22px;
                     width: auto;
                     object-fit: contain;
+                    /* Its width before it has loaded, so that the badges stay where they are. */
+                    aspect-ratio: auto 1;
                 }
+                .${sectionClass} .je-mdblist-logo[src*="/imdb."] { aspect-ratio: auto 3 / 2; }
+                .${sectionClass} .je-mdblist-logo[src*="/tmdb."] { aspect-ratio: auto 69 / 50; }
+                .${sectionClass} .je-mdblist-logo[src*="/rottentomatoes_audience."] { aspect-ratio: auto 60 / 79; }
             `;
         document.head.appendChild(style);
+        undo(() => { style.remove(); });
     }
     function removeSection(page: ParentNode | null): void {
         try {
@@ -92,6 +99,16 @@ JE.initializeMdblistRatingsScript = function initializeMdblistRatingsScript() {
         return wrap;
     }
 
+    /**
+     * The ratings a title has as a rule, to keep room for: only anime has those of the anime sites. With ids, because a
+     * badge that is a link is higher than one that is not.
+     */
+    function unanswered(): MdblistEntry {
+        const sources = configuredSources(JE.pluginConfig?.MdblistRatingsSources).filter(source => source !== 'myanimelist' && source !== 'anilist');
+        return { Found: true, Ids: { tmdb: '0', imdb: '0', trakt: '0' }, Ratings: (sources.length ? sources : MDBLIST_DEFAULT_ORDER)
+            .map(Source => ({ Source, Score: 50, Value: null, Votes: null, Url: null, Fresh: null })) };
+    }
+
     // The official-rating chip (e.g. "PG-13"), else a runtime-looking item
     // ("2h 15m") in the top metadata row (the element colored ratings target).
     function findInsertionTarget(contextPage: Element): Element | null {
@@ -103,11 +120,8 @@ JE.initializeMdblistRatingsScript = function initializeMdblistRatingsScript() {
         return null;
     }
 
-    function insertSection(contextPage: Element, entry: MdblistEntry | null, mediaType: string, title: string | undefined): void {
+    function insertSection(contextPage: Element, section: HTMLElement): void {
         removeSection(contextPage);
-        if (!entry) return;
-        const section = buildSection(entry, mediaType, title);
-        if (section.children.length === 0) return;
         const target = findInsertionTarget(contextPage);
         const scope = (target && (target.closest('.detailRibbon') || target.closest('.mainDetailButtons') || target.closest('.itemMiscInfo'))) || target?.parentNode;
         const extLinks = (scope && 'querySelector' in scope ? scope.querySelector('.itemExternalLinks') : null) || contextPage.querySelector('.itemExternalLinks');
@@ -153,36 +167,57 @@ JE.initializeMdblistRatingsScript = function initializeMdblistRatingsScript() {
         }
     }
 
-    async function processPage(visiblePage: Element): Promise<void> {
-        if (!enabled()) {
-            removeSection(visiblePage);
-            return;
-        }
+    async function processPage(visiblePage: Element, opening = false): Promise<void> {
         try {
             const itemId = hashItemId();
             const userId = currentUserId();
             if (!itemId || !userId) return;
-            const lease = detailsLease(JE.session, itemId, visiblePage);
+            const lease = detailsLease(JE.session, itemId, visiblePage), asked = revision;
+            const current = () => lease.current() && revision === asked;
             const item = await lookupDetailsItem(JE.helpers, itemId, true, userId);
-            const { target } = await resolveProviderTarget(item, false, seriesId => lookupDetailsItem(JE.helpers, seriesId, true, userId));
+            const { target } = await resolveProviderTarget(item, false, seriesId => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
             // A superseded visit stops before any provider request.
-            if (!lease.current()) return;
+            if (!current()) return;
             if (!target) {
-                if (lease.current()) removeSection(visiblePage);
+                removeSection(visiblePage);
                 return;
             }
             // The series' own title for link generation (e.g. Metacritic's slug).
             const type = item?.Type;
             const title = (type === 'Season' || type === 'Episode') ? (item?.SeriesName || item?.Name) : item?.Name;
+            const insert = (section: HTMLElement) => insertSection(visiblePage, section);
+            const none = holdPlace(visiblePage, `.${sectionClass}`, () => buildSection(unanswered(), target.mediaType, title), insert, opening);
             const entry = await fetchRatings(target.tmdbId, target.mediaType);
-            if (lease.current()) insertSection(visiblePage, entry, target.mediaType, title);
+            if (!current()) return;
+            const section = entry && buildSection(entry, target.mediaType, title);
+            if (section?.children.length) insert(section);
+            else none();
         } catch (error) {
             console.error(`${logPrefix} Error processing page:`, error);
         }
     }
 
     injectCss();
-    const unregister = JE.helpers.onViewPage(
-        detailPageHook(enabled, () => unregister?.(), page => { void processPage(page); }, true),
-        { pages: null, fetchItem: false, immediate: true });
-};
+    const guardChanges = new AbortController();
+    undo(() => { guardChanges.abort(); });
+    window.addEventListener('je:spoiler-state-changed', () => {
+        removeAll();
+        again();
+    }, { signal: guardChanges.signal });
+    const removeAll = () => { document.querySelectorAll(`.${sectionClass}`).forEach(section => section.remove()); };
+    function again(): void {
+        revision++;
+        const page = visibleDetailPage();
+        if (page) void processPage(page);
+    }
+    undo(onDetailsDrawn(JE.helpers, (page, opening) => { void processPage(page, opening); }));
+    undo(() => { revision++; removeAll(); });
+    return again;
+}
+
+JE.initializeMdblistRatingsScript = liveFeature(JE, {
+    name: 'mdblist-ratings', answers: true, words: true,
+    config: ['MdblistRatingsEnabled', 'MdblistRatingsShowOnItemDetails', 'MdblistRatingsSources', 'MdblistRatingsShowPercentSymbol', 'MdblistRatingsScale', 'MdblistRatingsSourceScales'],
+    enabled: () => !!JE.pluginConfig?.MdblistRatingsEnabled && !!JE.pluginConfig.MdblistRatingsShowOnItemDetails,
+    start: initializeMdblistRatingsScript
+});

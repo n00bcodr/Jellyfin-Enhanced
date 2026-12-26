@@ -45,6 +45,24 @@ test('emitted locale numbers and compact labels match the native shared tables',
     assert.deepEqual(plain(JE.statusVocabulary), JSON.parse(readFileSync(join(jsRoot, 'tags/status-vocabulary.json'), 'utf8')));
 });
 
+test('the browser is asked once whether it knows a language, not for every number and name on a poster', t => {
+    const {JE, window} = setup(t);
+    const {NumberFormat} = window.Intl, supported = NumberFormat.supportedLocalesOf, asked = [];
+    NumberFormat.supportedLocalesOf = (...args) => { asked.push(args[0]); return supported.apply(NumberFormat, args); };
+    t.after(() => { NumberFormat.supportedLocalesOf = supported; });
+    JE.currentSettings.displayLanguage = 'de';
+    for (let i = 0; i < 20; i++) {
+        assert.equal(JE.core.mediaLanguage.formatNumberText('7.5'), '7,5');
+        JE.core.mediaLanguage.localName('fr');
+    }
+    assert.deepEqual(asked, ['de']);
+    // Another language counts at once, and what is no language at all is passed over.
+    JE.currentSettings.displayLanguage = 'en';
+    assert.equal(JE.core.mediaLanguage.formatNumberText('7.5'), '7.5');
+    JE.currentSettings.displayLanguage = 'not_a_language';
+    assert.equal(JE.core.mediaLanguage.uiLocale(), undefined);
+});
+
 test('emitted layout rules use the supplied draft logo policy and preserve nullable inheritance', t => {
     const {JE} = setup(t);
     JE.pluginConfig.LogoTagsMaxLogos = 1;

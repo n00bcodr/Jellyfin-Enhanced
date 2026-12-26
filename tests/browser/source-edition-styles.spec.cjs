@@ -1,6 +1,4 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
 
 for (const stylesFirst of [false, true]) {
   test(`edition colours inherit Tag Styles with overrides injected ${stylesFirst ? 'first' : 'last'}`, async ({ page }) => {
@@ -12,9 +10,7 @@ for (const stylesFirst of [false, true]) {
         tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} }
       };
     });
-    for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/qualitytags.js']) {
-      await page.addScriptTag({ path: path.join(root, file) });
-    }
+    await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-styles.js', 'tags/qualitytags.js']);
     await page.evaluate(stylesFirst => {
       const JE = window.JellyfinEnhanced;
       const inject = () => JE.core.ui.injectCss('test-tag-styles', JE.tagStyles.buildCss({ quality: {

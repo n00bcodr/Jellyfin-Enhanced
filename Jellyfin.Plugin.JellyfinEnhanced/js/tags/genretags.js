@@ -17,9 +17,17 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export6 = /* @__PURE__ */ sharedExport(shared2, "memberText");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "members");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export7 = /* @__PURE__ */ sharedExport(shared2, "memberText");
+  var export8 = /* @__PURE__ */ sharedExport(shared2, "members");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+
+  // client/src/features/media-tags/pipeline/player-on-page.ts
+  function playerOnPage() {
+    for (let element = document.body.firstElementChild; element; element = element.nextElementSibling) {
+      if (element.classList.contains("videoPlayerContainer")) return true;
+    }
+    return false;
+  }
 
   // client/src/features/media-tags/types/genre/genre-table.ts
   var tables = /* @__PURE__ */ (() => {
@@ -187,7 +195,7 @@
       "детектив": "psychology_alt",
       "мелодрама": "favorite",
       "фантастика": "science",
-      "НФ и Фэнтези": "science",
+      "нф и фэнтези": "science",
       "телевизионный фильм": "tv",
       "триллер": "psychology",
       "военный": "military_tech",
@@ -264,7 +272,7 @@
       const genreContainer = document.createElement("div");
       genreContainer.className = containerClass;
       genres.forEach(function(member) {
-        const genreName = export6(member);
+        const genreName = export7(member);
         const iconName = iconFor(genreName);
         const tag = document.createElement("div");
         tag.className = tagClass;
@@ -272,6 +280,8 @@
         tag.dataset.jeGenre = labelOfIcon(iconName);
         const iconSpan = document.createElement("span");
         iconSpan.className = "je-msym-outlined";
+        iconSpan.setAttribute("aria-hidden", "true");
+        iconSpan.setAttribute("translate", "no");
         iconSpan.textContent = iconName;
         tag.appendChild(iconSpan);
         const textSpan = document.createElement("span");
@@ -290,8 +300,9 @@
       styleId: "genre-tags-styles",
       position: { userKey: "genreTagsPosition", pluginKey: "GenreTagsPosition", fallback: "top-right" },
       cache: {
-        key: "JellyfinEnhanced-genreTagsCache",
-        legacyPrefix: "genreTagsCache",
+        // v2: a season whose show has no genres either has its first episode's, where nothing was kept before.
+        key: "JellyfinEnhanced-genreTagsCache-v2",
+        legacyPrefix: ["JellyfinEnhanced-genreTagsCache", "genreTagsCache"],
         hotBucket: "genre"
       },
       // Genre uses container-level selectors (not .cardImageContainer-scoped)
@@ -307,7 +318,7 @@
       ],
       searchPageIgnoreSelector: "#searchPage",
       shouldIgnore(el, defaultMatcher) {
-        if (document.querySelector(".videoPlayerContainer")) return true;
+        if (playerOnPage()) return true;
         return defaultMatcher(el);
       },
       buildCss() {
@@ -321,12 +332,19 @@
                     letter-spacing: normal;
                     text-transform: none;
                     display: inline-block;
+                    /* The glyph's own width. Until the font is there the box is as
+                       wide as the glyph's name, and every tag moved when it came. */
+                    width: 1em;
+                    overflow: hidden;
                     white-space: nowrap;
                     word-wrap: normal;
                     direction: ltr;
                     -webkit-font-feature-settings: 'liga';
                     -webkit-font-smoothing: antialiased;
                 }
+                /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+                html[data-je-glyphs~="outlined"] .je-tag-host .je-msym-outlined,
+                html[data-je-glyphs~="outlined"] .je-tag-caption .je-msym-outlined { overflow: visible; }
 
                 .${containerClass} {
                     display: flex;
@@ -388,6 +406,8 @@
                 .je-tag-reveal .${tagClass} .genre-text {
                     opacity: 1;
                 }
+                /* Not before it is bounded: a card that scrolls past a still pointer is hovered, not revealed. */
+                .card:hover .je-tag-host:not([data-je-genre-bound]) > .je-tag-slot:not([data-je-slot="hover"]) .${tagClass} .genre-text { opacity: 0; }
                 .layout-mobile .${containerClass} { gap: calc(2px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); }
                 .layout-mobile .${tagClass} {
                     height: calc(clamp(20px, 4vw, 26px) * var(--je-tag-scale, 1));
@@ -418,19 +438,14 @@
       },
       pipeline: {
         needsFirstEpisode: true,
-        needsParentSeries: true,
+        needsParentSeries: (item) => item.Type === "Season" && !(Array.isArray(item.Genres) && item.Genres.length > 0),
         render(ctx, el, item, extras) {
           if (ctx.isTagged(el)) return;
           if (ctx.shouldIgnore(el)) return;
-          const own = export7(item.Genres);
-          const parent = export7(extras.parentSeries?.Genres);
-          const episode = export7(extras.firstEpisode?.Genres);
-          let genres = own;
-          if (item.Type === "Season" && own.length === 0 && parent.length > 0) {
-            genres = parent;
-          } else if (item.Type === "Series" && own.length === 0 && episode.length > 0) {
-            genres = episode;
-          }
+          const own = export8(item.Genres);
+          const parent = export8(extras.parentSeries?.Genres);
+          const episode = export8(extras.firstEpisode?.Genres);
+          const genres = own.length ? own : parent.length ? parent : episode;
           const itemId = item.Id;
           if (itemId) {
             ctx.setPersistent(String(itemId), { genres: genres.slice(), full: true, timestamp: Date.now() });
@@ -439,9 +454,10 @@
         },
         renderFromCache(ctx, el, itemId) {
           if (ctx.isTagged(el)) return true;
+          if (ctx.shouldIgnore(el)) return true;
           const cached = ctx.hot?.get(itemId) || ctx.getPersistent(itemId);
           if (cached) {
-            const entry = export10(cached);
+            const entry = export11(cached);
             const stored = Array.isArray(cached) ? cached : entry.genres;
             if (Array.isArray(stored)) {
               const genres = stored;
@@ -455,7 +471,7 @@
         renderFromServerCache(ctx, el, entry) {
           if (ctx.isTagged(el)) return;
           if (ctx.shouldIgnore(el)) return;
-          const genres = export7(entry.Genres);
+          const genres = export8(entry.Genres);
           if (genres.length > 0) {
             insertGenreTags(ctx, el, genres);
           }

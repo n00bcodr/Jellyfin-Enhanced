@@ -1,7 +1,9 @@
-import type { ActionContext } from '../../host-details';
+import { bridge, type ActionContext } from '../../host-details';
+import { pressOnce } from '../../../../core/ui/held-key';
+import { isTvBackKey } from '../../../../core/ui/tv-back';
 
 /** The chevron of a split request button. */
-export const SPLIT_ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12.53 16.28a.75.75 0 01-1.06 0l-7.5-7.5a.75.75 0 011.06-1.06L12 14.69l6.97-6.97a.75.75 0 111.06 1.06l-7.5 7.5z" clip-rule="evenodd" /></svg>';
+const SPLIT_ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12.53 16.28a.75.75 0 01-1.06 0l-7.5-7.5a.75.75 0 011.06-1.06L12 14.69l6.97-6.97a.75.75 0 111.06 1.06l-7.5 7.5z" clip-rule="evenodd" /></svg>';
 
 export function silent(event: Event): void {
     event.preventDefault();
@@ -9,18 +11,33 @@ export function silent(event: Event): void {
 }
 
 /**
- * The 4K menu of a split button. It lives on the body, outside the modal, so the
- * render that owns the button closes it: a menu left behind would request the old
- * title under whoever is signed in by then.
+ * The 4K menu of a split button. It lives in the modal beside its content, so the arrow
+ * keys, which stay in the modal, reach it. No redraw removes it there, so the render that
+ * owns the button closes it: a menu left behind would request the old title under whoever
+ * is signed in by then.
  */
 export function attachFourKPopup(arrow: HTMLButtonElement, context: ActionContext,
     fill: (option: HTMLButtonElement, close: () => void) => void): void {
     let menu: HTMLElement | null = null;
     const close = () => {
         if (!menu) return;
+        const focused = menu.contains(document.activeElement);
         menu.remove();
         menu = null;
         document.removeEventListener('click', onDocumentClick, true);
+        document.removeEventListener('keydown', onBack, true);
+        if (focused) arrow.focus();
+    };
+    // Capture: before the modal's own Back handling, which would close the modal.
+    const onBack = (event: Event) => {
+        if (!isTvBackKey(event)) return;
+        // A dialog opened above the modal (the quota alert) has the focus: Back is its own.
+        const holder = context.modal ?? document.body;
+        if (event.target instanceof Node && event.target !== document.body && !holder.contains(event.target)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        bridge().core?.ui?.swallowTvBack?.();
+        close();
     };
     const onDocumentClick = (event: Event) => {
         if (!menu || !(event.target instanceof Node)) return;
@@ -40,7 +57,7 @@ export function attachFourKPopup(arrow: HTMLButtonElement, context: ActionContex
         option.className = 'je-4k-popup-item';
         fill(option, close);
         opened.appendChild(option);
-        document.body.appendChild(opened);
+        (context.modal ?? document.body).appendChild(opened);
         const rect = arrow.getBoundingClientRect();
         opened.style.position = 'fixed';
         opened.style.left = `${rect.left}px`;
@@ -50,6 +67,10 @@ export function attachFourKPopup(arrow: HTMLButtonElement, context: ActionContex
         });
         menu = opened;
         document.addEventListener('click', onDocumentClick, true);
+        document.addEventListener('keydown', onBack, true);
+        // (The key that opened the menu must not press what it offers.)
+        pressOnce();
+        if (!option.disabled) option.focus();
     });
 }
 

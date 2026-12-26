@@ -1,5 +1,6 @@
 import { apiClient, hasApiClient, type TagRuntimeBridge } from '../host';
 import { finite, isRecord, text as nonEmptyText } from './dto';
+import { lacksLookup } from './lookup-needs';
 import type { PipelineRendererConfig, RendererApi, ResolvedPosition, TagCtx, TagHot, TagSpec } from './contract';
 import { createSettingsMatrix, createTagScopes } from './scopes';
 
@@ -26,7 +27,8 @@ interface TagInstance { ctx: TagCtx; initialize(): void; reinitialize(): void }
 //
 // Placement: the six poster groups are handed to the shared layout
 // controller (js/core/tag-layout.js), which owns where and how they appear;
-// a renderer it does not know keeps the original direct-append behaviour.
+// a renderer it does not know keeps the original direct-append behaviour,
+// and this module alone keeps two of its overlays in one corner apart.
 //
 // Public surface: JE.core.tagRenderer { register, reinitialize, resolvePosition,
 // isIgnoredContext, applyCornerStacking, scheduleCornerStacking }.
@@ -102,8 +104,8 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
     }
 
     /**
-     * Resolve a tag position setting (user → admin default → hardcoded) into
-     * the CSS placement values every tag stylesheet derives from it.
+     * The stored position a tag setting resolves to: the user's, else the
+     * administrator's default, else the hardcoded one.
      * @param userKey - Key on JE.currentSettings (e.g. 'genreTagsPosition').
      * @param pluginKey - Key on JE.pluginConfig (e.g. 'GenreTagsPosition').
      * @param fallback - Hardcoded default (e.g. 'top-right').
@@ -111,18 +113,7 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
     function resolvePosition(userKey: string, pluginKey: string, fallback: string): ResolvedPosition {
         const configured = JE.currentSettings?.[userKey] || JE.pluginConfig?.[pluginKey] || fallback;
         const pos = typeof configured === 'string' ? configured : fallback;
-        const isTop = pos.includes('top');
-        const isLeft = pos.includes('left');
-        return {
-            pos,
-            isTop,
-            isLeft,
-            topVal: isTop ? '6px' : 'auto',
-            bottomVal: isTop ? 'auto' : '6px',
-            leftVal: isLeft ? '6px' : 'auto',
-            rightVal: isLeft ? 'auto' : '6px',
-            needsTopRightOffset: isTop && !isLeft,
-        };
+        return { pos };
     }
 
     /**
@@ -138,24 +129,26 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
     const CORNER_STACK_GAP = 4;
 
     /**
-     * When two tag containers share a corner (data-je-corner, set in
-     * commitOverlay), nudge each one after the first just far enough to
+     * When two tag containers with one parent share a corner
+     * (data-je-corner), nudge each one after the first just far enough to
      * clear the one before it instead of overlapping. Measures actual
      * rendered edges via getBoundingClientRect so it still works with the
      * top-right corner's indicator-avoidance margin. No-op when a corner
      * has only one occupant, which is the common case.
-     * Takes one host or a whole slice of them: every transform reset comes
-     * first, then every measurement, then the new transforms, so a slice of
+     * Takes one host or many: every transform reset comes
+     * first, then every measurement, then the new transforms, so a page of
      * freshly rendered cards costs one layout instead of one per card (a
      * rect read right after a style write forces layout each time).
-     * @param hostOrHosts - The .je-tag-host element(s).
+     * Only overlays the layout controller does not manage need it: it lays out
+     * its own groups in slots, which are left alone here.
+     * @param hostOrHosts - The parent(s) of the overlays.
      */
     function applyCornerStacking(hostOrHosts: HTMLElement | readonly HTMLElement[]) {
         const hosts: readonly (HTMLElement | null | undefined)[] = isHostList(hostOrHosts) ? hostOrHosts : [hostOrHosts];
         /** corners with more than one occupant */
         const stacks: Array<{isTop: boolean, items: HTMLElement[]}> = [];
         for (const host of hosts) {
-            if (!host) continue;
+            if (!host || host.classList.contains('je-tag-slot')) continue;
             const groups = new Map<string, HTMLElement[]>();
             for (const child of host.children) {
                 if (!(child instanceof HTMLElement)) continue;
@@ -212,10 +205,8 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
 
     /**
      * Corner-stack a host in the next animation frame, together with every
-     * other host queued by then. For overlays that land outside the
-     * pipeline's own render slices (the user review chip arrives after an
-     * async lookup): measuring each card as its chip arrives would force a
-     * layout per card.
+     * other host queued by then: up to nine renderers each commit an overlay
+     * to one host, and measuring after every one would force a layout each.
      * @param host - The .je-tag-host element.
      */
     function scheduleCornerStacking(host: HTMLElement | null | undefined) {
@@ -230,22 +221,11 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
         });
     }
 
-    /** render target → its .card, looked up once */
-    const cardByEl: WeakMap<HTMLElement, HTMLElement|null> = new WeakMap();
-
     /**
-     * The .card containing el, memoised per element (a render target never
-     * moves to another card). Every renderer's tagged checks go through here
-     * instead of walking up from the same element several times per card.
+     * The .card containing el, three steps up. Not remembered: a finished tag host moves to the next card of its item
+     * (kept-cards.ts), and what is remembered of it would keep the page it came from in memory.
      * */
-    function cardOf(el: HTMLElement): HTMLElement|null {
-        let card = cardByEl.get(el);
-        if (card === undefined) {
-            card = el.closest('.card');
-            cardByEl.set(el, card);
-        }
-        return card;
-    }
+    const cardOf = (el: HTMLElement): HTMLElement|null => el.closest<HTMLElement>('.card');
 
     /**
      * Build a tag instance (state + ctx + lifecycle) for one renderer.
@@ -261,8 +241,9 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
             hot: Map<string, unknown> | null;
             localStorageEnabled: boolean;
             cacheTtl: number;
-            ignoreSelectors: string[] | null;
-            ignoreSelector: string | null;
+            ignoreSelectors: string[];
+            ignoreSelector: string;
+            ignoreSearch: boolean | null;
             saveRegistered: boolean;
             unloadRegistered: boolean;
         } = {
@@ -272,9 +253,11 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
             hot: null,
             localStorageEnabled: false,
             cacheTtl: (30) * 24 * 60 * 60 * 1000,
-            ignoreSelectors: null,
+            ignoreSelectors: [],
             // ignoreSelectors joined into one selector list.
-            ignoreSelector: null,
+            ignoreSelector: '',
+            // The DisableTagsOnSearchPage both were made for.
+            ignoreSearch: null,
             saveRegistered: false,
             unloadRegistered: false,
         };
@@ -337,19 +320,19 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
         }
 
         // ── Ignore / tagged helpers ────────────────────────────────────
-        function buildIgnoreSelectors(): string[] {
-            const list = [...(spec.ignoreSelectors || STANDARD_IGNORE_SELECTORS)];
-            if (JE.pluginConfig?.DisableTagsOnSearchPage === true) {
-                list.push(spec.searchPageIgnoreSelector || '#searchPage .cardImageContainer');
-            }
-            return list;
+        function readIgnoreSelectors(): void {
+            const search = JE.pluginConfig?.DisableTagsOnSearchPage === true;
+            if (state.ignoreSearch === search) return;
+            state.ignoreSearch = search;
+            state.ignoreSelectors = [...(spec.ignoreSelectors || STANDARD_IGNORE_SELECTORS)];
+            if (search) state.ignoreSelectors.push(spec.searchPageIgnoreSelector || '#searchPage .cardImageContainer');
+            state.ignoreSelector = state.ignoreSelectors.join(', ');
         }
 
         /**
          * */
         function defaultShouldIgnore(el: HTMLElement): boolean {
-            const selectors = state.ignoreSelectors ??= buildIgnoreSelectors();
-            const selector = state.ignoreSelector ??= selectors.join(', ');
+            readIgnoreSelectors();
             // The shared pipeline renders into `.je-tag-host`, which is a
             // sibling of `.cardImageContainer` inside `.cardScalable`. Resolve
             // back to the image container before applying exclusion selectors.
@@ -360,11 +343,11 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
             // against every selector in one ancestor walk — what
             // matches()||closest() per selector did in a dozen walks per card.
             try {
-                return target.closest(selector) !== null;
+                return target.closest(state.ignoreSelector) !== null;
             } catch {
                 // One unsupported selector rejects the whole list: fall back to
                 // checking them one by one and skipping the bad one.
-                return selectors.some((selector) => {
+                return state.ignoreSelectors.some((selector) => {
                     try {
                         if (target.matches(selector)) return true;
                         return target.closest(selector) !== null;
@@ -576,17 +559,14 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
             removeExistingOverlay(el: HTMLElement) {
                 layoutFor(name)?.removeGroup(el, name);
                 const existing = el.querySelector(`.${containerClass}`);
-                if (existing) existing.remove();
+                if (!existing) return;
+                existing.remove();
+                if (!layoutFor(name)) scheduleCornerStacking(el);
             },
             /**
              * Hand the overlay to the layout controller (or, for a renderer it
              * does not manage, append it) if it has content, and mark the card
-             * tagged. Unmanaged overlays are NOT corner-stacked here: up to 4 renderers can each
-             * commit an overlay onto the same host, and re-measuring
-             * (getBoundingClientRect) after every single one forces a layout
-             * per renderer per card. The pipeline calls
-             * JE.core.tagRenderer.applyCornerStacking(host) once after all
-             * renderers have committed for a given card instead.
+             * tagged. An overlay it does not manage is corner-stacked in the next frame.
              * @returns true if the overlay was attached
              */
             commitOverlay(el: HTMLElement, overlay: HTMLElement): boolean {
@@ -607,6 +587,7 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
                 }
                 if (overlay.children.length === 0) return false;
                 el.appendChild(overlay);
+                scheduleCornerStacking(el);
                 markTagged(el);
                 return true;
             },
@@ -639,8 +620,6 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
          */
         function initialize() {
             loadCacheSettings();
-            state.ignoreSelectors = buildIgnoreSelectors();
-            state.ignoreSelector = null;
             cleanupOldCaches();
 
             if (spec.cache && state.localStorageEnabled) {
@@ -660,23 +639,29 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
                 console.warn(`${logPrefix} Tag pipeline not available, tags will not render.`);
                 return;
             }
-            const { renderFromCache: fromCache, renderFromServerCache: fromServer, cleanup } = p;
+            const { renderFromCache: fromCache, renderFromServerCache: fromServer, returned, cleanup } = p;
             const config: PipelineRendererConfig = {
                 render: (el, item, extras) => {
-                    writeRevision = nonEmptyText(extras?.stripRevision);
+                    writeRevision = lacksLookup(p, item, extras) ? null : nonEmptyText(extras?.stripRevision);
                     try { return p.render(ctx, el, item, extras); }
                     finally { writeRevision = null; }
                 },
                 renderFromCache: fromCache ? (el, itemId) => fromCache.call(p, ctx, el, itemId) : undefined,
                 renderFromServerCache: fromServer ? (el, entry, itemId) => fromServer.call(p, ctx, el, entry, itemId) : undefined,
+                returned: returned ? (el, entry, itemId) => returned.call(p, ctx, el, entry, itemId) : undefined,
                 onServerCacheRefresh: (updatedIds, info) => {
                     invalidateFallback(updatedIds);
                     p.onServerCacheRefresh?.(ctx, updatedIds, info);
                 },
+                undraw: (el, changed) => {
+                    if (!changed && !shouldIgnore(el) && !JE.core.tagScopes?.excludes(name, el)) return;
+                    ctx.removeExistingOverlay(el);
+                    const card = cardOf(el);
+                    if (card) delete card.dataset[TAGGED_ATTR];
+                },
                 cleanup: cleanup ? () => cleanup.call(p, ctx) : undefined,
                 isEnabled: () => !!JE.currentSettings?.[spec.settingKey],
-                needsFirstEpisode: !!p.needsFirstEpisode,
-                needsParentSeries: !!p.needsParentSeries,
+                needsFirstEpisode: !!p.needsFirstEpisode, needsParentSeries: p.needsParentSeries,
                 needsLatestEpisode: !!p.needsLatestEpisode,
                 injectCss,
             };
@@ -685,13 +670,19 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
         }
 
         /**
-         * Reinitialize: remove existing overlays and tagged markers, re-inject
-         * CSS (position settings may have changed), then rescan via the
-         * pipeline if the feature is still enabled.
+         * Reinitialize: draw this group again with the settings as they are now. While it is on, each card keeps
+         * what it shows until its new tags are there (the pipeline's `redraw`); switched off, its overlays and
+         * tagged markers go.
          */
         function reinitialize() {
             console.log(`${logPrefix} Re-initializing...`);
             spec.pipeline?.cleanup?.(ctx);
+            const pipeline = JE.tagPipeline;
+            if (JE.currentSettings?.[spec.settingKey] && typeof pipeline?.redraw === 'function' && pipeline.getRenderer(name)) {
+                injectCss();
+                pipeline.redraw([name]);
+                return;
+            }
 
             // Settings (positions, layout) may have changed: re-read them, and
             // drop this group's masters and every representation built from them.
@@ -705,11 +696,7 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
                 delete el.dataset[TAGGED_ATTR];
             });
 
-            // Use the pipeline's registered injectCss reference when available
-            // (same function — kept for parity with the pre-factory modules).
-            const renderer = JE.tagPipeline?.getRenderer?.(name);
-            if (renderer?.injectCss) renderer.injectCss();
-            else injectCss();
+            injectCss();
 
             if (!JE.currentSettings?.[spec.settingKey]) {
                 console.log(`${logPrefix} Feature is disabled after reinit.`);

@@ -33,22 +33,13 @@
         position: sticky;
         top: var(--je-sticky-top, 0px);
         z-index: 3;
-        padding-top: 0.45em;
-        padding-bottom: 0.45em;
+        padding-top: 8px;
+        padding-bottom: 14px;
         display: flex;
         align-items: center;
-        gap: 0.6em;
-        margin-bottom: 0.25em;
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #fff;
-      }
-      .je-recommendations-title .je-reco-logo {
-        height: 1.3em;
-        width: auto;
-        flex-shrink: 0;
-        filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
+        gap: 19px;
+        margin-bottom: 8px;
+        color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255));
       }
 
       /* Row edge fades and hover scroll arrows */
@@ -105,23 +96,6 @@
       .je-scroll-btn:hover {
         background: rgba(79, 70, 229, 0.9);
         transform: scale(1.08);
-      }
-      .je-msym-rounded {
-        font-family: 'JE Material Symbols Rounded';
-        font-weight: normal;
-        font-style: normal;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: normal;
-        text-transform: none;
-        display: inline-block;
-        white-space: nowrap;
-        word-wrap: normal;
-        direction: ltr;
-        -webkit-font-feature-settings: 'liga';
-        -moz-font-feature-settings: 'liga';
-        font-feature-settings: 'liga';
-        -webkit-font-smoothing: antialiased;
       }
       .je-scroll-btn .je-msym-rounded { font-size: 28px; }
       @media (hover: hover) {
@@ -229,6 +203,12 @@
       .je-recommendations-title.je-stuck::before {
         background-color: rgba(8, 14, 20, 0.82);
       }
+      @supports (color: color-mix(in srgb, red 82%, transparent)) {
+        .je-recommendations-category-header.je-stuck::before,
+        .je-recommendations-title.je-stuck::before {
+          background-color: color-mix(in srgb, var(--jf-palette-background-default, rgb(var(--jf-palette-common-backgroundChannel, 8 14 20))) 82%, transparent);
+        }
+      }
       .je-recommendations-category-header #je-recommendations-category-back {
         flex: 0 0 auto;
       }
@@ -240,27 +220,19 @@
          light chip with dark words); the Filters button (the "More from" sections' button and menu) is a
          pill of the same ground, its word beside Jellyfin's filter icon, filled like a chosen segment while
          anything in it narrows the page ("Filters: 2"). What is set is said under the bar, each with its x. */
-      /* (The bar keeps the room above it that the title's own heading had, so it is not stuck until scrolled.) */
+      /* (A few pixels above the bar, so it is not stuck until scrolled.) */
       .je-recommendations-title.je-reco-header {
         flex-wrap: wrap;
-        row-gap: 0.4em;
-        margin-top: 0.67em;
-      }
-      .je-reco-header .je-reco-heading {
-        display: flex;
-        align-items: center;
-        gap: 0.6em;
-        min-width: 0;
-        margin: 0;
-        font: inherit;
-        letter-spacing: inherit;
+        row-gap: 13px;
+        margin-top: 4px;
       }
       .je-reco-tools,
       .je-recommendations-category-controls {
         display: flex;
         align-items: center;
         gap: 0.6em;
-        flex: none;
+        flex: 0 1 auto;
+        flex-wrap: wrap;
       }
       .je-reco-tools {
         margin-inline-start: auto;
@@ -369,15 +341,15 @@
           margin-left: 0 !important;
         }
         .je-recommendations-category-controls > #je-recommendations-category-sort { margin-inline-start: auto; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-name {
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-name {
           position: absolute;
           width: 1px;
           height: 1px;
           overflow: hidden;
           clip-path: inset(50%);
         }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
       }
     

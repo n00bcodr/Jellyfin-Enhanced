@@ -1,6 +1,6 @@
 import type {
-    AdvancedRequestData, AdvancedServer, IssuePage, MovieCollection, OverrideRule, QualityProfile, QuotaSide,
-    RelatedPage, RequestSettings, RootFolder, SearchPage, SeerrCollectionRef, SeerrDownload, SeerrIssue,
+    AdvancedRequestData, AdvancedServer, AutoApprove, MediaIssuePage, MovieCollection, OverrideRule, QualityProfile, QuotaSide,
+    RelatedPage, RequestSettings, RequestableUser, RootFolder, SearchPage, ServiceTag, SeerrCollectionRef, SeerrDownload, SeerrIssue,
     SeerrMediaInfo, SeerrMediaItem, SeerrRequestSummary, SeerrSeasonStatus, SonarrCandidate, TvDetailsView,
     TvSeason, UserQuota, UserStatus
 } from './types';
@@ -19,10 +19,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 export const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 export const isString = (value: unknown): value is string => typeof value === 'string';
-/** A leading-slash TMDB file name of a known image type, safe in an image URL and a CSS url(). */
-export const isSafeTmdbImagePath = (path: unknown): path is string =>
-    typeof path === 'string' && /^\/[A-Za-z0-9_\-.]+\.(jpg|jpeg|png|webp|avif)$/i.test(path);
-export const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const optional = (check: Check): Check => value => value === undefined || check(value);
 const nullable = (check: Check): Check => value => value === undefined || value === null || check(value);
 const listOf = (check: Check): Check => value => Array.isArray(value) && value.every(check);
@@ -49,6 +46,7 @@ const downloadChecks: Checks<SeerrDownload> = {
 const isDownload = (value: unknown): value is SeerrDownload => matches<SeerrDownload>(value, downloadChecks);
 const requestSummaryChecks: Checks<SeerrRequestSummary> = {
     is4k: nullable(isBoolean),
+    status: nullable(isNumber),
     seasons: nullable(listOf(value => matches<{ seasonNumber?: number; status?: number | null }>(value, {
         seasonNumber: optional(isNumber), status: nullable(isNumber)
     })))
@@ -56,11 +54,12 @@ const requestSummaryChecks: Checks<SeerrRequestSummary> = {
 const mediaInfoChecks: Checks<SeerrMediaInfo> = {
     id: nullable(isNumber), tvdbId: nullable(isNumber), status: nullable(isNumber), status4k: nullable(isNumber),
     jellyfinMediaId: nullable(isString), jellyfinMediaId4k: nullable(isString),
+    jellyfinMediaIdHidden: nullable(isBoolean), jellyfinMediaId4kHidden: nullable(isBoolean),
     seasons: nullable(listOf(isSeasonStatus)), downloadStatus: nullable(listOf(isDownload)),
     downloadStatus4k: nullable(listOf(isDownload)),
     requests: nullable(listOf(value => matches<SeerrRequestSummary>(value, requestSummaryChecks)))
 };
-export const isMediaInfo = (value: unknown): value is SeerrMediaInfo => matches<SeerrMediaInfo>(value, mediaInfoChecks);
+const isMediaInfo = (value: unknown): value is SeerrMediaInfo => matches<SeerrMediaInfo>(value, mediaInfoChecks);
 const collectionChecks: Checks<SeerrCollectionRef> = {
     id: nullable(isNumber), name: nullable(isString), posterPath: nullable(isString), backdropPath: nullable(isString)
 };
@@ -76,7 +75,7 @@ const mediaItemChecks: Checks<SeerrMediaItem> = {
 export const isMediaItem = (value: unknown): value is SeerrMediaItem => matches<SeerrMediaItem>(value, mediaItemChecks);
 
 /** Keeps well-formed results (identity preserved); malformed ones are counted, not rendered. */
-export function mediaItems(value: unknown): { items: SeerrMediaItem[]; dropped: number } {
+function mediaItems(value: unknown): { items: SeerrMediaItem[]; dropped: number } {
     if (!Array.isArray(value)) return { items: [], dropped: 0 };
     const items: SeerrMediaItem[] = [];
     let dropped = 0;
@@ -94,8 +93,9 @@ export class SeerrDecodeError extends Error {
 /** A search response: people are left out, malformed results are dropped. */
 export function decodeSearchPage(value: unknown): SearchPage {
     if (!isRecord(value)) throw new SeerrDecodeError('search page');
-    if (value.results !== undefined && !Array.isArray(value.results)) throw new SeerrDecodeError('search results');
-    const raw: unknown[] = Array.isArray(value.results) ? value.results : [];
+    // (One without a list is a proxy's message, not a search that found nothing.)
+    if (!Array.isArray(value.results)) throw new SeerrDecodeError('search results');
+    const raw: unknown[] = value.results;
     const { items } = mediaItems(raw.filter(entry => !(isRecord(entry) && entry.mediaType === 'person')));
     const page: SearchPage = { totalResults: items.length, results: items };
     if (isNumber(value.page)) page.page = value.page;
@@ -103,7 +103,7 @@ export function decodeSearchPage(value: unknown): SearchPage {
     return page;
 }
 export function decodeRelatedPage(value: unknown): RelatedPage {
-    if (!isRecord(value)) throw new SeerrDecodeError('related page');
+    if (!isRecord(value) || !Array.isArray(value.results)) throw new SeerrDecodeError('related page');
     const { items } = mediaItems(value.results);
     return {
         page: isNumber(value.page) ? value.page : 1,
@@ -113,9 +113,13 @@ export function decodeRelatedPage(value: unknown): RelatedPage {
     };
 }
 
+const autoApproveChecks: Checks<AutoApprove> = {
+    movie: optional(isBoolean), tv: optional(isBoolean), movie4k: optional(isBoolean), tv4k: optional(isBoolean)
+};
 const userStatusChecks: Checks<UserStatus> = {
     active: isBoolean, userFound: isBoolean, reason: optional(isString), message: optional(isString),
-    jellyseerrUserId: optional(either(isString, isNumber)), canRequestAdvanced: optional(isBoolean)
+    jellyseerrUserId: optional(either(isString, isNumber)), canRequestAdvanced: optional(isBoolean), canViewIssues: nullable(isBoolean),
+    autoApprove: nullable(value => matches<AutoApprove>(value, autoApproveChecks))
 };
 export const isUserStatus = (value: unknown): value is UserStatus => matches<UserStatus>(value, userStatusChecks);
 
@@ -141,8 +145,8 @@ const overrideRuleChecks: Checks<OverrideRule> = {
     tags: nullable(either(listOf(either(isNumber, isString)), isNumber, isString))
 };
 /** Rules with a malformed consumed field are left out rather than half-applied. */
-export function decodeOverrideRules(value: unknown): OverrideRule[] {
-    if (!Array.isArray(value)) return [];
+export function decodeOverrideRules(value: unknown): OverrideRule[] | null {
+    if (!Array.isArray(value)) return null;
     return value.filter((rule): rule is OverrideRule => matches<OverrideRule>(rule, overrideRuleChecks));
 }
 
@@ -154,21 +158,66 @@ export function decodeProfiles(value: unknown): QualityProfile[] {
 export function decodeFolders(value: unknown): RootFolder[] {
     return Array.isArray(value) ? value.filter((entry): entry is RootFolder => matches<RootFolder>(entry, folderChecks)) : [];
 }
-interface ServiceListing { id: number; name?: string | null; isDefault?: boolean | null; is4k?: boolean | null; activeProfileId?: number | null; activeDirectory?: string | null }
-const serviceChecks: Checks<ServiceListing> = {
-    id: isNumber, name: nullable(isString), isDefault: nullable(isBoolean), is4k: nullable(isBoolean),
-    activeProfileId: nullable(isNumber), activeDirectory: nullable(isString)
+const tagChecks: Checks<ServiceTag> = { id: isNumber, label: isString };
+/** A server's Radarr or Sonarr tags; malformed entries are left out. */
+export function decodeServiceTags(value: unknown): ServiceTag[] {
+    return Array.isArray(value) ? value.filter((entry): entry is ServiceTag => matches<ServiceTag>(entry, tagChecks)) : [];
+}
+const requestableUserChecks: Checks<RequestableUser> = {
+    id: isNumber, displayName: nullable(isString), username: nullable(isString), jellyfinUserId: nullable(isString)
 };
-export const isServiceListing = (value: unknown): value is ServiceListing & Record<string, unknown> => matches<ServiceListing>(value, serviceChecks);
-/** Advanced-options data handed to the modal from any caller; malformed servers are omitted. */
+/** "Request as" users, keeping only the fields the list shows (Seerr's user list carries emails and permissions). */
+function decodeRequestableUsers(value: unknown): RequestableUser[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is RequestableUser => matches<RequestableUser>(entry, requestableUserChecks))
+        .map(({ id, displayName, username, jellyfinUserId }) => ({ id, displayName: displayName ?? null, username: username ?? null, jellyfinUserId: jellyfinUserId ?? null }));
+}
+type ServiceListing = Omit<AdvancedServer, 'qualityProfiles' | 'rootFolders' | 'tags'>;
+const serviceChecks: Checks<ServiceListing> = {
+    id: isNumber, name: nullable(isString), key: nullable(isString), isDefault: nullable(isBoolean), is4k: nullable(isBoolean),
+    activeProfileId: nullable(isNumber), activeDirectory: nullable(isString), activeTags: nullable(listOf(isNumber)),
+    activeAnimeProfileId: nullable(isNumber), activeAnimeDirectory: nullable(isString), activeAnimeTags: nullable(listOf(isNumber)),
+    unread: nullable(isBoolean)
+};
+const isServiceListing = (value: unknown): value is ServiceListing & Record<string, unknown> => matches<ServiceListing>(value, serviceChecks);
+/** The administrator's servers. Throws for what lists none: "no servers" would leave the callers' error toast unreachable. */
+export function decodeListing(value: unknown): Array<ServiceListing & Record<string, unknown>> {
+    const listed: unknown[] = Array.isArray(value) ? value : [value], servers = listed.filter(isServiceListing);
+    if (listed.length && !servers.length) throw new SeerrDecodeError('server listing');
+    return servers;
+}
+/** One server with its profiles, folders and tags. */
+export function decodeServer(value: unknown): Record<string, unknown> {
+    if (!isRecord(value) || !isRecord(value.server) && !Array.isArray(value.profiles)) throw new SeerrDecodeError('server');
+    return value;
+}
+type DetailedDefaults = Pick<AdvancedServer, 'activeTags' | 'activeAnimeTags' | 'activeDirectory' | 'activeAnimeDirectory'>;
+/**
+ * A server's default tags and folders, from its details document: the list route leaves Sonarr's tags empty and has no
+ * anime tags, and it has no folders for an account that reads their numbers instead of their paths.
+ * Nothing for a field the details do not carry well-formed, so the listing's own value stays.
+ */
+export function decodeDetailedDefaults(server: unknown): DetailedDefaults {
+    const defaults: DetailedDefaults = {};
+    if (!isRecord(server)) return defaults;
+    if (isString(server.activeDirectory)) defaults.activeDirectory = server.activeDirectory;
+    if (isString(server.activeAnimeDirectory)) defaults.activeAnimeDirectory = server.activeAnimeDirectory;
+    if (Array.isArray(server.activeTags)) defaults.activeTags = server.activeTags.filter(isNumber);
+    if (Array.isArray(server.activeAnimeTags)) defaults.activeAnimeTags = server.activeAnimeTags.filter(isNumber);
+    return defaults;
+}
+/** Advanced-options data handed to the modal from any caller; malformed servers, tags and users are omitted. */
 export function decodeAdvancedData(value: unknown): AdvancedRequestData {
-    if (!isRecord(value) || !Array.isArray(value.servers)) return { servers: [], tags: [] };
+    if (!isRecord(value) || !Array.isArray(value.servers)) return { servers: [], tags: [], users: [], currentUserId: null };
     const servers: AdvancedServer[] = [];
     for (const entry of value.servers) {
         if (!isServiceListing(entry)) continue;
-        servers.push({ ...entry, qualityProfiles: decodeProfiles(entry.qualityProfiles), rootFolders: decodeFolders(entry.rootFolders) });
+        servers.push({ ...entry, qualityProfiles: decodeProfiles(entry.qualityProfiles), rootFolders: decodeFolders(entry.rootFolders), tags: decodeServiceTags(entry.tags) });
     }
-    return { servers, tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [] };
+    return {
+        servers, tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [], users: decodeRequestableUsers(value.users),
+        currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null
+    };
 }
 
 const candidateChecks: Checks<SonarrCandidate> = {
@@ -176,7 +225,8 @@ const candidateChecks: Checks<SonarrCandidate> = {
     overview: nullable(isString), remotePoster: nullable(isString)
 };
 export function decodeSonarrCandidates(value: unknown): SonarrCandidate[] {
-    return Array.isArray(value) ? value.filter((entry): entry is SonarrCandidate => matches<SonarrCandidate>(entry, candidateChecks)) : [];
+    if (!Array.isArray(value)) throw new SeerrDecodeError('matches of Sonarr');
+    return value.filter((entry): entry is SonarrCandidate => matches<SonarrCandidate>(entry, candidateChecks));
 }
 
 const movieCollectionChecks: Checks<MovieCollection> = {
@@ -190,12 +240,16 @@ const issueChecks: Checks<SeerrIssue> = {
         tmdbId: nullable(either(isNumber, isString)), mediaType: nullable(isString)
     }))
 };
-export function decodeIssuePage(value: unknown): IssuePage & Record<string, unknown> {
-    if (!isRecord(value)) return { results: [] };
-    const results = Array.isArray(value.results)
-        ? value.results.filter((issue): issue is SeerrIssue => matches<SeerrIssue>(issue, issueChecks))
-        : [];
-    return { ...value, results };
+/**
+ * A page of issues; unreadable ones are left out. A list that is missing or has nothing readable in it is a failure: read
+ * as an empty one it would say that there are no issues. `hasMore` goes by Seerr's page count, else by a full page.
+ */
+export function decodeIssuePage(value: unknown, take: number, skip: number): MediaIssuePage & Record<string, unknown> {
+    if (!isRecord(value) || !Array.isArray(value.results)) throw new SeerrDecodeError('issue page');
+    const results = value.results.filter((issue): issue is SeerrIssue => matches<SeerrIssue>(issue, issueChecks));
+    if (value.results.length > 0 && results.length === 0) throw new SeerrDecodeError('issues');
+    const pages = isRecord(value.pageInfo) ? value.pageInfo.pages : undefined;
+    return { ...value, results, hasMore: isNumber(pages) ? skip + take < pages * take : value.results.length >= take };
 }
 
 const tvSeasonChecks: Checks<TvSeason> = {

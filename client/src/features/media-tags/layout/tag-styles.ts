@@ -106,7 +106,7 @@ export function createTagStyles(JE: TagRuntimeBridge) {
             ['quality', `${M} .quality-overlay-container.quality-overlay-container .quality-overlay-label { ${fill} ${edge} }`],
             ['ageRating', `${M} .age-rating-overlay-container .age-rating-tag { background-color: var(--je-tag-bg) !important; color: var(--je-tag-fg) !important; ${edge} }`],
             ['rating', `${M} .rating-overlay-container .rating-tag { ${fill} ${ringed} }`],
-            ['rating', `${M} .rating-overlay-container .rating-tag :is(.rating-star-icon, .je-userreview-icon) { color: var(--je-tag-fg) !important; }`],
+            ...['.rating-star-icon', '.je-userreview-icon'].map((icon) => ['rating', `${M} .rating-overlay-container .rating-tag ${icon} { color: var(--je-tag-fg) !important; }`] as const),
             ['awards', `${M} .awards-overlay-container .awards-tag { ${fill} ${ringed} }`],
             ['logos', `${M} .logo-overlay-container .je-logo-chip[data-je-logo-style] { ${fill} ${edge} }`],
             ['custom', `${M} .custom-overlay-container.custom-overlay-container .custom-tag { ${fill} ${edge} }`],
@@ -316,8 +316,9 @@ export function createTagStyles(JE: TagRuntimeBridge) {
             });
             if (seq !== requestSeq || (JE.session && !JE.session.isCurrent(epoch)) || !JE.pluginConfig?.TagStyleWebActive) return;
             const css = buildCss(styles);
-            if (css) JE.core.ui.injectCss(styleId, css);
-            else JE.core.ui.removeCss(styleId);
+            // The same styles again (an answer that was asked for in case it changed): the page's sheet stays.
+            if (!css) JE.core.ui.removeCss(styleId);
+            else if (css !== document.getElementById(styleId)?.textContent) JE.core.ui.injectCss(styleId, css);
             // Poster preset: cards take their artwork's colours from here on.
             const posterGroups = posterGroupsOf(record(styles));
             JE.tagPosterColours?.setActive(!posterGroups || posterGroups.length > 0);

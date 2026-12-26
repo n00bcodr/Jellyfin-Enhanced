@@ -18,9 +18,10 @@
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
   var export22 = /* @__PURE__ */ sharedExport(shared2, "finite");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export9 = /* @__PURE__ */ sharedExport(shared2, "own");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export10 = /* @__PURE__ */ sharedExport(shared2, "own");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export15 = /* @__PURE__ */ sharedExport(shared2, "tmdbIdOf");
 
   // client/src/features/media-tags/types/ratings/ratingtags.ts
   var SCOPE_OF_KEY = {
@@ -55,7 +56,7 @@
     };
     const HOME_ROW_SCOPE_LIST = Object.values(HOME_ROW_SCOPES);
     function isScopeEnabled(scope) {
-      const id = export9(SCOPE_OF_KEY, scope.userKey);
+      const id = export10(SCOPE_OF_KEY, scope.userKey);
       if (id && JE.core?.tagScopes) return JE.core.tagScopes.allows("rating", id);
       const u = JE.currentSettings?.[scope.userKey];
       if (typeof u === "boolean") return u;
@@ -64,10 +65,10 @@
     }
     function isExcludedByScope(el, type) {
       const itemType = el.closest("[data-type]")?.getAttribute("data-type") || (typeof type === "string" ? type : null);
-      const typeScope = itemType ? export9(ITEM_TYPE_SCOPES, itemType) : null;
+      const typeScope = itemType ? export10(ITEM_TYPE_SCOPES, itemType) : null;
       if (typeScope && !isScopeEnabled(typeScope)) return true;
       if (typeof JE.detectCardRowSurface === "function" && HOME_ROW_SCOPE_LIST.some((scope) => !isScopeEnabled(scope))) {
-        const rowScope = export9(HOME_ROW_SCOPES, JE.detectCardRowSurface(el));
+        const rowScope = export10(HOME_ROW_SCOPES, JE.detectCardRowSurface(el));
         if (rowScope && !isScopeEnabled(rowScope)) return true;
       }
       return false;
@@ -103,7 +104,7 @@
           return stateReady ? sg.isEnabledFor(item.SeriesId) === true : true;
         }
         if (item.Type === "Episode") {
-          if (export10(item.UserData).Played === true) return false;
+          if (export11(item.UserData).Played === true) return false;
           if (!item.SeriesId) return false;
           return stateReady ? sg.isEnabledFor(item.SeriesId) === true : true;
         }
@@ -115,12 +116,13 @@
     function getCachedEntry(ctx2, itemId) {
       const entry = ctx2.getPersistent(itemId) ?? ctx2.hot?.get(itemId);
       if (!entry) return null;
-      const refreshAt = export4(entry) ? export22(entry.refreshAt) : null;
+      const refreshAt = export5(entry) ? export22(entry.refreshAt) : null;
       if (refreshAt !== null && Date.now() >= refreshAt) return null;
       if (typeof entry === "string" || typeof entry === "number") {
         return { tmdb: String(entry), critic: null };
       }
-      if (export4(entry)) {
+      if (export5(entry)) {
+        if (showsUserReviews() && entry.reviewed !== true && (entry.sgType === "Season" || entry.sgType === "Episode")) return null;
         return {
           ...entry,
           tmdb: entry.tmdb ?? null,
@@ -142,6 +144,29 @@
       container.className = containerClass;
       for (const fact of facts) container.appendChild(JE.ratingSources.chip(fact));
       ctx2.commitOverlay(el, container);
+    }
+    const showsUserReviews = () => !!JE.pluginConfig?.ShowUserReviews && !!JE.pluginConfig?.ShowUserRatingOnPosters;
+    function reviewedItem(cached) {
+      const episode = cached.sgType === "Episode";
+      return {
+        Type: cached.sgType,
+        ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
+        SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {},
+        IndexNumber: episode ? cached.episodeNumber : cached.seasonNumber,
+        ParentIndexNumber: episode ? cached.parentSeasonNumber : null
+      };
+    }
+    const drawnWithheld = /* @__PURE__ */ new WeakMap();
+    const withheld = (entry, itemId) => (entry.Type === "Series" || entry.Type === "Season") && shouldSuppressRatingTag({ Type: entry.Type, Id: itemId, SeriesId: entry.SeriesId });
+    function addReviewChip(el, entry) {
+      if (typeof JE.appendUserRatingToContainer !== "function" || !(entry.TmdbId || entry.SeriesTmdbId)) return;
+      JE.appendUserRatingToContainer(el, {
+        Type: entry.Type,
+        ProviderIds: entry.TmdbId ? { Tmdb: entry.TmdbId } : {},
+        SeriesProviderIds: entry.SeriesTmdbId ? { Tmdb: entry.SeriesTmdbId } : {},
+        IndexNumber: entry.Type === "Episode" ? entry.EpisodeNumber : entry.SeasonNumber,
+        ParentIndexNumber: entry.SeasonNumber
+      }, null);
     }
     const spec = {
       logPrefix,
@@ -196,9 +221,9 @@
                 .rating-tomato-icon.rotten { background-image: url(assets/img/rotten.svg); }
                 .rating-text { line-height: 1; }
                 .je-rating-source-logo { display: inline-flex; width: calc(14px * var(--je-tag-scale, 1)); height: calc(14px * var(--je-tag-scale, 1)); flex-shrink: 0; }
-                .je-rating-source-logo :is(svg, img) { width: 100%; height: 100%; display: block; object-fit: contain; }
+                .je-rating-source-logo svg, .je-rating-source-logo img { width: 100%; height: 100%; display: block; object-fit: contain; }
                 .rating-tag--source { color: #fff; }
-                .rating-tag[data-je-rating-compact] > :first-child { display: none; }
+                .rating-tag[data-je-rating-compact] > :first-child:where(span) { display: none; }
                 .rating-tag[data-je-rating-compact]::before { content: ''; width: calc(2px * var(--je-tag-scale, 1)); height: calc(2px * var(--je-tag-scale, 1)); border-radius: 50%; background: var(--je-rating-source-color); }
 
 
@@ -226,7 +251,8 @@
       },
       pipeline: {
         needsFirstEpisode: false,
-        needsParentSeries: false,
+        // Its rating where the item has none, and its TMDB id for the user-review chip.
+        needsParentSeries: (item) => !item.CommunityRating && !item.CriticRating || showsUserReviews(),
         render(ctx2, el, item, extras) {
           if (ctx2.shouldIgnore(el)) return;
           if (ctx2.isTagged(el)) return;
@@ -260,11 +286,9 @@
           const tmdb = sourceItem.CommunityRating != null ? parseFloat(String(sourceItem.CommunityRating)).toFixed(1) : null;
           const critic = sourceItem.CriticRating != null ? normalizeCriticPercent(sourceItem.CriticRating) : null;
           const rating = { tmdb, critic, ratings: item.Ratings ?? extras.ratingParentSeries?.Ratings };
-          const providers = export10(item.ProviderIds);
-          const seriesProviders = export10(extras?.parentSeries?.ProviderIds);
+          const providers = export11(item.ProviderIds);
           const tmdbId = providers.Tmdb || providers.tmdb || null;
-          const seriesTmdbId = seriesProviders.Tmdb || seriesProviders.tmdb || null;
-          const tmdbMediaType = item.Type === "Series" ? "tv" : "movie";
+          const seriesTmdbId = export15(extras?.parentSeries);
           const serverRefreshAt = export22(item.RatingsRefreshAt);
           const refreshAt = item.RatingsPending === true ? Date.now() + PENDING_RETRY_MS : serverRefreshAt !== null ? Math.max(serverRefreshAt, Date.now() + PENDING_RETRY_MS) : null;
           setCachedEntry(ctx2, itemId, {
@@ -272,13 +296,13 @@
             ...refreshAt !== null ? { refreshAt } : {},
             tmdbId,
             seriesTmdbId,
-            tmdbMediaType,
+            reviewed: showsUserReviews(),
             seasonNumber: item.IndexNumber ?? null,
             episodeNumber: item.Type === "Episode" ? item.IndexNumber : null,
             parentSeasonNumber: item.Type === "Episode" ? item.ParentIndexNumber : null,
             sgType: item.Type,
             sgSeriesId: item.SeriesId || (item.Type === "Series" ? item.Id : null),
-            sgPlayed: export10(item.UserData).Played === true
+            sgPlayed: export11(item.UserData).Played === true
           });
           if (tmdb || critic !== null || rating.ratings) {
             applyRatingTag(ctx2, el, rating);
@@ -307,36 +331,13 @@
           })) {
             ctx2.markTagged(el);
             if (isSuppressionPending()) return true;
-            if (typeof JE.appendUserRatingToContainer === "function" && (cached.tmdbId || cached.seriesTmdbId)) {
-              JE.appendUserRatingToContainer(el, {
-                Type: cached.sgType,
-                ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
-                SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {}
-              });
-            }
+            JE.appendUserRatingToContainer?.(el, reviewedItem(cached));
             return true;
           }
           if (cached.tmdb || cached.critic !== null || cached.ratings) {
             applyRatingTag(ctx2, el, cached);
           }
-          if (typeof JE.appendUserRatingToContainer === "function" && (cached.tmdbId || cached.seriesTmdbId)) {
-            const syntheticItem = {
-              Type: cached.tmdbMediaType === "tv" ? "Series" : "Movie",
-              ProviderIds: cached.tmdbId ? { Tmdb: cached.tmdbId } : {},
-              SeriesProviderIds: cached.seriesTmdbId ? { Tmdb: cached.seriesTmdbId } : {},
-              IndexNumber: cached.seasonNumber,
-              ParentIndexNumber: cached.parentSeasonNumber
-            };
-            if (cached.seriesTmdbId && cached.episodeNumber != null) {
-              syntheticItem.Type = "Episode";
-              syntheticItem.IndexNumber = cached.episodeNumber;
-              syntheticItem.ParentIndexNumber = cached.parentSeasonNumber;
-            } else if (cached.seriesTmdbId && cached.seasonNumber != null) {
-              syntheticItem.Type = "Season";
-              syntheticItem.IndexNumber = cached.seasonNumber;
-            }
-            JE.appendUserRatingToContainer(el, syntheticItem);
-          }
+          JE.appendUserRatingToContainer?.(el, reviewedItem(cached));
           return true;
         },
         renderFromServerCache(ctx2, el, entry, itemId) {
@@ -346,11 +347,8 @@
             ctx2.markTagged(el);
             return;
           }
-          const suppressed = (entry.Type === "Series" || entry.Type === "Season") && shouldSuppressRatingTag({
-            Type: entry.Type,
-            Id: itemId,
-            SeriesId: entry.SeriesId
-          });
+          const suppressed = withheld(entry, itemId);
+          drawnWithheld.set(el, suppressed);
           if (suppressed) {
             ctx2.markTagged(el);
             if (isSuppressionPending()) return;
@@ -361,20 +359,14 @@
               applyRatingTag(ctx2, el, { tmdb, critic, ratings: entry.Ratings });
             }
           }
-          if (typeof JE.appendUserRatingToContainer === "function") {
-            const syntheticItem = {
-              Type: entry.Type,
-              ProviderIds: entry.TmdbId ? { Tmdb: entry.TmdbId } : {},
-              SeriesProviderIds: entry.SeriesTmdbId ? { Tmdb: entry.SeriesTmdbId } : {},
-              IndexNumber: entry.SeasonNumber,
-              ParentIndexNumber: entry.SeasonNumber,
-              // For Episode, SeasonNumber is ParentIndexNumber and EpisodeNumber is IndexNumber
-              ...entry.Type === "Episode" ? { ParentIndexNumber: entry.SeasonNumber, IndexNumber: entry.EpisodeNumber } : {}
-            };
-            if (entry.TmdbId || entry.SeriesTmdbId) {
-              JE.appendUserRatingToContainer(el, syntheticItem, null);
-            }
-          }
+          addReviewChip(el, entry);
+        },
+        returned(ctx2, el, entry, itemId) {
+          if (isExcludedByScope(el, entry.Type)) return;
+          if (withheld(entry, itemId) !== drawnWithheld.get(el)) {
+            ctx2.removeExistingOverlay(el);
+            this.renderFromServerCache?.(ctx2, el, entry, itemId);
+          } else if (!(withheld(entry, itemId) && isSuppressionPending())) addReviewChip(el, entry);
         }
       }
     };
@@ -382,6 +374,7 @@
       console.log(`${logPrefix} Starting...`);
       const ctx2 = JE.core.tagRenderer.register("rating", spec);
       ctx2.injectCss();
+      JE.initializeUserReviewTags?.();
       console.log(`${logPrefix} Initialized successfully.`);
     };
     JE.reinitializeRatingTags = function() {

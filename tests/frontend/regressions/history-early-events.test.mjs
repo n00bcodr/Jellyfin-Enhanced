@@ -24,7 +24,10 @@ test('history issue 55 Command-R preserves browser refresh without selecting ran
 
 test('history issue 1 subtitle shortcut closes an existing sheet rather than reopening it',t=>{
   const h=setup(t);h.load('enhanced/player/playback.js');h.JE.isVideoPage=()=>true;let opens=0;h.document.querySelector('.btnSubtitles').onclick=()=>opens++;
-  h.document.body.insertAdjacentHTML('beforeend','<div class="dialogBackdrop dialogBackdropOpened"></div><div class="dialogContainer"><div class="actionSheetContent"><div class="actionSheetTitle">Subtitles</div></div></div>');
+  // jellyfin-web's own sheet: titled like its button, and closed (backdrop included) by a tap on its container.
+  h.document.querySelector('.btnSubtitles').title='Subtitles';h.window.HTMLElement.prototype.getClientRects=()=>[{}]; // jsdom lays nothing out
+  h.document.body.insertAdjacentHTML('beforeend','<div class="dialogBackdrop dialogBackdropOpened"></div><div class="dialogContainer"><div class="actionSheet"><div class="actionSheetContent"><div class="actionSheetTitle">Subtitles</div></div></div></div>');
+  const sheet=h.document.querySelector('.dialogContainer');sheet.addEventListener('click',()=>{h.document.querySelector('.dialogBackdrop').remove();sheet.remove();});
   h.press('s');assert.equal(opens,0);assert.equal(h.document.querySelector('.dialogContainer'),null);assert.equal(h.document.querySelector('.dialogBackdrop'),null);
   h.press('s');assert.equal(opens,1);
 });
@@ -35,7 +38,7 @@ for(const [label,markup,leftovers] of [
   ['legacy separate backdrop','<div id="dialogBackdropContainer" class="dialogBackdrop dialogBackdropOpened"></div><div id="dialogContainer" class="dialogContainer"><div id="popupFocusContainer" class="opened"></div></div>',['#dialogBackdropContainer','.dialogBackdropOpened','#dialogContainer']],
 ]){
   test(`episode preview shortcut closes the ${label} without leaving the backdrop behind`,t=>{
-    const h=setup(t);h.JE.isVideoPage=()=>true;h.JE.state.activeShortcuts.OpenEpisodePreview='P';let opens=0;
+    const h=setup(t);h.load('enhanced/player/playback.js');h.JE.isVideoPage=()=>true;h.JE.state.activeShortcuts.OpenEpisodePreview='P';let opens=0;
     h.document.body.insertAdjacentHTML('beforeend','<button id="popupPreviewButton" class="autoSize paper-icon-button-light" is="paper-icon-button-light"></button><div id="unrelated" class="dialogContainer"></div>');
     h.document.getElementById('popupPreviewButton').onclick=()=>opens++;
     h.document.body.insertAdjacentHTML('beforeend',markup);

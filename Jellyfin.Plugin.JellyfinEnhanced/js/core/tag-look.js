@@ -156,7 +156,6 @@
     const MAX_CONDITIONS = 5;
     const MAX_LOCKS = 500;
     const MAX_ITEM_OVERRIDES = 500;
-    const PLUGIN_ID = "f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b";
     const SCALES = ["smaller", "default", "larger", "largest"];
     const GAPS = ["tight", "default", "roomy"];
     const EDGES = ["default", "tight", "flush"];
@@ -451,7 +450,7 @@
         rollback();
         return Promise.resolve(false);
       }
-      return new Promise((resolve) => resolve(save("settings.json", settings, { throwOnError: true, isCurrent, onError: rollback }))).then(() => isCurrent(), (err) => {
+      return new Promise((resolve) => resolve(save("settings.json", settings, { throwOnError: true, isCurrent, onError: rollback, notifyOnError: () => false }))).then(() => isCurrent(), (err) => {
         if (!isCurrent())
           return false;
         console.warn("🪼 Jellyfin Enhanced [TagLook]: saving the tag looks failed:", err);
@@ -599,11 +598,55 @@
       }
       return { Set: itemOverridesToWire(sets) || [], Remove: remove, Expected: expected };
     }
-    async function saveItemOverride(itemId, look, options = {}) {
-      const isCurrent = captureSession();
+    const sending = /* @__PURE__ */ new Map();
+    let lastSent = Promise.resolve();
+    function saveItemOverride(itemId, look, options = {}) {
       const id = normalizeId(itemId);
       if (!id)
-        return false;
+        return Promise.resolve(false);
+      const turn = Symbol(id), ids = [id, ...options.remove || []], isCurrent = captureSession();
+      const takeBack = options.restoreOnly ? () => void 0 : showItemOverride(id, look, options.remove || []);
+      sending.set(turn, ids);
+      const sent = lastSent.then(() => sendItemOverride(id, look, options, isCurrent, () => {
+        sending.delete(turn);
+      })).finally(() => {
+        sending.delete(turn);
+      }).then((saved) => {
+        if (!saved) takeBack();
+        return saved;
+      });
+      lastSent = sent.catch(() => void 0);
+      return sent;
+    }
+    function showItemOverride(id, look, remove) {
+      const config = host.config();
+      const before = normalizeItemOverrides(config.TagLookItemOverrides);
+      let next = config.TagLookItemOverrides ?? null;
+      for (const child of remove)
+        next = itemOverridesWith(next, child, null);
+      next = itemOverridesWith(next, id, look);
+      if (next === void 0)
+        return () => void 0;
+      config.TagLookItemOverrides = next;
+      represent();
+      const shown = normalizeItemOverrides(next);
+      return () => {
+        if (host.config() !== config)
+          return;
+        const now = normalizeItemOverrides(config.TagLookItemOverrides);
+        for (const each of [id, ...remove]) {
+          if (now.get(each)?.lockedAt !== shown.get(each)?.lockedAt)
+            continue;
+          const had = before.get(each);
+          now.delete(each);
+          if (had)
+            now.set(each, had);
+        }
+        config.TagLookItemOverrides = itemOverridesToWire(now);
+        represent();
+      };
+    }
+    async function sendItemOverride(id, look, options, isCurrent, answered) {
       const api = options.api || host.api;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -629,8 +672,9 @@
           if (!isCurrent())
             return false;
           const stored = result?.values?.TagLookItemOverrides ?? result?.Values?.TagLookItemOverrides ?? (result ? next : before);
+          answered();
           const configView = host.config();
-          configView.TagLookItemOverrides = visibleItemLooks(stored, configView.TagLookItemOverrides, id);
+          configView.TagLookItemOverrides = withLater(visibleItemLooks(stored, configView.TagLookItemOverrides, id), configView.TagLookItemOverrides);
           represent();
           return true;
         } catch (err) {
@@ -643,6 +687,19 @@
         }
       }
       return false;
+    }
+    function withLater(stored, shown) {
+      const later = new Set([...sending.values()].flat());
+      if (!later.size)
+        return stored;
+      const looks = normalizeItemOverrides(stored), here = normalizeItemOverrides(shown);
+      for (const id of later) {
+        const look = here.get(id);
+        looks.delete(id);
+        if (look)
+          looks.set(id, look);
+      }
+      return itemOverridesToWire(looks);
     }
     function visibleItemLooks(stored, previous, id) {
       if (!Array.isArray(stored))

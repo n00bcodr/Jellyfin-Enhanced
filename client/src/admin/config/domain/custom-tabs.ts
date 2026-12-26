@@ -21,6 +21,11 @@ export const CUSTOM_TAB_MANAGED_ENTRIES: readonly ManagedCustomTab[] = [
     { masterKey: 'CatchUpEnabled',      parentKey: 'CatchUpUseCustomTabs',        autoKey: 'CatchUpAutoCreateCustomTab',        ownedKey: 'CatchUpCustomTabJeOwned',       title: 'Catch Up',       html: '<div class="jellyfinenhanced catchup"></div>' }
 ];
 
+/** Whether a setting is one of those that decide if a managed entry exists. */
+export function managesCustomTabs(name: string): boolean {
+    return CUSTOM_TAB_MANAGED_ENTRIES.some(entry => name === entry.masterKey || name === entry.parentKey || name === entry.autoKey);
+}
+
 /** Whether the Custom Tabs plugin's stored shape is the one this page knows how to write. */
 export function isCustomTabsConfigShapeOk(cfg: unknown): cfg is CustomTabsConfig {
     if (!isObject(cfg)) {
@@ -56,20 +61,27 @@ export function anyCustomTabIntent(saved: AdminConfig): boolean {
     return CUSTOM_TAB_MANAGED_ENTRIES.some(entry => wantsEntry(entry, saved));
 }
 
+/** For each ownership flag, how many entries with the same content are not ours: an administrator can have made one as well. */
+export type OthersEntries = Record<string, number>;
+
 /**
  * Apply every managed entry to the tab list (in place) and say what to record.
  *  - wanted, no entry: add it, owned.
  *  - wanted, entry exists: leave it, keep the owned flag (an entry the administrator made stays theirs).
  *  - not wanted, entry exists and owned: remove it.
  *  - otherwise: leave the list alone, not owned.
+ * Content is all that tells an entry, so `others` is noted when an entry is known to be ours, and read when the list is
+ * looked at again: ours is there as long as there are more than those.
  */
-export function planCustomTabsSync(cfg: CustomTabsConfig, saved: AdminConfig): { changed: boolean; ownedUpdates: OwnedFlagUpdate[] } {
+export function planCustomTabsSync(cfg: CustomTabsConfig, saved: AdminConfig, others: OthersEntries = {}): { changed: boolean; ownedUpdates: OwnedFlagUpdate[] } {
     let changed = false;
     const ownedUpdates: OwnedFlagUpdate[] = [];
     CUSTOM_TAB_MANAGED_ENTRIES.forEach(entry => {
         const shouldExist = wantsEntry(entry, saved);
-        const isOwned = saved[entry.ownedKey] === true;
         const index = cfg.Tabs.findIndex(tab => tab.ContentHtml === entry.html);
+        const same = cfg.Tabs.filter(tab => tab.ContentHtml === entry.html).length;
+        if (saved[entry.ownedKey] === true) others[entry.ownedKey] ??= Math.max(0, same - 1);
+        const isOwned = same > (others[entry.ownedKey] ?? same);
         if (shouldExist && index === -1) {
             cfg.Tabs.push({ Title: entry.title, ContentHtml: entry.html });
             changed = true;

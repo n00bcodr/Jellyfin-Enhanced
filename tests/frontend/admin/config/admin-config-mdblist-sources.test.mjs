@@ -3,17 +3,14 @@
 // Driven through the generated page, as the dashboard runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootGenerated, settle } from '../../helpers/admin-config-page.mjs';
+import { settle, sharePage } from '../../helpers/admin-config-page.mjs';
 
 const MAIN = 'mdblistRatingsSourcesAdmin';
 const COPY = 'mdblistRatingsSourcesAdmin--mirror';
 
+const shown = sharePage();
 async function boot(t, saved) {
-  const h = bootGenerated({ saved });
-  t.after(() => h.close());
-  await h.ready();
-  h.show();
-  await settle(h.window);
+  const h = await shown(t, { saved });
   const list = id => h.document.getElementById(id);
   const rows = id => [...list(id).querySelectorAll('.je-quality-cat-admin-row')];
   /** The list as `key` or `key*` (ticked), in its order. */
@@ -22,8 +19,8 @@ async function boot(t, saved) {
   const save = async () => {
     h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
     await settle(h.window, 120);
-    assert.equal(h.calls.puts.length, 1, 'one save');
-    return h.calls.puts[0].MdblistRatingsSources;
+    assert.deepEqual(h.calls.patches.map(p => Object.keys(p.Changes)), [['MdblistRatingsSources']], 'one save');
+    return h.server.config.MdblistRatingsSources;
   };
   return { h, list, read, row, save };
 }
@@ -93,4 +90,21 @@ test('MDBList ratings list: each row loads its saved scale, a change on the Serv
   await settle(h.window, 120);
   assert.equal(h.calls.puts.length, 1, 'one save');
   assert.equal(h.calls.puts[0].MdblistRatingsSourceScales, 'imdb:10,tmdb:5');
+});
+
+// '' means every source, so one a later version adds is shown too; the list of all of today's sources would leave it out.
+test('MDBList ratings list: with every source ticked again in the built-in order, all sources are stored, not a list of them', async t => {
+  const { h, row } = await boot(t, { MdblistRatingsEnabled: true, MdblistRatingsSources: '' });
+  const tick = async (key, on) => {
+    const box = row(MAIN, key).querySelector('.je-mdblist-source-toggle');
+    box.checked = on;
+    box.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    h.document.querySelector('#JellyfinEnhancedForm').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
+    await settle(h.window, 120);
+    return h.server.config.MdblistRatingsSources;
+  };
+  assert.equal(await tick('imdb', false), 'tmdb,tomatoes,popcorn,trakt,metacritic,metacriticuser,letterboxd,rogerebert,myanimelist,master');
+  assert.equal(await tick('imdb', true), '');
+  row(MAIN, 'tomatoes').querySelector('.je-cat-up').click();
+  assert.match(await tick('imdb', true), /^tomatoes,tmdb,popcorn,imdb,/, 'an order of one\'s own is stored');
 });

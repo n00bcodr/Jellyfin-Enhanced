@@ -23,7 +23,7 @@ namespace JE.Tests.Features.Activity;
 [Collection("Plugin singleton")]
 public class ActivitySpoilerGuardTests
 {
-    private sealed class Lab : IDisposable
+    internal sealed class Lab : IDisposable
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Viewer { get; } = new("viewer", "default", "default") { Id = Guid.NewGuid() };
@@ -31,8 +31,11 @@ public class ActivitySpoilerGuardTests
         public Mock<ILibraryManager> Library { get; } = new();
         public Mock<IUserManager> Users { get; } = new();
         public Mock<IItemRepository> Repository { get; } = new();
+        public Mock<IUserDataManager> Data { get; } = new();
         public Series Show { get; } = new() { Id = Guid.NewGuid(), Name = "Show" };
         public Movie Film { get; } = new() { Id = Guid.NewGuid(), Name = "Film" };
+        /// <summary>The films and series Jellyfin finds by their TMDB numbers.</summary>
+        public List<BaseItem> Titles { get; } = [];
         public Episode Watched { get; }
         public Episode Unwatched { get; }
         public PluginConfiguration Config => Plugin.Plugin.Configuration;
@@ -53,12 +56,15 @@ public class ActivitySpoilerGuardTests
             foreach (var item in new BaseItem[] { Show, Film, Watched, Unwatched })
                 Library.Setup(l => l.GetItemById(item.Id)).Returns(item);
             // Every item is in a library the viewer may open; access is not what this test is about.
+            PlacedLibrary.OneForAll(Library);
             Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.ItemIds.ToList());
             // The viewer has seen the pilot and not the second episode.
             Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == Show.Id && q.IsPlayed == null))).Returns([Watched, Unwatched]);
-            Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == Show.Id && q.IsPlayed == true))).Returns([Watched]);
+            Library.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IsPlayed == true))).Returns((InternalItemsQuery q) => q.ItemIds.Where(id => id == Watched.Id).ToList());
             Repository.Setup(r => r.GetItemIdsList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
-                q.HasAnyProviderId.GetValueOrDefault("Tmdb") switch { "1433" => [Show.Id], "550" => [Film.Id], _ => [] });
+                [.. Titles.Where(t => q.ItemIds.Contains(t.Id) && q.HasAnyProviderIds["Tmdb"].Contains(t.ProviderIds.GetValueOrDefault("Tmdb"))
+                    && (q.IncludeItemTypes.Length == 0 || q.IncludeItemTypes.Contains(t.GetBaseItemKind()))).Select(t => t.Id)]);
+            Titles.AddRange([Show, Film]);
 
             var manager = Plugin.Core.Manager;
             manager.RecordActivity(Author.Id.ToString("N"), Watched.Id.ToString("N"), "Watched", "2026-11-01T10:00:00Z", completed: true, progress: 1);
@@ -69,9 +75,17 @@ public class ActivitySpoilerGuardTests
             var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), Users.Object,
                 new SpoilerIdentityService(Users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(manager, Library.Object, Plugin.Core.Logger, identities);
-            var data = new Mock<IUserDataManager>();
-            redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, data.Object,
-                new SpoilerNextUnwatchedService(Library.Object, Users.Object, data.Object, Plugin.Core.Logger));
+            redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, Data.Object,
+                SeriesProgressFake.Service(Library.Object, Users.Object, Data.Object, Plugin.Core.Logger));
+        }
+
+        /// <summary>A season somebody else marked as a favourite.</summary>
+        public Season AddFavouriteSeason(int? number, string name)
+        {
+            var season = new Season { Id = Guid.NewGuid(), Name = name, SeriesId = Show.Id, SeriesName = Show.Name, IndexNumber = number };
+            Library.Setup(l => l.GetItemById(season.Id)).Returns(season);
+            Plugin.Core.Manager.RecordActivity(Author.Id.ToString("N"), season.Id.ToString("N"), "Favorited", "2026-11-01T09:00:00Z");
+            return season;
         }
 
         private Episode Episode(int number, string name) => new()
@@ -90,13 +104,18 @@ public class ActivitySpoilerGuardTests
         /// <summary>GET /JellyfinEnhanced/activity as the viewer: each row as "type|item name|review text".</summary>
         public List<string> Feed()
         {
-            var controller = (JeActivityController)ApiAssetTests.Controller(typeof(JeActivityController), Plugin.Core,
-                Library.Object, Users.Object, Plugin.Core.Manager, Repository.Object, redactor);
-            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
-                new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
-            var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(controller.GetActivityFeed()).Value);
+            var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(Get()).Value);
             return body.GetProperty("items").EnumerateArray().Select(row =>
                 $"{row.GetProperty("ActivityType").GetString()}|{row.GetProperty("Item").GetProperty("Name").GetString()}|{row.GetProperty("Content").GetString()}").ToList();
+        }
+
+        public IActionResult Get()
+        {
+            var controller = (JeActivityController)ApiAssetTests.Controller(typeof(JeActivityController), Plugin.Core,
+                Library.Object, Users.Object, Plugin.Core.Manager, Repository.Object, redactor, new UserTable(Viewer, Author).Titles([.. Titles]));
+            controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
+            return controller.GetActivityFeed();
         }
 
         public void Dispose() => Plugin.Dispose();
@@ -149,5 +168,50 @@ public class ActivitySpoilerGuardTests
         lab.Config.SpoilerReplaceTitle = false;
         lab.Config.SpoilerStripReviews = false;
         Assert.Equal(whole, lab.Feed());
+    }
+
+    // As Jellyfin's own answers name a season for this viewer: season 1 is the way in, a later one keeps its name once
+    // an episode of it was watched.
+    [Theory]
+    [InlineData(3, "Season 3")]
+    [InlineData(1, "The Fall of the King")]
+    [InlineData(null, "Overview hidden")]
+    public void AGuardedSeriesKeepsTheNamesOfItsUnstartedSeasonsOutOfTheFeed(int? number, string shown)
+    {
+        using var lab = new Lab();
+        lab.Config.SpoilerOverviewPlaceholder = "Overview hidden";
+        lab.AddFavouriteSeason(number, "The Fall of the King");
+        Assert.Contains("Favorited|The Fall of the King|", lab.Feed());
+        lab.GuardShow();
+        Assert.Contains($"Favorited|{shown}|", lab.Feed());
+        lab.GuardShow(new SpoilerBlurUserPrefs { ReplaceEpisodeTitles = false });
+        Assert.Contains("Favorited|The Fall of the King|", lab.Feed());
+    }
+
+    [Theory]
+    [InlineData(true, "The Fall of the King")]
+    [InlineData(false, "Season 3")]
+    public void AGuardedSeasonKeepsItsNameOnceTheViewerStartedIt(bool watched, string shown)
+    {
+        var (library, configuration) = (BaseItem.LibraryManager, BaseItem.ConfigurationManager);
+        using var lab = new Lab();
+        try
+        {
+            BaseItem.LibraryManager = lab.Library.Object;
+            BaseItem.ConfigurationManager = Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>(c => c.Configuration == new MediaBrowser.Model.Configuration.ServerConfiguration());
+            lab.Show.PresentationUniqueKey = "show";
+            var season = lab.AddFavouriteSeason(3, "The Fall of the King");
+            var episode = new Episode { Id = Guid.NewGuid(), SeriesId = lab.Show.Id, SeasonId = season.Id, ParentIndexNumber = 3, IndexNumber = 1 };
+            lab.Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.ParentId == lab.Show.Id))).Returns([season, episode]);
+            lab.Library.Setup(l => l.Sort(It.IsAny<IEnumerable<BaseItem>>(), It.IsAny<User>(), It.IsAny<IEnumerable<Jellyfin.Data.Enums.ItemSortBy>>(), It.IsAny<Jellyfin.Database.Implementations.Enums.SortOrder>()))
+                .Returns((IEnumerable<BaseItem> items, User _, IEnumerable<Jellyfin.Data.Enums.ItemSortBy> _, Jellyfin.Database.Implementations.Enums.SortOrder _) => items);
+            lab.Data.Setup(d => d.GetUserData(lab.Viewer, episode)).Returns(new UserItemData { Key = "e", Played = watched });
+            lab.GuardShow();
+            Assert.Contains($"Favorited|{shown}|", lab.Feed());
+        }
+        finally
+        {
+            (BaseItem.LibraryManager, BaseItem.ConfigurationManager) = (library, configuration);
+        }
     }
 }

@@ -1,7 +1,9 @@
+import { drawRows, setText, type DrawnRows } from '../shared/keyed-rows';
 import {readAdmin, readEvents, readSummary} from './model';
 import { catchupHost } from './host';
 import { errorMessage, currentLease } from '../shared/wire';
 import { isTvBackKey } from '../../core/ui/tv-back';
+import { dateLocale } from '../shared/date-locale';
 /**
  * @file Catch Up admin activity panel: a feed and a summary of who swiped what.
  * Docked next to the deck on wide screens, a full-screen dialog otherwise. Only shown to
@@ -23,16 +25,18 @@ import { isTvBackKey } from '../../core/ui/tv-back';
   const WIDE = () => window.innerWidth >= 1100;
   const REFRESH_MS = 10000;
   const ACTIONS = ['watched', 'dismiss', 'watchlist', 'open', 'undo'];
+  /** What was done, in the words of the swipe card's stamps, small as the chips are; an action this does not know as it came. */
+  const actionName = (action: string) => (action === 'undo' ? tt('maintainerr_undo', action) : tt(`catchup_stamp_${action}`, action)).toLocaleLowerCase(dateLocale());
   const store = {
     get: (k: string) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
     set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch (_) { /* storage blocked */ } },
   };
 
-  const rtf = typeof Intl !== 'undefined' && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }) : null;
+  const rtf = typeof Intl !== 'undefined' && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(dateLocale(), { numeric: 'auto' }) : null;
   /** "5 minutes ago" in the viewer's language. */
   function ago(iso: string) {
     const mins = (new Date(iso).getTime() - Date.now()) / 60000;
-    if (!rtf) return new Date(iso).toLocaleString();
+    if (!rtf) return new Date(iso).toLocaleString(dateLocale());
     if (Math.abs(mins) < 1) return rtf.format(0, 'second');
     if (Math.abs(mins) < 60) return rtf.format(Math.round(mins), 'minute');
     if (Math.abs(mins) < 1440) return rtf.format(Math.round(mins / 60), 'hour');
@@ -81,10 +85,10 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     });
 
     const filters = h('div', 'afilters');
-    const userSel = h('select'); userSel.append(new Option(tt('catchup_all_users', 'All users'), ''));
+    const userSel = h('select'); userSel.setAttribute('aria-label', tt('catchup_all_users', 'All users')); userSel.append(new Option(tt('catchup_all_users', 'All users'), ''));
     const search = h('input'); search.placeholder = tt('catchup_search_titles', 'Search titles');
     const chips = h('div', 'fchips'); chips.title = tt('catchup_filter_hint', 'Pick one or more; none = all');
-    ACTIONS.forEach((a) => { const c = h('button', 'chip', a); c.dataset.a = a; c.onclick = () => { c.classList.toggle('on'); load(); }; chips.append(c); });
+    ACTIONS.forEach((a) => { const c = h('button', 'chip', actionName(a)); c.dataset.a = a; c.onclick = () => { c.classList.toggle('on'); load(); }; chips.append(c); });
     filters.append(userSel, search, chips);
 
     const body = h('div', 'abody');
@@ -93,20 +97,27 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     root.append(aside);
 
     // rendering
+    let feedRows: DrawnRows = new Map(), userNames = '';
     function renderFeed(d: ReturnType<typeof readEvents>) {
-      const cur = userSel.value; userSel.length = 1;
-      d.users.forEach((u) => userSel.append(new Option(u, u))); userSel.value = cur;
-      body.replaceChildren();
-      if (!d.events.length) body.append(h('div', 'aempty', tt('catchup_activity_empty', 'No activity yet.')));
-      for (const e of d.events) {
+      if (d.users.join('\n') !== userNames) {
+        userNames = d.users.join('\n');
+        const cur = userSel.value; userSel.length = 1;
+        d.users.forEach((u) => userSel.append(new Option(u, u))); userSel.value = d.users.includes(cur) ? cur : '';
+        // Asked for somebody who is no longer in the list, renamed for one: the choice is everybody now, and so is the feed.
+        if (cur && !userSel.value) { load(); return; }
+      }
+      if (!d.events.length) { feedRows = new Map(); body.replaceChildren(h('div', 'aempty', tt('catchup_activity_empty', 'No activity yet.'))); return; }
+      feedRows = drawRows(body, d.events.map((e) => ({ key: JSON.stringify(e), make: () => feedRow(e), touch: (row) => { setText(row.querySelector('.t'), ago(e.ts)); } })), feedRows);
+    }
+    function feedRow(e: ReturnType<typeof readEvents>['events'][number]) {
         const act = e.action || e.type, row = h('div', 'arow'), t = h('div', 't', ago(e.ts)); t.title = e.ts;
-        const tag = h('span', 'tag ' + act, act === 'undo' ? `undo ${e.undoOf || ''}`.trim() : act); if (e.ok === false) tag.classList.add('fail');
+        const tag = h('span', 'tag ' + act, act === 'undo' && e.undoOf ? `${actionName(act)}: ${actionName(e.undoOf)}` : actionName(act)); if (e.ok === false) tag.classList.add('fail');
         const a = h('div', 'a'); a.append(tag);
         const i = h('div', 'i'); if (e.itemId) i.append(itemLink(e.itemId, e.itemName));
         const bits = [e.kind, e.seasons?.length ? `${tt('catchup_activity_seasons', 'seasons')}: ${e.seasons.join(', ')}` : ''].filter(Boolean).join(' · ');
         i.append(h('small', '', bits));
-        row.append(t, h('div', 'u', e.user), a, i); body.append(row);
-      }
+        row.append(t, h('div', 'u', e.user), a, i);
+        return row;
     }
 
     function renderSummary(d: ReturnType<typeof readSummary>) {
@@ -161,7 +172,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     function open() {
       aside.classList.add('open'); toggle.classList.add('on');
       root.classList.toggle('docked', WIDE());
-      load(); clearInterval(timer); timer = setInterval(() => { if (!document.contains(root)) { clearInterval(timer); return; } load(); }, REFRESH_MS);
+      load(); clearInterval(timer); timer = setInterval(() => { if (!document.contains(root)) { clearInterval(timer); return; } if (document.visibilityState !== 'hidden') load(); }, REFRESH_MS);
     }
     function close() { request++; aside.classList.remove('open'); toggle.classList.remove('on'); root.classList.remove('docked'); clearInterval(timer); }
     /** Docks the panel on wide screens unless the admin hid it. On narrow screens it only opens on demand. */
@@ -189,10 +200,12 @@ import { isTvBackKey } from '../../core/ui/tv-back';
       if(!isTvBackKey(e) || !isOpen() || root.classList.contains('docked'))return;
       e.preventDefault(); close(); JE.core.ui?.swallowTvBack?.();
     };
-    document.addEventListener('keydown',onKey);
+    // The page it is in, also when that is closed: cleanup() goes through then as well.
+    const page=root.ownerDocument;
+    page.addEventListener('keydown',onKey);
     const observer=new MutationObserver(()=>{if(!current())disposeThis();});
     observer.observe(document.body,{childList:true,subtree:true});
-    cleanup=()=>{clearTimeout(debounce);clearInterval(timer);window.removeEventListener('resize',layout);document.removeEventListener('keydown',onKey);observer.disconnect();aside.remove();toggle.remove();root.classList.remove('docked');};
+    cleanup=()=>{clearTimeout(debounce);clearInterval(timer);window.removeEventListener('resize',layout);page.removeEventListener('keydown',onKey);observer.disconnect();aside.remove();toggle.remove();root.classList.remove('docked');};
 
     layout();
   }

@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
@@ -9,7 +11,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions
     /// <summary>
     /// The active-streams session list, shared by GET active-streams/sessions (Chrome) and the bootstrap payload
     /// (Platform). Moved verbatim from the controller in restructure S2.6. It never reads the request's user: the
-    /// caller passes <c>isAdmin</c> after applying its own access gate.
+    /// caller applies <see cref="MayRead"/> first and passes <c>isAdmin</c>.
     /// </summary>
     public class ActiveSessionsService
     {
@@ -21,8 +23,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions
         }
 
         /// <summary>
+        /// Whether a user may read the session list: Active Streams is on, and they are an administrator, it is open
+        /// to everyone, or they are a trusted user. The one gate for the route and for the bootstrap payload.
+        /// </summary>
+        public static bool MayRead(PluginConfiguration config, bool isAdmin, Guid userId)
+            => config.ActiveStreamsEnabled
+               && (isAdmin || config.ActiveStreamsAllUsers || config.IsTrustedUser(userId));
+
+        /// <summary>
         /// The now-playing sessions as GET active-streams/sessions returns them
-        /// (client IPs only for admins). Callers apply the access gate first.
+        /// (client IPs only for admins). Callers apply <see cref="MayRead"/> first.
         /// <paramref name="spoilerGuards"/> is the caller's Spoiler Guard: an episode
         /// title it hides is named as Jellyfin's own session list names it for them.
         /// </summary>
@@ -89,6 +99,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions
 
         private static string? ShownName(BaseItemDto item, SpoilerSeerrRedactor.GuardedRows? spoilerGuards)
         {
+            if (item.Type is Jellyfin.Data.Enums.BaseItemKind.Video or Jellyfin.Data.Enums.BaseItemKind.Trailer) return spoilerGuards?.HiddenPartName(item.Id) ?? item.Name;
             if (spoilerGuards == null || item.Type != Jellyfin.Data.Enums.BaseItemKind.Episode
                 || !spoilerGuards.HidesEpisodeTitle(null, null, null, item.Id, null, item.SeriesId))
             {

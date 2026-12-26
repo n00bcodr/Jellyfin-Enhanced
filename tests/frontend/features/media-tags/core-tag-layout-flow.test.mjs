@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
+import { tagRenderers } from '../../helpers/tag-renderers.mjs';
 
 // Resting flow: a card whose tags need no layer of their own is marked
 // data-je-flow by the layout controller, and the stylesheet lays its slots
@@ -44,16 +45,24 @@ function layOut(h, { width = 200, height = 300, groupSize = 40, moved = () => nu
   Object.defineProperty(h.window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.classList.contains('je-tag-host') ? width : 0; } });
 }
 
-/** The real renderers and layout controller over one card, in a browser that has (or lacks) what flow needs. */
+const page = tagRenderers({
+  files: ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
+    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js'],
+  start: ['Quality', 'Genre', 'Rating', 'AgeRating'],
+  html: () => card(),
+  settings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none' },
+  newLayout: true,
+});
+
+/** The real renderers and a new layout controller over one card, in a browser that has (or lacks) what flow needs. */
 function setup(t, { html = card(), settings = {}, plugin = {}, supports = () => true, globals = {} } = {}) {
-  const renderers = new Map();
   const asked = [];
   // Frames run by hand (settle), so "after the next paint" is a point in the test.
   const frames = [];
   /** The layout controller's size observer: `sized.report([{ target, contentRect }])` is the browser reporting sizes. */
   const sized = { report: null };
-  const h = createHarness({
-    html,
+  const h = page(t, {
+    html, settings, plugin,
     globals: {
       CSS: { supports: (...args) => { asked.push(args.join(': ')); return supports(...args); } }, requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
       // Idle periods come when the test settles the page, like frames.
@@ -61,24 +70,8 @@ function setup(t, { html = card(), settings = {}, plugin = {}, supports = () => 
       ResizeObserver: class { constructor(report) { sized.report = report; } observe() {} unobserve() {} disconnect() {} },
       ...globals,
     },
-    JE: {
-      currentSettings: { qualityTagsEnabled: true, ratingTagsEnabled: true, ageRatingTagsEnabled: true, qualityTagsPreferredAudioLanguage: 'none', ...settings },
-      pluginConfig: { TagCacheServerMode: true, ...plugin },
-      t: key => key,
-      cdn: { flagSvg: code => `http://jellyfin.test/flags/${code}.svg` },
-      session: { getUserId: () => 'a', getServerId: () => 's', getEpoch: () => 0, isCurrent: () => true, onUserChange() {} },
-      _cacheManager: { register() {}, markDirty() {} },
-      tagPipeline: {
-        registerRenderer: (name, r) => renderers.set(name, r), getRenderer: name => renderers.get(name), clearProcessed() {}, scheduleScan() {},
-        peekReviewRatings: () => null, getReviewRatingsRequestedAt: () => 1, getReviewRatings: async () => null, onReviewRatingsChanged() {},
-      },
-    },
   });
-  t.after(() => h.close());
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js',
-    'tags/rating-sources.js', 'tags/qualitytags.js', 'tags/genretags.js', 'tags/ratingtags.js', 'tags/ageratingtags.js']) h.load(file);
-  const JE = h.JE;
-  JE.initializeQualityTags(); JE.initializeGenreTags(); JE.initializeRatingTags(); JE.initializeAgeRatingTags();
+  const { renderers } = h;
   const host = () => h.document.querySelector('.je-tag-host');
   /** Run the frames queued so far, and the ones they queue (the after-paint passes). */
   const settle = () => { for (let i = 0; i < 20 && frames.length; i++) for (const fn of frames.splice(0)) fn(); };
@@ -90,11 +83,10 @@ function setup(t, { html = card(), settings = {}, plugin = {}, supports = () => 
   Object.defineProperty(h.window.HTMLImageElement.prototype, 'complete', { configurable: true, get() { return !loading.has(this); } });
   h.loading = loading;
   return Object.assign(h, {
-    layout: JE.core.tagLayout, asked, renderers,
+    asked,
     render() { for (const [, r] of renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(host(), entry(), ID); },
     /** The mark once the page has settled (a kind of slot is asked about in idle time after its card was drawn). */
     flow: () => { settle(); return host().dataset.jeFlow; },
-    async apply(changes) { Object.assign(JE.currentSettings, changes); await JE.reinitializeTagLayout(); },
     /** A language group wrapper with one flag, dimmed when partial. */
     flags(partial) {
       const wrap = h.document.createElement('div');
@@ -133,7 +125,7 @@ function pointer(h, type, target, relatedTarget = null) {
 /** Make a card answer `matches(':hover')` and `matches(':focus-within')` as if the pointer were on it or it held focus. */
 function hover(h, on, card = h.document.querySelector('.card'), focused = false) {
   const matches = h.window.Element.prototype.matches;
-  card.matches = function (selector) { return selector === ':hover' ? on : selector === ':focus-within' ? focused : matches.call(this, selector); };
+  card.matches = function (selector) { return selector === ':hover' ? on : selector === ':focus-within' ? focused : selector === ':hover, :focus-within' ? on || focused : matches.call(this, selector); };
   return card;
 }
 /** Timers by hand: `due(ms)` runs the pending ones of that delay. */
@@ -148,8 +140,8 @@ function handTimers() {
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
 test('the pointer on a card with genre icons lays it out positioned so their names can float, and it rests again once the pointer has gone', async t => {
-  const timers = [];
-  const h = setup(t, { settings: { genreTagsEnabled: true }, globals: { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = null; } } });
+  const timers = handTimers();
+  const h = setup(t, { settings: { genreTagsEnabled: true }, globals: timers.globals });
   h.render();
   const host = h.host();
   assert.equal(h.flow(), '1');
@@ -159,28 +151,29 @@ test('the pointer on a card with genre icons lays it out positioned so their nam
   const read = h.window.getComputedStyle;
   h.window.getComputedStyle = function (el, ...rest) { if (el.classList?.contains('genre-text')) seen.push(host.dataset.jeLive); return read.call(this, el, ...rest); };
   pointer(h, 'pointerover', card.querySelector('.cardImageContainer'));
+  assert.equal(host.hasAttribute('data-je-live'), false, 'not before the pointer has stayed');
+  timers.due(100);
   assert.ok(seen.includes('in'), 'styles were read while the names were held at their starting opacity');
   assert.equal(host.dataset.jeLive, '1');
   assert.equal(h.flow(), '1', 'the mark stays: only the live state lifts the flow rules');
   // Moving inside the card changes nothing.
   pointer(h, 'pointerout', card.querySelector('.cardImageContainer'), card.querySelector('.cardOverlayContainer'));
-  assert.equal(timers.filter(x => x.fn && x.ms === 200).length, 0);
+  assert.equal(timers.pending(200), 0);
   // Leaving it: back to flow after the names' fade, unless the pointer returned.
   hover(h, false);
   pointer(h, 'pointerout', card.querySelector('.cardImageContainer'), h.document.body);
-  const rest = timers.filter(x => x.fn && x.ms === 200);
-  assert.equal(rest.length, 1);
+  assert.equal(timers.pending(200), 1);
   assert.equal(host.dataset.jeLive, '1', 'still positioned while the names fade');
-  const due = rest[0].fn;
-  rest[0].fn = null;
-  due();
+  timers.due(200);
   assert.equal(host.hasAttribute('data-je-live'), false);
   // Leave and come straight back: the pending rest is dropped.
   hover(h, true);
   pointer(h, 'pointerover', card.querySelector('.cardImageContainer'));
+  timers.due(100);
   pointer(h, 'pointerout', card.querySelector('.cardImageContainer'), h.document.body);
   pointer(h, 'pointerover', card.querySelector('.cardImageContainer'));
-  assert.equal(timers.filter(x => x.fn && x.ms === 200).length, 0);
+  timers.due(100);
+  assert.equal(timers.pending(200), 0);
   assert.equal(host.dataset.jeLive, '1');
 });
 
@@ -195,6 +188,7 @@ test('a card that holds focus or has the pointer on it is laid out positioned, g
   const image = card.querySelector('.cardImageContainer');
   // Focus: CSS written for a focused card finds the layout it was written against.
   image.dispatchEvent(new h.window.Event('focusin', { bubbles: true }));
+  timers.due(100);
   assert.equal(host.dataset.jeLive, '1');
   assert.equal(h.flow(), '1', 'the mark stays: only the live state lifts the flow rules');
   hover(h, false, card, false);
@@ -208,12 +202,14 @@ test('a card that holds focus or has the pointer on it is laid out positioned, g
   h.document.body.classList.add('je-tags-hide-on-hover');
   hover(h, true, card);
   pointer(h, 'pointerover', image);
+  timers.due(100);
   assert.equal(host.hasAttribute('data-je-live'), false);
   pointer(h, 'pointerout', image, h.document.body);
   timers.due(200);
   // The pointer, where it does not.
   h.document.body.classList.remove('je-tags-hide-on-hover');
   pointer(h, 'pointerover', image);
+  timers.due(100);
   assert.equal(host.dataset.jeLive, '1', 'no genre names needed: a rule for .card:hover may move or layer any tag');
 });
 
@@ -227,10 +223,12 @@ test('focus first, then the pointer: the card is live from the focus on, so its 
   const card = hover(h, false, undefined, true);
   const image = card.querySelector('.cardImageContainer');
   image.dispatchEvent(new h.window.Event('focusin', { bubbles: true }));
+  timers.due(100);
   assert.equal(host.dataset.jeLive, '1');
   assert.equal(host.dataset.jeGenreBound, '1', 'bounded while live');
   hover(h, true, card, true);
   pointer(h, 'pointerover', image);
+  timers.due(100);
   assert.equal(host.dataset.jeLive, '1', 'the names can show: the host was never left in flow under the pointer');
   hover(h, false, card, false);
   pointer(h, 'pointerout', image, h.document.body);
@@ -252,6 +250,7 @@ test('a touch leaves its card hovered and sends no pointerout later: the host re
   // Tap A: over, down, up, out, and the card stays :hover.
   hover(h, true, a); hover(h, false, b);
   pointer(h, 'pointerover', a.querySelector('.cardImageContainer'));
+  timers.due(100);
   pointer(h, 'pointerout', a.querySelector('.cardImageContainer'), h.document.body);
   timers.due(200);
   assert.equal(hostOf(a).dataset.jeLive, '1', 'still hovered: its names are showing');
@@ -259,12 +258,121 @@ test('a touch leaves its card hovered and sends no pointerout later: the host re
   // Tap B: hover moves on, and nothing tells A.
   hover(h, false, a); hover(h, true, b);
   pointer(h, 'pointerover', b.querySelector('.cardImageContainer'));
+  timers.due(100);
   assert.equal(hostOf(b).dataset.jeLive, '1');
   timers.due(200);
   assert.equal(hostOf(a).hasAttribute('data-je-live'), false, 'A is at rest again');
   // A card cleared while live does not keep the state for its next item.
   h.layout.clearCard(hostOf(b));
   assert.equal(hostOf(b).hasAttribute('data-je-live'), false);
+});
+
+for (const [by, over] of [['pointer', true], ['focus', false]]) {
+  test(`tags that arrive, or are drawn anew, on the card the ${by} already rests on have their genre names bounded`, async t => {
+    const timers = handTimers();
+    const h = setup(t, { settings: { genreTagsEnabled: true }, globals: timers.globals });
+    const el = hover(h, over, undefined, !over), image = el.querySelector('.cardImageContainer');
+    if (over) pointer(h, 'pointerover', image);
+    else image.dispatchEvent(new h.window.Event('focusin', { bubbles: true }));
+    timers.due(100);
+    assert.equal(h.host().dataset.jeGenreBound, undefined, 'nothing to bound yet');
+    h.render(); h.settle();
+    assert.equal(h.host().dataset.jeGenreBound, '1');
+    h.layout.refreshPresentation(h.host()); h.settle();
+    assert.equal(h.host().dataset.jeGenreBound, '1', 'drawn anew');
+    // Not for a card nobody points at any more.
+    hover(h, false, el);
+    h.layout.refreshPresentation(h.host()); h.settle();
+    assert.equal(h.host().dataset.jeGenreBound, undefined);
+  });
+}
+
+/** Six cards with their tags drawn, on a clock of the test's own. */
+let rowClock = 0;
+function rowOfCards(t) {
+  const timers = handTimers(), ids = [1, 2, 3, 4, 5, 6].map(n => String(n).repeat(32));
+  const h = setup(t, { html: ids.map(id => card(id)).join(''), settings: { genreTagsEnabled: true }, globals: timers.globals });
+  // The tests of this file share one page: a clock that went back would leave it scrolling since the test before.
+  let now = rowClock += 100000;
+  h.window.performance.now = () => now;
+  const cards = Array.from(h.document.querySelectorAll('.card')), hostOf = el => el.querySelector('.je-tag-host');
+  for (const el of cards) for (const [, r] of h.renderers) if (r.isEnabled() && r.renderFromServerCache) r.renderFromServerCache(hostOf(el), entry(), el.dataset.id);
+  h.settle();
+  // Reading a box or a style of a card is what makes the browser lay the page out between two frames.
+  let reads = 0;
+  for (const [owner, name] of [[h.window.Element.prototype, 'getBoundingClientRect'], [h.window, 'getComputedStyle']]) {
+    const read = owner[name]; owner[name] = function (...args) { reads++; return read.apply(this, args); };
+  }
+  return { h, cards, hostOf, reads: () => reads, waiting: () => timers.pending(100), live: () => cards.filter(el => hostOf(el).dataset.jeLive).map(el => cards.indexOf(el)),
+    move() { h.document.dispatchEvent(new h.window.Event('pointermove')); },
+    scroll() { now += 16; h.document.dispatchEvent(new h.window.Event('scroll')); },
+    /** `ms` pass with the pointer (or focus) where it is. */
+    stay(ms = 100) { now += ms; timers.due(100); },
+    /** The pointer goes to a card (null: to none), or, still, has the card brought to it by a scroll. */
+    to(el, still = false) {
+      const from = cards.find(other => other.matches(':hover'));
+      if (from) { hover(h, false, from); pointer(h, 'pointerout', from.querySelector('.cardImageContainer'), el ?? h.document.body); }
+      if (el) { hover(h, true, el); pointer(h, 'pointerover', el.querySelector('.cardImageContainer'), from ?? h.document.body); }
+      if (!still) h.document.dispatchEvent(new h.window.Event('pointermove')); // after pointerover, as browsers send them
+    } };
+}
+
+test('cards the pointer only crosses are neither laid out nor measured; the one it stays on is revealed', async t => {
+  const { h, cards, hostOf, reads, live, waiting, move, stay, to } = rowOfCards(t);
+  // However slowly: each is under the moving pointer for longer than a card it rests on has to be.
+  for (const el of cards.slice(0, 5)) { to(el); stay(90); move(); stay(60); }
+  assert.deepEqual({ reads: reads(), live: live(), waiting: waiting() }, { reads: 0, live: [], waiting: 1 });
+  // Moving about on the card puts it off, but not for good.
+  for (let ms = 150; ms < 600; ms += 50) { move(); cards[4].querySelector('.cardOverlayContainer').dispatchEvent(new h.window.Event('pointerover', { bubbles: true })); stay(50); }
+  assert.deepEqual({ live: live(), waiting: waiting() }, { live: [4], waiting: 0 });
+  assert.equal(hostOf(cards[4]).dataset.jeGenreBound, '1');
+  // Gone from the card, or the card from the page, by then: nothing to reveal.
+  const before = reads();
+  to(cards[0]); to(null); stay();
+  to(cards[1]); cards[1].remove(); stay();
+  assert.equal(reads(), before);
+});
+
+test('cards a scroll carries past a still pointer wait for the page to rest, one after the other', async t => {
+  const { cards, reads, live, waiting, scroll, stay, to } = rowOfCards(t);
+  // A slow scroll: every card stays longer than a pointed-at one has to.
+  for (const el of cards.slice(0, 3)) { scroll(); to(el, true); stay(); stay(); assert.equal(waiting(), 1); }
+  assert.deepEqual({ reads: reads(), live: live() }, { reads: 0, live: [] });
+  stay();
+  assert.deepEqual(live(), [2]);
+});
+
+test('a finger that begins to scroll on a card does not reveal it, though the card still counts as hovered; a tap does', async t => {
+  const { h, cards, reads, live, waiting, stay, to } = rowOfCards(t);
+  to(cards[0]); h.document.dispatchEvent(new h.window.Event('pointercancel'));
+  for (let i = 0; i < 4; i++) stay();
+  assert.deepEqual({ reads: reads(), live: live(), waiting: waiting() }, { reads: 0, live: [], waiting: 0 });
+  to(cards[1]); stay();
+  assert.deepEqual(live(), [1]);
+});
+
+test('a tapped card is not laid out and measured while its page is being left; one that stays is revealed after all', async t => {
+  const { h, cards, reads, live, waiting, stay, to } = rowOfCards(t);
+  const open = id => h.window.history.pushState(null, '', `#/details?id=${id}`);
+  // The page of the film shows after 400 ms: the card is not there any more.
+  to(cards[0]); open('a');
+  for (let i = 0; i < 4; i++) stay();
+  hover(h, false, cards[0]);
+  for (let i = 0; i < 14; i++) stay();
+  assert.deepEqual({ reads: reads(), live: live(), waiting: waiting() }, { reads: 0, live: [], waiting: 0 });
+  // An address that changes without another page.
+  to(cards[1]); open('b');
+  for (let i = 0; i < 14; i++) stay();
+  assert.deepEqual({ reads: reads(), live: live() }, { reads: 0, live: [] });
+  stay();
+  assert.deepEqual(live(), [1]);
+});
+
+test('a page where something else never stops scrolling still reveals the card the pointer rests on', async t => {
+  const { cards, live, scroll, stay, to } = rowOfCards(t);
+  to(cards[0]);
+  for (let ms = 0; ms < 600; ms += 100) { scroll(); stay(84); }
+  assert.deepEqual(live(), [0]);
 });
 
 test('tags arriving on a card the pointer is already on are laid out positioned at once', async t => {
@@ -405,6 +513,7 @@ test('the stylesheet lays a flow card out as grid items with the same insets, an
   const FLOW = '.je-tag-host[data-je-flow]:not([data-je-live])';
   const SLOT = `${FLOW} > .je-tag-slot`;
   const RISING = `${SLOT}:is([data-je-slot="bl"], [data-je-slot="br"])`;
+  const GROUP = ':where([data-je-group])'; // (what the browser looks the rule up by: tag-styles-indexed.test.mjs)
   const rule = selector => {
     const at = css.indexOf(`${selector} {`);
     assert.notEqual(at, -1, `rule for ${selector}`);
@@ -423,11 +532,11 @@ test('the stylesheet lays a flow card out as grid items with the same insets, an
   assert.match(rule(`${SLOT}[data-je-slot="bl"]`), /justify-items: start;/);
   assert.match(rule(`${SLOT}[data-je-slot="br"]`), /justify-items: end;/);
   // (with the child's whole-pixel nudge, 0 until the controller sets one)
-  assert.match(rule(`${RISING} > *`), /margin-top: calc\(calc\(4px \* var\(--je-tag-scale, 1\) \* var\(--je-tag-gap, 1\)\) \+ var\(--je-snap-y, 0px\)\);/);
-  for (let n = 1; n <= 12; n++) assert.ok(css.includes(`${RISING} > :nth-child(${n}) { grid-row: ${13 - n}; }`), `child ${n} from the bottom`);
+  assert.match(rule(`${RISING} > ${GROUP}`), /margin-top: calc\(calc\(4px \* var\(--je-tag-scale, 1\) \* var\(--je-tag-gap, 1\)\) \+ var\(--je-snap-y, 0px\)\);/);
+  for (let n = 1; n <= 12; n++) assert.ok(css.includes(`${RISING} > :nth-child(${n})${GROUP} { grid-row: ${13 - n}; }`), `child ${n} from the bottom`);
   // A grid item's percentage height is its row's: the containers' limit is restated against the host.
-  assert.match(rule(`${RISING} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)`), /max-height: 90cqh;/);
-  assert.match(css, /@media \(max-width: 480px\) \{\s*\.je-tag-host\[data-je-flow\]:not\(\[data-je-live\]\)[^{]*> :is\(\.quality-overlay-container, \.genre-overlay-container\) \{ max-height: 85cqh; \}/);
+  assert.match(rule(`${RISING} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${GROUP}`), /max-height: 90cqh;/);
+  assert.match(css, /@media \(max-width: 480px\) \{\s*\.je-tag-host\[data-je-flow\]:not\(\[data-je-live\]\)[^{]*> :is\(\.quality-overlay-container, \.genre-overlay-container\):where\(\[data-je-group\]\) \{ max-height: 85cqh; \}/);
   // Bands and the caption's poster stack.
   assert.match(rule(`${SLOT}[data-je-slot="top"]`), /align-self: start;/);
   assert.match(rule(`${SLOT}[data-je-slot="bottom"]`), /align-self: end;/);
@@ -436,9 +545,9 @@ test('the stylesheet lays a flow card out as grid items with the same insets, an
   assert.match(rule(`${FLOW} .genre-tag`), /position: static;/);
   assert.match(rule(`${FLOW} .genre-tag > .genre-text`), /display: none;/);
   assert.match(rule('.je-tag-host.je-tag-host[data-je-live="in"] .genre-tag > .genre-text'), /opacity: 0;/);
-  assert.match(rule(`${FLOW} :is(.quality-overlay-container, .language-overlay-container)`), /overflow: clip;/);
+  assert.match(rule(`${FLOW} :is(.quality-overlay-container, .language-overlay-container)${GROUP}`), /overflow: clip;/);
   // A legacy card keeps its unmultiplied gap, as its slots always had.
-  assert.ok(css.includes('.je-tag-host[data-je-legacy][data-je-flow]:not([data-je-live]) > .je-tag-slot:is([data-je-slot="bl"], [data-je-slot="br"]) > * { margin-top: calc(4px + var(--je-snap-y, 0px));}'));
+  assert.ok(css.includes('.je-tag-host[data-je-legacy][data-je-flow]:not([data-je-live]) > .je-tag-slot:is([data-je-slot="bl"], [data-je-slot="br"]) > :where([data-je-group]) { margin-top: calc(4px + var(--je-snap-y, 0px));}'));
 });
 
 /** The real pipeline's start-up, keeping the stylesheets it injects. */
@@ -746,6 +855,72 @@ test('a slot whose image is still loading is not asked about: empty boxes are th
   assert.equal(plain.flow(), '1', 'a failed image has settled too');
 });
 
+/** How many load and error listeners the card's host carries. */
+function imageListeners(h) {
+  const host = h.host(), active = new Set();
+  const { addEventListener: add, removeEventListener: remove } = host;
+  const own = type => type === 'load' || type === 'error';
+  host.addEventListener = function (type, fn, ...rest) { if (own(type)) active.add(fn).add(type); return add.call(this, type, fn, ...rest); };
+  host.removeEventListener = function (type, fn, ...rest) { if (own(type)) { active.delete(fn); active.delete(type); } return remove.call(this, type, fn, ...rest); };
+  return () => active.size;
+}
+/** Draws a flag that has not loaded on the card, and lets the card ask about its layout. */
+function drawLoadingFlag(h) {
+  h.layout.commitGroup(h.host(), 'language', h.flags(false));
+  const flag = h.host().querySelector('img.language-flag');
+  h.loading.add(flag);
+  h.layout.syncFlowOf(h.host());
+  assert.equal(h.flow(), undefined, 'waiting for the flag');
+  return flag;
+}
+
+test('a loading image the fit left out holds nothing up: it has no box, and a lazy one not shown may never load', t => {
+  const h = setup(t);
+  const flag = drawLoadingFlag(h);
+  flag.setAttribute('data-je-overflow', '');
+  h.layout.syncFlowOf(h.host());
+  assert.equal(h.flow(), '1');
+});
+
+test('a card host taken over by another title while a flag was loading waits for the new title\'s flag', t => {
+  const h = setup(t), listeners = imageListeners(h);
+  drawLoadingFlag(h);
+  assert.ok(listeners() > 0);
+  h.document.querySelector('.card').dataset.id = OTHER;
+  const flag = drawLoadingFlag(h);
+  h.loading.clear();
+  flag.dispatchEvent(new h.window.Event('load'));
+  assert.equal(h.flow(), '1', 'decided again for the title it shows now');
+  assert.equal(listeners(), 0, 'and nothing of either title listens on');
+});
+
+test('clearing a card ends its wait for images', t => {
+  const h = setup(t), listeners = imageListeners(h);
+  drawLoadingFlag(h);
+  h.layout.clearCard(h.host());
+  assert.equal(listeners(), 0);
+});
+
+test('an image that has settled is not waited for again, though a loaded SVG may have no size', t => {
+  // (No image has a size in jsdom: each looks like such an SVG once it is complete.)
+  const h = setup(t), listeners = imageListeners(h);
+  const settle = flag => { h.loading.delete(flag); flag.dispatchEvent(new h.window.Event('load')); };
+  settle(drawLoadingFlag(h));
+  assert.equal(listeners(), 0);
+  const first = h.host().querySelector('img.language-flag');
+  const wrap = h.document.createElement('div');
+  wrap.className = 'logo-overlay-container';
+  wrap.innerHTML = '<span class="je-logo-chip"><img alt="" src="http://jellyfin.test/logo.svg"></span>';
+  h.layout.commitGroup(h.host(), 'logos', wrap);
+  const logo = h.host().querySelector('.je-logo-chip img');
+  h.loading.add(logo);
+  h.layout.syncFlowOf(h.host()); h.settle();
+  assert.ok(first.isConnected);
+  assert.ok(listeners() > 0, 'waiting for the logo');
+  settle(logo);
+  assert.equal(listeners(), 0, 'the flag had settled before');
+});
+
 test('a card that cannot be measured stays positioned until one of its kind can', t => {
   const h = setup(t, { html: card() + card(OTHER) });
   const [hidden, shown] = hostsOf(h);
@@ -794,6 +969,44 @@ test('the idle pass takes a slice of the cards at a time, and leaves the rest to
   assert.equal(idle(50), 30);
   assert.equal(idles.length, 0, 'and nothing more is asked for once every card has had its turn');
   assert.equal(h.layout.idleStats().waiting, 0);
+});
+
+/** Something on the page scrolls while `scrolling()` says so, and timers run by hand; the page is shared, so both go back afterwards. */
+function scrollingPage(t, h, scrolling) {
+  const { ui } = h.JE.core, was = ui.isScrolling, timeout = h.window.setTimeout, timers = [];
+  t.after(() => { ui.isScrolling = was; h.window.setTimeout = timeout; });
+  ui.isScrolling = scrolling;
+  h.window.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+  return timers;
+}
+
+test('while the page is scrolling the idle pass leaves it alone, and it has its turn once the scroll is over', t => {
+  const { h, idles, idle, inFlow, clock } = idlePage(t, 12);
+  let scrolling = true;
+  const timers = scrollingPage(t, h, () => scrolling);
+  idle(50);
+  for (let i = 0; i < 10 && idles.length; i++) idle(50);
+  assert.equal(inFlow(), 0, 'no card is measured or laid out anew under the moving finger');
+  assert.equal(idles.length, 0, 'and it does not ask in every idle period whether the scroll is over');
+  /** The wait is over: the pass is asked for again, and one idle period comes. */
+  const wait = () => { assert.equal(timers.length, 1); const { fn, ms } = timers.shift(); assert.ok(ms >= 200, `${ms} ms`); clock.now += ms; fn(); assert.equal(idles.length, 1); return idle(50); };
+  assert.equal(wait(), 0, 'the scroll goes on');
+  scrolling = false;
+  wait();
+  for (let i = 0; i < 20 && idles.length; i++) idle(50);
+  assert.equal(inFlow(), 12, 'every card has had its turn');
+  assert.equal(timers.length, 0);
+});
+
+test('beside something that never stops scrolling the idle pass runs all the same', t => {
+  const { h, idles, idle, inFlow, clock } = idlePage(t, 6);
+  const timers = scrollingPage(t, h, () => true);
+  idle(50); idle(50);
+  let waited = 0;
+  while (timers.length && waited < 30_000) { const { fn, ms } = timers.shift(); waited += ms; clock.now += ms; fn(); idle(50); }
+  assert.ok(waited > 1000 && waited <= 10_000, `it waited ${waited} ms`);
+  for (let i = 0; i < 20 && idles.length; i++) idle(50);
+  assert.equal(inFlow(), 6);
 });
 
 test('a slice fits what the idle period has left, and takes two cards at least', t => {

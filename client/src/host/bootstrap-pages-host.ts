@@ -1,5 +1,6 @@
 import type { BookmarkDocumentResponse, BootstrapResponse, RevisionedSettingsResponse } from '../contracts/generated';
 import type { ComponentGroupLoader, LoaderCore, LoaderHelpers } from './component-groups-host';
+import type { Live } from '../core/live';
 
 export type JsonRecord = Record<string, unknown>;
 export type TranslationParams = Record<string, unknown>;
@@ -15,7 +16,21 @@ export interface LoaderClient {
     accessToken?(): unknown;
     serverId?: unknown;
     _serverInfo?: { Id?: unknown };
+    _currentUser?: unknown;
 }
+
+/**
+ * Jellyfin 12's client keeps the first `getCurrentUser` answer for as long as the tab is open and no longer hears that the
+ * account changed. Dropping it makes the next call ask the server, for Jellyfin itself too. False when nothing was kept.
+ */
+export function forgetHostUser(api: LoaderClient): boolean {
+    if (!api._currentUser) return false;
+    api._currentUser = null;
+    return true;
+}
+
+/** Whether a settings page that Jellyfin has dropped since left changes waiting for Apply (host/admin-config-host.ts keepChanges). */
+export const settingsWait = (): boolean => !!(window as Window & { jeKeptChanges?: object | null }).jeKeptChanges;
 
 /** Exactly what js/contracts/bootstrap.js publishes; verified before use. */
 export interface BootstrapValidator {
@@ -28,6 +43,8 @@ export interface LoaderSession {
     getEpoch(): number;
     isCurrent(epoch: number): boolean;
     onUserChange(name: string, callback: () => void): unknown;
+    /** Absent in copies of the scripts from before it. */
+    booted?(): void;
 }
 
 /** Settings the loader reads; every other field belongs to the settings feature. */
@@ -76,7 +93,7 @@ type FeatureInitializer = 'initializePluginRevisions' | 'initializeEnhancedScrip
     | 'initializeLogoTags' | 'initializePeopleTags' | 'initializeOsdRating' | 'initializePlaybackRatingBadge'
     | 'initializeHiddenContent' | 'initializeColoredRatings' | 'initializeThemeSelector' | 'initializeActivityIcons'
     | 'initializePluginIcons' | 'initializeDownloadsPage' | 'initializeCalendarPage' | 'initializeHiddenContentPage'
-    | 'initializeSplashScreen' | 'hideSplashScreen';
+    | 'initializeSplashScreen' | 'hideSplashScreen' | 'initializeLoginImage' | 'stopLoginImage';
 
 /**
  * The live namespace plugin.js creates. Later scripts extend it; the loader
@@ -88,34 +105,50 @@ export interface LoaderNamespace extends Partial<Record<FeatureInitializer, Hook
     userConfig: UserConfigView;
     translations: Translations;
     translationsLang?: string;
+    /** Jellyfin's language when `translations` was loaded: several share en.json. */
+    translationsFor?: string;
     translationsFromEnglish?: ReadonlySet<string> | null;
     pluginVersion: string;
     cdn: LocalCdn;
     icon(name?: string): string;
     IconName: Record<string, string>;
-    state: { activeShortcuts: object; removeContext: unknown; pauseScreenClickTimer: unknown };
+    state: { activeShortcuts: object; removeContext: unknown };
     _cacheManager: CacheManager;
     escapeHtml(value: unknown): string;
     t: Translate;
     loadSettings(): LoaderSettings;
+    /** Put these settings (without: the loaded ones, with the administrator's defaults of now) under what was changed here and is not saved yet. */
+    adoptSettings?(document?: { settings: JsonRecord; settingsRevision: string }): ReadonlySet<string>;
     initializeShortcuts(): void;
-    saveUserSettings(fileName: string): Promise<void>;
+    saveUserSettings(fileName: string, ...more: unknown[]): Promise<void>;
     toCamelCase: (value: unknown) => unknown;
     toPascalCase: (value: unknown) => unknown;
     takePrefetched(name: string, maxAgeMs?: number): unknown;
     hasCustomTabs?: boolean;
+    /** The server's answer whether the signed-in user may read active-streams/sessions; false without one. */
+    activeStreamsAllowed: boolean;
     currentSettings?: LoaderSettings;
     session?: LoaderSession;
     initialized?: boolean;
-    loadTranslations?(): Promise<Translations>;
+    /** `prefetch` loads the strings of a session the host is about to restore; the next call takes them if it is that one. */
+    loadTranslations?: { (): Promise<Translations>; prefetch?(host: LoaderClient): void };
     themer?: { init?(): void };
     tagPipeline?: { initialize?(): void };
     spoilerBlur?: { init?(): void };
     activeStreams?: { initialize?(): void };
+    /** There once it has gone over the page. */
+    hiddenContent?: object;
     jellyseerrIssueReporter?: { initialize?(): void };
     loader?: ComponentGroupLoader;
+    discoveryEntry?: { isSectionPage?(): boolean };
     helpers?: LoaderHelpers;
-    nativeTabs?: { register?(id: string, title: string, render: (panel: HTMLElement) => void, icon?: string): void };
+    nativeTabs?: { register?(id: string, title: string, render: (panel: HTMLElement) => void, icon?: string, prepare?: (opened: boolean) => void): void; unregister?(id: string): void };
+    /** How the page follows a change (docs/rewrite/live.md). */
+    live?: Live;
+    /** features/settings/inheritance.ts: settings that follow the administrator until the user sets them. */
+    inheritedSettingKeys?: readonly string[];
+    isSettingInherited?(settings: object, key: string): boolean;
+    setSettingInherited?(settings: object, key: string, inherit: boolean): boolean;
 }
 
 /** (The bundle globals are host/component-groups-host.ts's.) */
@@ -139,6 +172,9 @@ export function client(): LoaderClient {
     if (!api) throw new Error('Jellyfin ApiClient is not available');
     return api;
 }
+/** What the server has at `path`. */
+export const read = (path: string, api: LoaderClient = client(), dataType: 'json' | 'text' = 'json'): Promise<unknown> =>
+    api.ajax({ type: 'GET', url: api.getUrl(path), dataType });
 
 /** The validator global is untrusted until all three parsers are present. */
 export function readBootstrapValidator(): BootstrapValidator | null {
@@ -152,7 +188,7 @@ export function readBootstrapValidator(): BootstrapValidator | null {
 // ---- Standalone Plugin Pages ------------------------------------------------
 
 export type ActivityFacade = {
-    injectStyles(): void; renderForCustomTab(host: HTMLElement): Promise<void> | void; stopPolling?(): void;
+    injectStyles(): void; renderForCustomTab(host: HTMLElement, again?: boolean): Promise<void> | void; stopPolling?(): void;
 };
 // Step C4: the three page facades below are declared here, structurally (host/ may not import features/), with the
 // signatures of their owners' types: features/calendar/types.ts CalendarFacade, features/downloads/types.ts
@@ -161,13 +197,13 @@ export type CalendarPageFacade = {
     injectStyles(): void; loadSettings(): void; renderPage(target?: HTMLElement): void; refresh(): Promise<void>;
     handleEventClick(event: Event): void;
 };
-export type CatchUpFacade = { injectStyles(): void; renderPage(container?: HTMLElement): void };
+export type CatchUpFacade = { injectStyles(): void; renderPage(container?: HTMLElement): void; leave?(): void };
 /** features/media-tags/leaving-soon/leaving-soon-page.ts LeavingSoonPage (upstream da0ea773), the members the page reads. */
 export type LeavingSoonFacade = { injectStyles(): void; renderForCustomTab(host: HTMLElement): void; stopPolling(): void };
 /** The members of the downloads page state (`State`) the page script reads and writes. */
 export interface DownloadsPageState { pageVisible: boolean; _customTabMode?: boolean; _pluginPageVisible?: boolean }
 export type DownloadsPageFacade = { injectStyles(): void; renderPage(target?: HTMLElement): void; refresh(): Promise<void> }
-    & { startPolling?(): void; stopPolling?(): void; _state?: DownloadsPageState }
+    & { beginVisit?(): void; startPolling?(): void; stopPolling?(): void; _state?: DownloadsPageState }
     & { _pluginPageVisible?: boolean };
 export type HiddenContentPageFacade = { injectStyles?(): void; renderPage?(target?: HTMLElement): void };
 export type RecommendationsPageFacade = { renderForCustomTab(element: HTMLElement | null): void };
@@ -175,7 +211,9 @@ export type RecommendationsPageFacade = { renderForCustomTab(element: HTMLElemen
 /** What the eight page scripts may read; each facade stays owned by its feature. */
 export interface PagesBridge {
     userConfig?: object;
-    pluginConfig?: { DownloadsPagePollingEnabled?: boolean; DownloadsPollIntervalSeconds?: number };
+    pluginConfig?: JsonRecord & { DownloadsPagePollingEnabled?: boolean; DownloadsPollIntervalSeconds?: number };
+    /** The scripts come with their page and can meet a tab from before an update, which has no `kept`. */
+    live?: Omit<Live, 'kept'> & Partial<Pick<Live, 'kept'>>;
     activityPage?: ActivityFacade;
     bookmarks?: object;
     calendarPage?: CalendarPageFacade;

@@ -5,11 +5,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
 
-// (Here discovery-filter-utils.js bundles the sections' parts, discovery-address.js's included: see its header.)
+// (Here discovery-filter-utils.js bundles the sections' parts, upstream's separate scripts: see its header.)
 const DISCOVERY = ['jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', ...DISCOVERY];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
 const ORIGIN = 'http://jellyfin.test';
 const API = '/JellyfinEnhanced';
 const LIST_PAGE = '<div class="page libraryPage" id="list"><div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div></div>';
@@ -338,4 +338,17 @@ test("a saved profile chosen in a section sets its type, order and filters, its 
   assert.equal(section.querySelector('.jellyseerr-discovery-filter .emby-tab-button-active').dataset.mode, 'movies');
   assert.equal(section.querySelector('.itemsContainer').classList.contains('filter-movies'), true);
   assert.deepEqual(h.said(section), ['Score from 7']);
+});
+
+test("a content rating as any country writes it survives the address: a slash, an accent, another script; markup and separators don't", t => {
+  const h = setup(t, { hash: '#/list?genreId=1' });
+  const { filtersOfHash, filterPairs } = h.JE.discoveryAddress;
+  for (const rating of ['M/12', 'U/A 13+', 'Från 7 år', 'Genel İzleyici (Kitlesi)', 'Restricted Screening', 'น 13+', 'PG-13']) {
+    const picked = [{ id: `movie:PT:${rating}`, name: rating }, { id: `tv:PT:${rating}`, name: rating }];
+    const pairs = filterPairs({ mode: 'mixed', selection: { rating: picked }, sort: '' }, false);
+    assert.deepEqual(plain(filtersOfHash(`#/list?genreId=1&${pairs.join('&')}`).selection.rating), picked, rating);
+  }
+  for (const rating of ['<b>', 'a|b', 'a:b', 'x'.repeat(41), 'a\u0000b', '']) {
+    assert.equal(filtersOfHash(`#/list?genreId=1&jeRating=movie:PT:${encodeURIComponent(rating)}`).selection.rating, undefined, JSON.stringify(rating));
+  }
 });

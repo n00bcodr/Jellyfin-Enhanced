@@ -52,6 +52,33 @@ public class IntegrationWatchProvidersTests
         Assert.Equal(expected ? 1 : 0, WatchProvidersBatch.ExtractFlatrate(json, "US")!.Count);
     }
 
+    // A body has every region of the world, 5 to 20 KB for each of the hundred titles a page asks about.
+    [Fact]
+    public void ABodyIsReadOnceForEachRegionWhileTheAnswerIsKept()
+    {
+        static string Body(string name) => JsonSerializer.Serialize(new { results = new { US = new { flatrate = new[] { new { provider_id = 7, provider_name = name, logo_path = "/a.png" } } } } });
+        var kept = new TmdbResponseCache.TmdbResponse(200, Body("Before"), "\"1\"");
+        var first = WatchProvidersBatch.FlatrateOf(kept, "US");
+        Assert.Equal("Before", Assert.Single(first!).ProviderName);
+        Assert.Same(first, WatchProvidersBatch.FlatrateOf(kept, "US"));
+        Assert.Empty(WatchProvidersBatch.FlatrateOf(kept, "AU")!);
+
+        // The next answer of TMDB is another one, also when nothing else tells them apart.
+        Assert.Equal("After", Assert.Single(WatchProvidersBatch.FlatrateOf(kept with { Content = Body("After") }, "US")!).ProviderName);
+        Assert.Same(first, WatchProvidersBatch.FlatrateOf(kept, "US"));
+        Assert.Null(WatchProvidersBatch.FlatrateOf(kept with { Content = "{" }, "US"));
+    }
+
+    [Fact]
+    public void APersonIsReadOnceWhileTheAnswerIsKept()
+    {
+        var kept = new TmdbResponseCache.TmdbResponse(200, """{"birthday":"1980-02-03","deathday":null,"place_of_birth":"Bergen","biography":"long"}""", "\"1\"");
+        var person = TmdbPersonData.Of(kept);
+        Assert.Equal(new TmdbPersonData(new DateTime(1980, 2, 3), null, "Bergen"), person);
+        Assert.Same(person, TmdbPersonData.Of(kept));
+        Assert.Equal(new TmdbPersonData(null, null, null), TmdbPersonData.Of(kept with { Content = """{"birthday":"unknown"}""" }));
+    }
+
     [Fact]
     public void ExtractSeerrFlatrateReadsTheRequestedRegionOnly()
     {

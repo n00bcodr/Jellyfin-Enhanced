@@ -9,7 +9,7 @@ import { createProject, explain, ratchet, readBaseline } from './lib.mjs';
 export function assertRatchet(t, guard, violations) {
   const { regressions, improvements } = ratchet(violations, readBaseline(guard.name));
   for (const line of improvements) t.diagnostic(`${guard.name}: fewer violations than recorded, lower the baseline (node tests/frontend/guards/record.mjs): ${line}`);
-  assert.deepEqual(regressions, [], `${guard.name}: new violations (fix the code; never raise ${guard.name}-baseline.json)\n  `
+  assert.deepEqual(regressions, [], `${guard.name}: new violations (fix the code; never raise ${guard.name}-baseline.json)${guard.instead ? `\n  ${guard.instead}` : ''}\n  `
     + `${regressions.join('\n  ')}\n  at:\n  ${explain(violations, regressions).join('\n  ')}`);
 }
 

@@ -1,18 +1,20 @@
+using System.Security.Claims;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Users;
+using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Newtonsoft.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 
 namespace JE.Tests.Features.Admin;
 
-[Collection("Plugin singleton")]
 public class CoreMaintenanceTests
 {
     private sealed class Fixture : IDisposable
@@ -45,6 +47,40 @@ public class CoreMaintenanceTests
         private static UserPolicy Clone(UserPolicy policy) => JsonConvert.DeserializeObject<UserPolicy>(JsonConvert.SerializeObject(policy))!;
         public MaintenanceModeService Reopen() => new(Users.Object, Sessions.Object, Core.Paths.Object, Core.Logger);
         public void Dispose() => Core.Dispose();
+    }
+
+    [Fact]
+    public void TheListOfUsersComesFromOneQueryWithoutReadingTheirPermissionsAndPreferences()
+    {
+        using var core = new CoreFixture();
+        var database = new Calendar.IntegrationCalendarTests.CalendarDatabase();
+        User Make(string name, bool admin = false, bool image = false)
+        {
+            var user = new User(name, "default", "default") { Id = Guid.NewGuid() };
+            user.AddDefaultPermissions();
+            user.SetPermission(PermissionKind.IsAdministrator, admin);
+            if (image) user.ProfileImage = new Jellyfin.Database.Implementations.Entities.ImageInfo("/avatar.png");
+            return user;
+        }
+        User zoe = Make("Zoe"), alice = Make("alice", image: true), admin = Make("admin", admin: true);
+        using (var db = database.CreateDbContext())
+        {
+            db.Users.AddRange(zoe, admin, alice);
+            db.SaveChanges();
+        }
+        var manager = new Mock<IUserManager>();
+        manager.Setup(m => m.GetUserById(admin.Id)).Returns(admin);
+        var controller = (JeAdminController)ApiAssetTests.Controller(typeof(JeAdminController), core, manager.Object, database);
+        static ClaimsPrincipal SignedIn(User user, string role) => new(new ClaimsIdentity([new Claim("Jellyfin-UserId", user.Id.ToString("N")), new Claim(ClaimTypes.Role, role)], "test"));
+        string Json(IActionResult result) => System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(result).Value);
+
+        controller.ControllerContext.HttpContext.User = SignedIn(zoe, "User");
+        Assert.IsType<ForbidResult>(controller.GetMaintenanceModeUsers());
+
+        controller.ControllerContext.HttpContext.User = SignedIn(admin, "Administrator");
+        Assert.Equal($$"""[{"Id":"{{alice.Id}}","Username":"alice","HasImage":true},{"Id":"{{zoe.Id}}","Username":"Zoe","HasImage":false}]""", Json(controller.GetMaintenanceModeUsers()));
+        // Jellyfin's own list reads every permission and preference of every user: seconds on a server with 200.
+        manager.Verify(m => m.GetUsers(), Times.Never);
     }
 
     [Theory]
@@ -358,7 +394,7 @@ public class CoreMaintenanceTests
         Assert.False(reopened.GetStatus().IsActive);
         Assert.False(reopened.GetStatus().IsActive);
         await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.EnableAsync("", 0, "both", null));
-        await reopened.DisableAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.DisableAsync());
         await reopened.ExpireIfDueAsync();
         Assert.False(f.Policies[f.Alice.Id].IsDisabled);
         Assert.Equal(content, File.ReadAllText(StatePath(f)));
@@ -385,6 +421,28 @@ public class CoreMaintenanceTests
         File.WriteAllText(StatePath(f), JsonConvert.SerializeObject(new MaintenanceState { IsActive = true, Message = "readable again", Action = "none" }));
         Assert.True(reopened.GetStatus().IsActive);
         Assert.Equal("readable again", reopened.GetStatus().Message);
+    }
+
+    // The server starts with wrong rights on the folder, and they are repaired while it runs.
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task WhoIsLockedIsStillKnownAfterAStartWithAFolderThatDoesNotOpen()
+    {
+        if (ClosedFolder.OpensAnyway) return;
+        using var f = new Fixture();
+        await f.Service.EnableAsync("", 0, "both", null);
+        MaintenanceModeService reopened;
+        using (new ClosedFolder(f.Core.ConfigRoot))
+        {
+            reopened = f.Reopen();
+            Assert.False(reopened.GetStatus().IsActive);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.EnableAsync("", 0, "both", null));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.DisableAsync());
+        }
+
+        Assert.True(reopened.GetStatus().IsActive);
+        await reopened.DisableAsync();
+        Assert.False(f.Policies[f.Alice.Id].IsDisabled);
     }
 
     [Fact]
@@ -594,6 +652,109 @@ public class CoreMaintenanceTests
         Assert.Equal([second.ToString()], service.GetStatus().AccountDisabledUserIds);
     }
 
+    // The first read of the state after a start can overlap an enable. What it read before the enable must not
+    // replace what the enable saved: the next save would lose the list of users to restore.
+    [Fact]
+    public async Task AFirstReadThatOverlapsAnEnableDoesNotForgetWhomToRestore()
+    {
+        using var f = new Fixture();
+        using var held = new HeldRead(StatePath(f));
+        var early = Task.Run(() => f.Service.GetStatus());
+        await held.Opened();
+        var enable = Until.OnThread(() => f.Service.EnableAsync("maintenance", 0, "both", null).Wait(Until.Hang), out var enabling);
+        Until.BlockedOrEnded(enabling);
+        held.Finish(JsonConvert.SerializeObject(new MaintenanceState()));
+        Assert.False((await early).IsActive);
+        Assert.True(await enable);
+
+        Assert.True(f.Policies[f.Alice.Id].IsDisabled);
+        Assert.True(f.Service.GetStatus().IsActive);
+        await f.Service.DisableAsync();
+        Assert.False(f.Policies[f.Alice.Id].IsDisabled);
+        Assert.True(f.Policies[f.Alice.Id].EnableRemoteAccess);
+    }
+
+    // Jellyfin returns detached users, so the list read before the loop does not follow what an administrator
+    // saves while earlier users are being disabled.
+    [Fact]
+    public async Task EnableKeepsPolicyChangesMadeWhileEarlierUsersAreDisabled()
+    {
+        using var f = new Fixture();
+        var promoted = new User("promoted", "default", "default") { Id = Guid.NewGuid() };
+        var deleted = new User("deleted", "default", "default") { Id = Guid.NewGuid() };
+        var edited = new User("edited", "default", "default") { Id = Guid.NewGuid() };
+        foreach (var user in new[] { promoted, deleted, edited })
+        {
+            f.Policies[user.Id] = new UserPolicy { EnableRemoteAccess = true, MaxParentalRating = 18 };
+            f.Users.Setup(x => x.GetUserById(user.Id)).Returns(user);
+            f.Users.Setup(x => x.GetUserDto(user, It.IsAny<string>())).Returns(new UserDto { Id = user.Id, Policy = f.Policies[user.Id] });
+        }
+        f.Users.Setup(x => x.GetUsers()).Returns(new[] { f.Alice, promoted, deleted, edited });
+        f.Users.Setup(x => x.UpdatePolicyAsync(f.Alice.Id, It.IsAny<UserPolicy>())).Returns<Guid, UserPolicy>((id, policy) =>
+        {
+            f.Policies[id] = policy;
+            var administrator = new User("promoted", "default", "default") { Id = promoted.Id };
+            administrator.SetPermission(PermissionKind.IsAdministrator, true);
+            f.Users.Setup(x => x.GetUserById(promoted.Id)).Returns(administrator);
+            f.Users.Setup(x => x.GetUserById(deleted.Id)).Returns((User?)null);
+            var saved = new User("edited", "default", "default") { Id = edited.Id };
+            f.Users.Setup(x => x.GetUserById(edited.Id)).Returns(saved);
+            f.Users.Setup(x => x.GetUserDto(saved, It.IsAny<string>())).Returns(new UserDto { Id = edited.Id, Policy = new UserPolicy { EnableRemoteAccess = true, MaxParentalRating = 10 } });
+            return Task.CompletedTask;
+        });
+
+        await f.Service.EnableAsync("maintenance", 0, "disable_accounts", null);
+
+        Assert.True(f.Policies[edited.Id].IsDisabled);
+        Assert.Equal(10, f.Policies[edited.Id].MaxParentalRating);
+        f.Users.Verify(x => x.UpdatePolicyAsync(promoted.Id, It.IsAny<UserPolicy>()), Times.Never);
+        f.Users.Verify(x => x.UpdatePolicyAsync(deleted.Id, It.IsAny<UserPolicy>()), Times.Never);
+        Assert.Equal(new[] { f.Alice.Id.ToString(), edited.Id.ToString() }.Order(), f.Service.GetStatus().AccountDisabledUserIds.Order());
+    }
+
+    /// <summary>A window that has run out, whose restore of Alice waits and then fails; counts the restore attempts.</summary>
+    private static (MaintenanceModeService Service, TaskCompletionSource Fail, Func<int> Attempts) ExpiredWindowWithFailingRestore(Fixture f)
+    {
+        f.Service.EnableScheduledAsync("expired", "", "disable_accounts", [f.Alice.Id.ToString()], DateTime.UtcNow.AddHours(-1)).Wait(Until.Hang);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        f.Users.Setup(x => x.UpdatePolicyAsync(f.Alice.Id, It.IsAny<UserPolicy>())).Returns<Guid, UserPolicy>(async (_, _) =>
+        {
+            Interlocked.Increment(ref attempts);
+            await fail.Task;
+            throw new IOException("policy store unavailable");
+        });
+        return (new MaintenanceModeService(f.Users.Object, f.Sessions.Object, f.Core.Paths.Object, f.Core.Logger, new Clock()), fail, () => Volatile.Read(ref attempts));
+    }
+
+    // Callers that all saw the window expire queue behind the first. One immediate retry is intended after a first
+    // failure; the others must wait like the schedule tick, or a burst pushes the next retry out to an hour.
+    [Fact]
+    public async Task OverlappingExpiryChecksKeepTheRestoreBackoff()
+    {
+        using var f = new Fixture();
+        var (service, fail, attempts) = ExpiredWindowWithFailingRestore(f);
+        var checks = Enumerable.Range(0, 6).Select(_ => service.ExpireIfDueAsync()).ToArray();
+        fail.SetResult();
+        await Task.WhenAll(checks);
+        Assert.Equal(2, attempts());
+        // An administrator who ends maintenance does not wait.
+        await service.DisableAsync();
+        Assert.Equal(3, attempts());
+    }
+
+    [Fact]
+    public async Task ABurstOfStatusReadsStartsOneExpiry()
+    {
+        using var f = new Fixture();
+        var (service, fail, attempts) = ExpiredWindowWithFailingRestore(f);
+        for (var i = 0; i < 6; i++) Assert.False(service.GetStatus().IsActive);
+        await Until.True(() => attempts() == 1, "the restore the expiry starts");
+        fail.SetResult();
+        await service.DisableAsync();
+        Assert.Equal(2, attempts());
+    }
+
     private static void StorePoliciesNormally(Fixture f, Guid id)
         => f.Users.Setup(x => x.UpdatePolicyAsync(id, It.IsAny<UserPolicy>()))
             .Callback<Guid, UserPolicy>((user, policy) => f.Policies[user] = JsonConvert.DeserializeObject<UserPolicy>(JsonConvert.SerializeObject(policy))!)
@@ -613,7 +774,7 @@ public class CoreMaintenanceTests
     public void OvernightWindowIncludesStartAndExcludesEnd(int hour, int minute, bool active, int startDay)
     {
         var now = new DateTime(2026, 10, 5, hour, minute, 0);
-        var result = MaintenanceScheduleService.CurrentWindow(TimeSpan.FromHours(22), TimeSpan.FromHours(6), now);
+        var result = MaintenanceScheduleService.CurrentWindow(TimeSpan.FromHours(22), TimeSpan.FromHours(6), now, TimeZoneInfo.Utc);
         Assert.Equal(active, result.HasValue);
         if (active)
         {
@@ -629,12 +790,70 @@ public class CoreMaintenanceTests
     {
         // 08:00-10:00 lasts two hours; it must not run on into the next morning.
         var now = new DateTime(2026, 10, 5, hour, minute, 0);
-        var result = MaintenanceScheduleService.CurrentWindow(TimeSpan.FromHours(8), TimeSpan.FromHours(10), now);
+        var result = MaintenanceScheduleService.CurrentWindow(TimeSpan.FromHours(8), TimeSpan.FromHours(10), now, TimeZoneInfo.Utc);
         Assert.Equal(active, result.HasValue);
         if (active)
         {
             Assert.Equal(now.Date.AddHours(8), result!.Value.Start);
             Assert.Equal(now.Date.AddHours(10), result.Value.End);
+        }
+    }
+
+    // The scheduled window of each minute of a night, as the server's clock shows it.
+    private static List<(DateTime Now, DateTime Start, DateTime End)> Night(string start, string end, DateTime firstUtc, string city = "Europe/Berlin")
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(city);
+        Assert.True(MaintenanceScheduleService.TryParseWindow(start, end, out var from, out var to));
+        return Enumerable.Range(0, 12 * 60).Select(minute => firstUtc.AddMinutes(minute))
+            .Select(now => (Now: now, Window: MaintenanceScheduleService.CurrentWindow(from, to, now, zone))).Where(minute => minute.Window != null)
+            .Select(minute => (minute.Now, minute.Window!.Value.Start, minute.Window.Value.End)).ToList();
+    }
+
+    // On 25 October 2026 Berlin's clocks go from 03:00 back to 02:00 (01:00 UTC): the hour before comes twice.
+    [Theory]
+    [InlineData("02:15", "02:45", 0, 15, 30)]
+    [InlineData("01:00", "02:30", 23, 0, 90)]
+    [InlineData("02:30", "03:30", 0, 30, 120)]
+    [InlineData("23:00", "06:00", 21, 0, 480)]
+    public void AWindowOpensOnceInTheNightTheClockGoesBack(string start, string end, int hourUtc, int minuteUtc, int minutes)
+    {
+        var night = Night(start, end, new DateTime(2026, 10, 24, 20, 0, 0, DateTimeKind.Utc));
+        Assert.Equal((hourUtc, minuteUtc), (night[0].Now.Hour, night[0].Now.Minute));
+        // One stretch without a gap: nobody is let in and thrown out again.
+        Assert.Equal(minutes, night.Count);
+        Assert.Equal(TimeSpan.FromMinutes(minutes - 1), night[^1].Now - night[0].Now);
+        Assert.Single(night.Select(minute => minute.Start).Distinct());
+        Assert.All(night, minute => Assert.Equal(night[^1].Now.AddMinutes(1), minute.End));
+    }
+
+    // On 29 March 2026 they go from 02:00 on to 03:00 (01:00 UTC): the time people are told must be the time it ends.
+    [Theory]
+    [InlineData("01:00", "02:30", 60)]
+    [InlineData("02:30", "04:00", 60)]
+    [InlineData("23:00", "06:00", 360)]
+    public void TheEndOfAWindowIsToldRightInTheNightTheClockGoesForward(string start, string end, int minutes)
+    {
+        var night = Night(start, end, new DateTime(2026, 3, 28, 20, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(minutes, night.Count);
+        Assert.All(night, minute => Assert.Equal(night[^1].Now.AddMinutes(1), minute.End));
+    }
+
+    // Their time zones call the winter, or the month of fasting, the exception, and not the summer.
+    [Theory]
+    [InlineData("Europe/Dublin", 90)] // 01:00 jumps to 02:00
+    [InlineData("Africa/Casablanca", 60)] // 02:00 jumps to 03:00
+    public void AWindowOpensOnceWhereWinterTimeIsTheException(string city, int minutesWhereItJumps)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(city);
+        var changes = Enumerable.Range(1, 365 * 24 - 1).Select(hour => new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(hour))
+            .Where(hour => zone.GetUtcOffset(hour) != zone.GetUtcOffset(hour.AddHours(-1))).ToList();
+        Assert.True(changes.Count > 1); // Two, or three where the zone data knows that Morocco ends its summer time in 2026.
+        foreach (var change in changes)
+        {
+            var night = Night("01:30", "03:30", change.AddHours(-6), city);
+            Assert.Equal(zone.GetUtcOffset(change) > zone.GetUtcOffset(change.AddHours(-1)) ? minutesWhereItJumps : 180, night.Count);
+            Assert.Equal(TimeSpan.FromMinutes(night.Count - 1), night[^1].Now - night[0].Now);
+            Assert.All(night, minute => Assert.Equal((night[0].Now, night[^1].Now.AddMinutes(1)), (minute.Start, minute.End)));
         }
     }
 

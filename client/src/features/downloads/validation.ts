@@ -1,3 +1,4 @@
+import { parseHttpUrl } from '../../core/http-url';
 import type { Item, Issue, Media, Links, LinkEntry } from './types';
 export function record(v:unknown):v is Record<string,unknown>{return typeof v==='object' && v!==null && !Array.isArray(v);}
 export function response(v:unknown):Record<string,unknown>{if(!record(v))throw new Error('Invalid downloads response');return v;}
@@ -35,7 +36,7 @@ tmdbId:number(r.tmdbId),
 tvdbId:number(r.tvdbId),
 episodeCount:number(r.episodeCount),
 importedCount:number(r.importedCount),
-id:id(r.id),instanceId:id(r.instanceId),isOrphaned:boolean(r.isOrphaned),canRemove:boolean(r.canRemove)};});}
+id:id(r.id),instanceId:id(r.instanceId),is4k:boolean(r.is4k),isOrphaned:boolean(r.isOrphaned),isComingSoon:boolean(r.isComingSoon),canRemove:boolean(r.canRemove),untitled:boolean(r.untitled)};});}
 export function readMedia(v:unknown,depth=0):Media {const r=response(v);return {id:number(r.id),tmdbId:number(r.tmdbId),
 title:text(r.title),
 name:text(r.name),
@@ -49,21 +50,21 @@ release_date:text(r.release_date),
 firstAirDate:text(r.firstAirDate),
 first_air_date:text(r.first_air_date),
 mediaType:text(r.mediaType),
-jellyfinMediaId:text(r.jellyfinMediaId),
-jellyfinMediaId4k:text(r.jellyfinMediaId4k),
+jellyfinMediaId:r.jellyfinMediaIdHidden===true?undefined:text(r.jellyfinMediaId),
+jellyfinMediaId4k:r.jellyfinMediaId4kHidden===true?undefined:text(r.jellyfinMediaId4k),
 jellyfinMediaId4K:text(r.jellyfinMediaId4K),
 mediaInfo:r.mediaInfo!=null&&depth<2?readMedia(r.mediaInfo,depth+1):undefined,
 mediaInfo4k:r.mediaInfo4k!=null&&depth<2?readMedia(r.mediaInfo4k,depth+1):undefined,
 mediaInfo4K:r.mediaInfo4K!=null&&depth<2?readMedia(r.mediaInfo4K,depth+1):undefined,
 };}
-export function readIssues(v:unknown):Issue[]{if(v==null)return [];if(!Array.isArray(v))throw new Error('Invalid issues');return v.map((x:unknown)=>{const r=response(x);const user=r.createdBy==null?{}:response(r.createdBy);return {id:id(r.id),media:r.media==null?undefined:readMedia(r.media),mediaType:text(r.mediaType),type:text(r.type),tmdbId:number(r.tmdbId),issueType:number(r.issueType),problemType:number(r.problemType),status:id(r.status),createdAt:text(r.createdAt),message:text(r.message),createdBy:{jellyfinUsername:text(user.jellyfinUsername),displayName:text(user.displayName),username:text(user.username),email:text(user.email),avatar:text(user.avatar)},comments:Array.isArray(r.comments)?r.comments.map((c:unknown)=>({message:text(response(c).message)})):[]};});}
+/** Seerr's list of issues. Without one the answer is a failure, not "no issues". */
+export function readIssues(v:unknown):Issue[]{if(!Array.isArray(v))throw new Error('Invalid issues');return v.map((x:unknown)=>{const r=response(x);const user=r.createdBy==null?{}:response(r.createdBy);return {id:id(r.id),media:r.media==null?undefined:readMedia(r.media),mediaType:text(r.mediaType),type:text(r.type),tmdbId:number(r.tmdbId),issueType:number(r.issueType),problemType:number(r.problemType),status:id(r.status),createdAt:text(r.createdAt),message:text(r.message),createdBy:{jellyfinUsername:text(user.jellyfinUsername),displayName:text(user.displayName),username:text(user.username),email:text(user.email),avatar:text(user.avatar)},comments:Array.isArray(r.comments)?r.comments.map((c:unknown)=>({message:text(response(c).message)})):[]};});}
 export function readLinks(v:unknown):Links {const r=response(v);const result:Links={};for(const key of ['movies','series'] as const){if(r[key]==null)continue;const entries=response(r[key]);const out:Record<string,LinkEntry>={};for(const [id,v] of Object.entries(entries)){const entry=response(v);out[id]={matches:Array.isArray(entry.matches)?entry.matches.map((m:unknown)=>{const r=response(m);return {urlMappings:text(r.urlMappings)||'',instanceUrl:text(r.instanceUrl)||'',titleSlug:text(r.titleSlug)||''};}):[]};}result[key]=out;}return result;}
 export function pages(v:unknown):number {const n=number(v);return n===undefined?1:Math.max(1,Math.floor(n));}
 
 /** Upstream navigation targets must remain HTTP(S); escaping alone cannot reject executable schemes. */
 export function safeUrl(value:string,base:string):string {
- if(!value)return '';
- try {const url=new URL(value,base);return url.protocol==='http:'||url.protocol==='https:'?url.href:'';}catch{return '';}
+ return (value&&parseHttpUrl(value,base)?.href)||'';
 }
 
 /** Append a provider route without losing reverse-proxy prefixes or duplicating separators. */

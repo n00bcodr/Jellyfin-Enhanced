@@ -28,6 +28,24 @@ export function externalLink(helpers: { createExternalLink?: ExternalLinkFactory
     return anchor;
 }
 
+/** Takes links in the row of external links away, each with the space before it. */
+export function removeLinks(selector: string, within: ParentNode = document): void {
+    within.querySelectorAll(selector).forEach(link => {
+        if (link.previousSibling?.nodeType === Node.TEXT_NODE) link.previousSibling.remove();
+        link.remove();
+    });
+}
+/** Puts new links where the ones before them are, which go; at the end of the row when there are none. */
+export function placeLinks(row: Element, selector: string, links: DocumentFragment): void {
+    const first = row.querySelector(selector), space = first?.previousSibling;
+    // The features look again after every change of the page.
+    if (!first && !links.hasChildNodes()) return;
+    const spot = document.createComment('');
+    row.insertBefore(spot, space?.nodeType === Node.TEXT_NODE ? space : first);
+    removeLinks(selector, row);
+    spot.replaceWith(links);
+}
+
 /** Jellyfin's tag list route for a tag (prefix included). */
 export function tagListRoute(tag: string, serverId: string): string {
     return `list.html?type=tag&tag=${encodeURIComponent(tag)}&serverId=${serverId}`;

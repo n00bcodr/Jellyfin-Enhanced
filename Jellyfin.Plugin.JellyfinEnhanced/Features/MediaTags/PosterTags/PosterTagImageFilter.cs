@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
@@ -16,8 +14,10 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Media;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
@@ -37,16 +37,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
     //         only (never IP or cookie); user's native tags on; token MAC valid
     //         for (user, item, CURRENT settings digest, pixel version); item
     //         visible to the user (GetItemById<BaseItem>(id, user)) and a card
-    //         type. Strong = the token pins the CURRENT tag data hash; weak
-    //         tokens get their conditional headers held back so Jellyfin can't
-    //         answer 304 for a composite that may have changed.
+    //         type. Strong = the token pins everything drawn: the CURRENT tag
+    //         data hash, and no status badge (that one changes with time under
+    //         the same URL). Any other request gets its conditional headers
+    //         held back so Jellyfin can't answer 304 for a composite that may
+    //         have changed.
     //   post  304 => keep (strong only reaches here). Base bytes from
     //         PhysicalFileResult (Jellyfin) or FileContentResult (Spoiler
     //         Guard). Compose via PosterTagComposer (cache + coalescing).
     //
     // Caching: strong => private, max-age=1y, immutable, ETag "{tag}";
     // weak => private, max-age=3600, ETag "jec-…" with MVC's own If-None-Match
-    // handling; any failure on a -jet URL => original + no-store, with the
+    // handling; with a status badge => as weak (private too: the tags are what
+    // this user may see), but max-age only to the end of
+    // the five minutes the badge holds for (the ETag names what was drawn, the
+    // badge included); any failure on a -jet URL => original + no-store, with the
     // client's validators dropped so Jellyfin can't 304-confirm an old
     // composite the client still holds for that URL, so a transient fallback
     // is never pinned (or kept) under the personalised URL. Spoiler
@@ -77,8 +82,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             "GetItemImage2",
         };
 
-        private static readonly TimeSpan WarnInterval = TimeSpan.FromHours(1);
-        private static readonly ConcurrentDictionary<string, DateTime> WarnedAt = new();
+        private static readonly BoundedMap<string, bool> Warned = new(256, TimeSpan.FromHours(1));
 
         private readonly RequestIdentityService _identity;
         private readonly PosterTagSettingsProvider _settings;
@@ -119,7 +123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         }
 
         // Strong: the token pins the tag data in Snapshot (which is then what gets
-        // drawn). SpoilerScoped: the token was minted under Spoiler Guard, or the
+        // drawn) and no status is shown. SpoilerScoped: the token was minted under Spoiler Guard, or the
         // owner is under the viewer's Spoiler Guard now; served no-store either
         // way (see the class comment).
         internal sealed record Plan(BaseItem Item, JUser User, PosterTagSettings Settings, PosterTagVariant Variant, string Tag, PosterTagDataSnapshot? Snapshot, bool Strong, bool SpoilerScoped, DateTimeOffset Instant);
@@ -172,7 +176,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 return;
             }
 
-            // Weak: the URL does not pin the tag data, so Jellyfin's own 304s
+            // Weak: the URL does not pin what is drawn, so Jellyfin's own 304s
             // (If-None-Match == tag on 12.x, If-Modified-Since on the source
             // file) could confirm a composite that has since changed. Hold the
             // validators back and answer them against our own ETag afterwards.
@@ -188,7 +192,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
 
             var executed = await next().ConfigureAwait(false);
-            if (executed.Exception != null || executed.Canceled) return;
+            if (executed.Exception != null && !executed.ExceptionHandled) return;
 
             try
             {
@@ -215,7 +219,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             http.Request.Headers.Remove(HeaderNames.IfNoneMatch);
             http.Request.Headers.Remove(HeaderNames.IfModifiedSince);
             var executed = await next().ConfigureAwait(false);
-            if (executed.Exception == null && !executed.Canceled) ApplyNoStore(http);
+            if (executed.Exception == null || executed.ExceptionHandled) ApplyNoStore(http);
         }
 
         private Plan? CreatePlan(ActionExecutingContext context, string tag, string token)
@@ -262,6 +266,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             // data under the old token's immutable response.
             var snapshot = _data.GetPinnedSnapshot(itemId, user, settings.Shows(PosterTagGroup.Status));
             var strong = !variant.IsWeak
+                && !settings.Shows(PosterTagGroup.Status)
                 && snapshot != null
                 && string.Equals(variant.DataHash, snapshot.PinnedHash, StringComparison.Ordinal);
             var spoilerScoped = (variant.Flags & PosterTagVariantFlags.SpoilerScoped) != 0 || IsGuardedNow(context.HttpContext, item, userId);
@@ -421,7 +426,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         }
 
         private static string StatusCacheControl(DateTimeOffset instant, DateTimeOffset now)
-            => "public,max-age=" + StatusMaxAge(instant, now).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            => "private, max-age=" + StatusMaxAge(instant, now).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>JPEG quality used for Spoiler Guard output (its own encoder setting).</summary>
         private const int SpoilerOutputQuality = 85;
@@ -445,15 +450,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 {
                     var contentType = NormalizeContentType(physical.ContentType);
                     if (contentType == null || !File.Exists(physical.FileName)) return null;
-                    // Jellyfin writes a resized image into its cache on the first
-                    // request for that size, and concurrent first requests each
-                    // re-encode it in place (SkiaEncoder: SKFileWStream truncates
-                    // and rewrites the same path). A reader in that window can get
-                    // a file of the right length, ending in a valid end marker,
-                    // with a zero-filled hole in the middle. Key on the settled
+                    // Jellyfin may still be writing the file (SettledFile). Key on the settled
                     // file and refuse a read that changed under us, so a composite
                     // is never drawn from (or cached for) a half-written file.
-                    var file = await WaitForSettledFileAsync(physical.FileName, cancellationToken).ConfigureAwait(false);
+                    var file = await SettledFile.WaitAsync(physical.FileName, TimeProvider.System, cancellationToken).ConfigureAwait(false);
                     var identity = "file:" + file.FullName + "|" + file.Length + "|" + file.LastWriteTimeUtc.Ticks;
                     return new BaseImageInfo(new PosterTagBaseImage(contentType, identity, () => ReadUnchangedAsync(file)), false);
                 }
@@ -468,45 +468,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
                 default:
                     return null;
-            }
-        }
-
-        private static readonly TimeSpan FileSettleTime = TimeSpan.FromMilliseconds(150);
-        private static readonly TimeSpan FileSettleMaxWait = TimeSpan.FromSeconds(3);
-
-        // Waits until the file has not been written for FileSettleTime (only
-        // freshly encoded files ever wait), so racing first requests all key the
-        // composite on the same final file identity. The total wait is measured
-        // on a monotonic clock and capped at FileSettleMaxWait whatever the file
-        // timestamps say: a future mtime (clock correction, a copy that kept
-        // its timestamp) never ages, so such a file is accepted once its length
-        // and mtime stayed the same over one settle interval instead.
-        internal static async Task<FileInfo> WaitForSettledFileAsync(string path, CancellationToken cancellationToken)
-        {
-            var started = Stopwatch.GetTimestamp();
-            var unchangedSince = started;
-            (long Length, DateTime LastWrite)? seen = null;
-            while (true)
-            {
-                var file = new FileInfo(path);
-                if (!file.Exists) throw new IOException("The image file disappeared.");
-                var now = Stopwatch.GetTimestamp();
-                if (seen != (file.Length, file.LastWriteTimeUtc))
-                {
-                    seen = (file.Length, file.LastWriteTimeUtc);
-                    unchangedSince = now;
-                }
-
-                var age = DateTime.UtcNow - file.LastWriteTimeUtc;
-                if (age >= FileSettleTime) return file;
-                if (age < TimeSpan.Zero && Stopwatch.GetElapsedTime(unchangedSince, now) >= FileSettleTime) return file;
-
-                var remaining = FileSettleMaxWait - Stopwatch.GetElapsedTime(started, now);
-                if (remaining <= TimeSpan.Zero) throw new IOException("The image file kept changing.");
-                var delay = age < TimeSpan.Zero ? FileSettleTime - Stopwatch.GetElapsedTime(unchangedSince, now) : FileSettleTime - age;
-                if (delay < TimeSpan.FromMilliseconds(20)) delay = TimeSpan.FromMilliseconds(20);
-                if (delay > remaining) delay = remaining;
-                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -621,10 +582,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
         private void WarnRateLimited(string key, string message)
         {
-            var now = DateTime.UtcNow;
-            var stored = WarnedAt.AddOrUpdate(key, now, (_, last) => (now - last) >= WarnInterval ? now : last);
-            if (stored != now) return;
-            _logger.Warning(message);
+            if (Warned.TryAdd(key, true)) _logger.Warning(message);
         }
     }
 }

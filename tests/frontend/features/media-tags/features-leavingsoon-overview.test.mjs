@@ -4,7 +4,7 @@ import { createHarness } from '../../helpers/harness.mjs';
 
 // Upstream c917329b (tests/frontend/features/features-leavingsoon-overview.test.mjs): the Leaving soon page's On hold and
 // Recently removed sections for administrators on Reclaimerr. Here the page is client/src/features/media-tags/leaving-soon,
-// shipped inside tags/tag-item-menu.js.
+// shipped as extras/leavingsoon-page.js.
 
 const A = 'a'.repeat(32);
 
@@ -46,7 +46,7 @@ function setup(t, data, overview) {
     },
   });
   t.after(() => h.close());
-  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js']) h.load(file);
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js', 'extras/leavingsoon-page.js', 'extras/leavingsoon-custom-tab.js']) h.load(file);
   const settle = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   const $ = (sel) => h.document.querySelector(sel);
   const $$ = (sel) => Array.from(h.document.querySelectorAll(sel));
@@ -88,6 +88,7 @@ test('an administrator sees what Reclaimerr holds back, why, and what it removed
   assert.equal(rows[2].querySelector('.je-ls-sub').textContent, 'The user who scheduled this deletion no longer exists');
   assert.equal(rows[2].querySelector('.je-ls-name').getAttribute('role'), 'link', 'a title this server has opens');
   assert.equal(rows[0].querySelector('.je-ls-name').getAttribute('role'), null, 'a candidate names no Jellyfin item');
+  assert.deepEqual(rows.map(row => row.querySelectorAll('.focusable').length), [0, 0, 1], 'a TV remote stops where there is something to open');
 
   const gone = Array.from(removed.querySelectorAll('.je-ls-row'));
   assert.deepEqual(gone.map(r => r.querySelector('.je-ls-chip').textContent), ['Deleted', 'Moved']);
@@ -102,7 +103,7 @@ test('a failed answer clears the sections instead of leaving an old one that loo
   await h.settle();
   assert.equal(h.$$('.je-ls-row').length > 0, true);
   answer = new Error('down');
-  h.$('[data-refresh]').click();
+  h.$('.je-page-refresh').click();
   await h.settle();
   assert.equal(h.$$('.je-ls-row').length, 0);
 });

@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, finishTransitions } = require('./helpers/tag-page.cjs');
 const s = require('./helpers/settings-surfaces.cjs');
 
 // Standing guard (improvements review, rounds 1 and 2): a revealed card's genre names stay beside their icons, inside
@@ -47,8 +47,12 @@ const collisions = (page) => page.evaluate(() => {
  * another chip on the same line, laid out by fixed CSS as the layout stylesheet places them.
  */
 async function syntheticCard(page, { slot, chip = null, names = ['Science Fiction', 'Thriller', 'Drama'], width = 240, css = '', tip = '', height = 360 }) {
-  await s.base(page);
-  await s.load(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js']);
+  if (!await page.evaluate(() => !!window.JellyfinEnhanced)) {
+    await page.setContent('<!doctype html><html><body></body></html>');
+    await page.evaluate(() => { window.JellyfinEnhanced = { core: {}, helpers: {}, internals: {}, pluginConfig: {}, currentSettings: { tagLayoutSettingsVersion: 1 }, t: (key) => key,
+      tagPipeline: { registerRenderer() {}, clearProcessed() {}, scheduleScan() {} } }; });
+    await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js']);
+  }
   await page.evaluate(({ slot, chip, names, width, css, tip, height }) => {
     const row = slot === 'tc' || slot === 'bc';
     const place = { tc: 'top:6px;left:0;right:0;justify-content:center', bc: 'bottom:6px;left:0;right:0;justify-content:center', tr: 'top:6px;right:6px', tl: 'top:6px;left:6px' }[slot];
@@ -135,13 +139,15 @@ test('names custom CSS shows inline (position: static) are never marked or moved
 for (const surface of ['hub', 'adminPage']) for (const width of [1400, 420]) {
   test(`the ${surface} preview's Hover view: genre names never cover a chip or leave their card at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
-    if (surface === 'hub') await s.hub(page, { settings: { genreTagsEnabled: true } });
-    else await s.adminPage(page, { plugin: { GenreTagsEnabled: true } });
+    if (surface === 'hub') await s.hub(page, { settings: { genreTagsEnabled: true }, painted: false });
+    else await s.adminPage(page, { plugin: { GenreTagsEnabled: true }, painted: false });
     if (surface === 'adminPage') await page.evaluate(() => window.admin.openTab('layout'));
     const toggle = page.locator(surface === 'hub' ? '#jeMthStripToggle' : '.je-ta-preview-toggle');
     if (await toggle.isVisible()) await toggle.click();
     await page.locator('.je-mtp [data-view="hover"]').first().click();
-    await page.waitForTimeout(500);
+    // The names are placed with the click; what fades in or moves is brought to its end.
+    await page.evaluate(() => window.JellyfinEnhanced.core.tagLayout.flushFit());
+    await finishTransitions(page);
     const bounded = await page.$$eval('.je-mtp-card .je-tag-host .genre-text', (els) => els.filter((el) => el.dataset.jeGenreFit).length);
     expect(bounded).toBeGreaterThan(0);
     expect(await collisions(page)).toEqual([]);

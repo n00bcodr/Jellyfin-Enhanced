@@ -3,11 +3,19 @@
 (() => {
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
-    const shared = core.core?.featureContext;
-    if (typeof shared !== "function") {
+    const shared2 = core.core?.featureContext;
+    if (typeof shared2 !== "function") {
       throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
-    return shared(feature, core, slots);
+    return shared2(feature, core, slots);
+  }
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
   // client/src/features/seerr/host-details.ts
@@ -16,12 +24,17 @@
     if (!host.JellyfinEnhanced) throw new Error("Seerr details loaded before Jellyfin Enhanced");
     return host.JellyfinEnhanced;
   }
+  function apiClient() {
+    const host = window;
+    if (!host.ApiClient) throw new Error("Jellyfin ApiClient unavailable");
+    return host.ApiClient;
+  }
   var detailsContexts = /* @__PURE__ */ new WeakMap();
   function seerrDetailsContext(JE2) {
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -46,6 +59,9 @@
   function record(value) {
     return isRecord(value) ? value : null;
   }
+  function str(value) {
+    return typeof value === "string" ? value : void 0;
+  }
   function filled(value) {
     return typeof value === "string" && value.length > 0 ? value : null;
   }
@@ -67,11 +83,27 @@
   function tmdbIdOf(details) {
     return num(details.id) ?? idText(details.id) ?? "";
   }
+  function titleOf(details, mediaType) {
+    return str(mediaType === "movie" ? details.title : details.name) ?? "";
+  }
+  function openingDetails(known, tmdbId, mediaType) {
+    if (!isRecord(known) || String(known.id) !== String(tmdbId) || !titleOf(known, mediaType)) return null;
+    const seed = {};
+    for (const key of ["id", "title", "name", "releaseDate", "firstAirDate", "jeYear", "posterPath"]) if (known[key] !== void 0) seed[key] = known[key];
+    if (isRecord(known.mediaInfo)) seed.mediaInfo = { ...known.mediaInfo };
+    return seed;
+  }
   function ownMediaInfo(details) {
     if (isRecord(details.mediaInfo)) return details.mediaInfo;
     const info = {};
     details.mediaInfo = info;
     return info;
+  }
+  function clearPhantom4k(details, available, unknown) {
+    const info = isRecord(details) ? record(details.mediaInfo) : null;
+    if (!info || info.status4k !== available) return;
+    const distinct = filled(info.jellyfinMediaId4k) && info.jellyfinMediaId4k !== info.jellyfinMediaId;
+    if (!distinct) info.status4k = unknown;
   }
   var CLIENT_FIELDS = /* @__PURE__ */ new Set(["ratings"]);
   function replaceDetails(details, fresh) {
@@ -80,6 +112,34 @@
     }
     Object.assign(details, fresh);
   }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/generated-shared/stub/client/src/features/seerr/core/status.ts
+  var shared = /* @__PURE__ */ sharedModule("features/seerr/core/status");
+  var export1 = /* @__PURE__ */ sharedExport(shared, "MEDIA");
+  var export9 = /* @__PURE__ */ sharedExport(shared, "isRequestable");
+
+  // client/src/features/seerr/core/ask.ts
+  var MEDIA_ASKED = "jellyseerr-media-asked";
 
   // client/src/features/seerr/details/moreinfo/scope.ts
   function createModalScope() {
@@ -105,7 +165,7 @@
 
   // client/src/features/seerr/details/moreinfo/focus.ts
   function focusFirstAction(modal) {
-    if (modal.querySelector(".je-phone")) return;
+    if (modal.querySelector(".je-phone, .je-tv-clip")) return;
     (modal.querySelector(".je-more-info-actions button:not([disabled])") ?? modal.querySelector(".modal-close"))?.focus();
   }
 
@@ -113,7 +173,59 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/seerr/details/moreinfo/child-dialog.ts
+  var activeChild = null;
+  function dismissChildDialog(focus) {
+    if (!activeChild) return false;
+    activeChild.dismiss(focus);
+    return true;
+  }
+  function canOpenChildDialog(JE2, internal2, modal) {
+    return !activeChild && internal2.state.currentModal === modal && !modal._isClosing && JE2.core?.ui?.isTvLayout?.() === true && !document.body.classList.contains("jellyseerr-modal-is-open");
+  }
+  function openChildDialog(JE2, { modal, panel, opener, onKey: onKey2, onDismiss }) {
+    const overlay = modal.querySelector(".modal-overlay");
+    const display = overlay?.style.display ?? "";
+    const owner = {
+      dismiss(focus = opener) {
+        if (activeChild !== owner) return;
+        activeChild = null;
+        window.removeEventListener("keydown", handleKey, true);
+        window.removeEventListener("pagehide", leave);
+        window.removeEventListener("hashchange", leave);
+        onDismiss?.();
+        panel.remove();
+        if (overlay) overlay.style.display = display;
+        if (focus?.isConnected) focus.focus({ preventScroll: focus === opener });
+        else if (focus) focusFirstAction(modal);
+      }
+    };
+    const leave = () => owner.dismiss(null);
+    const handleKey = (event) => {
+      event.stopImmediatePropagation();
+      if (!isTvBackKey(event)) {
+        onKey2(event);
+        return;
+      }
+      event.preventDefault();
+      JE2.core?.ui?.swallowTvBack?.();
+      owner.dismiss();
+    };
+    activeChild = owner;
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    if (overlay) overlay.style.display = "none";
+    modal.appendChild(panel);
+    window.addEventListener("keydown", handleKey, true);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("hashchange", leave);
+    return owner;
+  }
+  function isActivateKey(event) {
+    return event.key === "Enter" || event.key === " " || event.keyCode === 13;
   }
 
   // client/src/features/seerr/details/moreinfo/qr-code.ts
@@ -742,13 +854,6 @@
   ];
 
   // client/src/features/seerr/details/moreinfo/phone-qr.ts
-  var activeChild = null;
-  function dismissChildDialog(focus) {
-    if (!activeChild) return false;
-    if (focus === void 0) activeChild.dismiss();
-    else activeChild.dismiss(focus);
-    return true;
-  }
   var QUIET_ZONE = 4;
   function drawCode(url, label) {
     const code = qrcode(0, "M");
@@ -773,17 +878,13 @@
     return canvas;
   }
   function showPhone(JE2, internal2, modal, tile) {
-    const ui = JE2.core?.ui;
-    if (activeChild || internal2.state.currentModal !== modal || modal._isClosing || ui?.isTvLayout?.() !== true || document.body.classList.contains("jellyseerr-modal-is-open")) return;
+    if (!canOpenChildDialog(JE2, internal2, modal)) return;
     const url = tile.dataset.qr ?? "";
     const provider = internal2.phoneProvider?.(url);
     if (!provider || tile.getAttribute("aria-label") !== internal2.phoneLabel?.(provider)) return;
     const t = (key, fallback = "") => JE2.t?.(key) || fallback;
-    const overlay = modal.querySelector(".modal-overlay");
     const panel = document.createElement("section");
     panel.className = "je-phone";
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-label", provider);
     const add = (tag, text) => {
       const node = document.createElement(tag);
@@ -801,40 +902,466 @@
     add("small", new URL(url).hostname);
     const close2 = add("button", t("awards_close", "Close"));
     close2.type = "button";
-    const display = overlay?.style.display ?? "";
-    const owner = { dismiss };
-    activeChild = owner;
-    function dismiss(focus = tile) {
-      if (activeChild !== owner) return;
-      activeChild = null;
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pagehide", leave);
-      window.removeEventListener("hashchange", leave);
-      panel.remove();
-      if (overlay) overlay.style.display = display;
-      if (focus?.isConnected) focus.focus({ preventScroll: true });
-      else if (focus) focusFirstAction(modal);
+    const dialog = openChildDialog(JE2, {
+      modal,
+      panel,
+      opener: tile,
+      onKey(event) {
+        event.preventDefault();
+        if (!event.repeat && isActivateKey(event)) dialog.dismiss();
+      }
+    });
+    close2.addEventListener("click", () => dialog.dismiss());
+    close2.focus();
+  }
+
+  // client/src/features/seerr/details/domain/links.ts
+  function isYouTubeVideoId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
+  }
+
+  // client/src/features/seerr/details/moreinfo/youtube-embed.ts
+  var EMBED_ORIGIN = "https://www.youtube-nocookie.com";
+  var SANDBOX = "allow-scripts allow-same-origin";
+  var LISTEN_RETRY_MS = 250;
+  var MAX_LISTEN_ATTEMPTS = 480;
+  var SUBSCRIPTIONS = ["onStateChange", "onError", "onAutoplayBlocked"];
+  var PLAYER_STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
+  function embedUrl(videoId) {
+    const params = new URLSearchParams({ enablejsapi: "1", controls: "1", playsinline: "1", fs: "0", loop: "0" });
+    if (/^https?:/.test(location.origin)) params.set("origin", location.origin);
+    return `${EMBED_ORIGIN}/embed/${videoId}?${params.toString()}`;
+  }
+  function createFrame(videoId, title) {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", SANDBOX);
+    frame.setAttribute("allow", "autoplay; encrypted-media");
+    frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    frame.title = title;
+    frame.tabIndex = -1;
+    frame.src = embedUrl(videoId);
+    return frame;
+  }
+  function decodeMessage(data) {
+    if (typeof data !== "string") return null;
+    try {
+      return record(JSON.parse(data));
+    } catch {
+      return null;
     }
-    function leave() {
-      dismiss(null);
+  }
+  function createYouTubeEmbed(host, videoId, title, events) {
+    if (!isYouTubeVideoId(videoId)) throw new Error("Not a YouTube video id");
+    const frame = createFrame(videoId, title);
+    const playback = { state: void 0, position: void 0, duration: void 0 };
+    let answered = false;
+    let attempts = 0;
+    let retry;
+    const send = (message) => frame.contentWindow?.postMessage(JSON.stringify(message), EMBED_ORIGIN);
+    const command = (func, args = []) => send({ event: "command", func, args });
+    const listen2 = () => {
+      window.clearTimeout(retry);
+      if (answered || attempts >= MAX_LISTEN_ATTEMPTS) return;
+      attempts++;
+      send({ event: "listening" });
+      retry = window.setTimeout(listen2, LISTEN_RETRY_MS);
+    };
+    const reportState = (state2) => {
+      if (state2 === void 0) return;
+      playback.state = state2;
+      events.onState(state2);
+    };
+    const readPlayback = (info) => {
+      playback.position = num(info?.currentTime) ?? playback.position;
+      playback.duration = num(info?.duration) ?? playback.duration;
+      reportState(num(info?.playerState));
+    };
+    const onMessage = (event) => {
+      if (event.origin !== EMBED_ORIGIN || !event.source || event.source !== frame.contentWindow) return;
+      const message = decodeMessage(event.data);
+      if (!message) return;
+      if (!answered) {
+        answered = true;
+        window.clearTimeout(retry);
+        for (const name of SUBSCRIPTIONS) command("addEventListener", [name]);
+      }
+      switch (str(message.event)) {
+        case "onReady":
+          events.onReady();
+          break;
+        case "onStateChange":
+          reportState(num(message.info));
+          break;
+        case "onError":
+          events.onError(num(message.info));
+          break;
+        case "onAutoplayBlocked":
+          events.onAutoplayBlocked();
+          break;
+        case "initialDelivery":
+        case "infoDelivery":
+          readPlayback(record(message.info));
+          break;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    frame.addEventListener("load", listen2);
+    host.appendChild(frame);
+    return {
+      play: () => command("playVideo"),
+      pause: () => command("pauseVideo"),
+      playback: () => ({ ...playback }),
+      destroy() {
+        window.clearTimeout(retry);
+        window.removeEventListener("message", onMessage);
+        frame.removeEventListener("load", listen2);
+        frame.remove();
+      }
+    };
+  }
+
+  // client/src/features/seerr/details/moreinfo/trailer-end.ts
+  var SAMPLE_MS = 500;
+  var DURATION_SLACK = 0.25;
+  var EDGE = 2;
+  var STEADY_SAMPLES = 2;
+  var MAX_IDLE_SAMPLES = 6;
+  function createEndDetector() {
+    let lastState;
+    let lastPosition;
+    let referenceDuration;
+    let progress = 0;
+    let idle = 0;
+    const reset = () => {
+      lastPosition = void 0;
+      referenceDuration = void 0;
+      progress = 0;
+      idle = 0;
+    };
+    return {
+      reset,
+      sample({ state: state2, position, duration }) {
+        if (state2 === PLAYER_STATE.ENDED) return true;
+        const active = state2 === PLAYER_STATE.PLAYING || state2 === PLAYER_STATE.BUFFERING;
+        const usable = active && position !== void 0 && position >= 0 && duration !== void 0 && duration > EDGE && position <= duration + DURATION_SLACK;
+        if (!usable) {
+          reset();
+          lastState = state2;
+          return false;
+        }
+        const stable = referenceDuration !== void 0 && Math.abs(duration - referenceDuration) <= DURATION_SLACK;
+        if (stable && lastPosition !== void 0) {
+          const moved = position - lastPosition;
+          if (progress >= STEADY_SAMPLES && idle <= MAX_IDLE_SAMPLES && lastPosition >= duration - EDGE && position <= EDGE && moved < -1.5) return true;
+          if (moved < -0.05 || moved > 1.5) {
+            progress = 0;
+            idle = 0;
+          } else if (moved >= 0.05 && (state2 === PLAYER_STATE.PLAYING || lastState === PLAYER_STATE.PLAYING)) {
+            progress = Math.min(progress + 1, STEADY_SAMPLES);
+            idle = 0;
+          } else if (++idle > MAX_IDLE_SAMPLES) {
+            progress = 0;
+          }
+        } else {
+          progress = 0;
+          idle = 0;
+        }
+        lastState = state2;
+        lastPosition = position;
+        if (!stable) referenceDuration = duration;
+        return false;
+      }
+    };
+  }
+  function watchForEnd(playback, onEnd) {
+    const detector = createEndDetector();
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+    const timer = window.setInterval(() => {
+      if (stopped || !detector.sample(playback())) return;
+      stop();
+      onEnd();
+    }, SAMPLE_MS);
+    return { reset: () => detector.reset(), stop };
+  }
+
+  // client/src/features/seerr/details/moreinfo/trailer-preference.ts
+  var STORAGE_KEY = "JE_tv_clip_auto_next";
+  var MAX_REMEMBERED = 20;
+  var chosen = /* @__PURE__ */ new Map();
+  function autoNextPreference(JE2) {
+    const key = JE2.session?.userScopedKey?.(STORAGE_KEY) ?? `${STORAGE_KEY}:${apiClient().getCurrentUserId() || "anonymous"}`;
+    return {
+      get() {
+        const known = chosen.get(key);
+        if (known !== void 0) return known;
+        try {
+          return localStorage.getItem(key) !== "false";
+        } catch {
+          return true;
+        }
+      },
+      set(enabled) {
+        if (chosen.size >= MAX_REMEMBERED) chosen.clear();
+        chosen.set(key, enabled);
+        try {
+          localStorage.setItem(key, String(enabled));
+        } catch {
+        }
+      }
+    };
+  }
+
+  // client/src/features/seerr/details/moreinfo/trailer-view.ts
+  var PREVIOUS_ICON = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 5h2v14H6zm3 7 9-7v14z"/></svg>';
+  var NEXT_ICON = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM6 5l9 7-9 7z"/></svg>';
+  function button(className) {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.className = className;
+    return element;
+  }
+  function iconButton(className, label, icon) {
+    const element = button(className);
+    element.title = label;
+    element.setAttribute("aria-label", label);
+    element.innerHTML = icon;
+    return element;
+  }
+  function createTrailerView(t, withNavigation) {
+    const panel = document.createElement("section");
+    panel.className = "je-tv-clip";
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    const screen = document.createElement("div");
+    screen.className = "je-clip-screen";
+    const controls = document.createElement("div");
+    controls.className = "je-clip-controls";
+    const play = button("je-clip-play");
+    const close2 = button("je-clip-close");
+    close2.textContent = t("awards_close") || "Close";
+    let navigation = null;
+    if (withNavigation) {
+      const previous = iconButton("je-clip-prev", t("tv_clip_previous"), PREVIOUS_ICON);
+      const next = iconButton("je-clip-next", t("tv_clip_next"), NEXT_ICON);
+      const autoNext = document.createElement("input");
+      autoNext.type = "checkbox";
+      const label = document.createElement("label");
+      label.append(autoNext, document.createTextNode(t("tv_clip_auto_next")));
+      controls.append(previous, play, next, label, close2);
+      navigation = { previous, next, autoNext };
+    } else {
+      controls.append(play, close2);
     }
-    function onKey(event) {
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      if (isTvBackKey(event)) {
-        ui?.swallowTvBack?.();
-        dismiss();
-      } else if (!event.repeat && (event.key === "Enter" || event.key === " " || event.keyCode === 13)) {
-        dismiss();
+    panel.append(status, screen, controls);
+    const focused = () => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement && controls.contains(active) ? active : null;
+    };
+    const view = {
+      panel,
+      screen,
+      play,
+      close: close2,
+      navigation,
+      setTitle: (title) => panel.setAttribute("aria-label", title),
+      setStatus: (text) => {
+        status.textContent = text;
+      },
+      setPlaying: (playing) => {
+        play.textContent = t(playing ? "tv_clip_pause" : "tv_clip_play");
+      },
+      setPosition(first, last) {
+        if (!navigation) return;
+        const active = focused();
+        navigation.previous.disabled = first;
+        navigation.next.disabled = last;
+        if (active === navigation.previous && first || active === navigation.next && last) close2.focus();
+      },
+      leaveScreen() {
+        if (screen.contains(document.activeElement)) close2.focus();
+      },
+      moveFocus(step) {
+        const items = Array.from(controls.querySelectorAll("button:not(:disabled), input:not(:disabled)"));
+        const active = focused();
+        const from = active ? items.indexOf(active) : -1;
+        const to = from < 0 ? step > 0 ? 0 : items.length - 1 : (from + step + items.length) % items.length;
+        items[to]?.focus();
+      },
+      activateFocused: () => focused()?.click(),
+      showFailure(message, other) {
+        screen.hidden = true;
+        status.textContent = message;
+        controls.textContent = "";
+        controls.appendChild(close2);
+        close2.focus();
+        if (!other) return;
+        const action = button("je-clip-other");
+        action.textContent = other.label;
+        action.addEventListener("click", () => other.run());
+        controls.prepend(action);
+        action.focus();
+      }
+    };
+    view.setPlaying(false);
+    return view;
+  }
+
+  // client/src/features/seerr/details/moreinfo/trailer-player.ts
+  var START_TIMEOUT_MS = 15e3;
+  var MIN_WIDTH = 240;
+  var MIN_HEIGHT = 380;
+  var EMBEDDING_DENIED = [101, 150];
+  function isSomethingPlaying() {
+    return document.querySelector(".youtubePlayerContainer") !== null || Array.from(document.querySelectorAll("video, audio")).some((media) => !media.paused && !media.ended);
+  }
+  function openTrailer(JE2, internal2, modal, tile) {
+    if (!canOpenChildDialog(JE2, internal2, modal)) return;
+    const trailers = Array.from(modal.querySelectorAll("button.trailer-item")).flatMap((element) => isYouTubeVideoId(element.dataset.video) ? [{ element, videoId: element.dataset.video, title: element.title || "YouTube" }] : []);
+    let index = trailers.findIndex((trailer) => trailer.element === tile);
+    if (index < 0) return;
+    const t = (key) => JE2.t?.(key) ?? "";
+    const autoNext = autoNextPreference(JE2);
+    const view = createTrailerView(t, trailers.length > 1);
+    let player = null;
+    let endWatch = null;
+    let startTimer;
+    let blurTimer;
+    let started = false;
+    let playing = false;
+    let completed = false;
+    let closed = false;
+    const stop = () => {
+      window.clearTimeout(startTimer);
+      endWatch?.stop();
+      endWatch = null;
+      player?.destroy();
+      player = null;
+    };
+    const close2 = () => {
+      closed = true;
+      window.clearTimeout(blurTimer);
+      window.removeEventListener("blur", reclaimFocus);
+      stop();
+    };
+    const fail = (key) => {
+      if (closed) return;
+      close2();
+      const other = trailers.find((_, at) => at !== index);
+      view.showFailure(t(key), other ? { label: t("tv_clip_other"), run: () => dialog.dismiss(other.element) } : null);
+    };
+    const expectStart = () => {
+      window.clearTimeout(startTimer);
+      startTimer = window.setTimeout(() => fail("tv_clip_unavailable"), START_TIMEOUT_MS);
+    };
+    const settle = (isPlaying, status = "") => {
+      window.clearTimeout(startTimer);
+      playing = isPlaying;
+      view.play.disabled = false;
+      view.setStatus(status);
+      view.setPlaying(playing);
+    };
+    const play = () => {
+      expectStart();
+      player?.play();
+    };
+    const finish = () => {
+      completed = true;
+      stop();
+      settle(false);
+      if (view.navigation?.autoNext.checked && index + 1 < trailers.length) show(index + 1);
+    };
+    function onReady() {
+      const current = player;
+      if (!current) return;
+      endWatch ?? (endWatch = watchForEnd(current.playback, finish));
+      if (started) return;
+      if (isSomethingPlaying()) {
+        fail("tv_clip_busy");
+        return;
+      }
+      started = true;
+      view.play.disabled = false;
+      play();
+    }
+    function onState(state2) {
+      if (state2 === PLAYER_STATE.ENDED) {
+        finish();
+      } else if (state2 === PLAYER_STATE.PLAYING) {
+        started = true;
+        settle(true);
+      } else if (state2 === PLAYER_STATE.PAUSED) {
+        endWatch?.reset();
+        settle(false);
       }
     }
-    close2.addEventListener("click", () => dismiss());
-    if (overlay) overlay.style.display = "none";
-    modal.appendChild(panel);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pagehide", leave);
-    window.addEventListener("hashchange", leave);
-    close2.focus();
+    function show(to) {
+      const trailer = trailers[to];
+      if (closed || !trailer) return;
+      stop();
+      index = to;
+      started = playing = completed = false;
+      if (document.activeElement === view.play) view.close.focus();
+      view.play.disabled = true;
+      view.setTitle(trailer.title);
+      view.setStatus(t("tv_clip_loading"));
+      view.setPlaying(false);
+      view.setPosition(to === 0, to === trailers.length - 1);
+      if (isSomethingPlaying()) {
+        fail("tv_clip_busy");
+        return;
+      }
+      if (window.innerWidth < MIN_WIDTH || window.innerHeight < MIN_HEIGHT) {
+        fail("tv_clip_unavailable");
+        return;
+      }
+      expectStart();
+      player = createYouTubeEmbed(view.screen, trailer.videoId, trailer.title, {
+        onReady,
+        onState,
+        onError: (code) => fail(EMBEDDING_DENIED.includes(code) ? "tv_clip_denied" : "tv_clip_unavailable"),
+        onAutoplayBlocked: () => settle(false, t("tv_clip_blocked"))
+      });
+    }
+    function reclaimFocus() {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(view.leaveScreen, 0);
+    }
+    function onKey2(event) {
+      const key = event.key;
+      if (isActivateKey(event)) {
+        event.preventDefault();
+        if (!event.repeat) view.activateFocused();
+      } else if (key === "Tab" || typeof key === "string" && key.startsWith("Arrow")) {
+        event.preventDefault();
+        view.moveFocus(key === "Tab" && event.shiftKey || key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1);
+      }
+    }
+    view.play.addEventListener("click", () => {
+      if (completed) {
+        show(index);
+      } else if (playing) {
+        endWatch?.reset();
+        player?.pause();
+      } else {
+        play();
+      }
+    });
+    view.close.addEventListener("click", () => dialog.dismiss());
+    if (view.navigation) {
+      const { previous, next, autoNext: checkbox } = view.navigation;
+      previous.addEventListener("click", () => show(index - 1));
+      next.addEventListener("click", () => show(index + 1));
+      checkbox.checked = autoNext.get();
+      checkbox.addEventListener("change", () => autoNext.set(checkbox.checked));
+    }
+    const dialog = openChildDialog(JE2, { modal, panel: view.panel, opener: tile, onKey: onKey2, onDismiss: close2 });
+    window.addEventListener("blur", reclaimFocus);
+    view.close.focus();
+    show(index);
   }
 
   // client/src/features/seerr/details/moreinfo/init-entry.ts
@@ -846,68 +1373,83 @@
   var FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
   var DIALOG_OPEN_CLASS = "jellyseerr-modal-is-open";
   var EXIT_MS = 300;
-  var LOAD_FAILED = "Failed to load media information";
+  var sayFailed = (error) => sibling(internal, "showError")(JE.t?.("jellyseerr_modal_load_failed") ?? "", error);
   var openGeneration = 0;
   var historyEntryActive = false;
-  var popPending = false;
   var HISTORY_KEY = "jeMoreInfo";
   var historyToken = "";
+  var shown = null;
+  var isGuarded = (data) => data.jeSpoilerGuard === true;
   var restoreFocus = null;
+  var isTitle = (value) => isRecord(value) && value.id != null;
   var dialogOpen = () => document.body.classList.contains(DIALOG_OPEN_CLASS);
   var keyOf = (event) => "key" in event ? event.key : void 0;
-  async function open(tmdbId, rawType) {
+  function askDetails(tmdbId, mediaType) {
+    const withRequests = mediaType === "movie" ? JE.jellyseerrAPI?.requestsFromNow?.() : void 0;
+    return { answer: sibling(internal, "fetchMediaDetails")(tmdbId, mediaType), now: (answer) => withRequests && isRecord(answer) ? withRequests([answer])[0] : answer };
+  }
+  async function open(tmdbId, rawType, known) {
     dismissChildDialog(null);
+    pressOnce();
     const generation = ++openGeneration;
     if (!state.currentModal || state.currentModal._isClosing) restoreFocus = JE.core?.ui?.rememberFocus?.() ?? null;
     const mediaType = parseMediaType(rawType);
     if (!mediaType) {
       console.warn(`${logPrefix} Unknown media type ${rawType} for TMDB ID ${tmdbId}`);
-      sibling(internal, "showError")(LOAD_FAILED);
+      sayFailed();
       return;
     }
+    let opening = null;
+    const failed = (error) => {
+      if (opening && isLive(state, opening)) dismissModal();
+      sayFailed(error);
+    };
     try {
-      const data = await sibling(internal, "fetchMediaDetails")(tmdbId, mediaType);
+      const { answer, now } = askDetails(tmdbId, mediaType);
+      const region = JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled ? JE.jellyseerrAPI?.getStreamingRegion?.() : void 0;
+      const seed = openingDetails(known, tmdbId, mediaType);
+      if (seed) opening = showModal(seed, mediaType, true);
+      const [read] = await Promise.all([answer, region]);
       if (generation !== openGeneration) return;
-      if (JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled) {
-        await JE.jellyseerrAPI?.getStreamingRegion?.();
-        if (generation !== openGeneration) return;
-      }
-      if (!isRecord(data)) {
-        sibling(internal, "showError")(LOAD_FAILED);
+      const fresh = now(read);
+      if (!isTitle(fresh)) {
+        failed();
         return;
       }
-      const modal = showModal(data, mediaType);
-      if (mediaType === "tv" && Array.isArray(data.seasons) && data.seasons.some((season) => isRecord(season) && Number(season.episodeCount) > 0 && (!season.airDate || !season.posterPath))) {
-        void sibling(internal, "backfillSeasonMetadata")(tmdbId, data);
-      }
+      const data = seed ?? fresh;
+      if (seed) replaceDetails(seed, fresh);
+      const modal = showModal(data, mediaType, false, opening);
+      backfillSeasons(data, mediaType);
+      const guarded = isGuarded(data);
       sibling(internal, "fetchRatings")(tmdbId, mediaType, data, modal._scope?.signal).then((ratings) => {
-        if (!isLive(state, modal)) return;
+        if (!isLive(state, modal) || shown?.guarded !== guarded) return;
         if (String(modal.dataset.tmdbId) !== String(data.id) || modal.dataset.mediaType !== mediaType) return;
-        data.ratings = ratings;
-        const mount = modal.querySelector('[data-mount="ratings"]');
-        if (mount) mount.innerHTML = sibling(internal, "buildRatingLogos")(ratings, data, mediaType, tmdbId) || "";
-        const facts = modal.querySelector(".je-more-info-media-facts");
-        if (facts && ratings && internal.buildMediaFacts) facts.outerHTML = internal.buildMediaFacts(data, mediaType, tmdbId);
+        sibling(internal, "placeRatings")(modal, data, mediaType, ratings);
       }).catch((error) => console.error(`${logPrefix} Failed to fetch ratings for TMDB ID ${tmdbId}:`, error));
     } catch (error) {
       if (generation !== openGeneration) return;
       console.error("Error opening more info modal:", error);
-      sibling(internal, "showError")(LOAD_FAILED);
+      failed(error);
     }
   }
-  async function refreshModalData(data, mediaType, modal, button) {
+  function backfillSeasons(data, mediaType) {
+    if (mediaType === "tv" && Array.isArray(data.seasons) && data.seasons.some((season) => isRecord(season) && Number(season.episodeCount) > 0 && (!season.airDate || !season.posterPath))) {
+      void sibling(internal, "backfillSeasonMetadata")(tmdbIdOf(data), data);
+    }
+  }
+  async function refreshModalData(data, mediaType, modal, button2) {
     if (!isLive(state, modal)) return;
     const idle = () => {
-      button.classList.remove("loading");
-      button.disabled = false;
+      button2.classList.remove("loading");
+      button2.disabled = false;
     };
     try {
-      button.classList.add("loading");
-      button.disabled = true;
-      const fresh = await sibling(internal, "fetchMediaDetails")(tmdbIdOf(data), mediaType);
+      button2.classList.add("loading");
+      button2.disabled = true;
+      const { answer, now } = askDetails(tmdbIdOf(data), mediaType), fresh = now(await answer);
       if (!isLive(state, modal)) return;
-      if (!isRecord(fresh)) {
-        sibling(internal, "showError")("Failed to refresh media information");
+      if (!isTitle(fresh)) {
+        sayFailed();
         idle();
         return;
       }
@@ -918,27 +1460,29 @@
     } catch (error) {
       if (!isLive(state, modal)) return;
       console.error("Error refreshing modal data:", error);
-      sibling(internal, "showError")("Failed to refresh modal data");
+      sayFailed(error);
       idle();
     }
   }
   function refreshAfterRequest(data, mediaType, modal) {
-    const markRequested = () => {
+    const markRequested = (is4k) => {
       const info = ownMediaInfo(data);
-      info.status = info.status || 2;
+      const copy = is4k ? "status4k" : "status";
+      if (export9(num(info[copy]))) info[copy] = export1.PENDING;
     };
     return async (event) => {
       const detail = detailOf(event);
       if (!detail?.tmdbId || String(detail.tmdbId) !== String(data.id)) return;
       if (mediaType === "movie" && (detail.mediaType !== "movie" || (modal._scope?.requests ?? 0) > 0)) return;
+      const unsure = detail.step === "unsure";
       try {
-        const fresh = await sibling(internal, "fetchMediaDetails")(tmdbIdOf(data), mediaType);
+        const { answer, now } = askDetails(tmdbIdOf(data), mediaType), fresh = now(await answer);
         if (!isLive(state, modal)) return;
         if (isRecord(fresh) && fresh.mediaInfo) data.mediaInfo = fresh.mediaInfo;
-        else markRequested();
+        else if (!unsure) markRequested(detail.is4k === true);
       } catch {
-        if (!isLive(state, modal)) return;
-        markRequested();
+        if (!isLive(state, modal) || unsure) return;
+        markRequested(detail.is4k === true);
       }
       sibling(internal, "renderActions")(data, mediaType, modal);
       if (mediaType === "tv") void sibling(internal, "enrichSeasonCardsWithJellyfinLinks")(data, modal);
@@ -946,11 +1490,12 @@
   }
   function wireButtons(modal, data, mediaType) {
     modal.addEventListener("click", (event) => {
-      const phone = event.target instanceof Element ? event.target.closest("button[data-qr]") : null;
-      if (!phone) return;
+      const button2 = event.target instanceof Element ? event.target.closest("button[data-qr], button.trailer-item[data-video]") : null;
+      if (!button2) return;
       event.preventDefault();
       event.stopPropagation();
-      showPhone(JE, internal, modal, phone);
+      if (button2.dataset.qr !== void 0) showPhone(JE, internal, modal, button2);
+      else openTrailer(JE, internal, modal, button2);
     });
     modal.addEventListener("click", (event) => {
       if (event.target === modal || event.target instanceof Element && event.target.classList.contains("modal-overlay")) dismissModal();
@@ -968,8 +1513,9 @@
       silent(event);
       dismissModal();
     });
-    const collectionButton = modal.querySelector(".je-collection-card-button");
-    collectionButton?.addEventListener("click", (event) => {
+    modal.addEventListener("click", (event) => {
+      const collectionButton = event.target instanceof Element ? event.target.closest(".je-collection-card-button") : null;
+      if (!collectionButton) return;
       silent(event);
       if (!isLive(state, modal)) return;
       const id = parseInt(collectionButton.dataset.collectionId ?? "", 10);
@@ -981,15 +1527,52 @@
     document.addEventListener(type, listener, capture);
     scope.onDispose(() => document.removeEventListener(type, listener, capture));
   }
-  function showModal(data, mediaType) {
-    closeCurrentModal();
+  function fillModal(modal, full, data, mediaType) {
+    const poster = modal.querySelector(".header-poster img");
+    const newPoster = full.querySelector(".header-poster img");
+    if (poster && newPoster && poster.src === newPoster.src) newPoster.replaceWith(poster);
+    for (const part of [".modal-backdrop", ".modal-content"]) {
+      const next = full.querySelector(part);
+      if (next) modal.querySelector(part)?.replaceWith(next);
+    }
+    modal.removeAttribute("aria-busy");
+    const refreshButton = modal.querySelector(".modal-refresh");
+    if (refreshButton) refreshButton.disabled = false;
+    for (const button2 of [".modal-refresh", ".modal-close"]) for (const name of ["aria-label", "title"]) {
+      const words = full.querySelector(button2)?.getAttribute(name);
+      if (words) modal.querySelector(button2)?.setAttribute(name, words);
+    }
+    nameModal(modal);
+    drawState(modal, data, mediaType);
+    if (JE.core?.ui?.isTvLayout?.() && (document.activeElement === modal || !modal.contains(document.activeElement))) focusFirstAction(modal);
+    else if (document.activeElement === document.body) modal.focus({ preventScroll: true });
+    return modal;
+  }
+  function nameModal(modal) {
+    const title = modal.querySelector(".title")?.textContent?.trim();
+    if (title) modal.setAttribute("aria-label", title);
+  }
+  function drawState(modal, data, mediaType) {
+    sibling(internal, "renderActions")(data, mediaType, modal);
+    if (mediaType === "tv") void sibling(internal, "enrichSeasonCardsWithJellyfinLinks")(data, modal);
+  }
+  function showModal(data, mediaType, opening = false, opened = null) {
     const modal = document.createElement("div");
+    const html = sibling(internal, "buildModalContent")(data, mediaType, opening);
+    modal.innerHTML = html;
+    shown = { modal: opened ?? modal, data, mediaType, html, guarded: isGuarded(data) };
+    if (opened) return fillModal(opened, modal, data, mediaType);
+    closeCurrentModal();
     const scope = createModalScope();
     modal._scope = scope;
     modal.className = "je-more-info-modal";
-    modal.innerHTML = sibling(internal, "buildModalContent")(data, mediaType);
     modal.dataset.tmdbId = String(data.id ?? "");
     modal.dataset.mediaType = mediaType;
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("data-je-own-keys", "");
+    modal.tabIndex = -1;
+    nameModal(modal);
     wireButtons(modal, data, mediaType);
     document.body.appendChild(modal);
     state.currentModal = modal;
@@ -1000,37 +1583,110 @@
     }
     listen(scope, "keydown", (event) => {
       if (!isTvBackKey(event) || dialogOpen()) return;
+      if (event.target instanceof Element && event.target.closest(".dialogContainer")) return;
       event.preventDefault();
       JE.core?.ui?.swallowTvBack?.();
       dismissModal();
     });
     listen(scope, "keydown", (event) => trapDirectionalFocus(event, modal), true);
-    sibling(internal, "renderActions")(data, mediaType, modal);
-    if (mediaType === "tv") void sibling(internal, "enrichSeasonCardsWithJellyfinLinks")(data, modal);
+    listen(scope, "keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== "Tab" || !isLive(state, modal) || dialogOpen()) return;
+      if (modal.querySelector(".je-phone, .je-tv-clip") || document.activeElement?.closest(".dialogContainer")) return;
+      keepTabInside(event, modal);
+    }, true);
+    if (opening) {
+      const media = JE.seerrStatus?.MEDIA;
+      if (media) clearPhantom4k(data, media.AVAILABLE, media.UNKNOWN);
+      sibling(internal, "renderOpening")(data, modal);
+      const refreshButton = modal.querySelector(".modal-refresh");
+      if (refreshButton) refreshButton.disabled = true;
+      modal.setAttribute("aria-busy", "true");
+    } else drawState(modal, data, mediaType);
     const onRequested = refreshAfterRequest(data, mediaType, modal);
     listen(scope, mediaType === "tv" ? "jellyseerr-tv-requested" : "jellyseerr-media-requested", (event) => {
       void onRequested(event);
     });
+    listen(scope, MEDIA_ASKED, (event) => {
+      const { step, status, is4k, ...title } = event.detail;
+      if (title.tmdbId !== String(data.id) || title.mediaType !== mediaType || !isLive(state, modal)) return;
+      if (step === "unsure") {
+        void onRequested(event);
+        return;
+      }
+      if (mediaType === "tv") {
+        if (step === "asked") sibling(internal, "showAsked")(data, mediaType, modal);
+        if (step !== "undone") return;
+      }
+      if (step === "made" && status) ownMediaInfo(data)[is4k ? "status4k" : "status"] = status;
+      sibling(internal, "renderActions")(data, mediaType, modal);
+    });
     setTimeout(() => {
       if (isLive(state, modal)) modal.classList.add("active");
     }, 10);
-    if (JE.core?.ui?.isTvLayout?.()) {
-      setTimeout(() => {
-        if (isLive(state, modal)) focusFirstAction(modal);
-      }, 60);
-    }
+    setTimeout(() => {
+      if (!isLive(state, modal)) return;
+      if (JE.core?.ui?.isTvLayout?.() && !modal.hasAttribute("aria-busy")) focusFirstAction(modal);
+      else if (!modal.contains(document.activeElement) && !dialogOpen()) modal.focus({ preventScroll: true });
+    }, 60);
     return modal;
   }
-  function dismissModal() {
-    if (!historyEntryActive) {
-      close(true);
+  async function follow(change) {
+    const open2 = shown;
+    if (!open2 || !isLive(state, open2.modal)) return;
+    const { modal, data, mediaType } = open2;
+    if (!JE.pluginConfig?.JellyseerrEnabled) {
+      dismissChildDialog(null);
+      dismissModal();
       return;
     }
-    if (popPending) return;
-    popPending = true;
-    history.back();
+    if (modal.hasAttribute("aria-busy")) return moreInfoModal.open?.(tmdbIdOf(data), mediaType, data);
+    const region = JE.pluginConfig.ElsewhereUseSeerrRegion ? JE.jellyseerrAPI?.getStreamingRegion?.() : void 0;
+    try {
+      const { answer, now } = change.answers ? askDetails(tmdbIdOf(data), mediaType) : { answer: data, now: (title) => title };
+      const [read] = await Promise.all([answer, region]), fresh = now(read);
+      if (shown !== open2 || !isLive(state, modal)) return;
+      if (!isTitle(fresh)) {
+        dismissModal();
+        return;
+      }
+      if (fresh !== data) replaceDetails(data, fresh);
+    } catch {
+      return;
+    }
+    const guarded = isGuarded(data), switched = guarded !== open2.guarded;
+    if (switched) delete data.ratings;
+    const { ratings: _later, ...rest } = data;
+    const html = sibling(internal, "buildModalContent")(rest, mediaType);
+    if (html === open2.html && !switched) {
+      drawState(modal, data, mediaType);
+      return;
+    }
+    const container = modal.querySelector(".modal-container");
+    const at = container?.scrollTop ?? 0, onSwitch = document.activeElement?.closest(".je-spoiler-pending-btn") != null;
+    showModal(data, mediaType, false, modal);
+    shown = { modal, data, mediaType, html, guarded };
+    if (container) container.scrollTop = at;
+    if (onSwitch) modal.querySelector(".je-spoiler-pending-btn")?.focus({ preventScroll: true });
+    backfillSeasons(data, mediaType);
+    if (!switched) return;
+    const ratings = await sibling(internal, "fetchRatings")(tmdbIdOf(data), mediaType, data, modal._scope?.signal).catch(() => null);
+    if (shown?.data === data && isLive(state, modal) && shown.guarded === guarded) sibling(internal, "placeRatings")(modal, data, mediaType, ratings);
+  }
+  function dismissModal() {
+    if (dismissChildDialog()) return;
+    const entry = historyEntryActive;
+    close(true);
+    if (entry) history.back();
   }
   var DIRECTIONS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+  var controlsOf = (modal) => Array.from(modal.querySelectorAll(FOCUSABLE)).filter((element) => element.getClientRects().length > 0);
+  function keepTabInside(event, modal) {
+    const active = document.activeElement, items = controlsOf(modal), at = items.findIndex((item) => item === active);
+    const target = event.shiftKey ? at < 1 && items[items.length - 1] : (at === items.length - 1 || !modal.contains(active)) && items[0];
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  }
   function trapDirectionalFocus(event, modal) {
     const key = keyOf(event);
     const direction = typeof key === "string" ? DIRECTIONS[key] : void 0;
@@ -1040,9 +1696,9 @@
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     event.preventDefault();
     event.stopPropagation();
-    const items = Array.from(modal.querySelectorAll(FOCUSABLE)).filter((element) => element.getClientRects().length > 0);
+    const items = controlsOf(modal);
     if (!items.length) return;
-    if (!active || !modal.contains(active)) {
+    if (!active || active === modal || !modal.contains(active)) {
       items[0]?.focus();
       return;
     }
@@ -1083,7 +1739,6 @@
   function close(restore) {
     openGeneration++;
     historyEntryActive = false;
-    popPending = false;
     closeCurrentModal();
     if (restore) restoreFocus?.();
     restoreFocus = null;
@@ -1091,18 +1746,32 @@
   moreInfoModal.open = open;
   internal.qrcode = qrcode;
   moreInfoModal.close = () => close(true);
-  window.addEventListener("popstate", (event) => {
+  var onStep = (event) => {
     if (dismissChildDialog()) {
       if (historyEntryActive) history.pushState({ [HISTORY_KEY]: historyToken }, "", location.href);
       return;
     }
     if (!historyEntryActive) return;
     if (dialogOpen()) return;
-    const landed = event.state;
+    const landed = "state" in event ? event.state : null;
     if (isRecord(landed) && landed[HISTORY_KEY] === historyToken) return;
     close(true);
-  });
+  };
+  window.addEventListener("popstate", onStep);
+  JE.core?.lifecycle?.register("seerr-more-info").addListener(window, "je:popstate", onStep);
   JE.session?.onUserChange?.("jellyseerr-more-info", () => close(false));
+  JE.live?.feature({
+    name: "seerr-more-info",
+    answers: true,
+    words: true,
+    documents: ["elsewhere"],
+    config: ["JellyseerrEnabled", "JellyseerrEnable4KRequests", "JellyseerrEnable4KTvRequests", "JellyseerrShowQuotaInfo", "ElsewhereUseSeerrRegion", "DEFAULT_REGION", "ColoredRatingsEnabled"],
+    // Not under a dialog, a trailer or a QR code over it, nor while a request it sent is on its way.
+    busy: () => !!JE.pluginConfig?.JellyseerrEnabled && !!state.currentModal && (dialogOpen() || !!seerrDetailsContext(JE).own.seerrAsked?.length || !!state.currentModal.querySelector(".je-phone, .je-tv-clip")),
+    apply: (change) => {
+      void follow(change);
+    }
+  });
   document.addEventListener("viewshow", () => close(false));
   if (internal.checkForUnrequestedSeasons) moreInfoModal.checkForUnrequestedSeasons = internal.checkForUnrequestedSeasons;
 })();

@@ -200,6 +200,7 @@
     "feature_auto_resume": "{{icon:play}} Автовідновлення",
     "hidden_content_filter_recommendations": "Фільтрувати рекомендації",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Помилка під час запиту сезонів",
+    "jellyseerr_not_requested": "Запит на «{title}» не надіслано.",
     "jellyseerr_discover_all": "Усі",
     "bookmark_cleanup_complete": "Очищення завершено: видалено {count} втрачених закладок",
     "jellyseerr_btn_error": "Помилка",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Наступний трейлер",
     "tv_clip_auto_next": "Автоперехід до наступного",
     "tv_clip_pause": "Пауза",
-    "tv_clip_other": "Вибрати інший трейлер"
+    "tv_clip_other": "Вибрати інший трейлер",
+    "requests_pending_badge_label": "{count} запитів в очікуванні",
+    "requests_pending_badge_label_one": "{count} запит в очікуванні"
 }

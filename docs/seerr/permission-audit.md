@@ -30,7 +30,7 @@ Use the audit after connecting Seerr or changing feature access.
 
 !!! note "Save before auditing"
 
-    **Run Audit** uses the saved server configuration. It does not save pending form changes. Many users or failed upstream addresses can make the check slow.
+    **Run Audit** uses the saved server configuration. It does not save pending form changes. Failed or slow upstream addresses can make the check slow, because each user tries a failing address again.
 
 ## How it works
 
@@ -40,7 +40,7 @@ The audit checks Jellyfin users against Seerr's stored account links. It honors 
 
     The audit iterates Jellyfin users and attempts to resolve each account using Seerr's stored `jellyfinUserId`. It bypasses JE's user lookup cache and explicitly disables automatic import for the audit, even when automatic import is enabled elsewhere.
 
-    User lookup reads the first `take=1000` users from each attempted Seerr URL. Large Seerr user lists can therefore leave a valid account unresolved.
+    User lookup reads the user list of each attempted Seerr URL in pages of 1000, until it finds the user or reaches the end that Seerr states (at most 100 pages). A list that breaks off counts as a URL that failed. One run reads each page of a URL's list once, when the first user not found at an earlier URL needs it. A URL that fails, or answers without a usable user list, is tried again for the next user. Saving JE's settings during a run, or a manual or scheduled user import that adds accounts, makes the next user read the lists again. A just-in-time import from another lookup does not, so its account shows in the next run.
 
 ## Interpreting results
 
@@ -118,4 +118,4 @@ A failed account lookup can look like a missing account. Check the connection an
 
     An unreachable Seerr server, a reverse proxy returning HTML, or a response-shape mismatch can look like a missing account. A working connection test does not prove every user's linkage.
 
-    Bypassing the user lookup cache makes this audit fresher than a cached account check. It does not clear all browser caches or guarantee every upstream state is current. Saving JE configuration clears its Seerr server caches. See [Debug and caching](seerr-settings.md#debug-and-caching) and [connection troubleshooting](seerr-features.md#connection-issues).
+    Bypassing the user lookup cache makes this audit fresher than a cached account check. It does not clear all browser caches or guarantee every upstream state is current. Saving a changed connection clears JE's Seerr server caches; other saves keep them. See [Debug and caching](seerr-settings.md#debug-and-caching) and [connection troubleshooting](seerr-features.md#connection-issues).

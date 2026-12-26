@@ -51,7 +51,7 @@ Browser playback tools include the pause screen, subtitle styling, long-press sp
 
     JE's browser playback tools (the ones listed above) control a browser video element, which external and native players don't provide. Player shortcuts and bookmarks are the exception for Jellyfin Desktop's built-in mpv player: they work through Jellyfin's own player controls instead. Independently hosted web clients don't automatically pass through JE's injection middleware; connecting to a JE server alone doesn't install JE's client scripts in a separately served web shell.
 
-    Auto-skip seeks a browser video element. Progressive transcoding can limit seeking, and the seek isn't synchronized to other SyncPlay members.
+    Auto-skip seeks a browser video element. Progressive transcoding can limit seeking. In a SyncPlay group a skip moves everybody.
 
 ### What works for native clients
 
@@ -61,7 +61,7 @@ Native apps can benefit from JE's server features even though they don't show it
 | --- | --- |
 | Automatic requests | Season and movie requests triggered by qualifying playback activity, plus server-side watchlist monitoring when enabled. |
 | Native Poster Tags | Personalized supported artwork for identified native clients when admin **Enable Native Poster Tags (Experimental)** and personal **Show Tags in Native Clients (Experimental)** are on. |
-| Hidden Content | Filtering on supported item, search, and Home-row responses when the server feature and your applicable filters are on. |
+| Hidden Content | Filtering on supported item, search, **More Like This**, movie **Suggestions**, and Home-row responses when the server feature and your applicable filters are on. |
 | Spoiler Guard | Filtering of supported images and Jellyfin metadata. |
 | Saved Jellyfin data | Watched status and configured MDBList community/critic rating synchronization. Watchlist synchronization also stores Jellyfin data. |
 
@@ -121,7 +121,7 @@ Connect only the services your chosen features need. The table shows where to se
 
 1. Open the admin page and enter credentials and instance settings in the relevant tab.
 2. Use addresses reachable from the Jellyfin server for API calls. Set browser-facing URL mappings separately.
-3. Click **Save Settings** and refresh your client.
+3. Click **Apply** and refresh your client.
 
 !!! tip "Addresses inside containers"
 
@@ -135,13 +135,14 @@ Connect only the services your chosen features need. The table shows where to se
 | Requests page | **Enable Requests Page**; Seerr for requests/issues, enabled Sonarr/Radarr instances with API keys for downloads/history | [**Pages → Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page), **Seerr**, and **\*arr**; [*arr settings](../arr/arr-settings.md) |
 | Calendar | **Enable Calendar Page** and at least one configured source: enabled Sonarr/Radarr instance with API key, or Shoko URL and API key | [**Pages → Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page) and [**\*arr → Sonarr / Radarr / Shoko**](../open-in-jellyfin.md?tab=arr&card=sonarr); [*arr features](../arr/arr-features.md) |
 | Sonarr/Radarr item links and tag synchronization | Enabled instances with **URL** and **API Key**. Item links also need a Jellyfin administrator account and **Enable \*arr Links on Detail Pages**. Sync needs **Enable Tags Sync** and its scheduled task. | [**\*arr → Sonarr / Radarr**](../open-in-jellyfin.md?tab=arr&card=sonarr), **\*arr UI Links**, and **Tags Sync** |
+| Sonarr/Radarr Search and Manage in the item menu | A Jellyfin administrator account, **Enable Search in the item menu** (and **Enable Manage (monitor and add)** for Manage), and an enabled, uniquely named instance with **URL** and **API Key** that answers without an HTTP redirect | [**\*arr → Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage); [*arr features](../arr/arr-features.md#search-and-manage) |
 | Bazarr link | A Jellyfin administrator account, one **Bazarr URL**, and **Enable \*arr Links on Detail Pages**; optional **Bazarr URL Mappings**. No API key is needed. | [**\*arr → Bazarr**](../open-in-jellyfin.md?tab=arr&card=bazarr); [*arr settings](../arr/arr-settings.md) |
 | Shoko anime Calendar entries | **Shoko URL**, **Shoko API Key**, and selected episode types; Sonarr/Radarr aren't required | [**\*arr → Shoko**](../open-in-jellyfin.md?tab=arr&card=shoko) |
 | Recommendations page | **Enable Recommendations Page**, enabled/configured Seerr, and a linked user; studio-produced TV discovery also needs a TMDB key | [**Pages → Seerr Recommendations Page**](../open-in-jellyfin.md?tab=pages&card=seerr-recommendations-page) and **Seerr**; [Seerr features](../seerr/seerr-features.md) |
 | Elsewhere streaming providers and TMDB reviews | **TMDB API Key**, the relevant switches, and appropriate TMDB item IDs | [**Elsewhere & Reviews**](../open-in-jellyfin.md?tab=elsewhere&card=tmdb); [Elsewhere & Reviews Settings](../elsewhere/elsewhere-settings.md) |
 | MDBList ratings and rating synchronization | **MDBList API Key** and the relevant display/fetch/sync switches; fetching depends on the account's available allowance | [**Display → MDBList Ratings**](../open-in-jellyfin.md?tab=display&card=mdblist-ratings); [MDBList settings](../other/other-settings.md#mdblist-ratings) |
 | Standalone Letterboxd links | **Enable Letterboxd Links**; movies need an IMDb ID. No Letterboxd account/API key is configured in JE | [**Extras → External Links**](../open-in-jellyfin.md?tab=extras&card=external-links); [Other settings](../other/other-settings.md) |
-| Ordinary poster rating tags | Stored Jellyfin community or critic ratings; no JE TMDB/MDBList key merely to display those values | [**Display → Media Tags**](../open-in-jellyfin.md?tab=display&card=media-tags) or personal **Media Tags**; [Tags & badges](../enhanced/tags.md) |
+| Ordinary poster rating tags | Stored Jellyfin community or critic ratings; no JE TMDB/MDBList key merely to display those values | [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) or personal **Media Tags**; [Tags & badges](../enhanced/tags.md) |
 
 ??? note "Service and network details"
 

@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
@@ -21,12 +23,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     {
         private readonly LeavingSoonService? _leavingSoonService;
 
+        // Whose stored settings still count (a deleted user's folder stays).
+        private readonly IUserManager? _userManager;
+
         /// <summary>An item's Leaving soon facts with its Season's and Series' (cache-only).</summary>
         public TagLeaving? GetLeaving(BaseItem item)
         {
             if (_leavingSoonService == null) return null;
             var config = JellyfinEnhanced.Instance?.Configuration;
-            if (!LeavingSoonSources.Configured(config)) return null;
+            if (!LeavingSoonService.HasSource(config)) return null;
             return item switch
             {
                 Episode e => _leavingSoonService.Resolve(e.Id, e.SeasonId == Guid.Empty ? null : e.SeasonId, e.SeriesId == Guid.Empty ? null : e.SeriesId, config),
@@ -39,14 +44,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public TagLeaving? GetLeavingForUser(BaseItem item, JUser user)
         {
             var leaving = GetLeaving(item);
-            return leaving?.Collections == null ? leaving : LeavingSoonService.Visible(leaving, ResolveUserAccess(user).Ids);
+            return leaving?.Collections == null ? leaving : LeavingSoonService.Visible(leaving, AccessTo(user, leaving.Collections.Split(',')));
         }
 
-        /// <summary>A cache entry as one user may see its Leaving facts (a clone when they change; the shared entry is untouched).</summary>
-        public TagCacheEntry FilterLeavingForUser(TagCacheEntry entry, JUser user)
-            => entry.Leaving?.Collections == null ? entry : WithVisibleLeaving(entry, ResolveUserAccess(user).Ids);
-
-        private static TagCacheEntry WithVisibleLeaving(TagCacheEntry entry, HashSet<string> access)
+        private static TagCacheEntry WithVisibleLeaving(TagCacheEntry entry, ItemAccess access)
         {
             if (entry.Leaving?.Collections == null) return entry;
             var filtered = entry.Clone();
@@ -79,15 +80,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// cache, and so is one an earlier run saved but did not publish (cancelled while waiting
         /// for the cache, or the server stopped), even when this run asks nothing.
         /// </summary>
-        public async Task RefreshLeavingAsync(bool force, CancellationToken token)
+        /// <returns>Whether the answer changed.</returns>
+        public async Task<bool> RefreshLeavingAsync(bool force, CancellationToken token)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
-            if (_leavingSoonService == null || config == null) return;
-            if (!await _leavingSoonService.RefreshAsync(config, force, token).ConfigureAwait(false) && !_leavingSoonService.PublishPending) return;
+            if (_leavingSoonService == null || config == null) return false;
+            var changed = await _leavingSoonService.RefreshAsync(config, force, token).ConfigureAwait(false);
+            if (!changed && !_leavingSoonService.PublishPending) return false;
             await _rebuildLock.WaitAsync(token).ConfigureAwait(false);
             try { PublishLeaving(); }
             finally { _rebuildLock.Release(); }
+            return changed;
         }
+
+        /// <summary>When what is leaving was last asked for and will be again, and why the last try failed (null when it did not).</summary>
+        internal (long? At, long? Next, string? Error) LastLeavingAttempt()
+            => _leavingSoonService?.Status(JellyfinEnhanced.Instance?.Configuration) is { } status ? (status.LastAttempt, status.NextRefresh, status.LastError) : default;
 
         /// <summary>
         /// After an item-menu action: stamp the cache entries with the facts the action already refreshed, in the
@@ -103,15 +111,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             });
         }
 
-        /// <summary>After a configuration save that changed the source: refresh in the background.</summary>
-        internal void QueueLeavingRefresh()
+        /// <summary>
+        /// After a configuration save that changed the source: read the new one in the background. Until then nothing is
+        /// known to leave; the open pages are told when it is.
+        /// </summary>
+        internal void QueueLeavingRefresh() => AfterSave("leaving soon", async () =>
         {
-            _ = Task.Run(async () =>
-            {
-                try { await RefreshLeavingAsync(force: true, CancellationToken.None).ConfigureAwait(false); }
-                catch (Exception ex) { _logger.Warning($"[LeavingSoon] Refresh after a configuration change failed: {ex.Message}"); }
-            });
-        }
+            if (await RefreshLeavingAsync(force: true, CancellationToken.None).ConfigureAwait(false)) LiveState.Current.EverybodyChanged();
+        });
 
         /// <summary>
         /// After a disk load (rebuild lock held): restamp entries whose Leaving facts differ from

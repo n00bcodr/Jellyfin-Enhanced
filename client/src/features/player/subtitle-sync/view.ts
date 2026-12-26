@@ -230,4 +230,3 @@ export function createView(watch: SubtitleWatch, tr: Translate) {
 
     return { formatOffset, buildOverlay, setStatus, refreshMeta, applyFilter, renderLines, moveFocus };
 }
-export type SyncView = ReturnType<typeof createView>;

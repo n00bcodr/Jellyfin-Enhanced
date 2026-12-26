@@ -45,7 +45,6 @@
     }
     return out;
   };
-  var escapeText = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   // client/src/features/media-tags/admin/tag-styles-parts.ts
   var T = fmt;
@@ -97,6 +96,7 @@
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
+    if (cls?.startsWith("material-icons")) n.setAttribute("aria-hidden", "true");
     if (text !== void 0) n.textContent = text;
     return n;
   }
@@ -139,6 +139,7 @@
       const input = el("input");
       input.type = "text";
       input.id = "tagStyleText";
+      input.dataset.tsKey = "text";
       input.maxLength = 32;
       input.placeholder = picked.name;
       input.value = textOf(g, picked.key);
@@ -458,6 +459,35 @@
     if (ratio >= 3) return { level: "large", label: fmt("AA large only") };
     return { level: "low", label: fmt("Low contrast") };
   }
+  var bands = /* @__PURE__ */ new WeakMap();
+  function bandOf(normalise) {
+    const known = bands.get(normalise);
+    if (known) return known;
+    const css = (v) => "rgb(" + v.join(", ") + ")";
+    const band = /* @__PURE__ */ new Map();
+    for (let hue = 0; hue < 360; hue += 10) {
+      for (const [s, l] of [[1, 0.15], [1, 0.3], [1, 0.5], [0.6, 0.7], [1, 0.85]]) {
+        const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(hue / 60 % 2 - 1)), m = l - c / 2;
+        const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
+        const { text, background } = normalise([Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)]);
+        band.set(text.join() + "/" + background.join(), { text: css(text), background: css(background) });
+      }
+    }
+    const all = [...band.values()];
+    bands.set(normalise, all);
+    return all;
+  }
+  var last = null;
+  function worstOverPosters(normalise, text, background) {
+    if (last?.normalise === normalise && last.text === text && last.background === background) return last.worst;
+    let worst = 21;
+    for (const band of bandOf(normalise)) {
+      const ratio = contrastRatio(text || band.text, background || band.background);
+      if (ratio !== null) worst = Math.min(worst, ratio);
+    }
+    last = { normalise, text, background, worst };
+    return worst;
+  }
 
   // client/src/features/media-tags/admin/tag-styles-model.ts
   var member = (value, key) => value && typeof value === "object" ? Reflect.get(value, key) : void 0;
@@ -503,8 +533,108 @@
     return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : void 0;
   }
 
-  // client/src/features/media-tags/admin/tag-styles-editor.ts
+  // client/src/features/media-tags/admin/tag-styles-preview.ts
   var T3 = fmt;
+  function createStylePreview(host2) {
+    const { labelsOf, effective, hidden, productionChip } = host2;
+    function webModel(only) {
+      const web = (c) => ({ background: c.background, border: c.border, color: c.text });
+      const map = (g) => Object.fromEntries(labelsOf(g).map((l) => [l.key, web(effective(g, l.key))]));
+      const parts = {
+        quality: () => ({ quality: map("quality") }),
+        ageRating: () => ({ age: labelsOf("ageRating").map((l) => Object.assign(
+          { ratings: (host2.ages().find((a) => a.id === l.key)?.ratings || []).slice() },
+          web(effective("ageRating", l.key))
+        )) }),
+        rating: () => ({ rating: map("rating") }),
+        genre: () => ({ genre: map("genre") }),
+        status: () => ({ status: map("status") }),
+        awards: () => ({ awards: map("awards") }),
+        custom: () => ({ custom: Object.assign({ "*": web(effective("custom", ALL)) }, map("custom")) }),
+        language: () => ({
+          language: web(effective("language", "code")),
+          languageLabels: Object.fromEntries(labelsOf("language").map(({ key }) => [key, ["flag", "code", "subtitles", "countBadge"].includes(key) ? web(effective("language", key)) : web(host2.ownColours("language", key) || {})]))
+        }),
+        logos: () => ({ logos: map("logos") })
+      };
+      return Object.assign({}, ...Object.entries(parts).map(([g, part]) => only === void 0 || only === g ? part() : null));
+    }
+    function card(cls, title, corners, inline) {
+      const n = el("div", "je-ts-card " + cls);
+      const art = el("div", "je-ts-art");
+      Object.keys(corners).forEach((corner) => {
+        const stack = el("div", "je-ts-corner je-ts-corner-" + corner);
+        let box = null;
+        (ownOf(corners, corner) || []).forEach(([g, l]) => {
+          const label = labelsOf(g).find((x) => x.key === l || x.name === l);
+          if (!label || hidden.previewHides(g, label)) return;
+          if (!box || box.dataset.group !== g) {
+            box = el("div", (ownOf(CONTAINERS, g) || "undefined") + " je-ts-corner-group");
+            box.dataset.group = g;
+            stack.appendChild(box);
+          }
+          box.appendChild(productionChip(g, label, inline));
+        });
+        art.appendChild(stack);
+      });
+      n.appendChild(art);
+      n.appendChild(el("div", "je-ts-card-title", title));
+      return n;
+    }
+    function draw() {
+      const box = host2.box();
+      if (!box) return;
+      box.textContent = "";
+      const build = host2.buildCss();
+      const generate = typeof build === "function" ? build : null;
+      box.dataset.styles = generate ? "generated" : "inline";
+      if (generate) {
+        const sheet = el("style");
+        sheet.id = "tagStylePreviewCss";
+        sheet.textContent = generate(webModel(), "#tagStylePreview");
+        box.appendChild(sheet);
+      }
+      const custom = labelsOf("custom").slice(0, 2).map((l) => ["custom", l.key]);
+      const genres = (list) => hidden.previewGenres(list).map((l) => ["genre", l]);
+      const movieQuality = [["quality", "4K"], ["quality", "Dolby Vision"], ["quality", "ATMOS"]];
+      const movieStatus = [["status", "trending"]];
+      const episodeStatus = [["status", "newEpisode"]];
+      box.appendChild(card("je-ts-card-movie", T3("Movie"), {
+        tl: movieQuality.concat(custom),
+        tr: movieStatus.concat(genres(GENRE_SAMPLES.movie)),
+        bl: [["language", "flag"]],
+        br: [["rating", "critic"], ["rating", "community"], ["ageRating", "PG-13"]]
+      }, !generate));
+      box.appendChild(card("je-ts-card-episode", T3("Episode"), {
+        tl: [["quality", "1080p"], ["quality", "HEVC"]],
+        tr: episodeStatus.concat(genres(GENRE_SAMPLES.episode)),
+        bl: [["language", "flag"]],
+        br: [["rating", "userReview"], ["ageRating", "R"]]
+      }, !generate));
+    }
+    function restyle(group) {
+      const box = host2.box();
+      const sheet = box && find(box, "#tagStylePreviewCss");
+      const build = host2.buildCss();
+      if (!sheet || typeof build !== "function") {
+        draw();
+        return;
+      }
+      const css = build(webModel(group), "#tagStylePreview");
+      const over = find(box, "#tagStylePreviewLive")?.firstChild;
+      if (over instanceof Text) {
+        over.data = css;
+        return;
+      }
+      const live = el("style", "", css);
+      live.id = "tagStylePreviewLive";
+      sheet.after(live);
+    }
+    return { draw, restyle };
+  }
+
+  // client/src/features/media-tags/admin/tag-styles-editor.ts
+  var T4 = fmt;
   var JE = adminBridge();
   var EDITOR_HTML = `
         <div id="tagStyleEditor" class="je-ts-editor">
@@ -532,8 +662,8 @@
             <button type="button" class="je-ts-preview-toggle" id="tagStylePreviewToggle" aria-expanded="false" aria-controls="tagStylePreview" data-je-info><span class="je-ts-section-label" id="tagStylePreviewLabel"></span><span class="je-ts-preview-toggle-name"></span><span class="material-icons" aria-hidden="true">expand_more</span></button>
             <div id="tagStylePreview" class="je-ts-preview" aria-hidden="true" hidden></div>
         </div>`;
-  var FIELDS = [["background", T3("Background")], ["border", T3("Border")], ["text", T3("Text")]];
-  var IN_SENTENCE = { background: T3("background"), border: T3("border"), text: T3("text"), icon: T3("icon") };
+  var FIELDS = [["background", T4("Background")], ["border", T4("Border")], ["text", T4("Text")]];
+  var IN_SENTENCE = { background: T4("background"), border: T4("border"), text: T4("text"), icon: T4("icon") };
   var SWATCHES = ["#1e88e5", "#ef6c00", "#2e7d32", "#546e7a", "#8e24aa", "#ffd166", "#ff6b6b", "#111111", "#ffffff", "#e0e0e0"];
   var OPACITIES = [40, 60, 80, 100];
   var LEGACY_GENRE = "genre:genre";
@@ -665,6 +795,19 @@
       return out;
     }
     const targetEntry = () => (target === ALL ? groupColours(current) : labelColours(labelKey(current, target))) || {};
+    let dragged = false;
+    function showLive() {
+      if (dragged) return;
+      dragged = true;
+      requestAnimationFrame(() => {
+        if (!dragged) return;
+        dragged = false;
+        if (!root.isConnected) return;
+        repaint();
+        renderContrast();
+        preview.restyle(current);
+      });
+    }
     function setField(field, css, live = false) {
       const bag = target === ALL ? state.groups : state.labels;
       const key = target === ALL ? current : labelKey(current, target);
@@ -674,9 +817,11 @@
       if (Object.keys(o).length) bag[key] = o;
       else delete bag[key];
       if (live) {
-        renderTargets();
-        renderContrast();
-      } else renderGroup();
+        showLive();
+        return;
+      }
+      dragged = false;
+      renderGroup();
       renderPreview();
     }
     function rebuildKeepingFocus(box, build, fallback) {
@@ -704,7 +849,7 @@
     }
     function languageSample(label) {
       const count = ["dual", "multi", "countBadge"].includes(label.key);
-      const sample = label.key === "subtitles" ? "CC EN" : count ? label.key === "dual" ? T3("Dual") : label.key === "multi" ? T3("Multi") : T3("Dual") + " · " + T3("Multi") : label.key === "code" ? "ABC" : label.key.toUpperCase();
+      const sample = label.key === "subtitles" ? "CC EN" : count ? label.key === "dual" ? T4("Dual") : label.key === "multi" ? T4("Multi") : T4("Dual") + " · " + T4("Multi") : label.key === "code" ? "ABC" : label.key.toUpperCase();
       const n = el("span", "je-ts-chip language-chip " + (count ? "language-count-badge" : "language-code"), sample);
       n.dataset.jeLanguage = count ? "countBadge" : label.key === "subtitles" ? "subtitles" : "flag";
       n.dataset.jeLanguageLabel = count ? label.key === "dual" ? "dual" : "multi" : label.key === "code" || label.key === "subtitles" ? "en" : label.key;
@@ -742,7 +887,7 @@
         n.appendChild(icon ? el("i", "material-icons je-ts-rate-icon", icon) : el("i", "je-ts-tomato"));
         n.appendChild(document.createTextNode(sample));
       } else if (g === "awards") {
-        n = el("div", "awards-tag je-ts-chip je-ts-rate", label.name.includes("250") ? T3("Top 250") : label.name);
+        n = el("div", "awards-tag je-ts-chip je-ts-rate", label.name.includes("250") ? T4("Top 250") : label.name);
         n.dataset.jeAward = label.key;
       } else if (g === "genre") {
         n = el("span", "je-ts-chip je-ts-genre genre-tag");
@@ -780,7 +925,7 @@
       const previewToggle = need("#tagStylePreviewToggle");
       if (previewToggle && !previewToggle.onclick) {
         const name = previewToggle.querySelector(".je-ts-preview-toggle-name");
-        if (name) name.textContent = T3("Movie and episode samples");
+        if (name) name.textContent = T4("Movie and episode samples");
         previewToggle.onclick = () => {
           previewOpen = !previewOpen;
           previewToggle.setAttribute("aria-expanded", String(previewOpen));
@@ -826,7 +971,7 @@
         tile.appendChild(el("span", "je-ts-preset-title", ownOf(PRESET_TITLES, id) || id));
         const mini = el("span", "je-ts-preset-chips");
         mini.appendChild(chip("quality", { key: "4K", name: "4K" }, palette(id, "quality", "4K")));
-        mini.appendChild(chip("rating", { key: "community", name: T3("Community") }, palette(id, "rating", "community")));
+        mini.appendChild(chip("rating", { key: "community", name: T4("Community") }, palette(id, "rating", "community")));
         if (age) mini.appendChild(chip("ageRating", age, palette(id, "ageRating", age.key)));
         tile.appendChild(mini);
         bar.appendChild(tile);
@@ -861,10 +1006,10 @@
       rove(tabs, ".je-ts-tab", "aria-selected");
       const select = findAs(root, "#tagStyleGroupSelect", HTMLSelectElement);
       if (select) {
-        select.innerHTML = GROUPS.map((g) => '<option value="' + g.key + '"' + (g.key === current ? " selected" : "") + ">" + g.title + escapeText(hidden.optionSuffix(g.key)) + "</option>").join("");
+        select.replaceChildren(...GROUPS.map((g) => new Option(g.title + hidden.optionSuffix(g.key), g.key, g.key === current, g.key === current)));
         select.onchange = () => find(tabs, '.je-ts-tab[data-group="' + select.value + '"]')?.click();
         const label = need("#tagStyleGroupSelectLabel");
-        if (label) label.textContent = T3("Tag group");
+        if (label) label.textContent = T4("Tag group");
       }
       need("#tagStyleGroupPanel")?.setAttribute("aria-labelledby", "tagStyleTab-" + current);
     }
@@ -893,6 +1038,17 @@
       e.preventDefault();
       next?.click();
     }
+    function repaint() {
+      const sample = need("#tagStyleSample .je-ts-chip");
+      if (sample && sampled) paint(sample, current, effective(current, sampled.key));
+      if (!targetsOpen) return;
+      const labels = new Map(labelsOf(current).map((label) => [label.key, label]));
+      for (const cell of allAs(root, "#tagStyleTargets .je-ts-target", HTMLElement)) {
+        const label = labels.get(cell.dataset.label ?? "");
+        const chipOf = find(cell, ".je-ts-chip");
+        if (label && chipOf && (target === ALL || label.key === target)) paint(chipOf, current, effective(current, label.key));
+      }
+    }
     function renderTargets() {
       const box = need("#tagStyleTargets");
       if (!box) return;
@@ -905,7 +1061,7 @@
       const toggle = need("#tagStyleTargetToggle");
       if (toggle) {
         toggle.hidden = false;
-        toggle.textContent = targetsOpen ? T3("Close tag list") : T3("Choose a tag");
+        toggle.textContent = targetsOpen ? T4("Close tag list") : T4("Choose a tag");
         toggle.setAttribute("aria-expanded", String(targetsOpen));
         toggle.onclick = () => {
           targetsOpen = !targetsOpen;
@@ -921,8 +1077,8 @@
       if (search) {
         search.hidden = labelsOf(current).length <= FILTER_MIN;
         const filterKey = current === "genre" ? "Find a genre" : "Find a tag";
-        search.placeholder = T3(filterKey);
-        search.setAttribute("aria-label", T3(filterKey));
+        search.placeholder = T4(filterKey);
+        search.setAttribute("aria-label", T4(filterKey));
         search.value = search.hidden ? "" : filter;
         search.oninput = () => {
           filter = search.value;
@@ -933,14 +1089,14 @@
       if (now) {
         const groupTitle = GROUPS.find((g) => g.key === current)?.title || current;
         const label = target === ALL ? null : labelsOf(current).find((l) => l.key === target);
-        now.replaceChildren(el("span", "je-ts-now-group", groupTitle + " · "), document.createTextNode(label ? label.name : T3("Whole group")));
+        now.replaceChildren(el("span", "je-ts-now-group", groupTitle + " · "), document.createTextNode(label ? label.name : T4("Whole group")));
         hidden.markNow(now, label);
       }
       const all = radio("je-ts-target je-ts-target-all" + (groupColours(current) ? " changed" : ""), target === ALL, () => {
         target = ALL;
         renderGroup();
       });
-      all.textContent = T3("Whole group");
+      all.textContent = T4("Whole group");
       all.dataset.label = ALL;
       box.appendChild(all);
       labelsOf(current).forEach((label) => {
@@ -950,9 +1106,9 @@
           renderGroup();
         });
         cell.dataset.label = label.key;
-        cell.title = current === "ageRating" ? T3("Applies to: {ratings}", { ratings: (cat?.age.find((a) => a.id === label.key)?.ratings || []).join(", ") }) : label.name;
+        cell.title = current === "ageRating" ? T4("Applies to: {ratings}", { ratings: (cat?.age.find((a) => a.id === label.key)?.ratings || []).join(", ") }) : label.name;
         const boardSize = current === "ageRating" ? (cat?.age.find((a) => a.id === label.key)?.ratings || []).length : 0;
-        cell.setAttribute("aria-label", boardSize > 1 ? T3("{name} and {count} more ratings", { name: label.name, count: boardSize - 1 }) : label.name);
+        cell.setAttribute("aria-label", boardSize > 1 ? T4("{name} and {count} more ratings", { name: label.name, count: boardSize - 1 }) : label.name);
         hidden.tile(cell, chip(current, label, effective(current, label.key)), label);
         if (tiles) cell.appendChild(el("span", "je-ts-target-name", label.name));
         box.appendChild(cell);
@@ -993,7 +1149,7 @@
         const varies = !shownColour;
         const c = parse(shownColour || "rgba(0, 0, 0, 0)");
         const alpha = c.a > 0 && !varies ? c.a : 1;
-        const shownName = current === "genre" && field === "text" ? T3("Icon") : name;
+        const shownName = current === "genre" && field === "text" ? T4("Icon") : name;
         const sentenceName = (current === "genre" && field === "text" ? IN_SENTENCE.icon : ownOf(IN_SENTENCE, field)) || "";
         const row = el("div", "je-ts-field-row");
         row.dataset.field = field;
@@ -1003,27 +1159,27 @@
         if (shownColour) now.style.setProperty("--je-ts-swatch", shownColour);
         now.setAttribute("aria-hidden", "true");
         head.appendChild(now);
-        const from = own[field] ? T3("set here") : shared[field] ? T3("from the group") : T3("from the preset");
-        head.appendChild(el("span", "je-ts-value", varies ? T3("Varies by label") : T3("{hex} · {percent}% · {from}", { hex: toHex(c), percent: Math.round(c.a * 100), from })));
+        const from = own[field] ? T4("set here") : shared[field] ? T4("from the group") : T4("from the preset");
+        head.appendChild(el("span", "je-ts-value", varies ? T4("Varies by label") : T4("{hex} · {percent}% · {from}", { hex: toHex(c), percent: Math.round(c.a * 100), from })));
         const open = openField === field;
         const bodyId = "tagStyleField-" + field;
-        const edit = el("button", "je-ts-edit", open ? T3("Done") : T3("Change"));
+        const edit = el("button", "je-ts-edit", open ? T4("Done") : T4("Change"));
         edit.type = "button";
         edit.setAttribute("aria-expanded", String(open));
         edit.setAttribute("aria-controls", bodyId);
-        edit.setAttribute("aria-label", T3(open ? "Done changing {name}" : "Change {name}", { name: sentenceName }));
+        edit.setAttribute("aria-label", T4(open ? "Done changing {name}" : "Change {name}", { name: sentenceName }));
         edit.dataset.tsKey = field + ":edit";
         edit.addEventListener("click", () => {
           openField = open ? null : field;
           renderRows();
         });
         head.appendChild(edit);
-        const reset = el("button", "je-ts-reset", T3("Reset"));
+        const reset = el("button", "je-ts-reset", T4("Reset"));
         reset.type = "button";
         reset.disabled = !own[field];
         reset.dataset.tsKey = field + ":reset";
-        reset.setAttribute("aria-label", T3("Reset {name}", { name: sentenceName }));
-        reset.title = target === ALL ? T3("Back to the preset colour") : T3("Back to the group or preset colour");
+        reset.setAttribute("aria-label", T4("Reset {name}", { name: sentenceName }));
+        reset.title = target === ALL ? T4("Back to the preset colour") : T4("Back to the group or preset colour");
         reset.addEventListener("click", () => setField(field, null));
         head.appendChild(reset);
         row.appendChild(head);
@@ -1037,7 +1193,7 @@
           const b = el("button", "je-ts-swatch");
           b.type = "button";
           b.style.setProperty("--je-ts-swatch", hex);
-          b.setAttribute("aria-label", T3("{name} {hex}", { name, hex }));
+          b.setAttribute("aria-label", T4("{name} {hex}", { name, hex }));
           b.dataset.tsKey = field + ":swatch:" + hex;
           b.title = hex;
           const ownColour = own[field];
@@ -1051,17 +1207,17 @@
         any.type = "color";
         any.className = "je-ts-any";
         any.value = toHex(c);
-        any.setAttribute("aria-label", T3("Any {name} colour", { name: ownOf(IN_SENTENCE, field) || field }));
+        any.setAttribute("aria-label", T4("Any {name} colour", { name: ownOf(IN_SENTENCE, field) || field }));
         any.dataset.tsKey = field + ":any";
         any.addEventListener("input", () => setField(field, toCss(Object.assign(parse(any.value), { a: alpha })), true));
         any.addEventListener("change", () => setField(field, toCss(Object.assign(parse(any.value), { a: alpha }))));
         list.appendChild(any);
         body.appendChild(list);
         const opacityRow = el("div", "je-ts-opacity-row");
-        opacityRow.appendChild(el("span", "je-ts-opacity-label", T3("Opacity")));
+        opacityRow.appendChild(el("span", "je-ts-opacity-label", T4("Opacity")));
         const opacity = el("div", "je-ts-opacity");
         opacity.setAttribute("role", "group");
-        opacity.setAttribute("aria-label", T3("{name} opacity", { name }));
+        opacity.setAttribute("aria-label", T4("{name} opacity", { name }));
         OPACITIES.forEach((pct) => {
           const on = !varies && Math.round(c.a * 100) === pct;
           const b = el("button", "je-ts-pill je-ts-opacity-pill" + (on ? " active" : ""), pct + "%");
@@ -1069,13 +1225,13 @@
           b.setAttribute("aria-pressed", String(on));
           b.dataset.tsKey = field + ":opacity:" + pct;
           b.disabled = varies;
-          if (varies) b.title = T3("Pick a colour first");
+          if (varies) b.title = T4("Pick a colour first");
           b.addEventListener("click", () => setField(field, toCss(Object.assign({}, c, { a: pct / 100 }))));
           opacity.appendChild(b);
         });
         opacityRow.appendChild(opacity);
         body.appendChild(opacityRow);
-        if (varies) body.appendChild(el("span", "je-ts-opacity-note", T3("Choose a colour to set its opacity")));
+        if (varies) body.appendChild(el("span", "je-ts-opacity-note", T4("Choose a colour to set its opacity")));
         row.appendChild(body);
         rows.appendChild(row);
       });
@@ -1090,31 +1246,24 @@
       if (!text && !background) return cat?.poster.worstContrast || 4.5;
       const normalise = JE.tagPosterColours?.normalise;
       if (typeof normalise !== "function") return 1;
-      let worst = 21;
-      for (let hue = 0; hue < 360; hue += 10) {
-        for (const [s, l] of [[1, 0.15], [1, 0.3], [1, 0.5], [0.6, 0.7], [1, 0.85]]) {
-          const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(hue / 60 % 2 - 1)), m = l - c / 2;
-          const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
-          const band = normalise([Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)]);
-          const css = (v) => "rgb(" + v.join(", ") + ")";
-          const ratio = contrastRatio(text || css(band.text), background || css(band.background));
-          if (ratio !== null) worst = Math.min(worst, ratio);
-        }
-      }
-      return worst;
+      return worstOverPosters(normalise, text, background);
     }
     function renderContrast() {
-      const box = need("#tagStyleContrast");
-      if (!box) return;
-      box.textContent = "";
+      const shown = need("#tagStyleContrast");
+      if (!shown) return;
+      const box = el("div");
+      addContrast(box);
+      if (box.innerHTML !== shown.innerHTML) shown.replaceChildren(...box.childNodes);
+    }
+    function addContrast(box) {
       if (current === "language" && target === "flag") return;
       let worst = null;
-      let sampled = false;
+      let sampled2 = false;
       const candidates = target === ALL ? labelsOf(current) : [{ key: target }];
       for (const label of candidates) {
         let ratio = posterContrast(label);
         const poster = ratio !== null;
-        if (poster) sampled = true;
+        if (poster) sampled2 = true;
         else {
           const c = effective(current, label.key);
           ratio = contrastRatio(c.text, c.background);
@@ -1132,12 +1281,12 @@
       }
       const badge = el("span", "je-ts-contrast-badge je-ts-contrast-" + grade.level, grade.label + " · " + ratioText + ":1");
       badge.dataset.level = grade.level;
-      if (sampled) badge.dataset.poster = found.poster ? "worst" : "fixed";
+      if (sampled2) badge.dataset.poster = found.poster ? "worst" : "fixed";
       box.appendChild(badge);
-      const hint = target === ALL ? T3("Lowest in the group ({name}): text over background, on a dark poster", { name: String(found.name) }) : T3("Text over background, on a dark poster");
-      box.appendChild(el("span", "je-ts-contrast-hint", !sampled ? hint : found.poster ? T3("Worst case over any artwork: Poster takes each tag's colours from the poster it sits on, so this is the lowest contrast the poster colours can give") : T3("{hint}. Its colours are all set here; tags without their own take them from the poster they sit on", { hint })));
+      const hint = target === ALL ? T4("Lowest in the group ({name}): text over background, on a dark poster", { name: String(found.name) }) : T4("Text over background, on a dark poster");
+      box.appendChild(el("span", "je-ts-contrast-hint", !sampled2 ? hint : found.poster ? T4("Worst case over any artwork: Poster takes each tag's colours from the poster it sits on, so this is the lowest contrast the poster colours can give") : T4("{hint}. Its colours are all set here; tags without their own take them from the poster they sit on", { hint })));
       if (target === ALL && found.key) {
-        const inspect = el("button", "je-ts-inspect", T3("Inspect {name}", { name: String(found.name) }));
+        const inspect = el("button", "je-ts-inspect", T4("Inspect {name}", { name: String(found.name) }));
         inspect.type = "button";
         inspect.addEventListener("click", () => {
           target = found.key;
@@ -1148,10 +1297,12 @@
         box.appendChild(inspect);
       }
     }
+    let sampled = null;
     function renderSample() {
       const box = need("#tagStyleSample");
       if (!box) return;
       box.textContent = "";
+      sampled = null;
       const labels = labelsOf(current);
       let label = target === ALL ? void 0 : labels.find((l) => l.key === target);
       let weak = false;
@@ -1169,18 +1320,19 @@
         label = weak && lowest ? lowest.l : typical && shown.find((l) => l.name === typical) || shown[0] || labels[0];
       }
       if (!label) return;
+      sampled = label;
       const picked = target !== ALL && labels.some((l) => l.key === target);
       box.classList.toggle("je-ts-sample-hidden", target !== ALL && hidden.shownHidden(current, label.key));
       box.appendChild(chip(current, label, effective(current, label.key)));
-      box.appendChild(el("span", "je-ts-sample-note", target !== ALL ? picked ? T3("Editing this tag") : T3("Sample tag") : T3(weak ? "Lowest-contrast sample" : "Sample tag")));
+      box.appendChild(el("span", "je-ts-sample-note", target !== ALL ? picked ? T4("Editing this tag") : T4("Sample tag") : T4(weak ? "Lowest-contrast sample" : "Sample tag")));
     }
     function renderGroupPreset() {
       const select = findAs(root, "#tagStyleGroupPreset", HTMLSelectElement);
       if (!select || !cat) return;
       const label = need("#tagStyleGroupPresetLabel");
-      if (label) label.textContent = T3("Preset for this group");
+      if (label) label.textContent = T4("Preset for this group");
       select.setAttribute("aria-labelledby", "tagStyleGroupPresetLabel");
-      select.innerHTML = '<option value="">' + T3("Same as the design ({name})", { name: ownOf(PRESET_TITLES, state.preset) || state.preset }) + "</option>" + cat.presets.map((id) => '<option value="' + id + '">' + (ownOf(PRESET_TITLES, id) || id) + "</option>").join("");
+      select.innerHTML = '<option value="">' + T4("Same as the design ({name})", { name: ownOf(PRESET_TITLES, state.preset) || state.preset }) + "</option>" + cat.presets.map((id) => '<option value="' + id + '">' + (ownOf(PRESET_TITLES, id) || id) + "</option>").join("");
       select.value = ownOf(state.groupPresets, current) || "";
       select.onchange = () => {
         if (select.value) state.groupPresets[current] = select.value;
@@ -1193,37 +1345,12 @@
       renderTargets();
       hidden.renderHideRow();
       const noteKey = ownOf(NOTES, current);
-      const note = noteKey ? T3(noteKey) : "";
+      const note = noteKey ? T4(noteKey) : "";
       const noteBox = need("#tagStyleGroupNote");
       if (noteBox) noteBox.textContent = [presetOf(current) === "poster" && (current !== "language" || target !== "flag") ? POSTER_NOTE : "", note].filter(Boolean).join(" ");
       renderRows();
       renderContrast();
       renderSample();
-    }
-    function webModel() {
-      const web = (c) => ({ background: c.background, border: c.border, color: c.text });
-      const map = (g) => {
-        const out = {};
-        labelsOf(g).forEach((l) => {
-          out[l.key] = web(effective(g, l.key));
-        });
-        return out;
-      };
-      return {
-        quality: map("quality"),
-        age: labelsOf("ageRating").map((l) => Object.assign(
-          { ratings: (cat?.age.find((a) => a.id === l.key)?.ratings || []).slice() },
-          web(effective("ageRating", l.key))
-        )),
-        rating: map("rating"),
-        genre: map("genre"),
-        status: map("status"),
-        awards: map("awards"),
-        custom: Object.assign({ "*": web(effective("custom", ALL)) }, map("custom")),
-        language: web(effective("language", "code")),
-        languageLabels: Object.fromEntries(labelsOf("language").map(({ key }) => [key, ["flag", "code", "subtitles", "countBadge"].includes(key) ? web(effective("language", key)) : web(labelColours(labelKey("language", key)) || {})])),
-        logos: map("logos")
-      };
     }
     function productionChip(g, label, inline) {
       let n;
@@ -1251,7 +1378,7 @@
         }
         n.appendChild(el("span", "rating-text", sample));
       } else if (g === "awards") {
-        n = el("div", "awards-tag je-ts-chip je-ts-rate", label.name.includes("250") ? T3("Top 250") : label.name);
+        n = el("div", "awards-tag je-ts-chip je-ts-rate", label.name.includes("250") ? T4("Top 250") : label.name);
         n.dataset.jeAward = label.key;
       } else if (g === "genre") {
         n = el("div", "genre-tag je-ts-chip je-ts-genre");
@@ -1262,7 +1389,7 @@
         n = el("div", "status-tag status-tag--" + label.key + " je-ts-chip je-ts-status");
         n.dataset.jeStatus = label.key;
         if (label.key === "trending") {
-          const [before = "", after = ""] = T3("#{rank} Today", { rank: "" }).split("");
+          const [before = "", after = ""] = T4("#{rank} Today", { rank: "" }).split("");
           const hash = before.endsWith("#") ? "#" : "";
           n.append(before.slice(0, before.length - hash.length), el("span", "status-tag-rank", hash + "3"), after);
         } else n.textContent = ownOf(STATUS_SAMPLES, label.key) || label.name;
@@ -1281,58 +1408,18 @@
       }
       return inline ? paint(n, g, effective(g, label.key)) : n;
     }
-    function card(cls, title, corners, inline) {
-      const n = el("div", "je-ts-card " + cls);
-      const art = el("div", "je-ts-art");
-      Object.keys(corners).forEach((corner) => {
-        const stack = el("div", "je-ts-corner je-ts-corner-" + corner);
-        let box = null;
-        (ownOf(corners, corner) || []).forEach(([g, l]) => {
-          const label = labelsOf(g).find((x) => x.key === l || x.name === l);
-          if (!label || hidden.previewHides(g, label)) return;
-          if (!box || box.dataset.group !== g) {
-            box = el("div", (ownOf(CONTAINERS, g) || "undefined") + " je-ts-corner-group");
-            box.dataset.group = g;
-            stack.appendChild(box);
-          }
-          box.appendChild(productionChip(g, label, inline));
-        });
-        art.appendChild(stack);
-      });
-      n.appendChild(art);
-      n.appendChild(el("div", "je-ts-card-title", title));
-      return n;
-    }
+    const preview = createStylePreview({
+      box: () => need("#tagStylePreview"),
+      buildCss: () => JE.tagStyles?.buildCss,
+      ages: () => cat?.age || [],
+      ownColours: (g, l) => labelColours(labelKey(g, l)),
+      labelsOf,
+      effective,
+      hidden,
+      productionChip
+    });
     function renderPreview() {
-      const box = need("#tagStylePreview");
-      if (!box) return;
-      box.textContent = "";
-      const build = JE.tagStyles?.buildCss;
-      const generate = typeof build === "function" ? build : null;
-      box.dataset.styles = generate ? "generated" : "inline";
-      if (generate) {
-        const sheet = el("style");
-        sheet.id = "tagStylePreviewCss";
-        sheet.textContent = generate(webModel(), "#tagStylePreview");
-        box.appendChild(sheet);
-      }
-      const custom = labelsOf("custom").slice(0, 2).map((l) => ["custom", l.key]);
-      const genres = (list) => hidden.previewGenres(list).map((l) => ["genre", l]);
-      const movieQuality = [["quality", "4K"], ["quality", "Dolby Vision"], ["quality", "ATMOS"]];
-      const movieStatus = [["status", "trending"]];
-      const episodeStatus = [["status", "newEpisode"]];
-      box.appendChild(card("je-ts-card-movie", T3("Movie"), {
-        tl: movieQuality.concat(custom),
-        tr: movieStatus.concat(genres(GENRE_SAMPLES.movie)),
-        bl: [["language", "flag"]],
-        br: [["rating", "critic"], ["rating", "community"], ["ageRating", "PG-13"]]
-      }, !generate));
-      box.appendChild(card("je-ts-card-episode", T3("Episode"), {
-        tl: [["quality", "1080p"], ["quality", "HEVC"]],
-        tr: episodeStatus.concat(genres(GENRE_SAMPLES.episode)),
-        bl: [["language", "flag"]],
-        br: [["rating", "userReview"], ["ageRating", "R"]]
-      }, !generate));
+      preview.draw();
     }
     function render() {
       if (!cat) return;
@@ -1432,10 +1519,11 @@
             migrateLoaded(l.json, l.doc);
           }
           render();
+          root.dispatchEvent(new CustomEvent("je-tag-colours"));
         }).catch(() => {
           if (!isCurrent()) return;
           const presets = need("#tagStylePresets");
-          if (presets) presets.textContent = T3("Could not load the tag list.");
+          if (presets) presets.textContent = T4("Could not load the tag list.");
         });
       }
       render();
@@ -1474,6 +1562,7 @@
       refreshHidden() {
         if (cat) hidden.refreshViews();
       },
+      coloursOf: effective,
       setColoursOffNote: hidden.setColoursOffNote,
       openGroup: hidden.openGroup,
       refreshLabels() {

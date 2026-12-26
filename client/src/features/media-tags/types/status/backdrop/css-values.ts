@@ -1,7 +1,7 @@
 // Geometry and CSS values of the status tags' painted backdrop (upstream abcaa16d, tags/status-tag-backdrop.js). Pure.
 
 /** Layout units in a pixel: geometry is compared and written in these. */
-export const UNITS = 64;
+const UNITS = 64;
 
 /** A layout coordinate snapped to the pixel grid the way the browser paints boxes. */
 export const snap = (value: number): number => Math.floor(value + 0.5);

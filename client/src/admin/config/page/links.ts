@@ -4,6 +4,39 @@ import { asAnchor, asHtml, closestTo, eventDetail } from './dom';
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type LinksDeps = Pick<PageModules, 'context' | 'mediaTagsTab' | 'tabs'>;
 
+const MEDIA_TAGS = 'media-tags';
+
+const SAVED_TAB = 'jellyfinEnhancedActiveTab';
+
+/** The settings a link may name (jeSection=<id>), each with the tab that has it. */
+const SECTION_LINKS: Readonly<Record<string, string>> = { mdblistRatingsEnabled: 'display', TMDB_API_KEY: 'elsewhere' };
+
+/** The settings older links name which are in a section of the Media Tags tab now. */
+const MEDIA_TAGS_SECTIONS: Readonly<Record<string, readonly [string, string?]>> = { tagLayoutAdminDetails: ['layout'], tagScale: ['layout'], tagGap: ['layout'], tagEdgeSpacing: ['layout'], awardsTagsAdminDetails: ['groups', 'awards'], logoTagsAdminDetails: ['groups', 'logos'], customTagsAdminDetails: ['groups', 'custom'], statusTagsAdminDetails: ['badges'], tagStylesEnabled: ['colours'], tagCacheServerMode: ['server'], nativePosterTagsEnabled: ['server'] };
+
+// Map legacy tab IDs (pre-redesign) to the closest new tab, so users with
+// a saved sessionStorage value from the old layout don't land on a missing tab.
+const LEGACY_TAB_MAP: Readonly<Record<string, string>> = {
+    'enhanced': 'display',
+    'jellyseerr': 'seerr',
+    'arr-links': 'arr'
+};
+
+const own = <T>(record: Readonly<Record<string, T>>, key: string | null): T | undefined =>
+    key !== null && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+
+/** The tab this address, or else the session, opens the page with, before anything of the page runs: it is drawn first. */
+export function tabToOpen(address: string = window.location.hash): string {
+    const params = new URLSearchParams(address.split('?')[1] ?? '');
+    const section = params.get('jeSection');
+    const mediaTags = params.get('name') === 'JellyfinEnhancedMediaTags' || section === MEDIA_TAGS || own(MEDIA_TAGS_SECTIONS, section);
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(SAVED_TAB); } catch { /* No storage: the first tab. */ }
+    const wanted = [mediaTags ? MEDIA_TAGS : section ? own(SECTION_LINKS, section) : params.get('tab'), own(LEGACY_TAB_MAP, saved) ?? saved];
+    const isTab = (id: string | null | undefined): id is string => !!id && document.getElementById(id)?.classList.contains('jellyfin-tab-content') === true;
+    return wanted.find(isTab) ?? 'overview';
+}
+
 export function createLinks(m: LinksDeps) {
     const { JEAdmin, lifecycle, page } = m.context;
 
@@ -20,12 +53,12 @@ export function createLinks(m: LinksDeps) {
                 if (name === 'JellyfinEnhancedMediaTags') { m.mediaTagsTab.jeOpenMediaTags(params.get('tab'), params.get('group'), focus); return true; }
                 var id = params.get('jeSection');
                 if (id === m.mediaTagsTab.JE_MT_TAB) { m.mediaTagsTab.jeOpenMediaTags(params.get('tab'), params.get('group'), focus); return true; }
-                const mediaTagsSection = id && Object.prototype.hasOwnProperty.call(JE_MEDIA_TAGS_SECTIONS, id) ? JE_MEDIA_TAGS_SECTIONS[id] : undefined;
+                const mediaTagsSection = own(MEDIA_TAGS_SECTIONS, id);
                 if (mediaTagsSection) {
                     m.mediaTagsTab.jeOpenMediaTags(mediaTagsSection[0], mediaTagsSection[1], focus);
                     return true;
                 }
-                if (id && JE_SECTION_LINKS.includes(id)) {
+                if (id && own(SECTION_LINKS, id)) {
                     var target = asHtml(page.querySelector('#' + id));
                     var holder = target && target.closest('.jellyfin-tab-content');
                     if (holder) m.tabs.jeJumpToTab(holder.id, '#' + id);
@@ -37,22 +70,10 @@ export function createLinks(m: LinksDeps) {
                 return false;
             }
 
-            // Map legacy tab IDs (pre-redesign) to the closest new tab, so users with
-            // a saved sessionStorage value from the old layout don't land on a missing tab.
-            const LEGACY_TAB_MAP: Readonly<Record<string, string>> = {
-                'enhanced': 'display',
-                'jellyseerr': 'seerr',
-                'arr-links': 'arr'
-            };
-
             // Deep links (#/configurationpage?name=…&jeSection=<id>; jeSection=media-tags&tab=…&group=… for the Media
             // Tags tab; &tab=<tab> alone for any tab): open the tab that holds the section and scroll to it. Only these jeSection ids are accepted. The Media Tags ids older
             // links (settings panel, bookmarks) used open the matching section of the Media Tags tab. Each address is
             // followed once: showing the page again keeps the tab the administrator moved to since.
-            const JE_SECTION_LINKS = ['mdblistRatingsEnabled', 'TMDB_API_KEY'];
-
-            const JE_MEDIA_TAGS_SECTIONS: Readonly<Record<string, readonly [string, string?]>> = { tagLayoutAdminDetails: ['layout'], tagScale: ['layout'], tagGap: ['layout'], tagEdgeSpacing: ['layout'], awardsTagsAdminDetails: ['groups', 'awards'], logoTagsAdminDetails: ['groups', 'logos'], customTagsAdminDetails: ['groups', 'custom'], statusTagsAdminDetails: ['badges'], tagStylesEnabled: ['colours'], tagCacheServerMode: ['server'], nativePosterTagsEnabled: ['server'] };
-
             let _jeOpenedAddress: string | null = null;
 
             /** @param {string} [address] The address to follow: the current one unless the page has rewritten it since it opened. */
@@ -101,11 +122,11 @@ export function createLinks(m: LinksDeps) {
 
             // Restore tab from sessionStorage on page load
             try {
-                let savedTab = sessionStorage.getItem('jellyfinEnhancedActiveTab');
-                const replacement = savedTab ? LEGACY_TAB_MAP[savedTab] : undefined;
+                let savedTab = sessionStorage.getItem(SAVED_TAB);
+                const replacement = own(LEGACY_TAB_MAP, savedTab);
                 if (replacement) {
                     savedTab = replacement;
-                    sessionStorage.setItem('jellyfinEnhancedActiveTab', replacement);
+                    sessionStorage.setItem(SAVED_TAB, replacement);
                 }
                 if (savedTab && asHtml(document.getElementById(savedTab))) {
                     m.tabs.activateTab(savedTab);
@@ -114,7 +135,7 @@ export function createLinks(m: LinksDeps) {
                     // probably a tab that was later renamed or a stray value. Clear it
                     // so the user stops silently getting ignored on every page load.
                     console.info('[JE] discarding unknown saved tab: ' + savedTab);
-                    sessionStorage.removeItem('jellyfinEnhancedActiveTab');
+                    sessionStorage.removeItem(SAVED_TAB);
                 }
             } catch (e) {
                 // sessionStorage unavailable (private mode / quota / security) — skip restore.
@@ -122,7 +143,7 @@ export function createLinks(m: LinksDeps) {
 
             jeOpenRequestedSection(requestedAddress);
 
-            page.addEventListener('pageshow', () => jeOpenRequestedSection());
+            page.addEventListener('pageshow', () => jeOpenRequestedSection(), { signal: lifecycle.signal });
     }
 
     return {

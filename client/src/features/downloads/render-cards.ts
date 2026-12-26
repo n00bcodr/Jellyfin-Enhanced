@@ -1,6 +1,18 @@
-import type { Dependencies, Item, Issue, SeasonGroup, Links, LinkEntry } from "./types";
-import { readLinks, response, safeUrl, serviceUrl } from "./validation";
+import type { Dependencies, Item, Issue, SeasonGroup, LinkEntry } from "./types";
+import { readLinks, safeUrl, serviceUrl } from "./validation";
 import { runtime } from './runtime';
+import { statusColor } from './status';
+import { downloadsControlsHtml } from './downloads-controls';
+import { emptyHtml, isUnread, loadErrorHtml, notUpdatedNote, placeholdersHtml } from './section-html';
+import { uncheckedTitlesText } from '../shared/unchecked-titles';
+import { KEEP_MS } from './answers';
+import { avatarSource } from '../shared/url-domain';
+import { mappedUrl, parseUrlMappings } from '../shared/arr-url-mappings';
+import { tmdbImage } from '../../core/tmdb-image';
+
+/** In the place of a title that is still being asked for. */
+const UNTITLED = '<span class="je-skeleton-text je-issue-untitled" aria-hidden="true"></span>';
+
 export function install(deps: Dependencies) {
   const {JE, P, host, ctx} = deps;
   const life = runtime(deps);
@@ -17,6 +29,7 @@ export function install(deps: Dependencies) {
   const formatRelativeDate = P.formatRelativeDate;
   const getReleaseDateLabel = P.getReleaseDateLabel;
   const formatDownloadStats = P.formatDownloadStats;
+  const etaHtml = (left: string) => escapeHtml(JE.t?.('requests_eta', { time: formatTimeRemaining(left) ?? '' }) || `ETA: ${formatTimeRemaining(left)}`);
   const resolveRequestStatus = P.resolveRequestStatus;
   const getIssueMediaType = P.getIssueMediaType;
   const getIssueTmdbId = P.getIssueTmdbId;
@@ -29,33 +42,40 @@ export function install(deps: Dependencies) {
   const SEERR_ICON_URL = JE.cdn.selfhst('svg/seerr.svg');
 
   /**
+   * Names a card among its list's (shared/patch-html.ts), so a refresh changes it in place. Rows without an id are told
+   * apart by what they are.
+   */
+  const rowKey = (...parts: unknown[]): string => `data-row="${escapeHtml(parts.map(part => part ?? '').join('|'))}"`;
+  const itemKey = (item: Item): string => item.id != null && item.id !== '' ? rowKey(item.source, item.instanceId ?? item.instanceName, item.id)
+    : rowKey(item.source, item.instanceId ?? item.instanceName, item.title, item.subtitle, item.date);
+
+  /**
    * Render a download card
    */
   function renderDownloadCard(item: Item) {
-    const STATUS_COLORS = getStatusColors();
-    const statusColor = STATUS_COLORS[(item.status || "unknown").toLowerCase()] || STATUS_COLORS.unknown;
+    const badgeColor = statusColor(getStatusColors(), item.status);
     const sourceIcon = item.source === "Sonarr" ? SONARR_ICON_URL : RADARR_ICON_URL;
     const sourceLabel = escapeHtml(item.instanceName || item.source);
 
     const posterHtml = item.posterUrl
-      ? `<img class="je-download-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      ? `<img referrerpolicy="no-referrer" class="je-download-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" data-je-hide-broken>`
       : `<div class="je-download-poster placeholder"></div>`;
 
     const progressHtml = `
       <div class="je-download-progress-container">
         <div class="je-download-progress">
-          <div class="je-download-progress-bar" style="width: ${Math.max(0,Math.min(100,item.progress || 0))}%; background: ${statusColor}"></div>
+          <div class="je-download-progress-bar" style="width: ${Math.max(0,Math.min(100,item.progress || 0))}%; background: ${badgeColor}"></div>
         </div>
         <div class="je-download-stats">
           <span>${Math.max(0,Math.min(100,item.progress || 0))}%</span>
-          ${item.timeRemaining ? `<span>ETA: ${escapeHtml(formatTimeRemaining(item.timeRemaining))}</span>` : ""}
-          ${item.totalSize ? `<span>${formatDownloadStats(item.totalSize, item.sizeRemaining)}</span>` : ""}
+          ${item.timeRemaining ? `<span>${etaHtml(item.timeRemaining)}</span>` : ""}
+          ${item.totalSize ? `<bdi dir="ltr">${formatDownloadStats(item.totalSize, item.sizeRemaining)}</bdi>` : ""}
         </div>
       </div>
     `;
 
     return `
-      <div class="je-download-card" ${item.jellyfinMediaId ? `data-media-id="${escapeHtml(item.jellyfinMediaId)}"` : ''}>
+      <div class="je-download-card" ${itemKey(item)} ${item.jellyfinMediaId ? `data-media-id="${escapeHtml(item.jellyfinMediaId)}"` : ''}>
         <div class="je-download-card-content">
           ${posterHtml}
           <div class="je-download-info">
@@ -63,7 +83,7 @@ export function install(deps: Dependencies) {
             ${item.subtitle ? `<div class="je-download-subtitle" title="${escapeHtml(item.subtitle)}">${escapeHtml(item.subtitle)}</div>` : ""}
             <div class="je-download-meta">
                 <span class="je-download-badge je-arr-badge" title="${sourceLabel}"><img src="${sourceIcon}" alt="${sourceLabel}" loading="lazy"></span>
-              <span class="je-download-badge" style="background: ${statusColor}">${escapeHtml(translateStatus(item.status))}</span>
+              <span class="je-download-badge" style="background: ${badgeColor}">${escapeHtml(translateStatus(item.status))}</span>
             </div>
           </div>
         </div>
@@ -81,20 +101,20 @@ export function install(deps: Dependencies) {
 
     let posterHtml = "";
     if (item.posterUrl) {
-      posterHtml = `<img class="je-request-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy">`;
+      posterHtml = `<img referrerpolicy="no-referrer" class="je-request-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy">`;
     } else {
       posterHtml = `<div class="je-request-poster placeholder"></div>`;
     }
 
     let avatarHtml = "";
     if (item.requestedByAvatar) {
-      avatarHtml = `<img class="je-request-avatar" data-avatar-src="${escapeHtml(item.requestedByAvatar)}" alt="" loading="lazy" style="display:none" onerror="this.style.display='none'">`;
+      avatarHtml = `<img class="je-request-avatar" data-avatar-src="${escapeHtml(item.requestedByAvatar)}" alt="" loading="lazy" style="display:none" data-je-hide-broken>`;
     }
 
     let watchButton = "";
     if (item.jellyfinMediaId && (item.mediaStatus === "Available" || item.mediaStatus === "Partially Available")) {
       const playLabel = JE.t?.("jellyseerr_btn_available") || "Available";
-      const playIcon = '<span class="material-icons">play_arrow</span>';
+      const playIcon = '<span class="material-icons" aria-hidden="true">play_arrow</span>';
       watchButton = `<button class="je-request-watch-btn" title="${escapeHtml(playLabel)}" aria-label="${escapeHtml(playLabel)}" data-media-id="${escapeHtml(item.jellyfinMediaId)}">${playIcon}</button>`;
     }
 
@@ -104,12 +124,21 @@ export function install(deps: Dependencies) {
     // for a new season of an already-(partially-)available show reports
     // "Partially Available"/"Available" and would otherwise hide the buttons,
     // making the request impossible to approve from the UI.
+    // See showRequests in data.ts.
+    const locked = state.requestsOlder === 'live' ? ' aria-disabled="true" data-older'
+      : state.requestsOlder || item.unsure ? " disabled data-older" : "";
     if (state.canApproveRequests && item.requestStatus === 1 && item.id) {
       const approveLabel = JE.t?.("requests_approve") || "Approve";
       const declineLabel = JE.t?.("requests_decline") || "Decline";
+      // Approve with options: the request dialog's advanced options, filled with what the request asks for.
+      const optionsLabel = JE.t?.("requests_approve_with_options") || "Approve with options";
+      const optionsBtn = JE.pluginConfig?.JellyseerrEnabled !== false && item.type !== 'collection'
+        ? `<button class="je-request-options-btn"${locked} data-request-id="${escapeHtml(String(item.id))}" data-request-title="${escapeHtml(item.title || "")}" title="${escapeHtml(optionsLabel)}" aria-label="${escapeHtml(optionsLabel)}"><span class="material-icons" aria-hidden="true">tune</span></button>`
+        : "";
       approvalButtons = `
-        <button class="je-request-approve-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(approveLabel)}" aria-label="${escapeHtml(approveLabel)}"><span class="material-icons">check</span></button>
-        <button class="je-request-decline-btn" data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(declineLabel)}" aria-label="${escapeHtml(declineLabel)}"><span class="material-icons">close</span></button>
+        ${optionsBtn}
+        <button class="je-request-approve-btn"${locked} data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(approveLabel)}" aria-label="${escapeHtml(approveLabel)}"><span class="material-icons" aria-hidden="true">check</span></button>
+        <button class="je-request-decline-btn"${locked} data-request-id="${escapeHtml(String(item.id))}" title="${escapeHtml(declineLabel)}" aria-label="${escapeHtml(declineLabel)}"><span class="material-icons" aria-hidden="true">close</span></button>
       `;
     }
 
@@ -118,7 +147,7 @@ export function install(deps: Dependencies) {
     let removeButton = "";
     if (item.canRemove === true && item.id) {
       const removeLabel = JE.t?.("requests_remove_request") || "Remove request";
-      removeButton = `<button class="je-request-remove-btn" data-request-id="${escapeHtml(String(item.id))}" data-request-title="${escapeHtml(item.title || "")}" title="${escapeHtml(removeLabel)}" aria-label="${escapeHtml(removeLabel)}"><span class="material-icons">delete</span></button>`;
+      removeButton = `<button class="je-request-remove-btn"${locked} data-request-id="${escapeHtml(String(item.id))}" data-request-title="${escapeHtml(item.title || "")}" title="${escapeHtml(removeLabel)}" aria-label="${escapeHtml(removeLabel)}"><span class="material-icons" aria-hidden="true">delete</span></button>`;
     }
 
     // Handle release date label - check if it contains HTML
@@ -126,7 +155,7 @@ export function install(deps: Dependencies) {
     if (releaseDateLabel) {
       const dateText = typeof releaseDateLabel === 'object' ? releaseDateLabel.label : releaseDateLabel;
       const icon = typeof releaseDateLabel === 'object' && releaseDateLabel.icon
-        ? `<span class="material-icons je-release-date-icon">${escapeHtml(releaseDateLabel.icon)}</span>`
+        ? `<span class="material-icons je-release-date-icon" aria-hidden="true">${escapeHtml(releaseDateLabel.icon)}</span>`
         : '';
       releaseDateHtml = `<span class="je-release-date-chip">${icon}${typeof dateText === 'object' ? dateText.text || '' : escapeHtml(dateText)}</span>`;
     }
@@ -148,11 +177,16 @@ export function install(deps: Dependencies) {
       externalLinksHtml = `<div class="je-request-external-links" data-tmdb-id="${escapeHtml(String(item.tmdbId))}" data-tvdb-id="${escapeHtml(String(item.tvdbId || ""))}" data-media-type="${escapeHtml(item.type || "")}">${seerrLinkHtml}</div>`;
     }
 
-    const titleMediaIdAttr = item.jellyfinMediaId ? ` data-media-id="${escapeHtml(item.jellyfinMediaId)}"` : '';
-    const titleClass = item.jellyfinMediaId ? 'je-request-title je-request-title-link' : 'je-request-title';
+    const titleContent = item.untitled && !item.title ? UNTITLED : escapeHtml(item.title || JE.t?.("requests_unknown") || "Unknown");
+    // TV: the play button opens the same item, so keep the title out of the remote's arrow path when it is there
+    // (jellyfin-web's focus manager skips tabindex -1).
+    const skipTitleStop = watchButton && JE.core?.ui?.isTvLayout?.() ? ' tabindex="-1"' : '';
+    const titleHtml = item.jellyfinMediaId && !(item.untitled && !item.title)
+      ? `<a class="je-request-title je-request-title-link" href="#/details?id=${encodeURIComponent(item.jellyfinMediaId)}" data-media-id="${escapeHtml(item.jellyfinMediaId)}"${skipTitleStop}>${titleContent}</a>`
+      : `<div class="je-request-title">${titleContent}</div>`;
 
     return `
-            <div class="je-request-card${item.isOrphaned ? ' je-request-card-orphaned' : ''}">
+            <div class="je-request-card${item.isOrphaned ? ' je-request-card-orphaned' : ''}" ${itemKey(item)}>
                 <div class="je-request-poster-col">
                     ${posterHtml}
                     ${externalLinksHtml}
@@ -161,16 +195,16 @@ export function install(deps: Dependencies) {
                     <div class="je-request-header">
                       <div>
                         <div class="je-request-title-row">
-                          <div class="${titleClass}"${titleMediaIdAttr}>${escapeHtml(item.title || "Unknown")}</div>
+                          ${titleHtml}
                           ${item.year ? `<span class="je-request-year">(${escapeHtml(item.year)})</span>` : ""}
                         </div>
-                        <span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${releaseDateHtml}
+                        <div class="je-request-chips"><span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${item.is4k === true ? ' <span class="je-requests-status-chip je-chip-4k">4K</span>' : ''}${releaseDateHtml ? ` ${releaseDateHtml}` : ''}</div>
                       </div>
                     </div>
                     <div class="je-request-meta">
                       <div class="je-request-meta-left">
                         ${avatarHtml}
-                        <span>${escapeHtml(item.requestedBy || "Unknown")}</span>
+                        <span>${escapeHtml(item.requestedBy || JE.t?.("requests_unknown") || "Unknown")}</span>
                         ${item.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(item.createdAt))}</span>` : ""}
                       </div>
                     </div>
@@ -187,7 +221,7 @@ export function install(deps: Dependencies) {
       3: JE.t?.("jellyseerr_report_issue_type_subtitles") || "Subtitles",
       4: JE.t?.("jellyseerr_report_issue_type_other") || "Other",
     };
-    return labels[issueType || 4] || "Other";
+    return labels[issueType || 4] || labels[4];
   }
 
   function getIssueStatusLabel(status: string|number|undefined) {
@@ -202,7 +236,7 @@ export function install(deps: Dependencies) {
 
   function getIssueMediaTitle(issue: Issue) {
     const media = issue?.media || {};
-    return media.title || media.name || media.originalTitle || media.originalName || "Unknown";
+    return media.title || media.name || media.originalTitle || media.originalName || JE.t?.("requests_unknown") || "Unknown";
   }
 
   function getIssueMediaYear(issue: Issue) {
@@ -214,11 +248,7 @@ export function install(deps: Dependencies) {
 
   function getIssuePosterUrl(issue: Issue) {
     const media = issue?.media || {};
-    if (media.mediaInfo?.posterPath) return `https://image.tmdb.org/t/p/w300${media.mediaInfo.posterPath}`;
-    if (media.mediaInfo?.poster_path) return `https://image.tmdb.org/t/p/w300${media.mediaInfo.poster_path}`;
-    if (media.posterUrl) return media.posterUrl;
-    if (media.posterPath) return `https://image.tmdb.org/t/p/w300${media.posterPath}`;
-    return "";
+    return tmdbImage("w300", media.mediaInfo?.posterPath || media.mediaInfo?.poster_path) || media.posterUrl || tmdbImage("w300", media.posterPath);
   }
 
   function getIssueJellyfinMediaId(issue: Issue) {
@@ -232,17 +262,11 @@ export function install(deps: Dependencies) {
 
   function getIssueReporter(issue: Issue) {
     const user = issue?.createdBy || {};
-    return user.jellyfinUsername || user.displayName || user.username || user.email || "Unknown";
+    return user.jellyfinUsername || user.displayName || user.username || user.email || JE.t?.("requests_unknown") || "Unknown";
   }
 
   function getIssueAvatarUrl(issue: Issue) {
-    const avatar = issue?.createdBy?.avatar;
-    if (!avatar) return "";
-    // Relative, like the request cards': hydrateAvatarImages downloads only this form with the session.
-    if (avatar.startsWith("/")) {
-      return `/JellyfinEnhanced/proxy/avatar?path=${encodeURIComponent(avatar)}`;
-    }
-    return avatar;
+    return avatarSource(issue?.createdBy?.avatar) ?? "";
   }
 
   function getIssueMessage(issue: Issue) {
@@ -266,19 +290,19 @@ export function install(deps: Dependencies) {
     const jellyfinMediaId = getIssueJellyfinMediaId(issue);
 
     const posterHtml = posterUrl
-      ? `<img class="je-request-poster" src="${escapeHtml(posterUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      ? `<img referrerpolicy="no-referrer" class="je-request-poster" src="${escapeHtml(posterUrl)}" alt="" loading="lazy" data-je-hide-broken>`
       : `<div class="je-request-poster placeholder"></div>`;
 
     const avatarHtml = avatarUrl
-      ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(avatarUrl)}" alt="" loading="lazy" style="display:none" onerror="this.style.display='none'">`
+      ? `<img class="je-request-avatar" data-avatar-src="${escapeHtml(avatarUrl)}" alt="" loading="lazy" style="display:none" data-je-hide-broken>`
       : "";
 
     return `
-      <div class="je-issue-card" ${jellyfinMediaId ? `data-media-id="${escapeHtml(jellyfinMediaId)}"` : ""}>
+      <div class="je-issue-card" ${rowKey(issue?.id)} ${jellyfinMediaId ? `data-media-id="${escapeHtml(jellyfinMediaId)}"` : ""}>
         ${posterHtml}
         <div class="je-issue-info">
           <div class="je-issue-title-row">
-            <div class="je-issue-title">${escapeHtml(title)}${year ? ` <span class="je-request-year">(${escapeHtml(year)})</span>` : ""}</div>
+            <div class="je-issue-title">${issue.untitled ? UNTITLED : escapeHtml(title)}${year ? ` <span class="je-request-year">(${escapeHtml(year)})</span>` : ""}</div>
             <span class="je-issue-status-chip ${status.className}">${escapeHtml(status.label)}</span>
             <span class="je-issue-type-chip">${escapeHtml(typeLabel)}</span>
           </div>
@@ -288,7 +312,7 @@ export function install(deps: Dependencies) {
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
             <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
-              <span class="material-icons">visibility</span>
+              <span class="material-icons" aria-hidden="true">visibility</span>
             </button>
           </div>
         </div>
@@ -318,11 +342,11 @@ export function install(deps: Dependencies) {
       : null;
 
     const posterHtml = item.posterUrl
-      ? `<img class="je-request-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      ? `<img referrerpolicy="no-referrer" class="je-request-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" data-je-hide-broken>`
       : `<div class="je-request-poster placeholder"></div>`;
 
     return `
-      <div class="je-request-card">
+      <div class="je-request-card" ${itemKey(item)}>
         ${posterHtml}
         <div class="je-request-info">
           <div class="je-request-header">
@@ -338,7 +362,7 @@ export function install(deps: Dependencies) {
           <div class="je-request-meta">
             <div class="je-request-meta-left">
               <span class="je-download-badge je-arr-badge" title="${sourceLabel}"><img src="${sourceIcon}" alt="${sourceLabel}" loading="lazy"></span>
-              <span>${escapeHtml(sourceLabel)}</span>
+              <span>${sourceLabel}</span>
               ${item.date ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(item.date))}</span>` : ""}
             </div>
           </div>
@@ -351,12 +375,11 @@ export function install(deps: Dependencies) {
    * Render a season pack card (collapsed view of multiple episodes)
    */
   function renderSeasonPackCard(group: SeasonGroup) {
-    const STATUS_COLORS = getStatusColors();
     const item = group.item;
-    const statusColor = STATUS_COLORS[(item.status || "unknown").toLowerCase()] || STATUS_COLORS.unknown;
+    const badgeColor = statusColor(getStatusColors(), item.status);
 
     const posterHtml = item.posterUrl
-      ? `<img class="je-download-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      ? `<img referrerpolicy="no-referrer" class="je-download-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" data-je-hide-broken>`
       : `<div class="je-download-poster placeholder"></div>`;
 
     // Calculate total size for the pack
@@ -379,27 +402,27 @@ export function install(deps: Dependencies) {
     const progressHtml = `
       <div class="je-download-progress-container">
         <div class="je-download-progress">
-          <div class="je-download-progress-bar" style="width: ${Math.max(0,Math.min(100,item.progress || 0))}%; background: ${statusColor}"></div>
+          <div class="je-download-progress-bar" style="width: ${Math.max(0,Math.min(100,item.progress || 0))}%; background: ${badgeColor}"></div>
         </div>
         <div class="je-download-stats">
           <span>${Math.max(0,Math.min(100,item.progress || 0))}%</span>
-          ${item.timeRemaining ? `<span>ETA: ${escapeHtml(formatTimeRemaining(item.timeRemaining))}</span>` : ""}
-          ${totalSize ? `<span>${formatDownloadStats(totalSize, sizeRemaining)}</span>` : ""}
+          ${item.timeRemaining ? `<span>${etaHtml(item.timeRemaining)}</span>` : ""}
+          ${totalSize ? `<bdi dir="ltr">${formatDownloadStats(totalSize, sizeRemaining)}</bdi>` : ""}
         </div>
       </div>
     `;
 
     return `
-      <div class="je-download-card je-season-pack" ${item.jellyfinMediaId ? `data-media-id="${escapeHtml(item.jellyfinMediaId)}"` : ''}>
+      <div class="je-download-card je-season-pack" ${rowKey('pack', item.source, item.instanceId ?? item.instanceName, item.title, item.seasonNumber, item.status)} ${item.jellyfinMediaId ? `data-media-id="${escapeHtml(item.jellyfinMediaId)}"` : ''}>
         <div class="je-download-card-content">
           ${posterHtml}
           <div class="je-download-info">
             <div class="je-download-title" title="${escapeHtml(item.title || "")}">${escapeHtml(item.title || JE.t?.("requests_unknown") || "Unknown")}</div>
-            <div class="je-download-subtitle">${JE.t?.("requests_season") || "Season"} ${item.seasonNumber} (${group.episodeCount} ${JE.t?.("requests_episodes") || "episodes"})</div>
+            <div class="je-download-subtitle">${escapeHtml(JE.t?.("requests_season") || "Season")} ${escapeHtml(item.seasonNumber)} (${escapeHtml(group.episodeCount)} ${escapeHtml(JE.t?.("requests_episodes") || "episodes")})</div>
             <div class="je-download-meta">
               <span class="je-download-badge je-arr-badge" title="Sonarr"><img src="${SONARR_ICON_URL}" alt="Sonarr" loading="lazy"></span>
-              <span class="je-download-badge" style="background: ${statusColor}">${escapeHtml(translateStatus(item.status))}</span>
-              <span class="je-download-badge" style="background: rgba(128,128,128,0.4)">${group.episodeRange}</span>
+              <span class="je-download-badge" style="background: ${badgeColor}">${escapeHtml(translateStatus(item.status))}</span>
+              ${group.episodeRange ? `<span class="je-download-badge" style="background: rgba(128,128,128,0.4)">${escapeHtml(group.episodeRange)}</span>` : ""}
             </div>
           </div>
         </div>
@@ -408,47 +431,20 @@ export function install(deps: Dependencies) {
     `;
   }
 
-  // Mirrors arr-links.js's own URL-mapping logic (reverse-proxy address
-  // rewriting) - kept as a small local copy since arr-links.js defines these
-  // inside its own per-init closure rather than exposing them on JE.
-  function parseUrlMappings(mappingsString: string) {
-    const mappings: {jellyfinUrl:string;arrUrl:string}[] = [];
-    if (!mappingsString) return mappings;
-    mappingsString.split('\n').forEach(line => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      const parts = trimmed.split('|').map(p => p.trim());
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        mappings.push({ jellyfinUrl: parts[0], arrUrl: parts[1] });
-      }
-    });
-    return mappings;
-  }
-
-  function getMappedUrl(urlMappings: {jellyfinUrl:string;arrUrl:string}[], defaultUrl: string|undefined) {
-    if (!defaultUrl) return null;
-    if (!urlMappings || urlMappings.length === 0) return defaultUrl;
-    const serverAddress = host.ApiClient?.serverAddress?.() || window.location.origin;
-    const currentUrl = serverAddress.replace(/\/+$/, '').toLowerCase();
-    for (const mapping of urlMappings) {
-      const normalizedJellyfinUrl = mapping.jellyfinUrl.replace(/\/+$/, '').toLowerCase();
-      if (currentUrl === normalizedJellyfinUrl) {
-        return mapping.arrUrl.replace(/\/$/, '');
-      }
-    }
-    return defaultUrl.replace(/\/$/, '');
-  }
-
   // Must match ArrLinksBatchMaxIds in JeDetailsProvidersController.Arr.cs (arr/links).
   const ARR_LINKS_BATCH_MAX_IDS = 100;
   // Ids per service looked up in the first (on-screen cards) request.
   const ARR_LINKS_FIRST_CHUNK = 6;
 
-  /**
-   * The arr/links lookup in flight, shared by renders that show the same ids
-   * (e.g. a poll refresh) and aborted when a render needs different ids.
-   */
-  let externalLinksLookup: {key:string;controller:AbortController;chunks:{field:'movies'|'series';promise:Promise<Links|null>}[]} | null = null;
+  /** What arr/links answered for this account, by service and id (null: no link), and the ids being looked up. */
+  let links = { owner: '', at: 0, known: new Map<string, LinkEntry|null>(), asked: new Set<string>() };
+
+  /** The answers of the account signed in now; another account's, and those older than half an hour, are dropped. */
+  function currentLinks() {
+    const owner = JSON.stringify([JE.session?.getEpoch(), host.ApiClient?.getCurrentUserId(), host.ApiClient?.serverAddress?.()]);
+    if (links.owner !== owner || Date.now() - links.at > KEEP_MS) links = { owner, at: Date.now(), known: new Map(), asked: new Set() };
+    return links;
+  }
 
   /**
    * Radarr/Sonarr link markup for one request card from its arr/links entry
@@ -456,113 +452,145 @@ export function install(deps: Dependencies) {
    */
   function buildArrLinkButton(mediaType: string, tmdbId: string, data: LinkEntry|undefined) {
     const match = (data?.matches || [])[0];
-    const mappedUrl = match ? getMappedUrl(parseUrlMappings(match.urlMappings || ''), match.instanceUrl) : null;
-    const url=safeUrl(mappedUrl || "",host.location.href);
+    const address = match ? mappedUrl(parseUrlMappings(match.urlMappings), match.instanceUrl, host.ApiClient?.serverAddress?.() || window.location.origin) : null;
+    const url=safeUrl(address || "",host.location.href);
     if (mediaType === 'movie') {
       if (!url) return null;
-      return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `movie/${encodeURIComponent(tmdbId)}`,host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
+      return `<a is="emby-linkbutton" class="je-request-external-link" data-arr href="${escapeHtml(serviceUrl(url, `movie/${encodeURIComponent(tmdbId)}`,host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Radarr" }) || "Open in Radarr")}"><img src="${RADARR_ICON_URL}" alt="Radarr"></a>`;
     }
     if (!url || !match?.titleSlug) return null;
-    return `<a is="emby-linkbutton" class="je-request-external-link" href="${escapeHtml(serviceUrl(url, `series/${encodeURIComponent(match.titleSlug)}`,host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
+    return `<a is="emby-linkbutton" class="je-request-external-link" data-arr href="${escapeHtml(serviceUrl(url, `series/${encodeURIComponent(match.titleSlug)}`,host.location.href))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}" aria-label="${escapeHtml(JE.t?.("requests_open_in_app", { app: "Sonarr" }) || "Open in Sonarr")}"><img src="${SONARR_ICON_URL}" alt="Sonarr"></a>`;
+  }
+
+  const mayLink = () => JE.pluginConfig?.ArrLinksEnabled === true && JE.helpers.isAdmin();
+
+  /**
+   * Puts the links that are known into the cards that lack them.
+   * @returns The ids still to be looked up, per service in page order.
+   */
+  function fillLinks(container: Element): { movie: string[]; tv: string[] } {
+    const { known, asked } = currentLinks();
+    const open = { movie: new Set<string>(), tv: new Set<string>() };
+    for (const slot of container.querySelectorAll('.je-request-external-links[data-tmdb-id]')) {
+      if (filled.has(slot)) continue;
+      const tmdbId = slot.getAttribute('data-tmdb-id');
+      const mediaType = slot.getAttribute('data-media-type') === 'tv' ? 'tv' : 'movie';
+      const rawId = (mediaType === 'movie' ? tmdbId : slot.getAttribute('data-tvdb-id') || '')?.trim() ?? '';
+      // Only positive integers can match (the server ignores anything else);
+      // normalised so the id matches the server's response key.
+      if (!tmdbId || !/^\d+$/.test(rawId) || !(Number(rawId) > 0) || Number(rawId) > 2147483647) continue;
+      const id = String(Number(rawId)), key = `${mediaType} ${id}`;
+      const entry = known.get(key);
+      if (entry === undefined) {
+        if (!asked.has(key)) open[mediaType].add(id);
+        continue;
+      }
+      filled.add(slot);
+      const button = entry && buildArrLinkButton(mediaType, tmdbId, entry) || '';
+      if (button === (linkOf.get(slot) ?? '')) continue;
+      slot.querySelector('[data-arr]')?.remove();
+      slot.insertAdjacentHTML('beforeend', button);
+      linkOf.set(slot, button);
+    }
+    return { movie: [...open.movie], tv: [...open.tv] };
+  }
+  /** Cards whose link has been put in, or that have none. */
+  let filled = new WeakSet<Element>();
+  /** The link each card shows. */
+  let linkOf = new WeakMap<Element, string>();
+
+  function renewLinks(): void {
+    links.owner = '';
+    filled = new WeakSet();
+    if (mayLink()) {
+      for (const slot of document.querySelectorAll('.je-downloads-section')) void hydrateExternalLinks(slot);
+      return;
+    }
+    linkOf = new WeakMap();
+    document.querySelectorAll('.je-request-external-link[data-arr]').forEach(link => { link.remove(); });
   }
 
   /**
    * Fills in the "Open in Radarr or Sonarr" link for request cards, once
    * they're in the DOM. (The Seerr link needs no lookup and is already
    * rendered synchronously by renderRequestCard - this only appends the arr
-   * link once its instance lookup resolves, it never overwrites the slot.)
-   * Cards are looked up with arr/links batch requests per service (movies via
+   * link once it is known, it never overwrites the slot.)
+   * Ids not known yet are looked up with arr/links batch requests per service (movies via
    * Radarr, series via Sonarr) instead of one request per card: a small one
    * for the first cards and one for the rest (chunked at the server cap), all
    * side by side and each filling its cards as it arrives, so a slow Radarr
-   * does not hold back the Sonarr links or the first cards' links. A newer render showing different ids aborts the
-   * previous lookup; cards detached meanwhile are skipped.
+   * does not hold back the Sonarr links or the first cards' links.
    * Only attempted for admins with ArrLinksEnabled - matching the same gate
    * arr-links.js uses on item-details pages. The backend endpoints also
    * enforce admin-only regardless.
    * @param {HTMLElement} container
    */
   async function hydrateExternalLinks(container: Element) {
-    const lease=life.capture();
-    if(!lease.current())return;
-    const arrLinksEnabled = JE.pluginConfig?.ArrLinksEnabled === true;
-    if (!arrLinksEnabled || !JE.helpers.isAdmin()) return;
-
-    const slots = container.querySelectorAll('.je-request-external-links[data-tmdb-id]');
-    if (!slots.length) return;
-    const cards: {slot:Element;mediaType:string;tmdbId:string;id:string}[] = [];
-    slots.forEach((slot) => {
-      const tmdbId = slot.getAttribute('data-tmdb-id');
-      const tvdbId = slot.getAttribute('data-tvdb-id');
-      const mediaType = slot.getAttribute('data-media-type') === 'tv' ? 'tv' : 'movie';
-      if (!tmdbId) return;
-      const rawId = (mediaType === 'movie' ? tmdbId : tvdbId || '').trim();
-      // Only positive integers can match (the server ignores anything else);
-      // normalised so the id matches the server's response key.
-      if (!/^\d+$/.test(rawId) || !(Number(rawId) > 0) || Number(rawId) > 2147483647) return;
-      cards.push({ slot, mediaType, tmdbId, id: String(Number(rawId)) });
-    });
-    if (!cards.length) return;
-
-    // Unique ids per service in page order. The first few (the cards on screen
-    // first) go in their own small request next to the rest, so their links
-    // show as soon as those lookups finish instead of after the whole page;
-    // the rest is chunked so each request stays within the server cap.
-    const firstRequests: {param:string;field:'movies'|'series';query:string}[] = [];
-    const restRequests: {param:string;field:'movies'|'series';query:string}[] = [];
-    for (const [mediaType, param, field] of [['movie', 'tmdbIds', 'movies'], ['tv', 'tvdbIds', 'series']] as const) {
-      const ids = [...new Set(cards.filter(c => c.mediaType === mediaType).map(c => c.id))];
-      const toRequest = (chunk: string[]) => ({ param, field, query: `${param}=${chunk.join(',')}` });
-      if (!ids.length) continue;
-      firstRequests.push(toRequest(ids.slice(0, ARR_LINKS_FIRST_CHUNK)));
-      for (let i = ARR_LINKS_FIRST_CHUNK; i < ids.length; i += ARR_LINKS_BATCH_MAX_IDS) {
-        restRequests.push(toRequest(ids.slice(i, i + ARR_LINKS_BATCH_MAX_IDS)));
+    const lease=life.captureIdentity();
+    if(!lease.current() || !mayLink())return;
+    const open = fillLinks(container);
+    const mine = currentLinks();
+    const lookUp = async (mediaType: 'movie'|'tv', ids: string[]) => {
+      ids.forEach(id => mine.asked.add(`${mediaType} ${id}`));
+      try {
+        const answer = readLinks(await JE.core.api.plugin(`/arr/links?${mediaType === 'movie' ? 'tmdbIds' : 'tvdbIds'}=${ids.join(',')}`, { priority: 'low' }));
+        const entries = answer[mediaType === 'movie' ? 'movies' : 'series'];
+        for (const id of ids) mine.known.set(`${mediaType} ${id}`, entries && Object.prototype.hasOwnProperty.call(entries, id) ? entries[id] ?? null : null);
+      } catch {
+        // No link is an acceptable fallback - instance unreachable, etc. Silent, same as arr-links.js's own
+        // per-item misses; the next draw that changes the list asks again.
+      } finally {
+        ids.forEach(id => mine.asked.delete(`${mediaType} ${id}`));
+      }
+      if (lease.current() && mine === currentLinks() && mayLink()) fillLinks(document.body);
+    };
+    const chunks: Promise<void>[] = [];
+    for (const mediaType of ['movie', 'tv'] as const) {
+      const ids = open[mediaType];
+      if (ids.length) chunks.push(lookUp(mediaType, ids.slice(0, ARR_LINKS_FIRST_CHUNK)));
+    }
+    for (const mediaType of ['movie', 'tv'] as const) {
+      for (let i = ARR_LINKS_FIRST_CHUNK; i < open[mediaType].length; i += ARR_LINKS_BATCH_MAX_IDS) {
+        chunks.push(lookUp(mediaType, open[mediaType].slice(i, i + ARR_LINKS_BATCH_MAX_IDS)));
       }
     }
-    const requests = [...firstRequests, ...restRequests];
-    const key = JSON.stringify([JE.session?.getEpoch(),host.ApiClient?.getCurrentUserId(),host.ApiClient?.serverAddress?.(),requests.map(r => r.query)]);
+    await Promise.all(chunks);
+  }
 
-    let lookup = externalLinksLookup;
-    if (!lookup || lookup.key !== key || lookup.controller.signal.aborted) {
-      if (lookup) lookup.controller.abort();
-      const controller = new AbortController();
-      const lifecycle = JE.core.lifecycle?.register('arr-requests-page');
-      lifecycle?.track(controller);
-      const chunks = requests.map(r => ({
-        field: r.field,
-        promise: JE.core.api.plugin(`/arr/links?${r.query}`, { signal: controller.signal, priority: 'low' })
-          // No link is an acceptable fallback - instance unreachable, request
-          // aborted by a newer render, etc. Silent, same as arr-links.js's own
-          // per-item misses; the other requests still fill their cards.
-          .then(readLinks).catch(() => null)
-      }));
-      const current = { key, controller, chunks };
-      Promise.all(chunks.map(c => c.promise)).then(() => {
-        lifecycle?.untrack(controller);
-        if (externalLinksLookup === current) externalLinksLookup = null;
-      });
-      lookup = current;
-      externalLinksLookup = current;
-    }
-
-    const { controller, chunks } = lookup;
-    await Promise.all(chunks.map(async ({ field, promise }) => {
-      const data = await promise;
-      const entries = data?.[field];
-      if (!lease.current() || !JE.helpers.isAdmin() || JE.pluginConfig?.ArrLinksEnabled!==true || controller.signal.aborted || !entries || typeof entries !== 'object') return;
-      const mediaType = field === 'movies' ? 'movie' : 'tv';
-      for (const card of cards) {
-        if (card.mediaType !== mediaType || !card.slot.isConnected) continue;
-        if (!Object.prototype.hasOwnProperty.call(entries, card.id)) continue;
-        const button = buildArrLinkButton(mediaType, card.tmdbId, entries[card.id]);
-        if (button) card.slot.insertAdjacentHTML('beforeend', button);
+  function buildDownloadsSection() {
+    // Active Downloads Section - only shows if ShowDownloadsInRequests is enabled
+    if (JE.pluginConfig?.ShowDownloadsInRequests === false) return "";
+    let html = `<div class="je-downloads-section je-active-downloads-section">${downloadsControlsHtml(deps)}`;
+    if (isUnread(deps, "downloads")) {
+      html += placeholdersHtml(deps, "downloads");
+    } else if (state.downloadsError) {
+      html += loadErrorHtml(deps, JE.t?.("requests_downloads_load_failed") || "Unable to load downloads");
+    } else if (state.downloads.length === 0 && state.downloadsUnchecked) {
+      html += loadErrorHtml(deps, uncheckedTitlesText(JE.t));
+    } else if (state.downloads.length === 0) {
+      html += notUpdatedNote(deps, "downloads", "requests_downloads_load_failed") + emptyHtml(JE.t?.('requests_no_active_downloads') || 'No active downloads');
+    } else {
+      html += notUpdatedNote(deps, "downloads", "requests_downloads_load_failed");
+      const filteredDownloads = P.getFilteredDownloads();
+      if (filteredDownloads.length === 0) {
+        html += emptyHtml(JE.t?.('requests_no_downloads_found') || 'No downloads found');
+      } else {
+        html += `<div class="je-downloads-grid">`;
+        // Group downloads (collapse season packs)
+        for (const group of P.groupDownloads(filteredDownloads)) {
+          html += (group.type === "seasonPack" ? renderSeasonPackCard(group) : renderDownloadCard(group.item)).trim();
+        }
+        html += `</div>`;
       }
-    }));
+    }
+    return html + `</div>`;
   }
 
   P.renderDownloadCard = renderDownloadCard;
+  P.buildDownloadsSection = buildDownloadsSection;
   P.renderRequestCard = renderRequestCard;
   P.hydrateExternalLinks = hydrateExternalLinks;
+  P.renewLinks = renewLinks;
   P.renderIssueCard = renderIssueCard;
   P.renderHistoryCard = renderHistoryCard;
   P.renderSeasonPackCard = renderSeasonPackCard;

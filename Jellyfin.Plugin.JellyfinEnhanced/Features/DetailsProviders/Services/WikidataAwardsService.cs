@@ -56,8 +56,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         // For a CONFIRMED "no awards" answer only. An unconfirmed (failed)
         // lookup retries much sooner — see AwardsCacheEntry.Confirmed.
         private static readonly TimeSpan RetryTtl = TimeSpan.FromHours(1);
-        private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(10);
-        private static readonly TimeSpan SaveMaxWait = TimeSpan.FromMinutes(2);
+        // After a failure that is not about one title: with awards tags on, the whole library is asked one title after the other.
+        private static readonly TimeSpan FailurePause = TimeSpan.FromMinutes(1);
+        // Longest pause a Retry-After can ask for, whatever it says.
+        private static readonly TimeSpan MaxPause = TimeSpan.FromHours(1);
+        // Queries are a second apart, which a page waits for; a longer wait is a pause Wikidata asked for.
+        private static readonly TimeSpan LongestPageWait = TimeSpan.FromSeconds(2);
         private const int CurrentSchemaVersion = 1;
         // Titles kept in memory and in awards.json. Well above a library's movies and series, as for the
         // MDBList cache: the awards tag refresh reads every library title through this cache.
@@ -65,23 +69,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly SemaphoreSlim _upstreamGate = new(1, 1);
+        // Both belong to whoever holds the gate.
         private DateTimeOffset _nextQuery;
+        private bool _failing;
         private readonly IApplicationPaths _applicationPaths;
         private readonly Logger _logger;
 
         private readonly ConcurrentDictionary<string, AwardsCacheEntry> _cache = new();
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _inFlight = new();
-        private readonly object _saveLock = new();
-        private volatile bool _dirty;
-        private long _firstDirtyTicks;
-        private Timer? _debounceSaveTimer;
-        private volatile bool _disposed;
+        private readonly CappedSave _save;
+
+        /// <summary>The time cache lifetimes and Wikidata's pauses are measured by; tests set their own.</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public WikidataAwardsService(IHttpClientFactory httpClientFactory, IApplicationPaths applicationPaths, Logger logger)
         {
             _httpClientFactory = httpClientFactory;
             _applicationPaths = applicationPaths;
             _logger = logger;
+            _save = new CappedSave(SaveToDisk);
             LoadFromDisk();
         }
 
@@ -96,14 +102,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         /// callers for the SAME title share one in-flight fetch instead of
         /// firing duplicate Wikidata requests (e.g. several users opening the
         /// same item-details page at once on a cold cache).
+        /// While Wikidata asked for a pause, the answer is the entry on record
+        /// or an unconfirmed one, at once: a page does not wait minutes for it.
         /// </summary>
         public async Task<AwardsCacheEntry> GetAwardsAsync(string mediaType, string tmdbId, CancellationToken cancellationToken)
+        {
+            var (entry, _) = await LookUpAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
+            return entry
+                ?? _cache.GetValueOrDefault(CacheKey(mediaType, tmdbId))
+                ?? new AwardsCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = Clock.GetUtcNow().ToUnixTimeMilliseconds() };
+        }
+
+        /// <summary><see cref="GetAwardsAsync"/> for background work: waits a pause Wikidata asked for out, without
+        /// holding up anyone else.</summary>
+        public async Task<AwardsCacheEntry> GetAwardsAfterPauseAsync(string mediaType, string tmdbId, CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                var (entry, pause) = await LookUpAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
+                if (entry != null) return entry;
+                await Task.Delay(pause, Clock, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>The current entry, looked up when there is none; null, and how long to wait, while Wikidata asked
+        /// for a pause.</summary>
+        private async Task<(AwardsCacheEntry? Entry, TimeSpan Pause)> LookUpAsync(string mediaType, string tmdbId, CancellationToken cancellationToken)
         {
             var key = CacheKey(mediaType, tmdbId);
 
             if (_cache.TryGetValue(key, out var cached) && !IsExpired(cached))
             {
-                return cached;
+                return (cached, TimeSpan.Zero);
             }
 
             var gate = _inFlight.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -113,25 +143,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 // Re-check: another caller may have populated it while we waited on the gate.
                 if (_cache.TryGetValue(key, out cached) && !IsExpired(cached))
                 {
-                    return cached;
+                    return (cached, TimeSpan.Zero);
                 }
 
                 AwardsCacheEntry fetched;
                 await _upstreamGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    var delay = _nextQuery - DateTimeOffset.UtcNow;
-                    if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    var delay = _nextQuery - Clock.GetUtcNow();
+                    if (delay > LongestPageWait) return (null, delay);
+                    if (delay > TimeSpan.Zero) await Task.Delay(delay, Clock, cancellationToken).ConfigureAwait(false);
                     fetched = await FetchFromWikidataAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
-                    if (_nextQuery < DateTimeOffset.UtcNow.AddSeconds(1)) _nextQuery = DateTimeOffset.UtcNow.AddSeconds(1);
+                    if (_nextQuery < Clock.GetUtcNow().AddSeconds(1)) _nextQuery = Clock.GetUtcNow().AddSeconds(1);
                 }
                 finally { _upstreamGate.Release(); }
+                // A failed refresh keeps the awards on record.
+                if (!fetched.Confirmed && cached is { Found: true }) fetched = cached.KeptUntil(fetched.FetchedAtUnixMs + (long)RetryTtl.TotalMilliseconds);
                 _cache[key] = fetched;
-                // Expired entries go at once; past the cap, the oldest.
-                foreach (var entry in _cache.Where(e => IsExpired(e.Value)).ToList()) _cache.TryRemove(entry);
-                foreach (var entry in _cache.OrderBy(e => e.Value.FetchedAtUnixMs).Take(_cache.Count - MaxCacheEntries).ToList()) _cache.TryRemove(entry);
-                ScheduleDebouncedSave();
-                return fetched;
+                ProviderCache.Trim(_cache, MaxCacheEntries, IsExpired, e => (e.Found, e.Confirmed, e.FetchedAtUnixMs));
+                _save.Schedule();
+                return (fetched, TimeSpan.Zero);
             }
             finally
             {
@@ -142,22 +173,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private static bool IsExpired(AwardsCacheEntry entry)
+        /// <summary>What is on record for this title, also when it has run out; asks nobody.</summary>
+        public AwardsCacheEntry? OnRecord(string mediaType, string tmdbId) => _cache.GetValueOrDefault(CacheKey(mediaType, tmdbId));
+
+        /// <summary>Whether asking for this title would ask the outside service: no answer on record, or one that has run out.</summary>
+        public bool NeedsFetch(string mediaType, string tmdbId) => !_cache.TryGetValue(CacheKey(mediaType, tmdbId), out var entry) || IsExpired(entry);
+
+        private bool IsExpired(AwardsCacheEntry entry)
         {
-            var age = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs);
+            if (entry.RetryAfterUnixMs is { } retryAfter) return Clock.GetUtcNow().ToUnixTimeMilliseconds() >= retryAfter;
+            var age = Clock.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs);
             if (entry.Found) return age > PositiveTtl;
             return age > (entry.Confirmed ? NegativeTtl : RetryTtl);
         }
 
         private async Task<AwardsCacheEntry> FetchFromWikidataAsync(string mediaType, string tmdbId, CancellationToken cancellationToken)
         {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var now = Clock.GetUtcNow().ToUnixTimeMilliseconds();
             try
             {
                 var isPerson = mediaType == "person";
                 var query = isPerson ? BuildPersonQuery(tmdbId) : BuildTitleQuery(mediaType, tmdbId);
-                var client = _httpClientFactory.CreateClient();
-                client.Timeout = RequestTimeout;
+                using var client = Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout);
 
                 using var request = new HttpRequestMessage(HttpMethod.Get,
                     $"{SparqlEndpoint}?query={Uri.EscapeDataString(query)}");
@@ -167,21 +204,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    if ((int)response.StatusCode is 429 or 503)
-                    {
-                        var retry = response.Headers.RetryAfter?.Delta
-                            ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow)
-                            ?? TimeSpan.FromMinutes(1);
-                        _nextQuery = DateTimeOffset.UtcNow.Add(retry > TimeSpan.FromSeconds(1) ? retry : TimeSpan.FromSeconds(1));
-                    }
-                    _logger.Warning($"[Awards] Wikidata query failed ({(int)response.StatusCode}) for {mediaType}:{tmdbId}");
+                    var status = (int)response.StatusCode;
+                    TimeSpan? asked = status is 429 or 503
+                        ? response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - Clock.GetUtcNow())
+                        : null;
+                    if (status == 429 || status >= 500) Pause(asked ?? FailurePause);
+                    ReportFailure($"Wikidata query failed ({status}) for {mediaType}:{tmdbId}");
                     return new AwardsCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
                 }
 
                 await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-                return ParseResults(doc, now, isPerson);
+                var entry = ParseResults(doc, now, isPerson);
+                if (_failing) _logger.Info("[Awards] Wikidata answers again.");
+                _failing = false;
+                return entry;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -191,9 +229,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 // item-details page. Cache as a short-lived miss so the same title
                 // isn't retried on every view, but retries relatively soon since this
                 // is a transient-failure guess, not a confirmed "no data".
-                _logger.Warning($"[Awards] Failed to fetch awards for {mediaType}:{tmdbId}: {ex.Message}");
+                Pause(FailurePause);
+                ReportFailure($"Failed to fetch awards for {mediaType}:{tmdbId}: {ex.Message}");
                 return new AwardsCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
             }
+        }
+
+        private void Pause(TimeSpan length)
+            => _nextQuery = Clock.GetUtcNow().Add(TimeSpan.FromTicks(Math.Clamp(length.Ticks, TimeSpan.TicksPerSecond, MaxPause.Ticks)));
+
+        /// <summary>One warning for an outage, however many titles it meets.</summary>
+        private void ReportFailure(string what)
+        {
+            if (_failing) _logger.Debug($"[Awards] {what}");
+            else _logger.Warning($"[Awards] {what}. Further failures are not reported until Wikidata answers again.");
+            _failing = true;
         }
 
         /// <summary>
@@ -373,7 +423,7 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
         private static string? GetLiteral(JsonElement row, string property) =>
             row.TryGetProperty(property, out var el) && el.TryGetProperty("value", out var val) ? val.GetString() : null;
 
-        private static readonly Regex WikidataQidPattern = new(@"^Q\d+$", RegexOptions.Compiled);
+        private static readonly Regex WikidataQidPattern = new(@"^Q\d+\z", RegexOptions.Compiled);
 
         /// <summary>True for a bare Wikidata entity id ("Q3379934") — what the
         /// label service prints when an entity has no label in any requested
@@ -415,94 +465,39 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
             }
         }
 
-        private void SaveToDisk()
+        private bool SaveToDisk()
         {
-            lock (_saveLock)
+            try
             {
-                _dirty = false;
-                Interlocked.Exchange(ref _firstDirtyTicks, 0);
+                var dir = Path.GetDirectoryName(CacheFilePath);
+                if (dir != null) Directory.CreateDirectory(dir);
 
-                try
+                var data = new AwardsCacheDiskFormat
                 {
-                    var dir = Path.GetDirectoryName(CacheFilePath);
-                    if (dir != null) Directory.CreateDirectory(dir);
+                    SchemaVersion = CurrentSchemaVersion,
+                    Items = new Dictionary<string, AwardsCacheEntry>(_cache),
+                };
 
-                    var data = new AwardsCacheDiskFormat
-                    {
-                        SchemaVersion = CurrentSchemaVersion,
-                        Items = new Dictionary<string, AwardsCacheEntry>(_cache),
-                    };
-
-                    var tempPath = CacheFilePath + ".tmp";
-                    using (var stream = File.Create(tempPath))
-                    {
-                        JsonSerializer.Serialize(stream, data, new JsonSerializerOptions { WriteIndented = false });
-                    }
-                    File.Move(tempPath, CacheFilePath, overwrite: true);
-
-                    _logger.Info($"[Awards] Saved {_cache.Count} entries to disk");
-                }
-                catch (Exception ex)
+                var tempPath = CacheFilePath + ".tmp";
+                using (var stream = File.Create(tempPath))
                 {
-                    _dirty = true; // retry on the next debounce cycle / Dispose
-                    _logger.Error($"[Awards] Failed to save cache to disk: {ex.Message}");
+                    JsonSerializer.Serialize(stream, data, new JsonSerializerOptions { WriteIndented = false });
                 }
+                File.Move(tempPath, CacheFilePath, overwrite: true);
+
+                _logger.Info($"[Awards] Saved {_cache.Count} entries to disk");
+                return true;
             }
-        }
-
-        private void ScheduleDebouncedSave()
-        {
-            _dirty = true;
-            Interlocked.CompareExchange(ref _firstDirtyTicks, DateTime.UtcNow.Ticks, 0);
-
-            if (_disposed)
+            catch (Exception ex)
             {
-                SaveToDisk();
-                return;
+                _logger.Error($"[Awards] Failed to save cache to disk: {ex.Message}");
+                return false;
             }
-
-            var due = ComputeDelay(Interlocked.Read(ref _firstDirtyTicks));
-            var existing = _debounceSaveTimer;
-            if (existing != null)
-            {
-                try
-                {
-                    existing.Change(due, Timeout.InfiniteTimeSpan);
-                    return;
-                }
-                catch (ObjectDisposedException) { }
-            }
-
-            var timer = new Timer(_ =>
-            {
-                if (_dirty) SaveToDisk();
-            }, null, due, Timeout.InfiniteTimeSpan);
-            var old = Interlocked.Exchange(ref _debounceSaveTimer, timer);
-            if (old != null && !ReferenceEquals(old, timer)) old.Dispose();
-
-            if (_disposed)
-            {
-                var orphan = Interlocked.Exchange(ref _debounceSaveTimer, null);
-                orphan?.Dispose();
-                SaveToDisk();
-            }
-        }
-
-        private static TimeSpan ComputeDelay(long firstDirtyTicks)
-        {
-            if (firstDirtyTicks == 0) return SaveDebounce;
-            var elapsed = DateTime.UtcNow - new DateTime(firstDirtyTicks, DateTimeKind.Utc);
-            var remainingCap = SaveMaxWait - elapsed;
-            if (remainingCap < TimeSpan.Zero) return TimeSpan.Zero;
-            return remainingCap < SaveDebounce ? remainingCap : SaveDebounce;
         }
 
         public void Dispose()
         {
-            _disposed = true;
-            var timer = Interlocked.Exchange(ref _debounceSaveTimer, null);
-            timer?.Dispose();
-            if (_dirty) SaveToDisk();
+            _save.Dispose();
             foreach (var gate in _inFlight.Values) gate.Dispose();
         }
     }

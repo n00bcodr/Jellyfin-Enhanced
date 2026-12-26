@@ -1,5 +1,6 @@
 import { own } from './ownership';
 import { spoilerHost } from './host';
+import { escapeHtml } from '../../core/ui/escape-html';
 const { JE, internal, host } = spoilerHost();
 const owner = own(JE, 'dialog', true);
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
@@ -10,10 +11,9 @@ const owner = own(JE, 'dialog', true);
         const body = JE.t('spoiler_disable_confirm_body');
         const snoozeLabel = JE.t('spoiler_disable_confirm_snooze');
         const marker = `je-sb-snooze-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-        const escape = typeof JE.escapeHtml === 'function' ? JE.escapeHtml : (value: string) => String(value);
-        const html = `<div>${escape(body)}</div>`
+        const html = `<div>${escapeHtml(body)}</div>`
             + `<label class="${marker}" style="display:flex;align-items:center;gap:.5em;margin-top:1em;cursor:pointer;">`
-            + `<input type="checkbox"><span>${escape(snoozeLabel)}</span></label>`;
+            + `<input type="checkbox"><span>${escapeHtml(snoozeLabel)}</span></label>`;
 
         return new Promise<boolean>(function(resolve) {
             if (!host.Dashboard || typeof host.Dashboard.confirm !== 'function') {
@@ -59,7 +59,8 @@ const owner = own(JE, 'dialog', true);
 
     internal.confirmDisableSpoiler = function() {
         const token = owner.lease();
-        return internal.whenLoaded().then(function() {
+        // The question opens in the press: the list that is known says whether to ask.
+        return (internal.isStateLoaded() ? Promise.resolve() : internal.whenLoaded()).then(function() {
             if (!token.current() || !internal.isLoadOk()) return false;
             if (internal.getUserPrefs().SkipDisableConfirm) return true;
             if (internal.isDisableSnoozed()) return true;

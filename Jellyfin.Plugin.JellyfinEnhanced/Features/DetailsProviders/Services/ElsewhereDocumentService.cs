@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -12,8 +13,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 
 /// <summary>
 /// Strict, lossless boundary for one user's elsewhere.json. Only an absent file has
-/// defaults. An existing document is returned as stored or rejected, never repaired,
-/// and a save changes only the editable fields it names.
+/// defaults. An existing document is rejected, or its editable fields are read as up to
+/// 12.19 and the rest is returned as stored; a save changes only the editable fields it names.
 /// </summary>
 public sealed class ElsewhereDocumentService(UserConfigurationManager store)
 {
@@ -39,7 +40,7 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
     public string ReadJson(string userId)
     {
         var snapshot = store.ReadUserConfigurationDocument(userId, FileName);
-        var document = snapshot.Exists ? Validated(snapshot.Document) : Defaults();
+        var document = snapshot.Exists ? Validated(snapshot) : Defaults();
         return document.ToString(Formatting.None);
     }
 
@@ -109,10 +110,11 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
         ArgumentNullException.ThrowIfNull(update);
         for (var attempt = 0; attempt < MaxSaveAttempts; attempt++)
         {
-            var revision = store.ReadUserConfigurationDocument(userId, FileName).Revision;
-            var saved = store.TryUpdateUserConfigurationDocument(userId, FileName, revision, raw =>
+            var snapshot = store.ReadUserConfigurationDocument(userId, FileName);
+            var saved = store.TryUpdateUserConfigurationDocument(userId, FileName, snapshot.Revision, _ =>
             {
-                var document = raw == null ? Defaults() : Validated(raw);
+                // Called only while the file is still the one that was read.
+                var document = snapshot.Exists ? Validated(snapshot) : Defaults();
                 foreach (var field in update.Properties())
                 {
                     document[field.Name] = field.Value.DeepClone();
@@ -153,39 +155,37 @@ public sealed class ElsewhereDocumentService(UserConfigurationManager store)
         _ => value is JArray items && items.All(item => item.Type == JTokenType.String)
     };
 
-    // Older documents can omit an editable field or hold null, and both mean "unset".
-    // Every other value of the wrong type is corruption. Earlier versions read names
-    // case-insensitively while the client's are exact, so an accepted name is canonical.
-    private static JObject Validated(JToken? raw)
+    // Older documents can omit an editable field or hold null, and both mean "unset". Every other value is what the
+    // typed reader makes of it, as up to 12.19: a switch may be text, a region a number, of two equal fields the last one
+    // counts. That reader matches names case-insensitively while the client's are exact, so an accepted name is canonical.
+    private static JObject Validated(UserConfigurationDocument snapshot)
     {
-        if (raw is not JObject document)
+        if (snapshot.Document is not JObject document)
         {
             throw new InvalidDataException("Elsewhere settings must be an object.");
         }
 
+        var read = JObject.FromObject(snapshot.Read<ElsewhereSettings>());
         foreach (var name in EditableFields)
         {
             var matches = document.Properties().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (matches.Length > 1)
-            {
-                throw new InvalidDataException($"Elsewhere field {name} has ambiguous casing.");
-            }
-
             if (matches.Length == 0)
             {
                 continue;
             }
 
-            var property = matches[0];
-            if (property.Value.Type != JTokenType.Null && !HasEditableType(name, property.Value))
+            var value = matches.All(p => p.Value.Type == JTokenType.Null) ? JValue.CreateNull() : read[name]!;
+            if (value.Type != JTokenType.Null && !HasEditableType(name, value))
             {
                 throw new InvalidDataException($"Elsewhere field {name} has an invalid value.");
             }
 
-            if (!string.Equals(property.Name, name, StringComparison.Ordinal))
+            foreach (var other in matches[1..])
             {
-                property.Replace(new JProperty(name, property.Value));
+                other.Remove();
             }
+
+            matches[0].Replace(new JProperty(name, value));
         }
 
         return document;

@@ -111,12 +111,10 @@ test('Spoiler Guard suppresses sources on series and local fallback cache withou
   assert.equal(h.chips().length, 0);
 });
 
-test('every persistent tag entry schema matches the server constant, including IndexedDB restore', () => {
+test('the tag entries kept in the browser carry the server\'s entry schema', () => {
   const server = readFileSync(`${jsRoot}/../Features/MediaTags/Services/TagCache/TagCacheService.cs`, 'utf8');
   const schema = server.match(/CurrentCacheSchemaVersion = (\d+);/)[1];
-  for (const file of ['tags/tag-cache-store.js', 'tags/tag-pipeline.js']) {
-    assert.match(readFileSync(`${jsRoot}/${file}`, 'utf8'), new RegExp(`const (?:ENTRY_SCHEMA|STORED_ENTRY_SCHEMA) = (?:JE\\.tagCacheStore\\?\\.ENTRY_SCHEMA \\?\\? )?${schema};`));
-  }
+  assert.match(readFileSync(`${jsRoot}/tags/tag-pipeline.js`, 'utf8'), new RegExp(`(?:const|var) ENTRY_SCHEMA = ${schema};`));
 });
 
 test('tag cache reference docs name the schema number in exactly one place', () => {
@@ -137,7 +135,7 @@ test('tag cache reference docs name the schema number in exactly one place', () 
   // A schema bump updates this one sentence; every other reference names the constant.
   assert.deepEqual(numbered, [`advanced/api.md: Schema ${schema}`]);
   const api = readFileSync(`${jsRoot}/../../docs/advanced/api.md`, 'utf8');
-  assert.ok(api.includes(`Schema ${schema} invalidates older disk and IndexedDB copies`));
+  assert.ok(api.includes(`Schema ${schema} invalidates older disk and browser copies`));
 });
 
 test('MDBList scales reach poster chips only when switched on for posters', t => {

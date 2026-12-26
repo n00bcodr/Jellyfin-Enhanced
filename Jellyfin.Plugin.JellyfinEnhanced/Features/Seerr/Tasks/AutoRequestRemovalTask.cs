@@ -10,6 +10,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -91,9 +92,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 return;
             }
 
-            var seerrUrl = config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(u => u.Trim().TrimEnd('/')).FirstOrDefault(u => u.Length > 0);
-            if (seerrUrl == null)
+            var urls = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.LinesAndCommas);
+            if (urls.Length == 0)
             {
                 _logger.Warning($"{Tag} No valid Seerr URL found.");
                 progress?.Report(100);
@@ -105,13 +105,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var httpClient = SeerrHttpHelper.CreateClient(_httpClientFactory);
 
-            // Read every request before acting: a list that could only be read in part is never acted on.
-            var requests = await ReadAllRequests(httpClient, seerrUrl, config.JellyseerrApiKey, cancellationToken);
+            // Read every request before acting: a list that could only be read in part is never acted on. The first
+            // address that gives all of it serves the whole run.
+            var seerrUrl = string.Empty;
+            List<ParsedRequest>? requests = null;
+            foreach (var url in urls)
+            {
+                seerrUrl = url;
+                requests = await ReadAllRequests(httpClient, url, config.JellyseerrApiKey, cancellationToken);
+                if (requests != null) break;
+            }
+
             if (requests == null)
             {
                 _logger.Warning($"{Tag} Unable to read the Seerr request list; nothing removed.");
-                progress?.Report(100);
-                return;
+                throw new SeerrTaskException("Seerr's request list could not be read, so nothing was removed.");
             }
 
             var blockedIds = JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
@@ -127,6 +135,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var episodeCache = new Dictionary<(Guid UserId, string LibraryKey), Dictionary<int, IReadOnlyCollection<bool>>>();
             var processed = 0;
             var removed = 0;
+            var unread = 0;
+            var failed = 0;
 
             foreach (var request in requests)
             {
@@ -164,7 +174,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                             if (watched.Remove)
                             {
                                 var details = await ReadRequest(httpClient, seerrUrl, config.JellyseerrApiKey, candidate.RequestId, cancellationToken);
-                                if (details == null) continue; // already logged; try again next run
+                                if (details == null)
+                                {
+                                    unread++; // already logged; try again next run
+                                    continue;
+                                }
+
                                 candidate = details.Candidate;
                             }
                         }
@@ -174,15 +189,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                     if (!decision.Remove)
                     {
-                        _logger.Debug($"{Tag} Keeping request {request.Candidate.RequestId} ({items[0].Name}) for {user.Username}: {decision.Reason}");
+                        _logger.Debug($"{Tag} Keeping request {request.Candidate.RequestId} ({libraryKey}) for {user.Username}: {decision.Reason}");
                         continue;
                     }
 
-                    if (await DeleteRequest(httpClient, seerrUrl, config.JellyseerrApiKey, request.Candidate.RequestId, cancellationToken))
+                    if (await DeleteRequest(httpClient, seerrUrl, config.JellyseerrApiKey, request, cancellationToken))
                     {
                         removed++;
-                        _logger.Info($"{Tag} ✓ Removed request {request.Candidate.RequestId} ({items[0].Name}) for {user.Username}: {decision.Reason}");
+                        _logger.Info($"{Tag} ✓ Removed request {request.Candidate.RequestId} ({libraryKey}) for {user.Username}: {decision.Reason}");
                     }
+                    else failed++; // already logged
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -191,6 +207,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 catch (Exception ex)
                 {
                     _logger.Error($"{Tag} Error processing request {request.Candidate.RequestId}: {ex.Message}");
+                    failed++;
                 }
                 finally
                 {
@@ -200,6 +217,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             _logger.Info($"{Tag} Completed. Removed {removed} of {requests.Count} requests");
             progress?.Report(100);
+            var kept = new List<string>();
+            if (unread > 0) kept.Add($"{unread} watched request(s) could not be read and were kept.");
+            if (failed > 0) kept.Add($"{failed} request(s) could not be checked, or their removal was not confirmed.");
+            if (kept.Count > 0) throw new SeerrTaskException(string.Join(' ', kept));
         }
 
         internal sealed record ParsedRequest(RequestRemovalPlanner.Candidate Candidate, int TmdbId, string RequesterJellyfinId);
@@ -207,51 +228,55 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private static string LibraryKey(bool isTv, int tmdbId) => $"{(isTv ? "tv" : "movie")}:{tmdbId}";
 
         // Movies and series by TMDB id. Several versions of one title share a key.
-        private Dictionary<string, List<BaseItem>> BuildLibraryIndex()
+        private Dictionary<string, List<Guid>> BuildLibraryIndex()
         {
-            var libraryItems = _libraryManager.GetItemList(new InternalItemsQuery
+            var libraryItems = _libraryManager.ReadInPages(_libraryManager.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 HasTmdbId = true,
                 Recursive = true
-            });
+            }));
 
-            var byKey = new Dictionary<string, List<BaseItem>>(StringComparer.OrdinalIgnoreCase);
+            var byKey = new Dictionary<string, List<Guid>>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in libraryItems)
             {
                 if (item.ProviderIds == null || !item.ProviderIds.TryGetValue("Tmdb", out var tmdbStr)
                     || !int.TryParse(tmdbStr, out var tmdbId) || tmdbId <= 0) continue;
                 var key = LibraryKey(item.GetBaseItemKind() == BaseItemKind.Series, tmdbId);
-                if (!byKey.TryGetValue(key, out var versions)) byKey[key] = versions = new List<BaseItem>();
-                versions.Add(item);
+                if (!byKey.TryGetValue(key, out var versions)) byKey[key] = versions = new List<Guid>();
+                versions.Add(item.Id);
             }
 
             return byKey;
         }
 
-        private List<bool> CollectMoviesPlayed(Jellyfin.Database.Implementations.Entities.User user, List<BaseItem> versions)
+        private List<bool> CollectMoviesPlayed(Jellyfin.Database.Implementations.Entities.User user, List<Guid> versions)
         {
-            return versions.Select(v => _userDataManager.GetUserData(user, v)?.Played == true).ToList();
+            var movies = _libraryManager.ReadInPages(versions).ToList();
+            var states = _userDataManager.WatchStates(user, movies);
+            return movies.Select(movie => states.GetValueOrDefault(movie.Id)?.Played == true).ToList();
         }
 
         // Episodes per season. When a series exists more than once, an episode counts as watched if
         // any copy of it was watched, so a duplicate library never blocks the removal.
-        private Dictionary<int, IReadOnlyCollection<bool>> CollectEpisodesPlayed(Jellyfin.Database.Implementations.Entities.User user, List<BaseItem> seriesVersions)
+        private Dictionary<int, IReadOnlyCollection<bool>> CollectEpisodesPlayed(Jellyfin.Database.Implementations.Entities.User user, List<Guid> seriesVersions)
         {
             var episodes = _libraryManager.GetItemList(new InternalItemsQuery
             {
-                AncestorIds = seriesVersions.Select(s => s.Id).ToArray(),
+                AncestorIds = seriesVersions.ToArray(),
                 IncludeItemTypes = new[] { BaseItemKind.Episode },
                 IsVirtualItem = false,
-                Recursive = true
+                Recursive = true,
+                DtoOptions = LibraryReads.WithProviderIds,
             });
+            var states = _userDataManager.WatchStates(user, episodes);
 
             var grouped = new Dictionary<(int Season, string Episode), bool>();
             foreach (var episode in episodes)
             {
                 if (episode.ParentIndexNumber is not int season || season <= 0) continue;
                 var episodeKey = episode.IndexNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? episode.Id.ToString("N");
-                var played = _userDataManager.GetUserData(user, episode)?.Played == true;
+                var played = states.GetValueOrDefault(episode.Id)?.Played == true;
                 grouped[(season, episodeKey)] = played || (grouped.TryGetValue((season, episodeKey), out var other) && other);
             }
 
@@ -387,17 +412,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             return element.TryGetProperty(property, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out value);
         }
 
-        // A successful DELETE has an empty body, so the status code is checked directly.
         // Sent with the API key alone: the task acts as the Seerr admin, not as the requester.
-        private async Task<bool> DeleteRequest(HttpClient httpClient, string seerrUrl, string apiKey, int requestId, CancellationToken cancellationToken)
+        private async Task<bool> DeleteRequest(HttpClient httpClient, string seerrUrl, string apiKey, ParsedRequest parsed, CancellationToken cancellationToken)
         {
+            var requestId = parsed.Candidate.RequestId;
+            var kept = false;
             try
             {
                 var uri = $"{seerrUrl}/api/v1/request/{requestId}";
                 using var request = SeerrHttpHelper.BuildRequest(HttpMethod.Delete, uri, apiKey);
                 using var response = await httpClient.SendAsync(request, cancellationToken);
-                if (response.IsSuccessStatusCode || (int)response.StatusCode == 404) return true;
-                _logger.Warning($"{Tag} ✗ Failed to remove request {requestId}: HTTP {(int)response.StatusCode}; will retry next run");
+                if (SeerrHttpHelper.IsDeleted(response)) return true;
+                kept = (int)response.StatusCode is >= 400 and < 500;
+                _logger.Warning($"{Tag} ✗ Failed to remove request {requestId}: HTTP {(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}; will retry next run");
                 return false;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -406,8 +433,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             }
             catch (Exception ex)
             {
+                kept = SeerrRequestOutcomes.IsProvablyUnsent(ex);
                 _logger.Error($"{Tag} ✗ Error removing request {requestId}: {ex.Message}");
                 return false;
+            }
+            finally
+            {
+                // Without a clear answer it may be gone.
+                if (!kept)
+                {
+                    SeerrCaches.ForgetRequests();
+                    SeerrCaches.ForgetTitle((parsed.Candidate.IsTv ? "tv" : "movie", parsed.TmdbId));
+                }
             }
         }
     }

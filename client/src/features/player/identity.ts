@@ -28,7 +28,4 @@ export function normalizeItemId(value: string | null | undefined) {
         return v || null;
     }
 
-export function parseItemIdFromVideosSrc(src: string) {
-        const m = (src || '').match(/\/[Vv]ideos\/([0-9a-fA-F-]{32,36})\b/);
-        return m?.[1] ?? null;
-    }
+export { parseItemIdFromVideosSrc } from '../shared/stream-url';

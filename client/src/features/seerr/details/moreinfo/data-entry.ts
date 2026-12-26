@@ -1,6 +1,8 @@
 import { apiClient, bridge, moreInfoRegistry, SEERR_LOG, type MediaType, type TmdbId } from '../../host-details';
 import { isRecord, num } from '../domain/json';
 import { clearPhantom4k, contentRating } from '../domain/media';
+import { escapeHtml } from '../../../../core/ui/escape-html';
+import { readFailureText } from '../../../shared/seerr-failure';
 
 // This script loads first in the More Info group, so it seeds the shared registry.
 const JE = bridge();
@@ -48,9 +50,8 @@ async function fetchMediaDetails(tmdbId: TmdbId, mediaType: MediaType): Promise<
         let data: unknown;
         const api = JE.jellyseerrAPI;
         if (api) {
-            data = mediaType === 'movie'
-                ? await api.fetchMovieDetails(tmdbId, { skipCache: true })
-                : await api.fetchTvShowDetails(tmdbId, { skipCache: true });
+            const options = { skipCache: true, throwOnError: true };
+            data = await (mediaType === 'movie' ? api.fetchMovieDetails(tmdbId, options) : api.fetchTvShowDetails(tmdbId, options));
         } else {
             const client = apiClient();
             data = await client.ajax({
@@ -77,15 +78,16 @@ function getContentRating(details: unknown, mediaType: MediaType): string {
     return isRecord(details) ? contentRating(details, mediaType, region()) : 'N/A';
 }
 
-function showError(message: string): void {
+/** Says on the page why a title could not be read; `message` is for the console. (A browser's own alert would block the page, and TV apps show none.) */
+function showError(message: string, error?: unknown): void {
     console.error(message);
-    alert(message);
+    JE.toast?.(escapeHtml(readFailureText(error, JE.t ?? (key => key), JE.helpers?.isAdmin?.() === true)), 5000, { failed: true });
 }
 
 function formatCurrency(amount: unknown): string | null {
     const value = num(amount);
     if (!value) return null;
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
+    return new Intl.NumberFormat(JE.core?.mediaLanguage?.dateLocale?.(), { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
 }
 
 internal.fetchRatings = fetchRatings;

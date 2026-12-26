@@ -961,4 +961,3 @@ export function createQualityRules(host: QualityHost) {
 
     return { aggregateQualities, aggregationCategoriesKey, aggregationPolicy, allValues, categorize, displayModeKey, distinctRank, getEnhancedQuality, legacyFullAudio, meetsMinimum, normalizeQualityLabel, readBool, readInt };
 }
-export type QualityRules = ReturnType<typeof createQualityRules>;

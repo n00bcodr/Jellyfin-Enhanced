@@ -29,9 +29,12 @@ internal static partial class SourceFolders
 
     private static string Blank(Match m) => Regex.Replace(m.Value, @"[^\n]", " ");
 
+    // The source with its comments, strings and character literals blanked, on the same lines.
+    internal static string Code(string source) => Noise().Replace(source, Blank);
+
     internal static IEnumerable<(string Namespace, string Name)> TopLevelTypes(string source)
     {
-        var text = Noise().Replace(source, Blank);
+        var text = Code(source);
         var depth = 0;
         var scopes = new Stack<(string Namespace, int Depth)>();
         string? fileScoped = null;

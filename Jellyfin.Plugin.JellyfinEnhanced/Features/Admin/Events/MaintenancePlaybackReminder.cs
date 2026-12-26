@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
@@ -7,6 +6,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Events
@@ -25,7 +25,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Events
         private const long PopupTimeoutMs = 15000;
 
         // Static: the consumer is scoped (one instance per event), the throttle must outlive it.
-        private static readonly ConcurrentDictionary<string, DateTime> _lastSentBySession = new(StringComparer.Ordinal);
+        private static readonly BoundedMap<string, bool> _remindedSessions = new(1024, Cooldown, StringComparer.Ordinal);
 
         private readonly MaintenanceModeService _maintenance;
         private readonly IUserManager _userManager;
@@ -54,13 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Events
                 if (user == null || user.HasPermission(PermissionKind.IsAdministrator)) return;
                 if (!MaintenanceModeService.IsUserAffected(state, session.UserId)) return;
 
-                var now = DateTime.UtcNow;
-                if (_lastSentBySession.TryGetValue(session.Id, out var last) && now - last < Cooldown) return;
-                _lastSentBySession[session.Id] = now;
-                foreach (var kvp in _lastSentBySession)
-                {
-                    if (now - kvp.Value > Cooldown) _lastSentBySession.TryRemove(kvp.Key, out _);
-                }
+                if (!_remindedSessions.TryAdd(session.Id, true)) return;
 
                 var text = !string.IsNullOrWhiteSpace(state.NotificationMessage) ? state.NotificationMessage
                     : !string.IsNullOrWhiteSpace(state.Message) ? state.Message

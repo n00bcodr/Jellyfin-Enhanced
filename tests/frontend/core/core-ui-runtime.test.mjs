@@ -35,6 +35,39 @@ test('body observer multiplexes, runs priorities synchronously and batches norma
     assert.deepEqual(batches, [2]); assert.equal(h.timers.size, 0);
 });
 
+test('a subscriber that looks for nothing in a card sleeps through card changes and gets only the rest of a mixed batch', async t => {
+    const h = setup(t, { html: '<div id="row"><div class="card"><div class="cardBox"></div></div></div><p id="note"></p>' });
+    const calls = { all: 0, now: 0, later: 0 }, heard = [];
+    h.dom.onBodyMutation('all', () => calls.all++);
+    h.dom.onBodyMutation('now', () => calls.now++, { priority: 1, outsideCards: true });
+    h.dom.onBodyMutation('later', records => { calls.later++; heard.push(...records); }, { outsideCards: true });
+    const row = h.document.getElementById('row'), box = row.querySelector('.cardBox');
+    const node = (name, className = '') => { const el = h.document.createElement(name); el.className = className; return el; };
+    const turn = async change => { change(); await Promise.resolve(); h.paint(); };
+    // What a page of cards does after a move: overlays arrive slice by slice, whole cards join and leave.
+    for (let i = 0; i < 20; i++) await turn(() => box.append(node('div', 'je-tag-host')));
+    await turn(() => row.append(node('div', 'card'), node('div', 'overflowPortraitCard card')));
+    await turn(() => row.lastElementChild.remove());
+    // A tag drawn again: its old element is filled and dropped before the browser reports either.
+    await turn(() => { const old = box.firstElementChild; old.append(node('div', 'rating-overlay-container')); old.replaceWith(node('div', 'je-tag-host')); });
+    assert.deepEqual(calls, { all: 23, now: 0, later: 0 });
+    await turn(() => { box.append(node('i')); h.document.body.append(node('div', 'actionSheet')); });
+    assert.deepEqual(calls, { all: 24, now: 1, later: 1 });
+    assert.deepEqual(heard.map(record => record.target.tagName), ['BODY']);
+    // Neither a row of cards arriving inside a new section nor text outside a card is about cards alone.
+    const section = node('section'); section.append(node('div', 'card'));
+    await turn(() => row.append(section, node('div', 'card'))); assert.equal(calls.later, 2);
+    await turn(() => { h.document.getElementById('note').textContent = 'x'; }); assert.equal(calls.later, 3);
+});
+
+test('a card-skipping subscriber never receives what was queued before it subscribed', async t => {
+    const h = setup(t, { html: '<div class="card"></div>' }), late = [];
+    h.dom.onBodyMutation('early', () => {}, { outsideCards: true }); h.dom.onBodyMutation('all', () => {});
+    h.document.querySelector('.card').append('x', h.document.createElement('b')); await h.mutate();
+    h.dom.onBodyMutation('late', records => late.push(records.length), { outsideCards: true });
+    await h.mutate(); h.paint(); assert.deepEqual(late, [1]);
+});
+
 test('paint fallback runs once in hidden tabs and cancels its stale frame', t => {
     const h = setup(t), seen = [];
     h.dom.afterNextPaint(() => seen.push(1)); h.dom.afterNextPaint(() => seen.push(2));
@@ -162,15 +195,31 @@ test('waits preserve root/predicate, timeout shorthand, quiet diagnostics and si
     assert.equal(h.dom.getBodySubscriberCount(), 0); assert.equal(h.timers.size, 0);
 });
 
-test('unload cancels waits and all observation; reloading entries preserves facade and hooks', async t => {
+test('a full teardown cancels waits and all observation; reloading entries preserves facade and hooks', async t => {
     const h = setup(t), original = h.dom; let calls = 0;
     h.dom.onBodyMutation('retained', () => calls++, { priority: 1 });
     h.load('core/dom-observer.js'); h.load('core/ui-kit.js');
     assert.equal(h.JE.core.dom, original); assert.equal(h.JE.core.ui, h.ui);
     await h.mutate(); assert.equal(calls, 1);
     let settled = false; h.dom.waitForElement('.absent').then(() => { settled = true; });
-    h.window.dispatchEvent(new h.window.Event('beforeunload')); await Promise.resolve();
+    h.dom.disconnectAllObservers(); await Promise.resolve();
     assert.equal(settled, true); assert.equal(h.dom.getBodySubscriberCount(), 0);
+});
+
+test('a page that stays keeps its body subscribers: a cancelled unload prompt, a view left, a page kept for Back', async t => {
+    const h = setup(t, { html: '<div id="view"></div>' }); let calls = 0;
+    h.dom.onBodyMutation('retained', () => calls++, { priority: 1 });
+    // "Stay on this page": beforeunload fires before the viewer decides.
+    h.window.addEventListener('beforeunload', event => event.preventDefault(), { once: true });
+    h.window.dispatchEvent(new h.window.Event('beforeunload', { cancelable: true }));
+    await h.mutate(); assert.equal(calls, 1);
+    // jellyfin-web sends a bubbling pagehide from each view it leaves.
+    h.document.getElementById('view').dispatchEvent(new h.window.Event('pagehide', { bubbles: true }));
+    await h.mutate(); assert.equal(calls, 2);
+    // The back/forward cache may show this same document again.
+    h.window.dispatchEvent(Object.assign(new h.window.Event('pagehide'), { persisted: true }));
+    await h.mutate(); assert.equal(calls, 3);
+    assert.equal(h.dom.getBodySubscriberCount(), 1);
 });
 
 test('UI facade escapes values, retains aliases, deduplicates CSS and renders skeletons', t => {
@@ -198,6 +247,69 @@ test('toast uses dynamic theme/configuration, accepts escaped markup and preserv
     assert.equal(h.document.activeElement, focused); h.timer(10); assert.equal(toast.style.transform, 'translateX(0)');
     h.timer(80); assert.equal(toast.isConnected, true); h.timer(300); assert.equal(toast.isConnected, false);
     h.JE.toast('zero', 0); h.timer(0); h.timer(300); assert.equal(h.document.querySelector('.jellyfin-enhanced-toast'), null);
+});
+
+test('a screen reader hears a toast: it comes into a line that was there before, and one that tells of a failure is an "alert"', t => {
+    const h = setup(t, { JE: { CONFIG: { TOAST_DURATION: 80 } } }), body = h.document.body, line = body.querySelector('[aria-live="polite"]');
+    assert.ok(line, 'the line is there before the first message: what comes together with its line is not read');
+    const saved = h.JE.toast('<b>Saved</b>'), skipped = h.JE.toast('Skipped', 3000, { action: { label: 'Undo', onClick() {} } });
+    assert.deepEqual([...line.children], [saved, skipped]);
+    assert.equal(line.getAttribute('aria-atomic'), null, 'only the new one is read');
+
+    // An alert is read wherever it comes up. (Not in the line: some would read it twice.)
+    const seen = new h.window.MutationObserver(() => {});
+    seen.observe(body, { childList: true, subtree: true });
+    const failed = h.JE.toast('Not saved', 3000, { failed: true }), [came, filled] = seen.takeRecords();
+    seen.disconnect();
+    assert.equal(failed.getAttribute('role'), 'alert');
+    assert.equal(came.target, body); assert.equal(came.addedNodes[0], failed);
+    assert.equal(filled?.target, failed, 'the text arrives in an element that is on the page already');
+    assert.equal(h.JE.toast('Saved', 3000, { failed: false }).parentElement, line);
+    // What Jellyfin's own box shows is only said, also when toasts are off.
+    h.JE.CONFIG.TOAST_DURATION = 0;
+    assert.equal(h.JE.toast('Off'), null);
+    const said = h.JE.toast('Shown by Jellyfin', 3000, { unseen: true });
+    assert.equal(said.parentElement, line); assert.equal(said.style.clipPath, 'inset(50%)');
+    h.JE.CONFIG.TOAST_DURATION = 80;
+    // Something has taken the line away: the message is shown all the same, in a new one.
+    line.remove();
+    assert.equal(h.JE.toast('Saved').parentElement, body.querySelector('[aria-live="polite"]'));
+});
+
+test('the newest toast lies on top of those that are still there, whatever they tell; one lifted over a dialog stays above', t => {
+    const h = setup(t), z = box => Number(box.style.zIndex);
+    // All have the same corner: of two in the same layer the later one in the page is painted on top.
+    const top = () => [...h.document.querySelectorAll('.jellyfin-enhanced-toast')].reduce((best, box) => (z(box) >= z(best) ? box : best)).textContent;
+    const said = (text, ...more) => { h.JE.toast(text, ...more); return top(); };
+    assert.equal(said('Not saved', 6000, { failed: true }), 'Not saved');
+    assert.equal(said('Saved'), 'Saved');
+    assert.equal(said('Not saved again', 6000, { failed: true }), 'Not saved again');
+    assert.equal(said('Hidden', 3000, { action: { label: 'Undo', onClick() {} } }), 'HiddenUndo');
+    // What is only said changes nothing on the screen; a third message leaves the others in the order they came.
+    assert.equal(said('Not hidden', 6000, { failed: true }), 'Not hidden');
+    h.JE.toast('Removed', 3000, { unseen: true });
+    assert.equal(top(), 'Not hidden');
+    h.JE.toast('Saved').remove();
+    assert.equal(top(), 'Not hidden');
+    // The other way round: the failure is the older one, and it stands after the line in the page.
+    h.document.querySelectorAll('.jellyfin-enhanced-toast').forEach(box => box.remove());
+    said('Not saved', 6000, { failed: true });
+    assert.equal(said('Hidden', 6000, { action: { label: 'Undo', onClick() {} } }), 'HiddenUndo');
+    h.JE.toast('Saved').remove();
+    assert.equal(top(), 'HiddenUndo');
+    h.JE.toast('Over the dialog', 5000, { failed: true }).style.zIndex = '100002';
+    assert.equal(said('Saved'), 'Over the dialog');
+});
+
+test('toast: quick repeats take the place of the one before, one with a button or a longer time stays', t => {
+    const h = setup(t), shown = () => [...h.document.querySelectorAll('.jellyfin-enhanced-toast')].map(el => el.firstChild.textContent);
+    for (const speed of ['1.25x', '1.5x', '1.75x', '2x', '2.5x']) h.JE.toast(speed);
+    assert.deepEqual(shown(), ['2.5x'], 'one layer for five presses');
+    assert.equal(h.document.querySelector('.jellyfin-enhanced-toast').style.transform, 'translateX(0)', 'it is in its place at once');
+    h.JE.toast('hidden', undefined, { action: { label: 'Undo', onClick() {} } }); h.JE.toast('speed');
+    assert.deepEqual(shown(), ['2.5x', 'hidden', 'speed']);
+    h.JE.toast('the save failed', 6000); h.JE.toast('later');
+    assert.deepEqual(shown(), ['2.5x', 'hidden', 'the save failed', 'later'], 'what is to be read for longer is still there afterwards');
 });
 
 function touch(h, target, type, { id = 1, x = 0, y = 0, changed, touches, targetTouches } = {}) {
@@ -309,4 +421,12 @@ for (const match of [false, true]) test(`initial wait predicate teardown cancels
     assert.equal(result, null);
     assert.equal(h.dom.getBodySubscriberCount(), 0);
     assert.equal(h.timers.size, 0);
+});
+
+test('the page counts as scrolling until nothing has scrolled for a quarter of a second, and no timer runs for it', t => {
+    const h = setup(t); let now = 1000; h.window.performance.now = () => now;
+    const scroll = () => h.document.dispatchEvent(new h.window.Event('scroll'));
+    assert.equal(h.ui.isScrolling(), false);
+    scroll(); now += 200; assert.equal(h.ui.isScrolling(), true); scroll(); now += 249; assert.equal(h.ui.isScrolling(), true);
+    now += 1; assert.equal(h.ui.isScrolling(), false); assert.equal(h.timers.size, 0);
 });

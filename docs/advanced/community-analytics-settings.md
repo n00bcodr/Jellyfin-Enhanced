@@ -51,7 +51,7 @@ JE checks whether a report is due at startup and through the **Send Anonymous Us
 
 To stop reporting:
 
-1. Turn off **Share Anonymous Usage Statistics** and save.
+1. Turn off **Share Anonymous Usage Statistics** and click **Apply**. From then on JE sends no report, also not one it was still preparing.
 
 !!! note "Opting out and remote history"
 
@@ -67,7 +67,7 @@ To stop reporting:
 
     Credentials, the last report projection and report state are saved in plugin configuration. Action counters are stored locally in `usage-counters.json`.
 
-    Opting out queues a best-effort `/rest/v1/rpc/set_opted_out` request using the installation ID and secret. Re-enabling queues a report intended to clear that flag.
+    Opting out queues a `/rest/v1/rpc/set_opted_out` request using the installation ID and secret. A report or registration that had already left gets its answer first, for at most 15 seconds, so that the opt-out arrives after it. If it fails, JE sends it again after an hour, then at growing intervals of up to a day, and at the next server start, until it arrives or reporting is turned on again. Meanwhile the empty file `analytics-optout-pending` marks it in the plugin's configuration folder. If the service refuses it (`403`: it does not know the installation, or something on the way blocks the server) 30 times without a restart, about a month, JE gives up and logs that. Re-enabling queues a report intended to clear that flag.
 
 ??? note "Details"
 

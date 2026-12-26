@@ -66,6 +66,60 @@ public class BootstrapContractTests
         Assert.True(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(body.UserSettings.Settings), JsonSerializer.SerializeToNode(Assert.IsType<OkObjectResult>(ApiAssetTests.Sibling<JeSettingsController>(controller, fixture.Core, fixture.Core.Manager).GetUserSettingsSettings(user.ToString("N"))).Value)));
     }
 
+    // A page of an older release that stays open across the update reads its list from "Bookmark" when
+    // somebody signs in again, and saves the whole list. Without it, that save would leave one bookmark.
+    [Fact]
+    public void AnOlderPageThatStaysOpenKeepsEveryBookmarkWhenItSavesTheWholeList()
+    {
+        using var fixture = new ApiPluginFixture();
+        var user = Guid.NewGuid().ToString("N");
+        var stored = new BookmarkItem { ItemId = "item", TmdbId = "7", MediaType = "tv", Name = "Kept", Timestamp = 61.5, Label = "Scene", SeasonNumber = 1, EpisodeNumber = 2 };
+        fixture.Core.Manager.SaveUserConfiguration(user, "bookmark.json", new UserBookmark { Bookmarks = new() { ["kept"] = stored } });
+        var controller = Controller(fixture, Guid.Parse(user), false);
+
+        var body = Assert.IsType<BootstrapResponse>(Assert.IsType<JsonResult>(controller.GetBootstrap()).Value);
+        var page = body.UserSettings.Bookmark ?? new UserBookmark();
+        page.Bookmarks["added"] = new BookmarkItem { ItemId = "other", Name = "Added on the old page" };
+        var bookmarks = (JeBookmarksController)ApiAssetTests.Controller(typeof(JeBookmarksController), fixture.Core, fixture.Core.Manager);
+        bookmarks.HttpContext.User = controller.HttpContext.User;
+        Assert.IsType<OkObjectResult>(bookmarks.SaveUserBookmark(user, page));
+
+        var saved = fixture.Core.Manager.ReadUserConfiguration<UserBookmark>(user, "bookmark.json").Bookmarks;
+        Assert.Equal(new[] { "added", "kept" }, saved.Keys.Order());
+        Assert.Equal(JsonSerializer.Serialize(stored), JsonSerializer.Serialize(saved["kept"]));
+    }
+
+    private const string KeptBookmark = "{\"Bookmarks\":{\"kept\":{\"ItemId\":\"\",\"TmdbId\":\"\",\"TvdbId\":\"\",\"MediaType\":\"\",\"Name\":\"\",\"Timestamp\":3,\"Label\":\"\",\"CreatedAt\":\"\",\"UpdatedAt\":\"\",\"SyncedFrom\":\"\",\"SeasonNumber\":null,\"EpisodeNumber\":null}}}";
+
+    // The browser takes this answer whole or refuses it whole, so one odd value in one file would cost the person all of it.
+    // "NaN" is a number for the reader of the bookmarks, and no answer can carry it: only that bookmark is left out.
+    [Theory]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":3},\"broken\":{\"Timestamp\":\"NaN\"}}}", "Bookmark", KeptBookmark)]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":\"3\",\"TvdbId\":null,\"Label\":null}}}", "Bookmark", KeptBookmark)]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":3},\"nothing\":null}}", "Bookmark", KeptBookmark)]
+    [InlineData("elsewhere.json", "{\"Region\":null,\"Regions\":[null,\"DE\"],\"Services\":[null]}", "Elsewhere", "{\"Region\":\"\",\"Regions\":[\"DE\"],\"Services\":[],\"SeasonProviders\":true}")]
+    [InlineData("shortcuts.json", "{\"Shortcuts\":[null,{\"Name\":\"GoToHome\",\"Key\":\"Q\"}]}", "Shortcuts", "\"Shortcuts\":[{\"Name\":\"GoToHome\",\"Key\":\"Q\",\"Label\":\"\",\"Category\":\"\"}]")]
+    [InlineData("hidden-content.json", "{\"Items\":{\"kept\":{\"ItemId\":\"kept\",\"Name\":\"Kept\"},\"nothing\":null}}", "HiddenContent", "\"Items\":{\"kept\":{\"ItemId\":\"kept\",\"Name\":\"Kept\",")]
+    [InlineData("settings.json", "{\"PauseScreenDelaySeconds\":\"9\",\"WatchProgressMode\":null}", "Settings", "\"PauseScreenDelaySeconds\":9,")]
+    [InlineData("settings.json", "{\"RatingTagsSources\":[null,\"imdb\"],\"LanguageTagsPriority\":[null,\"en\"],\"TagGroupOrder\":[null,\"quality\"]}", "Settings", "\"RatingTagsSources\":[\"imdb\"]")]
+    [InlineData("settings.json", "{\"TagLayoutLocks\":{\"abcdefabcdefabcdefabcdefabcdefab\":{\"Layout\":\"corners\",\"Slots\":[null,{\"Group\":\"quality\",\"Slot\":\"tl\"}]},\"nothing\":null}}", "Settings", "\"TagLayoutLocks\":{\"abcdefabcdefabcdefabcdefabcdefab\":")]
+    [InlineData("settings.json", "{\"TagLayouts\":{\"Corners\":{\"Groups\":[null,{\"Group\":\"quality\",\"Slot\":\"tl\"}]}},\"TagKindLooks\":[null,{\"Kind\":\"quality\",\"Opacity\":80}]}", "Settings", "\"TagKindLooks\":[{\"Kind\":\"quality\",\"Opacity\":80,\"Scale\":null}]")]
+    [InlineData("settings.json", "{\"TagShapeOverrides\":{\"Landscape\":{\"Layout\":\"bands\",\"Slots\":[null,{\"Group\":\"quality\",\"Slot\":\"top\"}]}}}", "Settings", "\"Slots\":[{\"Group\":\"quality\",\"Slot\":\"top\"}]")]
+    [InlineData("settings.json", "{\"TagShapeOverrides\":{\"Landscape\":{\"Layout\":\"bands\",\"Slots\":{\"quality\":\"top\"}}}}", "Settings", "\"Slots\":[{\"Group\":\"quality\",\"Slot\":\"top\"}]")]
+    public async Task AFileEditedByHandDoesNotCostThePersonTheStartAnswer(string file, string stored, string part, string read)
+    {
+        using var fixture = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var directory = Directory.CreateDirectory(Path.Combine(fixture.Core.ConfigRoot, user.ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(directory, file), stored);
+        var result = Assert.IsType<JsonResult>(Controller(fixture, user, false).GetBootstrap());
+        var serializer = Assert.IsType<JsonSerializerOptions>(result.SerializerSettings);
+        var body = Assert.IsType<BootstrapResponse>(result.Value);
+        Assert.Contains(read, JsonSerializer.SerializeToElement(body.UserSettings, serializer).GetProperty(part).GetRawText());
+        Assert.Equal(stored, File.ReadAllText(Path.Combine(directory, file)));
+        await ValidateClientWire(body, false, serializer);
+    }
+
     [Fact]
     public async Task FailedDocumentsRemainExplicitNullAndDoNotFailTheBootstrap()
     {
@@ -124,29 +178,8 @@ public class BootstrapContractTests
 
     // This verifies the generated browser boundary against actual server serialization,
     // not a separately maintained mock of the DTO shape. Node is also required by the build gate.
-    private static async Task ValidateClientWire(BootstrapResponse body, bool admin, JsonSerializerOptions? options = null)
-    {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "client/entries/contracts.json"))) root = root.Parent;
-        Assert.NotNull(root);
-        var start = new System.Diagnostics.ProcessStartInfo("node")
-        {
-            WorkingDirectory = root.FullName,
-            RedirectStandardInput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
-        start.ArgumentList.Add("tests/frontend/contracts/check-wire.mjs");
-        start.ArgumentList.Add(body.UserId);
-        start.ArgumentList.Add(admin ? "true" : "false");
-        using var process = System.Diagnostics.Process.Start(start)!;
-        var error = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(body, options));
-        process.StandardInput.Close();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, await error);
-    }
+    private static Task ValidateClientWire(BootstrapResponse body, bool admin, JsonSerializerOptions? options = null)
+        => NodeScenarios.Run("tests/frontend/contracts/check-wire.mjs", [body.UserId, admin ? "true" : "false"], JsonSerializer.Serialize(body, options));
 
     [Fact]
     public async Task BootstrapContractSurvivesJellyfinSerializationOptions()
@@ -191,29 +224,40 @@ public class BootstrapContractTests
         var controller = Controller(fixture, user, false, true, users.Object, Mock.Of<ILibraryManager>());
         var endpoint = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeSpoilerGuardController>(controller).GetSpoilerBlurSeries());
         var bootstrap = Assert.IsType<JsonResult>(controller.GetBootstrap());
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "client/entries/contracts.json"))) root = root.Parent;
-        Assert.NotNull(root);
         foreach (var fromBootstrap in new[] { false, true })
         {
-            var start = new System.Diagnostics.ProcessStartInfo("node")
-            {
-                WorkingDirectory = root.FullName,
-                RedirectStandardInput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            start.ArgumentList.Add("tests/frontend/contracts/check-spoiler-wire.mjs");
-            start.ArgumentList.Add(fromBootstrap ? "bootstrap" : "endpoint");
-            using var process = System.Diagnostics.Process.Start(start)!;
-            var error = process.StandardError.ReadToEndAsync();
             var options = fromBootstrap ? Assert.IsType<JsonSerializerOptions>(bootstrap.SerializerSettings) : Jellyfin.Extensions.Json.JsonDefaults.Options;
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(fromBootstrap ? bootstrap.Value : endpoint.Value, options));
-            process.StandardInput.Close();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await process.WaitForExitAsync(timeout.Token);
-            Assert.True(process.ExitCode == 0, await error);
+            await NodeScenarios.Run("tests/frontend/contracts/check-spoiler-wire.mjs", [fromBootstrap ? "bootstrap" : "endpoint"],
+                JsonSerializer.Serialize(fromBootstrap ? bootstrap.Value : endpoint.Value, options));
         }
+    }
+
+    // What pages showed last may name titles: it is not shown again once the user hides or guards another one, on whatever device.
+    [Fact]
+    public void WhatABrowserKeepsOfPagesGoesByTheTitlesTheUserHidesAndGuards()
+    {
+        using var fixture = new ApiPluginFixture();
+        fixture.Plugin.Configuration.SpoilerBlurEnabled = true;
+        Jellyfin.Plugin.JellyfinEnhanced.Shared.Live.LiveState.Current.ConfigurationSaved(fixture.Plugin.Configuration);
+        fixture.Core.Manager.UserConfigurationSaved += Jellyfin.Plugin.JellyfinEnhanced.Shared.Live.LiveState.Current.UserFileSaved; // as LivePushService does
+        var user = Guid.NewGuid();
+        var viewer = new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = user };
+        viewer.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableAllFolders, true);
+        var users = new Mock<IUserManager>(); users.Setup(x => x.GetUserById(user)).Returns(viewer);
+        string Kept() => Assert.IsType<BootstrapResponse>(Assert.IsType<JsonResult>(Controller(fixture, user, false, true, users.Object, Mock.Of<ILibraryManager>()).GetBootstrap()).Value).Live.Kept;
+
+        var first = Kept();
+        Assert.NotEmpty(first);
+        Assert.Equal(first, Kept());
+        fixture.Core.Manager.SaveUserConfiguration(user.ToString("N"), "hidden-content.json", new UserHiddenContent { Items = new() { ["movie-1"] = new() { Name = "Hidden" } } });
+        var hidden = Kept();
+        fixture.Core.Manager.SaveUserConfiguration(user.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, new UserSpoilerBlur { Movies = new() { [new string('b', 32)] = new() { MovieName = "Movie" } } });
+        var guarded = Kept();
+        Assert.Equal(3, new[] { first, hidden, guarded }.Distinct().Count());
+        Assert.Equal(guarded, Kept());
+
+        File.WriteAllText(Path.Combine(fixture.Core.ConfigRoot, user.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName), "{ damaged");
+        Assert.Empty(Kept());
     }
 
     [Fact]

@@ -63,7 +63,7 @@ export function takeFieldKey(event: KeyboardEvent, active: HTMLElement | null, t
 }
 
 /** On a TV, the row of controls side by side (From and To, a saved filter's name and Save) an item is in. */
-export const rowOf = (tv: boolean, item: Element | null | undefined): Element | null =>
+const rowOf = (tv: boolean, item: Element | null | undefined): Element | null =>
     tv ? item?.closest('.jellyseerr-menu-range') ?? null : null;
 
 /**

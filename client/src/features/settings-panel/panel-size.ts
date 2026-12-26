@@ -10,8 +10,8 @@ export interface Box { width: number; height: number }
 export interface Viewport { width: number; height: number }
 
 export const STORE_PREFIX = 'JE_panelSize_';
-export const MIN_WIDTH = 720;
-export const MIN_HEIGHT = 480;
+const MIN_WIDTH = 720;
+const MIN_HEIGHT = 480;
 /** Space kept between the panel and every window edge, in px. */
 export const GUTTER = 24;
 

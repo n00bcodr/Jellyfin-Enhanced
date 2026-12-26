@@ -3,6 +3,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -35,9 +36,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             _spoilerResolver = spoilerResolver;
             _spoilerExistingApplier = spoilerExistingApplier;
             _taskManager = taskManager;
-            _userDisplayResolver = new UserDisplayResolver(userManager);
+            _userDisplayResolver = new UserDisplayResolver(_requestUsers);
             _libraryItemLookup = new LibraryItemLookup(libraryManager, logger);
-            _spoilerPendingService = new SpoilerPendingService(userConfigurationManager, logger, _userDisplayResolver, _libraryItemLookup);
+            _spoilerPendingService = new SpoilerPendingService(userConfigurationManager, logger, _libraryItemLookup, spoilerResolver);
         }
 
         // Self-or-admin accessor pair for spoilerblur.json, mirroring the other
@@ -73,6 +74,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         // this endpoint would otherwise bypass.
         private const int MaxSpoilerEntriesPerDict = 1000;
 
+        // The 413 answer when a list passes MaxSpoilerEntriesPerDict, else null. A list that is already longer in the stored
+        // file (auto-enable has no cap) may keep its length, so that such a file can still be repaired.
+        private ObjectResult? RejectOversizedSpoilerState(UserSpoilerBlur state, string userId, UserSpoilerBlur stored)
+        {
+            static bool Fits(int count, int storedCount) => count <= Math.Max(MaxSpoilerEntriesPerDict, storedCount);
+            if (Fits(state.Series.Count, stored.Series.Count)
+                && Fits(state.Movies.Count, stored.Movies.Count)
+                && Fits(state.Collections.Count, stored.Collections.Count)
+                && Fits(state.PendingTmdb.Count, stored.PendingTmdb.Count))
+            {
+                return null;
+            }
+
+            _logger.Warning($"Rejecting oversized Spoiler Guard payload for {_userDisplayResolver.ResolveUserDisplay(userId)} (series={state.Series.Count}, movies={state.Movies.Count}, collections={state.Collections.Count}, pending={state.PendingTmdb.Count}; cap {MaxSpoilerEntriesPerDict}).");
+            return StatusCode(413, new { success = false, message = $"Spoiler Guard list exceeds the maximum of {MaxSpoilerEntriesPerDict} entries per category." });
+        }
+
         [HttpPost("user-settings/{userId}/spoilerblur.json")]
         [Authorize]
         [Produces("application/json")]
@@ -93,72 +111,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return BadRequest(new { success = false, message = "Invalid Spoiler Guard payload." });
             }
 
-            // Reject oversized payloads rather than silently truncating — dropping
-            // entries would confuse a legitimate large list, and over-cap is buggy or hostile.
-            if (userConfiguration.Series.Count > MaxSpoilerEntriesPerDict
-                || userConfiguration.Movies.Count > MaxSpoilerEntriesPerDict
-                || userConfiguration.Collections.Count > MaxSpoilerEntriesPerDict
-                || userConfiguration.PendingTmdb.Count > MaxSpoilerEntriesPerDict)
-            {
-                _logger.Warning($"Rejecting oversized Spoiler Guard payload for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} (series={userConfiguration.Series.Count}, movies={userConfiguration.Movies.Count}, collections={userConfiguration.Collections.Count}, pending={userConfiguration.PendingTmdb.Count}; cap {MaxSpoilerEntriesPerDict}).");
-                return StatusCode(413, new { success = false, message = $"Spoiler Guard list exceeds the maximum of {MaxSpoilerEntriesPerDict} entries per category." });
-            }
-
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
-            // Snapshot pre-write pending keys to diff the promoter gate after save:
-            // this endpoint is a pending writer too and must keep the gate in sync.
-            HashSet<string> priorPending;
             try
             {
-                var prior = _userConfigurationManager.GetUserConfiguration<UserSpoilerBlur>(authorizedUserId, fileName);
-                priorPending = new HashSet<string>(prior.PendingTmdb.Keys, StringComparer.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                priorPending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            }
-
-            try
-            {
+                // The promoter's gate changes under the file's lock too, so it says what the file says.
                 lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, fileName))
                 {
-                    // Pre-write strict read so a corrupt existing file 503s + backs up
-                    // instead of being silently overwritten (same as hidden-content).
-                    try
+                    // A damaged file throws here, before anything is written over it.
+                    var stored = _userConfigurationManager.GetUserConfigurationStrict<UserSpoilerBlur>(authorizedUserId, fileName);
+
+                    // The GET left out what the owner may not see now, so this document cannot name those entries: keep them.
+                    // They count towards the cap, or repeated posts of ids the owner cannot see would grow the file without end.
+                    // A list over the cap is refused rather than cut short, which would drop entries in silence.
+                    SpoilerTitleVisibility.KeepHiddenTitles(_libraryManager, () => _userManager.GetUserById(Guid.ParseExact(authorizedUserId, "N")), stored, userConfiguration);
+                    if (RejectOversizedSpoilerState(userConfiguration, authorizedUserId, stored) is { } grown)
                     {
-                        _userConfigurationManager.GetUserConfigurationStrict<UserSpoilerBlur>(
-                            authorizedUserId, fileName);
-                    }
-                    catch (Exception strictEx) when (strictEx is InvalidDataException
-                                                  || strictEx is Newtonsoft.Json.JsonException)
-                    {
-                        _logger.Warning($"{fileName} corrupt for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} (backed up): {strictEx.Message}");
-                        return StatusCode(503, new { success = false, message = "Spoiler Guard store is corrupt; backed up. Please retry." });
-                    }
-                    catch (IOException ioEx)
-                    {
-                        _logger.Warning($"{fileName} temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ioEx.Message}");
-                        return StatusCode(500, new { success = false, message = "Spoiler Guard store is temporarily unavailable. Please retry." });
+                        return grown;
                     }
 
                     _userConfigurationManager.SaveUserConfiguration(authorizedUserId, fileName, userConfiguration);
-                }
 
-                // Reconcile the promoter's fast-path gate with the new PendingTmdb
-                // set: register keys the payload added, unregister keys it removed.
-                // Registration is idempotent, so re-registering survivors is harmless.
-                if (Guid.TryParseExact(authorizedUserId, "N", out var gateUserId))
-                {
+                    var owner = Guid.ParseExact(authorizedUserId, "N");
+                    foreach (var key in stored.PendingTmdb.Keys)
+                    {
+                        if (!userConfiguration.PendingTmdb.ContainsKey(key)) Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(key, owner);
+                    }
+
+                    // Registering a key again is harmless.
                     foreach (var key in userConfiguration.PendingTmdb.Keys)
                     {
-                        Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.RegisterPending(key, gateUserId);
-                    }
-                    foreach (var stale in priorPending)
-                    {
-                        if (!userConfiguration.PendingTmdb.ContainsKey(stale))
-                        {
-                            Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(stale, gateUserId);
-                        }
+                        Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.RegisterPending(key, owner);
                     }
                 }
 
@@ -167,15 +149,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save Spoiler Guard state for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save Spoiler Guard state." });
+                return GuardFileFailure(ex, authorizedUserId, "save Spoiler Guard state", "Failed to save Spoiler Guard state.");
             }
         }
-
-        // ─── Spoiler Guard ─── Per-user list of series IDs the user has opted
-        // into Spoiler Guard for. The image filter (Services/SpoilerBlurImageFilter.cs)
-        // reads spoilerblur.json on every image request and blurs every UNWATCHED
-        // episode of any series in that list. Watched episodes pass through unblurred.
 
         // Returns a snapshot of any spoilerblur.json corruption events
         // that have been logged this process-lifetime. Diagnostic endpoint:
@@ -257,7 +233,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         }
 
         [HttpGet("spoiler-blur/apply-existing/preview")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult PreviewSpoilerApplyExisting([FromQuery] bool skipStarted = false)
         {
@@ -284,7 +260,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         }
 
         [HttpPost("spoiler-blur/apply-existing")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult StartSpoilerApplyExisting([FromQuery] bool skipStarted = false)
         {
@@ -318,7 +294,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
 
         [HttpGet("spoiler-blur/apply-existing/status")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetSpoilerApplyExistingStatus()
         {
@@ -388,17 +364,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     userKey, fileName);
                 return Ok(SpoilerTitleVisibility.WithoutHiddenTitles(_libraryManager, () => _userManager.GetUserById(userId.Value), state));
             }
-            catch (InvalidDataException strictEx)
+            catch (Exception ex)
             {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+                return GuardFileFailure(ex, userKey, "read spoiler blur state", "Failed to read spoiler blur state.");
             }
         }
 
@@ -425,17 +393,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     userKey, fileName);
                 return Ok(state.Prefs ?? new SpoilerBlurUserPrefs());
             }
-            catch (InvalidDataException strictEx)
+            catch (Exception ex)
             {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+                return GuardFileFailure(ex, userKey, "read Spoiler Guard user prefs", "Failed to read user prefs.");
             }
         }
 
@@ -479,22 +439,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 });
                 return Ok(new { success = true, prefs = body });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save Spoiler Guard user prefs for {_userDisplayResolver.ResolveUserDisplay(userKey)}: {ex.GetType().Name}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save user prefs." });
+                return GuardFileFailure(ex, userKey, "save Spoiler Guard user prefs", "Failed to save user prefs.");
             }
         }
 
@@ -568,22 +515,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _logger.Info($"Spoiler Guard enabled for series '{series.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, seriesId = key, name = series.Name });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to enable spoiler blur for series {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"enable spoiler blur for series {key}", "Failed to save spoiler blur state.");
             }
         }
 
@@ -624,22 +558,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _logger.Info($"Spoiler Guard disabled for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, seriesId = key, removed = true });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to disable spoiler blur for series {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"disable spoiler blur for series {key}", "Failed to save spoiler blur state.");
             }
         }
 
@@ -684,7 +605,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return NotFound(new { success = false, message = "Movie not found or not accessible." });
             }
 
-            var key = movieGuid.ToString("N");
+            // A guard is on the film, so every version the user may see gets an entry: it stands when Jellyfin removes
+            // one of them. The first, the primary unless that one is hidden from the user, stands for the film.
+            var versions = _spoilerResolver.VisibleMovieVersions(movieGuid, jUser);
+            if (versions[0] != movieGuid && _libraryManager.GetItemById<MediaBrowser.Controller.Entities.BaseItem>(versions[0], jUser) is MediaBrowser.Controller.Entities.Movies.Movie primary)
+            {
+                movie = primary;
+            }
+
+            var key = movie.Id.ToString("N");
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             var userKey = userId.Value.ToString("N");
 
@@ -707,42 +636,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
                     userKey, fileName, state =>
                 {
-                    if (state.Movies.TryGetValue(key, out var existing))
+                    var changed = MovieGuardEntries.Add(state, versions, movieNameSanitized) > 0;
+                    foreach (var version in versions)
                     {
-                        if (string.Equals(existing.MovieName, movieNameSanitized, StringComparison.Ordinal))
-                        {
-                            return 0;
-                        }
-                        existing.MovieName = movieNameSanitized;
-                        return 1;
+                        var entry = state.Movies[version.ToString("N")];
+                        if (string.Equals(entry.MovieName, movieNameSanitized, StringComparison.Ordinal)) continue;
+                        entry.MovieName = movieNameSanitized;
+                        changed = true;
                     }
-                    state.Movies[key] = new SpoilerBlurMovieEntry
-                    {
-                        MovieId = key,
-                        MovieName = movieNameSanitized,
-                        EnabledAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-                    };
-                    return 1;
+                    return changed ? 1 : 0;
                 });
                 _logger.Info($"Spoiler Guard enabled for movie '{movie.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, movieId = key, name = movie.Name });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to enable spoiler blur for movie {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"enable spoiler blur for movie {key}", "Failed to save spoiler blur state.");
             }
         }
 
@@ -766,37 +675,45 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
 
             try
             {
-                bool removed = false;
+                // The guard is on the film: the entry of every version goes, or none does.
+                if (!_spoilerResolver.TryGetMovieVersions(movieGuid, out var versions)) return VersionsUnknown();
+                List<string> removedKeys = [];
                 _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
-                {
-                    removed = state.Movies.Remove(key);
-                    return removed ? 1 : 0;
-                });
-                if (!removed)
+                    userKey, fileName, state => (removedKeys = MovieGuardEntries.Remove(state, versions, _spoilerResolver.LibraryHasItem)).Count);
+                if (removedKeys.Count == 0)
                 {
                     _logger.Info($"Spoiler Guard disable was a no-op for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — movie was not in the user's spoiler-blur list.");
                     return Ok(new { success = true, movieId = key, removed = false });
                 }
                 _logger.Info($"Spoiler Guard disabled for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return Ok(new { success = true, movieId = key, removed = true });
-            }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+                return NamedVersions(userId.Value, removedKeys) is { } movieIds
+                    ? Ok(new { success = true, movieId = key, removed = true, movieIds })
+                    : Ok(new { success = true, movieId = key, removed = true });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to disable spoiler blur for movie {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"disable spoiler blur for movie {key}", "Failed to save spoiler blur state.");
+            }
+        }
+
+        // Clearing only the version that was asked about would leave the film guarded by its others.
+        private ObjectResult VersionsUnknown()
+            => StatusCode(503, new { success = false, message = "Could not resolve Spoiler Guard scope." });
+
+        /// <summary>
+        /// The removed versions an answer may name: those the user may see, as in GET spoiler-blur/series. Null when that
+        /// cannot be told; the answer then leaves the ids out and the client reads its list again.
+        /// </summary>
+        private IReadOnlyList<string>? NamedVersions(Guid userId, IReadOnlyList<string> removedKeys)
+        {
+            try
+            {
+                return _userManager.GetUserById(userId) is { } user ? SpoilerTitleVisibility.VisibleKeys(_libraryManager, user, removedKeys) : null;
+            }
+            catch (Exception ex)
+            {
+                _spoilerResolver.WarnRateLimited("removed-versions-visible:" + ex.GetType().FullName, $"Spoiler Guard: could not tell which removed versions {userId} may see, so the answer names none. {ex.Message}");
+                return null;
             }
         }
 
@@ -877,22 +794,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _logger.Info($"Spoiler Guard enabled for collection '{boxSet.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, collectionId = key, name = boxSet.Name });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to enable spoiler blur for collection {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"enable spoiler blur for collection {key}", "Failed to save spoiler blur state.");
             }
         }
 
@@ -931,22 +835,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _logger.Info($"Spoiler Guard disabled for collection {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, collectionId = key, removed = true });
             }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to disable spoiler blur for collection {key}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler blur state." });
+                return GuardFileFailure(ex, userKey, $"disable spoiler blur for collection {key}", "Failed to save spoiler blur state.");
             }
         }
 
@@ -1008,26 +899,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                         message = $"You already have the maximum of {SpoilerPendingService.MaxPendingTmdbPerUser} pending spoiler-blur entries. Remove some via the management UI before adding more."
                     });
                 }
+                if (summary.Promoted == SpoilerPendingService.Withdrawn)
+                {
+                    return Conflict(new
+                    {
+                        success = false,
+                        code = "pending_withdrawn",
+                        message = "Spoiler Guard for this title was changed by another request at the same time. Check it and try again."
+                    });
+                }
                 return Ok(new { success = true, promoted = summary.Promoted, jellyfinId = summary.JellyfinId, name = summary.Name });
-            }
-            catch (InvalidDataException strictEx)
-            {
-                var ukey = userId.Value.ToString("N");
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(ukey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(ukey, _userDisplayResolver.ResolveUserDisplay(ukey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                var ukey = userId.Value.ToString("N");
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(ukey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(ukey, _userDisplayResolver.ResolveUserDisplay(ukey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to record spoiler-blur pending {normalizedType}:{canonicalTmdb}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler-blur pending state." });
+                return GuardFileFailure(ex, userId.Value.ToString("N"), $"record spoiler-blur pending {normalizedType}:{canonicalTmdb}", "Failed to save spoiler-blur pending state.");
             }
         }
 
@@ -1054,7 +939,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             var canonicalTmdb = tmdbInt.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var pendingKey = $"{normalizedType}:{canonicalTmdb}";
             var userKey = userId.Value.ToString("N");
-            var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
 
             // Mirror the POST abstraction: the modal's "Disable spoiler" click needn't
             // know whether the entry is pending or in Series/Movies. Resolve TMDB ->
@@ -1068,46 +952,54 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     : null;
                 var seriesKeyToRemove = (existingItem as MediaBrowser.Controller.Entities.TV.Series)?.Id.ToString("N");
                 var movieKeyToRemove = (existingItem as MediaBrowser.Controller.Entities.Movies.Movie)?.Id.ToString("N");
+                IReadOnlyList<Guid> movieVersions = [];
+                if (movieKeyToRemove != null && !_spoilerResolver.TryGetMovieVersions(existingItem!.Id, out movieVersions)) return VersionsUnknown();
+                List<string> removedKeys = [];
                 var resultBox = new[] { (Removed: false, From: "none", JellyfinId: (string?)null) };
-                _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
+                SpoilerSeerrPendingPromoter.ChangeGuards(
+                    _userConfigurationManager, userId.Value, pendingKey, state =>
                     {
                         bool pendingRemoved = state.PendingTmdb.Remove(pendingKey);
                         bool seriesRemoved = seriesKeyToRemove != null && state.Series.Remove(seriesKeyToRemove);
-                        bool movieRemoved = movieKeyToRemove != null && state.Movies.Remove(movieKeyToRemove);
+                        removedKeys = MovieGuardEntries.Remove(state, movieVersions, _spoilerResolver.LibraryHasItem);
                         if (seriesRemoved) resultBox[0] = (true, "series", seriesKeyToRemove);
-                        else if (movieRemoved) resultBox[0] = (true, "movie", movieKeyToRemove);
+                        else if (removedKeys.Count > 0) resultBox[0] = (true, "movie", movieKeyToRemove);
                         else if (pendingRemoved) resultBox[0] = (true, "pending", null);
                         return resultBox[0].Removed ? 1 : 0;
                     });
-                // Either way the key is no longer pending for this user — keep the
-                // promoter's gate consistent so it stops sweeping this user.
-                Shared.SpoilerGuard.SpoilerSeerrPendingPromoter.UnregisterPending(pendingKey, userId.Value);
                 var (removedAnything, removedFrom, removedJellyfinId) = resultBox[0];
                 if (!removedAnything)
                 {
                     return Ok(new { success = true, removed = false, removedFrom = "none" });
                 }
                 _logger.Info($"Spoiler Guard pending DELETE removed {pendingKey} ({removedFrom}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return Ok(new { success = true, removed = true, removedFrom, jellyfinId = removedJellyfinId });
-            }
-            catch (InvalidDataException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
-            }
-            catch (Newtonsoft.Json.JsonException strictEx)
-            {
-                _logger.Warning($"spoilerblur.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userKey)} (backed up): {strictEx.Message}");
-                Shared.SpoilerGuard.SpoilerUserResolver.RecordCorruption(userKey, _userDisplayResolver.ResolveUserDisplay(userKey), strictEx.Message);
-                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+                return NamedVersions(userId.Value, removedKeys) is { } movieIds
+                    ? Ok(new { success = true, removed = true, removedFrom, jellyfinId = removedJellyfinId, movieIds })
+                    : Ok(new { success = true, removed = true, removedFrom, jellyfinId = removedJellyfinId });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to remove spoiler-blur pending {pendingKey}: {ex.Message}");
-                return StatusCode(500, new { success = false, message = "Failed to save spoiler-blur pending state." });
+                return GuardFileFailure(ex, userKey, $"remove spoiler-blur pending {pendingKey}", "Failed to save spoiler-blur pending state.");
             }
+        }
+
+        /// <summary>
+        /// The answer when an action could not read or write the caller's spoilerblur.json. A damaged file has been
+        /// backed up by the strict read, so the user is told and GET spoiler-blur/health lists it; anything else is a plain
+        /// failure, and the file stays as it is.
+        /// </summary>
+        private ObjectResult GuardFileFailure(Exception ex, string userKey, string attempt, string message)
+        {
+            var user = _userDisplayResolver.ResolveUserDisplay(userKey);
+            if (ex is InvalidDataException or Newtonsoft.Json.JsonException)
+            {
+                _logger.Warning($"spoilerblur.json corrupt for {user} (backed up): {ex.Message}");
+                SpoilerUserResolver.RecordCorruption(userKey, user, ex.Message);
+                return StatusCode(503, new { success = false, message = "Spoiler Guard data was corrupt and has been backed up. Your stored values have been reset to defaults — please reconfigure." });
+            }
+
+            _logger.Error($"Failed to {attempt} for {user}: {ex.GetType().Name}: {ex.Message}");
+            return StatusCode(500, new { success = false, message });
         }
     }
 }

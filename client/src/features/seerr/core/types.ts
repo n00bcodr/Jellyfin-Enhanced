@@ -5,7 +5,6 @@
  * (other features read them), which the guards leave untouched so cached
  * results keep their identity (a request updates the cached result itself).
  */
-export type MediaType = 'movie' | 'tv';
 
 export interface SeerrSeasonStatus {
     seasonNumber?: number;
@@ -21,7 +20,7 @@ export interface SeerrDownload {
     episode?: { seasonNumber?: number | null } | null;
 }
 export interface SeerrSeasonRequest { seasonNumber?: number; status?: number | null }
-export interface SeerrRequestSummary { is4k?: boolean | null; seasons?: SeerrSeasonRequest[] | null }
+export interface SeerrRequestSummary { is4k?: boolean | null; status?: number | null; seasons?: SeerrSeasonRequest[] | null }
 export interface SeerrMediaInfo {
     id?: number | null;
     tvdbId?: number | null;
@@ -29,6 +28,9 @@ export interface SeerrMediaInfo {
     status4k?: number | null;
     jellyfinMediaId?: string | null;
     jellyfinMediaId4k?: string | null;
+    /** Set by JE's server: this user has no such item in Jellyfin (see openableItemId). */
+    jellyfinMediaIdHidden?: boolean | null;
+    jellyfinMediaId4kHidden?: boolean | null;
     seasons?: SeerrSeasonStatus[] | null;
     downloadStatus?: SeerrDownload[] | null;
     downloadStatus4k?: SeerrDownload[] | null;
@@ -77,7 +79,12 @@ export interface UserStatus {
     message?: string;
     jellyseerrUserId?: string | number;
     canRequestAdvanced?: boolean;
+    /** Whether the server answers the user's reads of issues; null when it does not know. */
+    canViewIssues?: boolean | null;
+    /** Which of the user's requests Seerr approves on its own; null when the server does not know. */
+    autoApprove?: AutoApprove | null;
 }
+export interface AutoApprove { movie?: boolean; tv?: boolean; movie4k?: boolean; tv4k?: boolean }
 export interface QuotaSide {
     limit?: number | null;
     used?: number | null;
@@ -100,26 +107,69 @@ export interface OverrideRule {
     rootFolder?: string | null;
     tags?: (number | string)[] | number | string | null;
 }
+/**
+ * Who was chosen under "Request as", beside their number: that is somebody else's in another Seerr. The server looks this
+ * person up in the Seerr the request goes to.
+ */
+export interface RequestedFor { jellyfinUserId: string | null; name: string }
 /** Explicit settings a request carries; empty means "let override rules decide". */
 export interface RequestSettingsOverride {
     serverId?: number;
     profileId?: number;
     rootFolder?: string;
     tags?: number[];
+    /** The Seerr user the request is for ("Request as", administrators). */
+    userId?: number;
+    requestedFor?: RequestedFor;
 }
 export interface QualityProfile { id: number; name?: string | null }
 export interface RootFolder { path: string; freeSpace?: number | null }
 export interface AdvancedServer {
     id: number;
     name?: string | null;
+    /** Which server it is, for somebody who does not read the names: "Radarr 1" is one in every Seerr. */
+    key?: string | null;
     isDefault?: boolean | null;
     is4k?: boolean | null;
     activeProfileId?: number | null;
     activeDirectory?: string | null;
+    activeTags?: number[] | null;
+    /** Sonarr's own defaults for anime series (anime-defaults.ts). */
+    activeAnimeProfileId?: number | null;
+    activeAnimeDirectory?: string | null;
+    activeAnimeTags?: number[] | null;
+    /** Its profiles, folders and tags could not be read: a request can name the server, and Seerr takes its defaults. */
+    unread?: boolean | null;
     qualityProfiles: QualityProfile[];
     rootFolders: RootFolder[];
+    tags: ServiceTag[];
 }
-export interface AdvancedRequestData { servers: AdvancedServer[]; tags: number[] }
+/** A Radarr or Sonarr tag as Seerr lists it for a server. */
+export interface ServiceTag { id: number; label: string }
+/** A Seerr user a request can be made for ("Request as"). */
+export interface RequestableUser {
+    id: number;
+    displayName?: string | null;
+    username?: string | null;
+    jellyfinUserId?: string | null;
+}
+export interface AdvancedRequestData {
+    servers: AdvancedServer[];
+    tags: number[];
+    /** "Request as" choices: administrators only, else empty. */
+    users: RequestableUser[];
+    /** The signed-in user's Seerr id, the "Request as" default. */
+    currentUserId: number | null;
+}
+/** Values the advanced options start from instead of the server defaults (an existing request). */
+export interface AdvancedPreset {
+    serverId?: number | undefined;
+    profileId?: number | undefined;
+    rootFolder?: string | undefined;
+    tags?: readonly number[] | undefined;
+    userId?: number | undefined;
+    requestedFor?: RequestedFor | undefined;
+}
 export interface SonarrCandidate {
     tvdbId: number;
     title?: string | null;
@@ -136,6 +186,8 @@ export interface MovieCollection {
 export interface IssueMedia { tmdbId?: number | string | null; mediaType?: string | null }
 export interface SeerrIssue { id?: number | null; media?: IssueMedia | null }
 export interface IssuePage { pageInfo?: unknown; results: SeerrIssue[] }
+/** One title's issues among a page of all titles' issues; `hasMore`: Seerr has further pages. */
+export interface MediaIssuePage extends IssuePage { hasMore: boolean }
 /** A Seerr details document. Its consumers decode the parts they read. */
 export type SeerrDetails = object;
 

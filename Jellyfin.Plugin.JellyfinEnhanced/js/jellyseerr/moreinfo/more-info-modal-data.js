@@ -26,7 +26,7 @@
     let ctx = detailsContexts.get(JE2);
     if (!ctx) {
       ctx = featureContext("seerr", JE2, {
-        internalSlots: ["moreInfoModal"],
+        internalSlots: ["moreInfoModal", "seerrAsked"],
         internalsObject: () => JE2.internals ?? (JE2.internals = {})
       });
       detailsContexts.set(JE2, ctx);
@@ -83,6 +83,39 @@
     return filled(pickByRegion(records(results), region2)?.rating) ?? "N/A";
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  var text = (value) => typeof value === "string" && value ? value : null;
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+  function errorBody(error) {
+    const body = property(error, "responseJSON");
+    const outcome = property(body, "requestOutcome");
+    return {
+      message: text(property(body, "message")),
+      code: text(property(body, "code")),
+      requestOutcome: outcome === "unknown" || outcome === "rejected" || outcome === "not_sent" ? outcome : null
+    };
+  }
+  function readFailureText(error, translate, isAdmin) {
+    const status = errorStatus(error);
+    const { message, code } = errorBody(error);
+    if (status === 401 && !message && !code) return translate("error_signed_out");
+    if (message && status !== null && status >= 400 && status < 500 && status !== 401 && status !== 429) return message;
+    return translate("discovery_load_failed") + (isAdmin ? ` ${translate("seerr_reason_in_log")}` : "");
+  }
+
   // client/src/features/seerr/details/moreinfo/data-entry.ts
   var JE = bridge();
   var internal = moreInfoRegistry(JE);
@@ -127,7 +160,8 @@
       let data;
       const api = JE.jellyseerrAPI;
       if (api) {
-        data = mediaType === "movie" ? await api.fetchMovieDetails(tmdbId, { skipCache: true }) : await api.fetchTvShowDetails(tmdbId, { skipCache: true });
+        const options = { skipCache: true, throwOnError: true };
+        data = await (mediaType === "movie" ? api.fetchMovieDetails(tmdbId, options) : api.fetchTvShowDetails(tmdbId, options));
       } else {
         const client = apiClient();
         data = await client.ajax({
@@ -151,14 +185,14 @@
   function getContentRating(details, mediaType) {
     return isRecord(details) ? contentRating(details, mediaType, region()) : "N/A";
   }
-  function showError(message) {
+  function showError(message, error) {
     console.error(message);
-    alert(message);
+    JE.toast?.(escapeHtml(readFailureText(error, JE.t ?? ((key) => key), JE.helpers?.isAdmin?.() === true)), 5e3, { failed: true });
   }
   function formatCurrency(amount) {
     const value = num(amount);
     if (!value) return null;
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
+    return new Intl.NumberFormat(JE.core?.mediaLanguage?.dateLocale?.(), { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(value);
   }
   internal.fetchRatings = fetchRatings;
   internal.fetchMediaDetails = fetchMediaDetails;

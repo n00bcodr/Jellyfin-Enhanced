@@ -1,14 +1,12 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
+const { test, expect, loadScripts, BLANK } = require('./helpers/tag-page.cjs');
 
-const js = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const load = async (page, files) => { await page.addScriptTag({ url: '/tests/browser/shared-modules.js' }); for (const file of files) await page.addScriptTag({ path: path.join(js, file) }); }; // canopy K1b: shared modules (client/shared-modules.json) whose providers these fixtures do not load
+const load = async (page, files) => { await page.addScriptTag({ url: '/tests/browser/shared-modules.js' }); await loadScripts(page, files); }; // canopy K1b: shared modules (client/shared-modules.json) whose providers these fixtures do not load
 const A = 'a0000000000000000000000000000000';
 const B = 'b0000000000000000000000000000000';
 const card = id => `<div class="card" data-id="${id}" data-type="Movie"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer" style="background:#334"></div><div class="cardOverlayContainer"></div></div></div></div>`;
 
 test('stored direct-play answers come back with the media they were asked about', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(BLANK);
   await page.evaluate(() => { window.JellyfinEnhanced = {}; });
   await load(page, ['tags/tag-cache-store.js']);
   const stored = await page.evaluate(async () => {
@@ -19,31 +17,8 @@ test('stored direct-play answers come back with the media they were asked about'
   expect(stored).toMatchObject({ t: 100, m: 'media-1', r: { directPlay: false } });
 });
 
-test('the stored cache refuses older snapshots, lost claims and deltas for another base', async ({ page }) => {
-  await page.goto('/');
-  await page.evaluate(() => { window.JellyfinEnhanced = {}; });
-  await load(page, ['tags/tag-cache-store.js']);
-  const result = await page.evaluate(async () => {
-    const store = window.JellyfinEnhanced.tagCacheStore;
-    const scope = 'server:user';
-    const claimed = await store.beginFullWrite(scope, 'newer', { servedAt: 200 });
-    await store.putManyIfOwner(scope, 'newer', [['a', { Type: 'Movie' }]]);
-    const committed = await store.commitFullWrite(scope, 'newer', { version: 2, timestamp: 20, filterRevision: 'f', count: 1, servedAt: 200 });
-    const older = await store.beginFullWrite(scope, 'older', { servedAt: 100 });
-    const lostClaim = await store.putManyIfOwner(scope, 'older', [['b', { Type: 'Movie' }]]);
-    const lostCommit = await store.commitFullWrite(scope, 'older', { version: 9, timestamp: 90, filterRevision: 'x', count: 1, servedAt: 900 });
-    const otherFilter = await store.applyDelta(scope, { timestamp: 20, version: 2, filterRevision: 'other' }, [['c', { Type: 'Movie' }]], 30, 210);
-    const otherVersion = await store.applyDelta(scope, { timestamp: 20, version: 3, filterRevision: 'f' }, [['c', { Type: 'Movie' }]], 30, 210);
-    const otherCursor = await store.applyDelta(scope, { timestamp: 19, version: 2, filterRevision: 'f' }, [['c', { Type: 'Movie' }]], 30, 210);
-    const applied = await store.applyDelta(scope, { timestamp: 20, version: 2, filterRevision: 'f' }, [['d', { Type: 'Movie' }]], 30, 210, ['a']);
-    const { entries, meta } = await store.getMany(scope, ['a', 'b', 'c', 'd']);
-    return { claimed, committed, older, lostClaim, lostCommit, otherFilter, otherVersion, otherCursor, applied, ids: [...entries.keys()], timestamp: meta.timestamp, servedAt: meta.servedAt, version: meta.version };
-  });
-  expect(result).toEqual({ claimed: true, committed: true, older: false, lostClaim: false, lostCommit: false, otherFilter: false, otherVersion: false, otherCursor: false, applied: true, ids: ['d'], timestamp: 30, servedAt: 210, version: 2 });
-});
-
-test('a library page draws real tags from the server cache, and a user switch leaves nothing of the old account', async ({ page }) => {
-  await page.goto('/');
+test('a library page draws real tags from the server\'s tag entries, and a user switch leaves nothing of the old account', async ({ page }) => {
+  await page.goto(BLANK);
   await page.evaluate(({ html, A, B }) => {
     document.body.innerHTML = html;
     const hooks = new Map();
@@ -67,8 +42,8 @@ test('a library page draws real tags from the server cache, and a user switch le
       getCurrentUserId: () => session.user, serverId: () => 'server',
       getUrl: (url, params) => (params ? `${url}?${new URLSearchParams(params)}` : url),
       ajax: async ({ url }) => {
-        const since = url.includes('since=');
-        return { items: since ? {} : entries[session.user], version: 1, timestamp: 10, servedAt: Date.now(), filterRevision: session.user, filterBase: 'base' };
+        const ids = new URLSearchParams(url.split('?')[1]).get('ids').split(',');
+        return { items: Object.fromEntries(ids.map(id => [id, entries[session.user][id]])), stripRevision: 'none', confirm: [] };
       },
     };
   }, { html: card(A), A, B });

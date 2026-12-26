@@ -23,8 +23,9 @@ export function resolveBrandingIconUrl(configuredUrl: string | undefined, upload
 /** The icon element: 24 × 24, hidden with a console warning that says why when it cannot be loaded. */
 export function brandingIcon(url: string, uploaded: boolean): HTMLImageElement {
     const icon = document.createElement('img');
+    icon.referrerPolicy = 'no-referrer'; // Its host need not know the address of this server. Before `src`, which asks for it.
     icon.src = url;
-    icon.alt = 'Custom Branding';
+    icon.alt = ''; // Beside the administrator's own words.
     icon.className = 'elsewhere-custom-branding-icon';
     icon.style.cssText = `
                         width: 24px;

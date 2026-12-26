@@ -13,12 +13,14 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 {
-    /// Scheduled task that syncs tags from Radarr and Sonarr to Jellyfin items.
-    public class ArrTagsSyncTask : IScheduledTask, IConfigurableScheduledTask
+    /// Scheduled task that syncs tags from Radarr and Sonarr to Jellyfin items. It also runs once after a save that changed what it uses.
+    public class ArrTagsSyncTask : IScheduledTask, IConfigurableScheduledTask, IRunsAfterSave
     {
         private readonly ILibraryManager _libraryManager;
         private readonly IHttpClientFactory _httpClientFactory;
@@ -49,6 +51,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         public bool IsEnabled => !IsHidden;
 
         public bool IsLogged => true;
+
+        string? IRunsAfterSave.Uses(Configuration.PluginConfiguration config) => !IsFeatureEnabled(config) ? null : IRunsAfterSave.Settings(
+            PrefixOf(config), config.ArrTagsClearOldTags, config.ArrTagsSyncFilter,
+            config.GetEnabledRadarrInstances().Select(instance => new { instance.Url, instance.ApiKey }), config.IsRadarrInstancesCorrupt(),
+            config.GetEnabledSonarrInstances().Select(instance => new { instance.Url, instance.ApiKey }), config.IsSonarrInstancesCorrupt());
+
+        // A blank prefix would match every tag in the clean-up of a run: use the server's default,
+        // the one the details-page links fall back to.
+        private static string PrefixOf(Configuration.PluginConfiguration config)
+            => string.IsNullOrEmpty(config.ArrTagsPrefix) ? "JE Arr Tag: " : config.ArrTagsPrefix;
 
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
         {
@@ -157,7 +169,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     try
                     {
                         _logger.Info($"Fetching tags from Sonarr instance: {instance.Name}");
-                        var instanceTags = await sonarrService.GetSeriesTagsByTvdbId(instance.Url, instance.ApiKey, cancellationToken);
+                        var instanceTags = await sonarrService.GetSeriesTagsByImdbId(instance.Url, instance.ApiKey, cancellationToken);
                         if (instanceTags == null)
                         {
                             sonarrFailed = true;
@@ -204,12 +216,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             cancellationToken.ThrowIfCancellationRequested();
 
             // Get all movies and series from Jellyfin
-            var allItems = _libraryManager.GetItemList(new InternalItemsQuery
+            var allItems = _libraryManager.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 IsVirtualItem = false,
                 Recursive = true
-            }).ToList();
+            });
 
             _logger.Info($"Found {allItems.Count} items in Jellyfin library");
 
@@ -218,9 +230,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var processedItems = 0;
             var updatedItemNames = new List<string>(); // Track updated items for batch logging
 
-            // A blank prefix would match every tag in the clean-up below: use the server's default,
-            // the one the details-page links fall back to.
-            string tagPrefix = string.IsNullOrEmpty(config.ArrTagsPrefix) ? "JE Arr Tag: " : config.ArrTagsPrefix;
+            string tagPrefix = PrefixOf(config);
             bool clearOldTags = config.ArrTagsClearOldTags;
 
             // Parse sync filter - if empty, sync all tags
@@ -235,7 +245,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 _logger.Info($"Filtering tags to sync: {string.Join(", ", syncFilterTags)}");
             }
 
-            foreach (var item in allItems)
+            foreach (var item in _libraryManager.ReadInPages(allItems, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -266,30 +276,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     }
                 }
 
-                var existingTags = item.Tags?.ToList() ?? new List<string>();
-                var modified = false;
+                var clear = clearOldTags && !(item is Movie ? radarrFailed : sonarrFailed);
 
-                // Clear old tags with the prefix if enabled
-                if (clearOldTags && !(item is Movie ? radarrFailed : sonarrFailed))
+                // The tags the title should have, or null when it has them already.
+                string[]? Updated(string[]? current)
                 {
-                    var tagsToRemove = existingTags
-                        .Where(t => t.StartsWith(tagPrefix, StringComparison.OrdinalIgnoreCase))
+                    var tags = (current ?? Array.Empty<string>())
+                        .Where(t => !clear || !t.StartsWith(tagPrefix, StringComparison.OrdinalIgnoreCase))
                         .ToList();
-
-                    if (tagsToRemove.Count > 0)
-                    {
-                        foreach (var tag in tagsToRemove)
-                        {
-                            existingTags.Remove(tag);
-                        }
-                        modified = true;
-                    }
-                }
-
-                // Add new tags if found
-                if (tagsToAdd != null && tagsToAdd.Count > 0)
-                {
-                    foreach (var tag in tagsToAdd)
+                    foreach (var tag in tagsToAdd ?? new List<string>())
                     {
                         // Apply sync filter - skip tags not in filter (if filter is set)
                         if (syncFilterTags.Count > 0 && !syncFilterTags.Contains(tag))
@@ -300,19 +295,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         var formattedTag = $"{tagPrefix}{tag}";
 
                         // Only add if not already present
-                        if (!existingTags.Contains(formattedTag, StringComparer.OrdinalIgnoreCase))
+                        if (!tags.Contains(formattedTag, StringComparer.OrdinalIgnoreCase))
                         {
-                            existingTags.Add(formattedTag);
-                            modified = true;
+                            tags.Add(formattedTag);
                         }
                     }
+
+                    return tags.SequenceEqual(current ?? Array.Empty<string>(), StringComparer.Ordinal) ? null : tags.ToArray();
                 }
 
-                // Update item if modified
-                if (modified && !(item.Tags ?? Array.Empty<string>()).SequenceEqual(existingTags, StringComparer.Ordinal))
+                // A title to change is loaded whole, and as it is now, right before it is saved: what this loop reads has no
+                // images or locked fields, and may be minutes old.
+                if (Updated(item.Tags) != null && _libraryManager.FindItem(item.Id) is { } title && Updated(title.Tags) is { } updatedTags)
                 {
-                    item.Tags = existingTags.ToArray();
-                    await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken);
+                    title.Tags = updatedTags;
+                    await title.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken);
                     updatedCount++;
                     updatedItemNames.Add(item.Name);
                     

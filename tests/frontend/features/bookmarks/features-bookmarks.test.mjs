@@ -36,12 +36,13 @@ test('bookmarks remain inactive when feature is disabled',t=>{
   assert.equal(h.JE.bookmarks,undefined);
   assert.equal(h.JE.initializeBookmarks,undefined);
 });
-test('bookmark lookup prefers exact item IDs and ignores corrupt entries',t=>{
-  const h=setup(t,{exact:{itemId:'current',tmdbId:'42'},other:{itemId:'old',tmdbId:'42'},bad:null,legacy:34});
+// A file that was replaced: its bookmarks stay in the player's list beside the new file's own, once each.
+test('bookmark lookup lists the item\'s own first, then those of its earlier file that were not copied, and ignores corrupt entries',t=>{
+  const h=setup(t,{exact:{itemId:'current',tmdbId:'42',timestamp:5},moved:{itemId:'current',tmdbId:'42',timestamp:9,syncedFrom:'older'},other:{itemId:'old',tmdbId:'42',timestamp:7},same:{itemId:'old',tmdbId:'42',timestamp:5},copied:{itemId:'older',tmdbId:'42',timestamp:8},bad:null,legacy:34});
   const result=h.api.findForItem('current','42');
-  assert.deepEqual(Array.from(result.bookmarks,b=>b.id),['exact']);
+  assert.deepEqual(Array.from(result.bookmarks,b=>b.id),['exact','moved','other']);
   assert.equal(result.hasIdMismatch,false);
-  assert.equal(result.providerMatches.length,1);
+  assert.equal(result.providerMatches.length,3);
 });
 test('episode provider fallback excludes other episodes and seasons but retains legacy records',t=>{
   const h=setup(t,{same:{itemId:'old',tmdbId:'42',seasonNumber:2,episodeNumber:3},episode:{tmdbId:'42',seasonNumber:2,episodeNumber:4},season:{tmdbId:'42',seasonNumber:1,episodeNumber:3},legacy:{tvdbId:'tv42'}});
@@ -51,7 +52,7 @@ test('episode provider fallback excludes other episodes and seasons but retains 
 });
 test('bookmark update/delete persist and emit only successful changes',async t=>{
   const saved=[]; const h=setup(t,{one:{itemId:'item',label:'old'}},async(file,data)=>saved.push([file,plain(data)]));
-  assert.equal(await h.api.update('missing',{}),false);
+  assert.equal(await h.api.update('missing',{}),null);
   assert.equal(await h.api.delete('missing'),null);
   assert.equal(saved.length,0);
   assert.equal(await h.api.update('one',{label:'new'}),true);
@@ -62,13 +63,15 @@ test('bookmark update/delete persist and emit only successful changes',async t=>
   assert.equal(Object.keys(h.JE.userConfig.bookmark.bookmarks).length,0);
 });
 for(const operation of ['update','delete']){
-  test(`failed bookmark ${operation} restores in-memory record without emitting success`,async t=>{
+  test(`failed bookmark ${operation} is on the page until the server refuses, then restored`,async t=>{
     const original={itemId:'item',label:'keep',updatedAt:'old'};
     const h=setup(t,{one:{...original}},async()=>{throw new Error('offline');});
     h.expectConsoleError(new RegExp(`Failed to ${operation} bookmark`));
-    assert.equal(await h.api[operation]('one',{label:'lost'}),false);
+    const done=h.api[operation]('one',{label:'lost'});
+    assert.equal(h.JE.userConfig.bookmark.bookmarks.one?.label,operation==='update'?'lost':undefined,'in the task of the press');assert.deepEqual(h.events,[operation]);
+    assert.equal(await done,false);
     assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks.one),original);
-    assert.deepEqual(h.events,[]);
+    assert.deepEqual(h.events,[operation,'restored']);assert.deepEqual(h.toasts,[`toast_bookmark_${operation==='update'?'save':'delete'}_failed`]);
   });
 }
 test('saveUserSettings rejects only for callers that opt in',async t=>{
@@ -94,7 +97,7 @@ test('bookmark sync preserves originals, offsets timestamps and rolls back faile
   h.expectConsoleError(/Failed to sync bookmarks/);
   await assert.rejects(h.api.syncBookmarks([result[0]],{itemId:'another'},2),/offline/);
   assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),before);
-  assert.deepEqual(h.events,['sync']);
+  assert.deepEqual(h.events,['sync','sync','restored']);
 });
 test('adding bookmark without active item fails gracefully',async t=>{
   const h=setup(t); assert.equal(await h.api.add(12),null);assert.deepEqual(h.events,[]);
@@ -132,7 +135,7 @@ for(const operation of ['add','update','delete','syncBookmarks'])for(const failu
   await new Promise(done=>setImmediate(done));
   h.JE.userConfig={};
   if(failure){h.expectConsoleError(new RegExp(`Failed to ${operation==='add'?'save':operation==='syncBookmarks'?'sync':operation} bookmark`));reject(new Error('offline'));if(operation==='add'||operation==='syncBookmarks')await assert.rejects(pending,/offline/);else assert.equal(await pending,false);}else{resolve();await pending;}
-  assert.deepEqual(h.JE.userConfig,{});assert.deepEqual(h.events,[]);
+  assert.deepEqual(h.JE.userConfig,{});assert.deepEqual(h.events,[operation==='syncBookmarks'?'sync':operation],'the press, and nothing after it');
  });
 }
 test('bookmark metadata cached for one user is fetched again after account switch',async t=>{
@@ -159,7 +162,7 @@ test('overlapping bookmark deletes cannot resurrect a record the server no longe
   assert.deepEqual([await first,await second],[false,true]);
   assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks),['a']);
   assert.deepEqual(Object.keys(saves.calls[1].data.bookmarks),['a']);
-  assert.deepEqual(h.events,['delete']);
+  assert.deepEqual(h.events,['delete','delete','restored']);
 });
 test('overlapping bookmark adds leave memory equal to the saved set',async t=>{
   const saves=controlledSaves();const h=setup(t,{},saves.save);
@@ -187,7 +190,7 @@ for(const operation of ['update','deleteAll','backfill']){
   const next={bookmark:{bookmarks:{mine:{itemId:'x'}}}};h.JE.userConfig=next;
   // Settle any save a regression issues for the new user, so it fails rather than hangs.
   const results=Promise.all([first,second]);await ticks();saves.calls.slice(1).forEach(call=>call.resolve());
-  assert.deepEqual(await results,[true,operation==='backfill'?undefined:false]);
+  assert.deepEqual(await results,[true,{update:null,deleteAll:false}[operation]]);
   assert.equal(saves.calls.length,1);
   assert.equal(h.JE.userConfig,next);assert.deepEqual(plain(next.bookmark.bookmarks),{mine:{itemId:'x'}});
  });
@@ -205,20 +208,28 @@ async function offer(h,group,answer){
   const urls=[];
   h.JE.core={api:{fetch:async url=>{urls.push(new URL(url));return {Items:answer(new URL(url))};}}};h.window.ApiClient.getImageUrl=()=>'';
   h.load('enhanced/bookmarks/bookmarks-library-replacements.js');
-  await h.JE.internals.bookmarksLibrary.findAndOfferReplacement(group,h.document.createElement('button'));
+  h.JE.internals.bookmarksLibrary.findAndOfferReplacement(group);
+  await settle(()=>h.document.querySelector('.je-replacement-options').textContent!=='…');
   return urls;
 }
 const shownNames=h=>Array.from(h.document.querySelectorAll('.replacement-option-name'),el=>el.textContent);
 const episode=(Id,ParentIndexNumber,IndexNumber,extra={})=>({Id,Name:Id,Type:'Episode',ParentIndexNumber,IndexNumber,...extra});
 // Upstream c82129f0's tests. The whole-library check differs: this tree pages through the library (Limit and
 // StartIndex) where upstream asks for every item at once, so it checks that a full page asks for the next one.
+test('replacement search reads the films with the bookmark\'s name, and the library only when none of them is the one',async t=>{
+  const film={Id:'a',Name:'Film',Type:'Movie',ProviderIds:{Tmdb:'42'}},details={itemId:'old',tmdbId:'42',mediaType:'movie',name:'Film'};
+  const h=setup(t);
+  const urls=await offer(h,{details,bookmarks:[]},()=>[film,{...film,Id:'remake',ProviderIds:{Tmdb:'7'}}]);
+  assert.deepEqual(urls.map(url=>[url.searchParams.get('SearchTerm'),url.searchParams.get('IncludeItemTypes'),url.searchParams.get('Limit')]),[['Film','Movie','50']]);
+  assert.deepEqual(shownNames(h),['Film']);
+});
 test('replacement search covers the whole library and asks for provider IDs',async t=>{
   const h=setup(t);
   const filler=Array.from({length:500},(_,i)=>({Id:`f${i}`,Name:`Filler ${i}`,Type:'Movie',ProviderIds:{Tmdb:'7'}}));
-  const urls=await offer(h,{details:{itemId:'old',tmdbId:'42',mediaType:'movie',name:'Film'},bookmarks:[]},url=>url.searchParams.get('StartIndex')==='0'?filler:[
+  const urls=await offer(h,{details:{itemId:'old',tmdbId:'42',mediaType:'movie',name:'Film'},bookmarks:[]},url=>url.searchParams.has('SearchTerm')?[]:url.searchParams.get('StartIndex')==='0'?filler:[
     {Id:'a',Name:'Match',Type:'Movie',ProviderIds:{Tmdb:'42'}},{Id:'b',Name:'Other',Type:'Movie',ProviderIds:{Tmdb:'7'}}]);
   assert.equal(urls[0].searchParams.get('Fields'),'ProviderIds');
-  assert.deepEqual(urls.map(url=>url.searchParams.get('StartIndex')),['0','500']);
+  assert.deepEqual(urls.map(url=>url.searchParams.get('StartIndex')),[null,'0','500']);
   assert.deepEqual(shownNames(h),['Match']);
 });
 test('replacement search finds an episode through its show and skips missing placeholders',async t=>{
@@ -259,7 +270,7 @@ test('an orphaned bookmark can be moved to a hand-picked episode',async t=>{
 // This tree's addition: a failed lookup is not shown as "no replacement found".
 test('a failed replacement search says so in the modal, and a hand search can still be made',async t=>{
   const h=setup(t);
-  h.expectConsoleError(/Failed to search for replacement/);
+  h.expectConsoleError(/Failed to search the library/);
   let fail=true;
   await offer(h,{details:{itemId:'old',tmdbId:'42',mediaType:'movie',name:'Film'},bookmarks:[]},()=>{if(fail)throw new Error('offline');return [{Id:'a',Name:'Film',Type:'Movie'}];});
   const options=h.document.querySelector('.je-replacement-options');
@@ -307,10 +318,21 @@ test('orphan cleanup counts only deletes that were saved',async t=>{
   let fail=true;const h=setup(t,{a:{itemId:'gone'},b:{itemId:'gone'},c:{itemId:'present'}},async()=>{if(fail)throw new Error('offline');});
   h.window.ApiClient.getItem=async(user,id)=>{if(id==='gone')throw new Error('404');return {Id:id};};
   h.expectConsoleError(/Failed to delete bookmark/);
-  assert.deepEqual(plain(await h.api.cleanupOrphaned()),{cleaned:0,errors:2});
+  assert.deepEqual(plain(await h.api.cleanupOrphaned()),{cleaned:0,errors:2,told:true});
   assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks).sort(),['a','b','c']);
   fail=false;assert.deepEqual(plain(await h.api.cleanupOrphaned()),{cleaned:2,errors:0});
   assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks),['c']);
+});
+test('a bookmark that is too large to be saved says why',async t=>{
+  const h=setup(t,{one:{itemId:'item',timestamp:5,label:'old'}},async()=>{throw Object.assign(new Error('too large'),{status:413});});
+  h.document.body.innerHTML='<div class="videoOsdBottom"><button class="btnUserRating" data-id="item"></button></div>';
+  h.routes.items=async()=>({Items:[{Id:'item',Name:'Movie',Type:'Movie'}]});
+  h.expectConsoleError(/Failed to update bookmark/);
+  await h.api.showModal('edit',{id:'one',...h.JE.userConfig.bookmark.bookmarks.one});
+  h.document.querySelector('.je-bookmark-btn-submit').click();
+  await settle(()=>h.toasts.length>0);for(let i=0;i<20;i++)await new Promise(done=>setImmediate(done));
+  assert.deepEqual([...h.toasts],['save_too_large'],'the reason, and nothing else on top of it');
+  assert.equal(h.JE.userConfig.bookmark.bookmarks.one.label,'old');
 });
 test('player bookmark modal reports a failed edit or delete instead of success',async t=>{
   const h=setup(t,{one:{itemId:'item',timestamp:5,label:'old'}},async()=>{throw new Error('offline');});
@@ -339,6 +361,38 @@ test('player bookmark modal adds one bookmark when Add is clicked again while th
   for(let i=0;i<50;i++)await new Promise(done=>setImmediate(done));
   assert.equal(saves.calls.length,1);
   assert.equal(Object.keys(h.JE.userConfig.bookmark.bookmarks).length,1);
+});
+
+const playing=h=>{h.document.body.innerHTML='<div class="videoOsdBottom"><button class="btnUserRating" data-id="item"></button></div><div class="videoPlayerContainer"><video></video></div>';h.routes.items=async()=>({Items:[{Id:'item',Name:'Movie',Type:'Movie'}]});};
+test('a remote\'s arrows move the focus in the player\'s bookmark window: Jellyfin hears them there, the player behind it does not',async t=>{
+  const h=setup(t,{});playing(h);let tv=true;h.JE.core={...h.JE.core,ui:{...h.JE.core?.ui,isTvLayout:()=>tv}};
+  // Jellyfin's part (scripts/keyboardNavigation.js, scripts/inputManager.js): a command at the control with the focus, then the move.
+  const player=[];h.document.addEventListener('keydown',e=>player.push(e.key));h.window.addEventListener('command',e=>player.push(e.detail));
+  h.window.addEventListener('keydown',e=>{if(e.code!=='ArrowDown')return;h.document.activeElement.dispatchEvent(new h.window.CustomEvent('command',{detail:'down',bubbles:true}));h.document.querySelector('.je-bookmark-btn-submit').focus();e.preventDefault();});
+  await h.api.showModal('add');const label=h.document.querySelector('#bookmark-label'),press=(key,keyCode=0)=>{const e=new h.window.KeyboardEvent('keydown',{key,keyCode,bubbles:true,cancelable:true});h.document.activeElement.dispatchEvent(e);return e;};
+  assert.equal(h.document.activeElement,label);
+  for(const name of ['ArrowDown','GamepadDPadDown']){label.focus();assert.equal(press(name,40).defaultPrevented,true,name);assert.equal(h.document.activeElement.className,'je-bookmark-btn-submit');assert.deepEqual(player,[]);}
+  const ring=()=>h.window.getComputedStyle(h.document.activeElement).outline;assert.doesNotMatch(ring(),/solid/);h.document.documentElement.classList.add('layout-tv');assert.match(ring(),/solid/,'a TV shows where the focus is');
+  label.focus();press('a',65);assert.equal(press('ArrowLeft',37).defaultPrevented,false,'the caret of the field');
+  tv=false;press('ArrowDown',40);assert.equal(h.document.activeElement,label,'only on a TV');assert.deepEqual(player,[]);
+});
+test('Save in the player on a bookmark that another device deleted says that it is gone',async t=>{
+  const h=setup(t,{one:{itemId:'item',timestamp:5,label:'old'}});playing(h);
+  await h.api.showModal('edit',{id:'one',itemId:'item',timestamp:5,label:'old'});
+  h.JE.userConfig.bookmark={bookmarks:{}};
+  h.document.querySelector('.je-bookmark-btn-submit').click();for(let i=0;i<5;i++)await new Promise(done=>setImmediate(done));
+  assert.deepEqual(h.toasts,['bookmark_gone']);assert.equal(h.document.querySelector('.je-bm-player-modal-overlay'),null);
+});
+test('the bookmark key pressed twice, or held, opens one window in the task of the first press',async t=>{
+  const h=setup(t,{});
+  h.document.body.innerHTML='<div class="videoOsdBottom"><button class="btnUserRating" data-id="item"></button></div><div class="videoPlayerContainer"><video></video></div>';
+  const answers=[];h.routes.items=()=>new Promise(resolve=>answers.push(resolve));
+  const windows=()=>h.document.querySelectorAll('.je-bm-player-modal-overlay').length;
+  const presses=[h.api.showModal('add')];assert.equal(windows(),1,'before the server has said what is playing');
+  for(let i=0;i<4;i++)presses.push(h.api.showModal('add'));
+  assert.equal(windows(),1);
+  for(const answer of answers)answer({Items:[{Id:'item',Name:'Movie',Type:'Movie'}]});
+  await Promise.all(presses);assert.equal(windows(),1);
 });
 
 // Episode backfill, delete-all and repeated deletes share the per-owner queue, so
@@ -389,12 +443,12 @@ test('delete-all runs after queued mutations and restores them when its save fai
   assert.deepEqual([await deleting,await updating],[true,true]);
   assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks),['b']);
   assert.equal(h.JE.userConfig.bookmark.bookmarks.b.label,'new');
-  assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),plain(saves.calls[1].data.bookmarks));
+  assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),{b:{...saves.calls[1].data.bookmarks.b,updatedAt:h.JE.userConfig.bookmark.bookmarks.b.updatedAt}});
 });
 /** Loads the bookmarks library and renders it into a fresh `.sections.bookmarks` container. */
-async function renderLibrary(h){
+async function renderLibrary(h,picture=''){
   h.JE.helpers={getItemCached:async id=>({Id:id,Name:'Movie',Type:'Movie'}),isActiveTabContainer:()=>false};
-  h.window.ApiClient.getImageUrl=()=>'';h.window.confirm=()=>true;
+  h.window.ApiClient.getImageUrl=()=>picture;
   h.load('enhanced/bookmarks/bookmarks-library-render.js');h.load('enhanced/bookmarks/bookmarks-library-items.js');
   const container=h.document.createElement('div');container.className='sections bookmarks';h.document.body.append(container);
   await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);
@@ -402,13 +456,15 @@ async function renderLibrary(h){
 }
 test('library delete-all reports a failed save and keeps every bookmark',async t=>{
   const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1},b:{itemId:'two',mediaType:'movie',timestamp:2}},async()=>{throw new Error('offline');});
-  h.expectConsoleError(/Failed to delete all bookmarks/);h.expectConsoleError(/Delete failed/);
-  const container=await renderLibrary(h);const button=container.querySelector('.btnDeleteAllBookmarks');
-  button.click();assert.equal(button.disabled,true);
-  await settle(()=>h.toasts.length===1);
+  h.expectConsoleError(/Failed to delete all bookmarks/);
+  const container=await renderLibrary(h),cards=()=>container.querySelectorAll('.je-bookmark-item').length;
+  container.querySelector('.btnDeleteAllBookmarks').click();h.document.querySelector('.je-question-no').click();await ticks();
+  assert.equal(cards(),2,'Cancel');
+  container.querySelector('.btnDeleteAllBookmarks').click();h.document.querySelector('.je-question-yes').click();await Promise.resolve();await Promise.resolve();
+  assert.equal(cards(),0,'gone with the answer to the question');assert.match(container.textContent,/bookmarks_library_empty_title/);
+  await settle(()=>h.toasts.length===1);assert.equal(cards(),2);
   assert.deepEqual(h.toasts,['bookmark_delete_failed']);
   assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks).sort(),['a','b']);
-  assert.equal(button.disabled,false);
 });
 test('a repeated delete of the same bookmark reports nothing to delete rather than a failure',async t=>{
   const saves=controlledSaves();const h=setup(t,{a:{itemId:'one'},b:{itemId:'gone-1'},c:{itemId:'gone-2'}},saves.save);
@@ -422,47 +478,57 @@ test('a repeated delete of the same bookmark reports nothing to delete rather th
   const cleanup=h.api.cleanupOrphaned();
   (await saves.next(2)).resolve();
   assert.deepEqual(plain(await cleanup),{cleaned:1,errors:0});
-  assert.deepEqual(h.JE.userConfig.bookmark.bookmarks,{});
+  assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),{});
 });
-test('a delete button for a bookmark already removed elsewhere shows no toast',async t=>{
+test('a bookmark deleted anywhere is gone from the library and the player\'s window in the same task, the window that edits it too',async t=>{
   const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1},b:{itemId:'one',mediaType:'movie',timestamp:2}});
   const container=await renderLibrary(h);
   h.document.body.insertAdjacentHTML('beforeend','<div class="videoOsdBottom"><button class="btnUserRating" data-id="one"></button></div>');
   h.routes.items=async()=>({Items:[{Id:'one',Name:'Movie',Type:'Movie'}]});
   await h.api.showModal('edit',{id:'b',...h.JE.userConfig.bookmark.bookmarks.b});
-  assert.equal(await h.api.delete('a'),true);assert.equal(await h.api.delete('b'),true);
-  const card=container.querySelector('.btnDeleteBookmark[data-bookmark-id="a"]');
-  const player=h.document.querySelector('.je-bookmark-btn-delete[data-bookmark-id="b"]');
-  card.click();player.click();await ticks();
-  assert.equal(card.disabled,false);assert.equal(player.disabled,false);
-  assert.deepEqual(h.toasts,[]);
+  const there=id=>[container,h.document.querySelector('.je-bm-player-modal-overlay')].map(root=>!!root?.querySelector(`[data-bookmark-id="${id}"]`));
+  assert.deepEqual([there('a'),there('b')],[[true,true],[true,true]]);
+  h.document.querySelector('.je-bm-player-modal-overlay .je-bookmark-btn-delete[data-bookmark-id="a"]').focus();
+  const first=h.api.delete('a');assert.deepEqual([there('a'),there('b')],[[false,false],[true,true]]);
+  assert.equal(h.document.activeElement.id,'bookmark-label','the focus stays in the window when its row goes');
+  const second=h.api.delete('b');assert.deepEqual(there('b'),[false,false]);assert.equal(h.document.querySelector('.je-bm-player-modal-overlay'),null);
+  assert.deepEqual([await first,await second],[true,true]);assert.deepEqual(h.toasts,[]);
 });
-test('library and player delete buttons are disabled while their delete is in flight',async t=>{
+test('a delete goes at once and is sent once; a second click does not hit the row that moved up; a refused one is back in both places',async t=>{
   const saves=controlledSaves();
   const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1,label:'x'},b:{itemId:'one',mediaType:'movie',timestamp:2}},saves.save);
   h.expectConsoleError(/Failed to delete bookmark/);
-  const container=await renderLibrary(h);
-  const card=container.querySelector('.btnDeleteBookmark[data-bookmark-id="a"]');
-  card.click();card.click();assert.equal(card.disabled,true);
+  const container=await renderLibrary(h),rows=root=>[...root.querySelectorAll('[data-row]')].map(row=>row.dataset.row);
+  const press=root=>root.querySelector('[data-row] [class*="elete"]').click();
+  press(container);assert.deepEqual(rows(container),['b']);press(container);assert.deepEqual(rows(container),['b']);
   (await saves.next(1)).resolve();
   await settle(()=>h.toasts.length===1);await ticks();
   assert.deepEqual(h.toasts,['toast_bookmark_deleted']);assert.equal(saves.calls.length,1);
 
-  h.document.body.insertAdjacentHTML('beforeend','<div class="videoOsdBottom"><button class="btnUserRating" data-id="one"></button></div>');
+  h.document.body.insertAdjacentHTML('beforeend','<div class="videoOsdBottom"><button class="btnUserRating" data-id="one"></button></div><div class="videoPlayerContainer"><video></video></div>');
   h.routes.items=async()=>({Items:[{Id:'one',Name:'Movie',Type:'Movie'}]});
-  await h.api.showModal('edit',{id:'b',...h.JE.userConfig.bookmark.bookmarks.b});
-  const player=h.document.querySelector('.je-bookmark-btn-delete[data-bookmark-id="b"]');
-  player.click();player.click();assert.equal(player.disabled,true);
+  await h.api.showModal('add');const player=h.document.querySelector('.je-bm-player-modal-overlay');
+  press(player);assert.deepEqual([rows(player),rows(container)],[[],[]]);
   (await saves.next(2)).reject(new Error('offline'));
   await settle(()=>h.toasts.length===2);await ticks();
   assert.deepEqual(h.toasts,['toast_bookmark_deleted','toast_bookmark_delete_failed']);
-  assert.equal(player.disabled,false);assert.equal(saves.calls.length,2);
+  assert.deepEqual([rows(player),rows(container)],[['b'],['b']]);assert.equal(saves.calls.length,2);
 });
 // The title link stays inside the web client, so it keeps a reverse proxy's base path.
 test('library title links to the item in the current web client, not the server root',async t=>{
   const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1}});
-  const container=await renderLibrary(h);
-  assert.equal(container.querySelector('.je-bookmark-item-title').getAttribute('href'),'#/details?id=one');
+  const container=await renderLibrary(h,'/poster.jpg');
+  const title=container.querySelector('.je-bookmark-item-title');
+  assert.equal(title.getAttribute('href'),'#/details?id=one');
+  // Through Jellyfin's router, as from its poster: an address that changes by itself shows the page as it was left.
+  const shown=[];h.window.Emby={Page:{show:path=>{shown.push(path);}}};
+  title.dispatchEvent(new h.window.MouseEvent('click',{bubbles:true,cancelable:true}));
+  assert.deepEqual(shown,['#/details?id=one']);
+  // The picture opens it the same way, and once more when the router was not told that the page was left (Firefox).
+  const picture=container.querySelector('.je-bookmark-item-poster');picture.click();
+  assert.deepEqual(shown,['#/details?id=one','#/details?id=one']);
+  h.window.Emby.Page.lastPath='/details?id=one';picture.click();
+  assert.deepEqual([shown.length,h.window.location.hash],[2,'#!/details?id=one']);
 });
 
 // Jellyfin Desktop and Jellyfin Media Player play through mpv: the player page has jellyfin-web's OSD but
@@ -510,6 +576,6 @@ test('deleting the only bookmark of the playing item removes its seek-bar marker
   await h.api.showModal('edit',{id:'only',...h.JE.userConfig.bookmark.bookmarks.only});
   h.document.querySelector('.je-bookmark-btn-delete[data-bookmark-id="only"]').click();
   await settle(()=>h.toasts.includes('toast_bookmark_deleted'));
-  assert.deepEqual(h.JE.userConfig.bookmark.bookmarks,{});
+  assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),{});
   await settle(()=>markers()===0); // the delete handler's own marker refresh
 });

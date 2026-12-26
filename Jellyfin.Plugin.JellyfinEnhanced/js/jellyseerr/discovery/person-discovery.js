@@ -23,6 +23,9 @@
   function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
+  function isSeerrResult(value) {
+    return isRecord(value);
+  }
   function isAbortError(error) {
     return isRecord(error) && error.name === "AbortError";
   }
@@ -43,6 +46,15 @@
   function rowsOf(value) {
     return isRecord(value) && Array.isArray(value.results) ? value.results : [];
   }
+  function decodeFeedPage(value) {
+    if (value === null || value === void 0) return { results: [] };
+    if (!isRecord(value)) throw decodeError("feed page");
+    const rows = value.results;
+    if (rows !== null && !Array.isArray(rows)) throw decodeError("feed page");
+    const results = rows?.filter(isSeerrResult) ?? [];
+    const total = Number(value.totalPages);
+    return total > 0 ? { results, totalPages: total } : { results };
+  }
   function isNamedTmdbInfo(value) {
     return isRecord(value) && typeof value.name === "string" && (value.tmdbId === null || value.tmdbId === void 0 || typeof value.tmdbId === "string");
   }
@@ -58,15 +70,19 @@
   function isPositiveInt(value) {
     return typeof value === "number" && Number.isInteger(value) && value > 0;
   }
+  function isStatusUnknown(status) {
+    return isRecord(status) && !status.active && status.reason === "unreachable";
+  }
   function isUserActive(status) {
-    return isRecord(status) && !!status.active;
+    if (isStatusUnknown(status)) throw new Error("Seerr did not say whether this is one of its accounts");
+    return isRecord(status) && !!status.active && status.userFound !== false;
   }
   function hasItemType(item, type) {
     return isRecord(item) && item.Type === type;
   }
   function decodeCredits(value) {
     if (value === null || value === void 0) return [];
-    if (!isRecord(value)) throw decodeError("credits");
+    if (!isRecord(value) || !(Array.isArray(value.cast) || Array.isArray(value.crew))) throw decodeError("credits");
     const said = (words) => typeof words === "string" ? words.trim() : "";
     const merged = /* @__PURE__ */ new Map();
     for (const [list, cast] of [[value.cast, true], [value.crew, false]]) {
@@ -102,30 +118,64 @@
     return bestOf(exact.length > 0 ? exact : people, (row) => (row.profilePath ? 2 : 0) + Math.min(Array.isArray(row.knownFor) ? row.knownFor.length : 0, 3));
   }
 
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/shared/last-shown.ts
+  function isAway(error) {
+    const status = errorStatus(error);
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+  var ASK_AGAIN = [5e3, 3e4, 12e4];
+
   // client/src/features/seerr/discovery/lookups.ts
   function managedFetch(JE, prefix) {
     return (path, options) => filterOf(JE).fetchWithManagedRequest(path, prefix, options);
   }
-  async function isItemType(JE, itemId, type, signal) {
-    try {
-      throwIfAborted(signal);
-      const client = discoveryHost().api();
-      const item = JE.helpers?.getItemCached ? await JE.helpers.getItemCached(itemId) : await client?.getItem?.(client.getCurrentUserId(), itemId);
-      throwIfAborted(signal);
-      return hasItemType(item, type);
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      return false;
-    }
+  function createTypeQuestion(JE, type, render) {
+    let times = 0;
+    return async (itemId, signal) => {
+      try {
+        throwIfAborted(signal);
+        const client = discoveryHost().api();
+        const item = JE.helpers?.getItemCached ? await JE.helpers.getItemCached(itemId) : await client?.getItem?.(client.getCurrentUserId(), itemId);
+        throwIfAborted(signal);
+        times = 0;
+        return hasItemType(item, type);
+      } catch (error) {
+        if (signal.aborted) times = 0;
+        if (isAbortError(error)) throw error;
+        const wait = isAway(error) && !signal.aborted ? ASK_AGAIN[times] : void 0;
+        let asking = false;
+        const timer = wait === void 0 ? void 0 : window.setTimeout(() => {
+          asking = true;
+          times++;
+          render();
+        }, wait);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          if (!asking) times = 0;
+        }, { once: true });
+        return false;
+      }
+    };
   }
-  async function tolerant(signal, fetch) {
+  async function lookUp(signal, fetch) {
     try {
       throwIfAborted(signal);
       const value = await fetch();
       throwIfAborted(signal);
       return value;
     } catch (error) {
-      if (isAbortError(error)) throw error;
+      if (isAbortError(error) || isAway(error)) throw error;
       return null;
     }
   }
@@ -136,13 +186,16 @@
     const filter = filterOf(JE);
     const base = baseOf(JE);
     const fetchManaged = managedFetch(JE, "person");
+    const isOfType = createTypeQuestion(JE, "Person", () => {
+      void discovery.render();
+    });
     const personIdCache = filter.createSessionCache("person-id", isPositiveInt);
     const personInfoCache = filter.createSessionCache("person-info", isNamedTmdbInfo);
     function getPersonInfo(personId, signal) {
       const cache = personInfoCache.scope();
       const cached = cache.get(personId);
       if (cached) return Promise.resolve(cached);
-      return tolerant(signal, async () => {
+      return lookUp(signal, async () => {
         const info = decodeNamedInfo(await fetchManaged(`/JellyfinEnhanced/person/${personId}`, { signal }));
         if (info && !signal.aborted) cache.set(personId, info);
         return info;
@@ -153,8 +206,8 @@
       const cache = personIdCache.scope();
       const cached = cache.get(cacheKey);
       if (cached) return Promise.resolve(cached);
-      return tolerant(signal, async () => {
-        const response = await fetchManaged(`/JellyfinEnhanced/tmdb/search/person?query=${encodeURIComponent(name)}`, { signal });
+      return lookUp(signal, async () => {
+        const response = await fetchManaged(`/JellyfinEnhanced/tmdb/search/person?query=${encodeURIComponent(name)}`, { signal, check: decodeFeedPage });
         const personId = pickPerson(response, name);
         if (personId === void 0) return null;
         if (!signal.aborted) cache.set(cacheKey, personId);
@@ -164,7 +217,7 @@
     async function fetchPersonCredits(personId, signal) {
       try {
         throwIfAborted(signal);
-        const credits = decodeCredits(await fetchManaged(`/JellyfinEnhanced/jellyseerr/person/${personId}/combined_credits`, { signal }));
+        const credits = decodeCredits(await fetchManaged(`/JellyfinEnhanced/jellyseerr/person/${personId}/combined_credits`, { signal, check: decodeCredits }));
         throwIfAborted(signal);
         return credits;
       } catch (error) {
@@ -173,11 +226,11 @@
       }
     }
     async function resolveItems({ id: itemId, signal }) {
-      const isPerson = await isItemType(JE, itemId, "Person", signal);
+      const isPerson = await isOfType(itemId, signal);
       if (signal.aborted || !isPerson) return null;
       const [personInfo, status] = await Promise.all([getPersonInfo(itemId, signal), JE.jellyseerrAPI?.checkUserStatus?.()]);
       if (signal.aborted) return null;
-      if (!isUserActive(status) || !personInfo?.name) return null;
+      if (!personInfo?.name || !isUserActive(status)) return null;
       const tmdbPersonId = positiveInt(personInfo.tmdbId) ?? await searchTmdbPerson(personInfo.name, signal);
       if (signal.aborted || !tmdbPersonId) return null;
       const items = await fetchPersonCredits(tmdbPersonId, signal);
@@ -185,7 +238,7 @@
       console.debug(`${logPrefix} Fetched ${items.length} credits for ${personInfo.name}`);
       return { items, title: translate(JE, "discovery_more_from_person", { person: personInfo.name }), name: personInfo.name };
     }
-    base.createDiscovery({
+    const discovery = base.createDiscovery({
       key: "person",
       mode: "client-paged",
       logLabel: "Person Discovery",
@@ -193,7 +246,8 @@
       getIdFromUrl: base.idFromDetailUrl,
       pageSize: 40,
       resolveItems
-    }).start();
+    });
+    discovery.start();
   }
   (function() {
     "use strict";

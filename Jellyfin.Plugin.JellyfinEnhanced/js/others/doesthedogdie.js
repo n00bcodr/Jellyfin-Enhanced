@@ -16,62 +16,162 @@
   var export0 = /* @__PURE__ */ sharedExport(shared, "api");
   var export1 = /* @__PURE__ */ sharedExport(shared, "bridge");
   var export3 = /* @__PURE__ */ sharedExport(shared, "currentUserId");
+  var export5 = /* @__PURE__ */ sharedExport(shared, "detailsContext");
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text) say(text);
+          });
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      /** Another user: nothing of the one before is sent, shown or said any more. */
+      forget() {
+        lines.clear();
+        told = 0;
+      }
+    };
+  }
+  function answerFirst(JE2) {
+    const core = JE2.core ?? (JE2.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE2.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      }
+    );
+    JE2.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE2.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
 
   // client/generated-shared/stub/client/src/features/details-providers/page.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
-  var export02 = /* @__PURE__ */ sharedExport(shared2, "detailPageHook");
-  var export12 = /* @__PURE__ */ sharedExport(shared2, "detailsLease");
-  var export32 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
-  var export7 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
-
-  // client/src/features/shared/url-domain.ts
-  function safeExternalUrl(value, base) {
-    try {
-      const url = new URL(value, base);
-      return ["http:", "https:", "mailto:", "tel:", "ftp:", "blob:"].includes(url.protocol) ? value : "#";
-    } catch {
-      return "#";
-    }
-  }
-
-  // client/src/features/shared/dom.ts
-  function createCustomElement(tag, is) {
-    const create = document.createElement;
-    const element = create.call(document, tag, is);
-    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
-    return element;
-  }
-
-  // client/src/features/details-providers/links.ts
-  function safeHref(url) {
-    return safeExternalUrl(url, window.location.href);
-  }
-  function externalLink(helpers, url, options = {}) {
-    const shared4 = helpers?.createExternalLink;
-    if (shared4) return shared4(url, options);
-    const anchor = createCustomElement("a", "emby-linkbutton");
-    anchor.href = safeHref(url);
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    if (options.title) anchor.title = options.title;
-    if (options.className) anchor.className = [anchor.className, options.className].filter(Boolean).join(" ");
-    if (options.text) anchor.textContent = options.text;
-    if (options.resetStyle) anchor.style.cssText = "padding:0;background:none;border-radius:0;min-width:0;";
-    if (typeof options.setup === "function") options.setup(anchor);
-    return anchor;
-  }
-  function pathSegment(id) {
-    return encodeURIComponent(id);
-  }
+  var export02 = /* @__PURE__ */ sharedExport(shared2, "detailsLease");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
+  var export2 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
 
   // client/generated-shared/stub/client/src/features/details-providers/wire.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
-  var export5 = /* @__PURE__ */ sharedExport(shared3, "field");
+  var export52 = /* @__PURE__ */ sharedExport(shared3, "field");
   var export6 = /* @__PURE__ */ sharedExport(shared3, "int");
-  var export72 = /* @__PURE__ */ sharedExport(shared3, "isRecord");
+  var export7 = /* @__PURE__ */ sharedExport(shared3, "isRecord");
   var export8 = /* @__PURE__ */ sharedExport(shared3, "list");
   var export9 = /* @__PURE__ */ sharedExport(shared3, "num");
   var export11 = /* @__PURE__ */ sharedExport(shared3, "str");
+
+  // client/src/features/details-providers/series-ids.ts
+  async function lookupSeriesIds(helpers, itemId, seriesId, userId) {
+    const Tmdb = export11(await export5(export1("Details page")).own.features?.knownAhead?.(itemId, "seriesTmdb"));
+    return Tmdb ? { ProviderIds: { Tmdb } } : export2(helpers, seriesId, true, userId);
+  }
+
+  // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
+  var shared4 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
+  var export03 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
+  var export22 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
+  var export4 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
+
+  // client/generated-shared/stub/client/src/features/details-providers/links.ts
+  var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/links");
+  var export04 = /* @__PURE__ */ sharedExport(shared5, "externalLink");
+  var export23 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
 
   // client/src/features/details-providers/provider-domain.ts
   async function resolveProviderTarget(item, allowPerson, seriesLookup) {
@@ -96,24 +196,24 @@
     return tmdbId ? { tmdbId, mediaType } : null;
   }
   function isUnconfirmed(value) {
-    return export5(value, "Confirmed") === false;
+    return export52(value, "Confirmed") === false;
   }
   function decodeDddEntry(value) {
-    if (!export72(value) || !value.Found) return null;
-    const topics = export8(value.Topics).filter(export72).flatMap((topic) => {
+    if (!export7(value) || !value.Found) return null;
+    const topics = export8(value.Topics).filter(export7).flatMap((topic) => {
       const id = export6(topic.Id);
       return id === void 0 ? [] : [{ Id: id, Name: export11(topic.Name) ?? "", Yes: export9(topic.Yes) ?? 0, No: export9(topic.No) ?? 0 }];
     });
     return topics.length ? { ItemId: export6(value.ItemId), Topics: topics } : null;
   }
   function decodeDddCatalog(value) {
-    return export8(export5(value, "Topics")).filter(export72).flatMap((topic) => {
+    return export8(export52(value, "Topics")).filter(export7).flatMap((topic) => {
       const id = export6(topic.Id);
       return id === void 0 ? [] : [{ Id: id, Name: export11(topic.Name) ?? "", Category: export11(topic.Category) ?? "", Group: export11(topic.Group) ?? "" }];
     });
   }
   function decodeDddTriggers(value) {
-    if (!export72(value)) return null;
+    if (!export7(value)) return null;
     if (!Object.prototype.hasOwnProperty.call(value, "Triggers")) return [];
     if (!Array.isArray(value.Triggers)) return null;
     const ids = value.Triggers.map(export6);
@@ -145,23 +245,126 @@
     return topics.filter((topic) => !q || topic.Name.toLowerCase().includes(q) || topic.Category.toLowerCase().includes(q)).sort((a, b) => a.Group.localeCompare(b.Group) || a.Category.localeCompare(b.Category) || a.Name.localeCompare(b.Name));
   }
 
-  // client/src/features/details-providers/doesthedogdie.ts
-  var JE = export1("DoesTheDogDie");
-  JE.initializeDoesTheDogDieScript = function initializeDoesTheDogDieScript() {
-    if (!JE.pluginConfig?.DoesTheDogDieEnabled) {
-      console.log("🪼 Jellyfin Enhanced: DoesTheDogDie feature disabled.");
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
       return;
     }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE2, dialog) {
+    const active = document.activeElement, first = JE2.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE2, dialog, close, opener) {
+    const before = document.activeElement, ui = JE2.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    focusWindow(JE2, dialog);
+    return () => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
+  }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+
+  // client/src/features/details-providers/doesthedogdie.ts
+  var JE = export1("DoesTheDogDie");
+  function initializeDoesTheDogDieScript(undo) {
     const logPrefix = "🪼 Jellyfin Enhanced: DoesTheDogDie:";
     const SECTION_CLASS = "je-ddd-section";
     const POWERED_BY = "Powered by DoesTheDogDie.com";
     let picked = null;
+    let reading = null;
+    let pressed = null;
+    let refused = null;
+    let redraw = null;
     let catalogPromise = null;
+    let closePicker = null;
+    let revision = 0;
     const owner = () => `${export0().getUrl("/")}|${export0().accessToken()}|${export3() ?? ""}|${JE.session ? JE.session.getEpoch() : 0}`;
-    JE.session?.onUserChange("doesthedogdie", () => {
-      picked = null;
-      document.querySelectorAll(".je-ddd-modal").forEach((modal) => modal.remove());
-    });
+    undo(JE.session?.onUserChange("doesthedogdie", () => {
+      picked = reading = pressed = refused = null;
+      closePicker?.();
+    }));
     function injectCss() {
       const styleId = "je-ddd-styles";
       if (document.getElementById(styleId)) return;
@@ -169,6 +372,9 @@
       style.id = styleId;
       style.textContent = DDD_CSS;
       document.head.appendChild(style);
+      undo(() => {
+        style.remove();
+      });
     }
     function el(tag, className, textContent) {
       const node = document.createElement(tag);
@@ -176,9 +382,18 @@
       if (textContent != null) node.textContent = textContent;
       return node;
     }
-    async function loadPicked() {
+    function loadPicked() {
       const key = owner();
-      if (picked && picked.owner === key) return picked.ids;
+      if (picked?.owner === key) return Promise.resolve(picked.ids);
+      if (reading?.owner === key) return reading.ids;
+      const mine = { owner: key, ids: readPicked(key).finally(() => {
+        if (reading === mine) reading = null;
+      }) };
+      reading = mine;
+      return mine.ids;
+    }
+    async function readPicked(key) {
+      const asked = revision;
       try {
         const client = export0();
         const userId = client.getCurrentUserId();
@@ -190,8 +405,9 @@
         const ids = decodeDddTriggers(doc);
         if (!ids) throw new Error("Invalid trigger document");
         if (owner() !== key) return null;
-        picked = { owner: key, ids: new Set(ids) };
-        return picked.ids;
+        const read = new Set(ids);
+        if (asked === revision) picked ?? (picked = { owner: key, ids: read });
+        return picked?.owner === key ? picked.ids : read;
       } catch (e) {
         console.warn(`${logPrefix} Could not load your triggers.`, e);
         return null;
@@ -201,7 +417,7 @@
       const pct = dddPercent(topic);
       const node = el("span", `je-ddd-chip ${dddTone(pct)}`);
       node.title = `${topic.Yes} / ${topic.No}`;
-      node.append(el("span", "je-ddd-dot"), el("b", null, capitalize(topic.Name)), el("small", null, `${pct}% · ${(topic.Yes + topic.No).toLocaleString()}`));
+      node.append(el("span", "je-ddd-dot"), el("b", null, capitalize(topic.Name)), el("small", null, `${pct}% · ${(topic.Yes + topic.No).toLocaleString(dateLocale())}`));
       return node;
     }
     function clearChip(topic) {
@@ -210,7 +426,7 @@
       node.append(el("span", "je-ddd-dot"), el("b", null, capitalize(topic.Name)), el("small", null, JE.t("ddd_not_reported")));
       return node;
     }
-    function buildSection(entry, picks, rebuild) {
+    function buildSection(entry, picks, expanded = false) {
       const view = dddView(entry.Topics, picks);
       const section = el("details", `detailSection ${SECTION_CLASS}`);
       section.open = JE.currentSettings?.contentWarningsExpanded === true;
@@ -221,18 +437,32 @@
         settings.contentWarningsExpanded = section.open;
         JE.saveUserSettings("settings.json", settings);
       });
-      const summary = el("summary", "sectionTitle", JE.t("ddd_title"));
-      const gear = el("i", "material-icons je-ddd-gear", "settings");
+      const summary = el("summary", "sectionTitle focusable", JE.t("ddd_title"));
+      const gear = el("i", "material-icons je-ddd-gear focusable", "settings");
       gear.title = JE.t("ddd_choose_triggers");
       gear.setAttribute("role", "button");
-      gear.addEventListener("click", (event) => {
+      gear.setAttribute("aria-label", gear.title);
+      gear.tabIndex = 0;
+      const pick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        void openPicker(rebuild);
+        void openPicker();
+      };
+      gear.addEventListener("click", pick);
+      const comes = () => {
+        void loadPicked();
+        getCatalog().catch(() => {
+        });
+      };
+      gear.addEventListener("pointerenter", comes, { passive: true });
+      gear.addEventListener("focus", comes);
+      gear.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") pick(event);
       });
-      summary.append(gear, el("i", "material-icons expand-icon", "expand_more"));
+      const arrow = el("i", "material-icons expand-icon", "expand_more");
+      arrow.setAttribute("aria-hidden", "true");
+      summary.append(gear, arrow);
       section.appendChild(summary);
-      let expanded = false;
       const body = el("div");
       section.appendChild(body);
       const render = () => {
@@ -250,6 +480,7 @@
           more.addEventListener("click", () => {
             expanded = !expanded;
             render();
+            body.querySelector(".je-ddd-more")?.focus({ preventScroll: true });
           });
           body.appendChild(more);
           if (expanded) {
@@ -261,7 +492,7 @@
         }
         const foot = el("div", "je-ddd-foot");
         const href = `https://www.doesthedogdie.com/media/${entry.ItemId}`;
-        foot.appendChild(externalLink(JE.helpers, href, { text: POWERED_BY, resetStyle: true }));
+        foot.appendChild(export04(JE.helpers, href, { text: POWERED_BY, resetStyle: true }));
         body.appendChild(foot);
       };
       render();
@@ -274,7 +505,8 @@
       }));
       return catalogPromise;
     }
-    async function openPicker(onSaved) {
+    const visibleGear = () => document.querySelector(`#itemDetailPage:not(.hide) .${SECTION_CLASS} .je-ddd-gear`);
+    async function openPicker() {
       const key = owner();
       const modal = el("div", "je-ddd-modal");
       const box = el("div", "je-ddd-box");
@@ -292,8 +524,17 @@
       box.append(el("h3", null, JE.t("ddd_picker_title")), search, list, buttons);
       modal.appendChild(box);
       document.body.appendChild(modal);
-      const close = () => modal.remove();
-      cancel.addEventListener("click", close);
+      const close = () => {
+        modal.remove();
+        release();
+        closePicker = null;
+      };
+      const release = holdFocus(JE, modal, close, visibleGear);
+      closePicker = close;
+      cancel.addEventListener("click", () => {
+        refused = null;
+        close();
+      });
       modal.addEventListener("click", (event) => {
         if (event.target === modal) close();
       });
@@ -310,60 +551,67 @@
         list.textContent = JE.t("ddd_picker_failed");
         return;
       }
-      const draft = new Set(current);
-      const fill = (query) => {
-        list.replaceChildren();
-        let lastGroup = null;
-        for (const topic of filterCatalog(topics, query)) {
-          const group = topic.Category ? `${topic.Group} / ${topic.Category}` : topic.Group;
-          if (group !== lastGroup) {
-            list.appendChild(el("div", "je-ddd-group", group));
-            lastGroup = group;
-          }
-          const row = el("label", "je-ddd-row");
-          const checkbox = el("input");
-          checkbox.type = "checkbox";
-          checkbox.checked = draft.has(topic.Id);
-          checkbox.addEventListener("change", () => {
-            if (checkbox.checked) draft.add(topic.Id);
-            else draft.delete(topic.Id);
-          });
-          row.append(checkbox, el("span", null, capitalize(topic.Name)));
-          list.appendChild(row);
+      const draft = new Set(refused ?? pressed ?? current);
+      const rows = [];
+      let lastGroup = null, heading = el("div");
+      for (const topic of filterCatalog(topics, "")) {
+        const group = topic.Category ? `${topic.Group} / ${topic.Category}` : topic.Group;
+        if (group !== lastGroup) heading = el("div", "je-ddd-group", group);
+        lastGroup = group;
+        const row = el("label", "je-ddd-row");
+        const checkbox = el("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = draft.has(topic.Id);
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) draft.add(topic.Id);
+          else draft.delete(topic.Id);
+        });
+        row.append(checkbox, el("span", null, capitalize(topic.Name)));
+        rows.push({ topic, row, heading });
+      }
+      list.replaceChildren(...new Set(rows.flatMap(({ heading: heading2, row }) => [heading2, row])));
+      const filter = () => {
+        const found = new Set(filterCatalog(topics, search.value)), headings = /* @__PURE__ */ new Set();
+        for (const { topic, row, heading: heading2 } of rows) {
+          row.hidden = !found.has(topic);
+          if (!row.hidden) headings.add(heading2);
         }
+        for (const { heading: heading2 } of rows) heading2.hidden = !headings.has(heading2);
       };
-      fill("");
-      search.addEventListener("input", () => fill(search.value));
-      let saving = false;
-      const failure = el("div", "je-ddd-save-error");
-      failure.setAttribute("role", "alert");
-      buttons.before(failure);
+      search.addEventListener("input", filter);
+      if (search.value) filter();
       save.disabled = false;
-      save.addEventListener("click", async () => {
-        if (saving || !modal.isConnected || owner() !== key) return;
-        saving = true;
-        save.disabled = true;
-        const submitted = new Set(draft);
-        try {
-          await JE.saveUserSettings("ddd-triggers.json", { Triggers: Array.from(submitted) }, {
-            throwOnError: true,
-            isCurrent: () => owner() === key
-          });
-          if (owner() !== key) return;
-          picked = { owner: key, ids: submitted };
-          if (modal.isConnected) {
-            close();
-            onSaved();
-          }
-        } catch (_) {
-          if (owner() === key && modal.isConnected) {
-            const key2 = "ddd_picker_save_failed";
-            const text = JE.t(key2);
-            failure.textContent = text && text !== key2 ? text : "Could not save your choices. Try again.";
-          }
-        } finally {
-          saving = false;
-          if (owner() === key && modal.isConnected) save.disabled = false;
+      save.addEventListener("click", () => {
+        if (!modal.isConnected || owner() !== key) return;
+        savePicks(draft, key);
+        close();
+      });
+    }
+    function savePicks(ids, key) {
+      const presses = answerFirst(JE), Triggers = [...ids];
+      presses.press({
+        key: "content-warnings",
+        state: [...ids].sort((a, b) => a - b).join(),
+        show() {
+          refused = null;
+          pressed = ids;
+          redraw?.();
+          return () => {
+            pressed = null;
+            redraw?.();
+          };
+        },
+        async send() {
+          await JE.saveUserSettings("ddd-triggers.json", { Triggers }, { throwOnError: true, isCurrent: () => owner() === key });
+        },
+        done() {
+          picked = { owner: key, ids };
+          if (presses.unconfirmed("content-warnings") === void 0) pressed = null;
+        },
+        failed() {
+          refused = ids;
+          const text = JE.t("ddd_picker_save_failed");
+          return text && text !== "ddd_picker_save_failed" ? text : "Could not save your choices. Try again.";
         }
       });
     }
@@ -372,7 +620,12 @@
       root.querySelectorAll(`.${SECTION_CLASS}`).forEach((node) => node.remove());
     }
     function insertSection(page, section) {
+      const held = page.querySelector(`.${SECTION_CLASS} :focus`);
       removeSection(page);
+      placeSection(page, section);
+      if (held) (held.matches(".je-ddd-more") && section.querySelector(".je-ddd-more") || section.querySelector(".je-ddd-gear"))?.focus({ preventScroll: true });
+    }
+    function placeSection(page, section) {
       const reviews = page.querySelector(".tmdb-reviews-section");
       if (reviews?.parentNode) {
         reviews.parentNode.insertBefore(section, reviews);
@@ -389,7 +642,7 @@
     async function fetchEntry(type, tmdbId) {
       try {
         const cacheKey = `ddd:/${type}/${tmdbId}`;
-        const data = await JE.core.api.plugin(`/ddd/${type}/${pathSegment(tmdbId)}`, { cacheKey });
+        const data = await JE.core.api.plugin(`/ddd/${type}/${export23(tmdbId)}`, { cacheKey });
         if (isUnconfirmed(data)) JE.core.api.manager.clearCacheMatching(cacheKey);
         return decodeDddEntry(data);
       } catch (e) {
@@ -397,45 +650,76 @@
         return null;
       }
     }
-    async function processPage(page) {
+    async function processPage(page, opening = false) {
+      const asked = revision;
       try {
-        const itemId = export32();
+        const itemId = export12();
         const userId = export3();
         if (!itemId || !userId) return;
-        const lease = export12(JE.session, itemId, page);
-        const item = await export7(JE.helpers, itemId, true, userId);
-        const { target } = await resolveProviderTarget(item, false, (seriesId) => export7(JE.helpers, seriesId, true, userId));
+        const visit = export02(JE.session, itemId, page);
+        const lease = { current: () => revision === asked && visit.current() };
+        const item = await export2(JE.helpers, itemId, true, userId);
+        const { target } = await resolveProviderTarget(item, false, (seriesId) => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
         if (!lease.current()) return;
         if (!target) {
           if (lease.current()) removeSection(page);
           return;
         }
+        const none = export03(page, `.${SECTION_CLASS}`, () => buildSection({ ItemId: void 0, Topics: [] }, /* @__PURE__ */ new Set()), (section) => insertSection(page, section), opening);
+        const reading2 = loadPicked();
         const entry = await fetchEntry(target.mediaType, target.tmdbId);
         if (!entry) {
-          if (lease.current()) removeSection(page);
+          if (lease.current()) none();
           return;
         }
-        const picks = await loadPicked() ?? /* @__PURE__ */ new Set();
+        const picks = await reading2 ?? /* @__PURE__ */ new Set();
         if (!lease.current()) return;
-        const rebuild = () => {
-          if (!lease.current()) return;
-          insertSection(page, buildSection(entry, picked?.owner === owner() ? picked.ids : picks, rebuild));
+        const isExpanded = () => !!page.querySelector(".je-ddd-label");
+        const now = () => pressed ?? (picked?.owner === owner() ? picked.ids : picks);
+        redraw = () => {
+          if (lease.current()) insertSection(page, buildSection(entry, now(), isExpanded()));
+          else if (visit.current()) void processPage(page);
         };
-        rebuild();
+        insertSection(page, buildSection(entry, now(), asked > 0 && isExpanded()));
       } catch (error) {
         console.error(`${logPrefix} Error processing page:`, error);
       }
     }
     injectCss();
-    const unregister = JE.helpers.onViewPage(
-      export02(() => !!JE.pluginConfig?.DoesTheDogDieEnabled, () => unregister?.(), (page) => {
-        void processPage(page);
-      }, true),
-      { pages: null, fetchItem: false, immediate: true }
-    );
-  };
+    undo(export22(JE.helpers, (page, opening) => {
+      void processPage(page, opening);
+    }));
+    undo(() => {
+      revision++;
+      redraw = null;
+      closePicker?.();
+      document.querySelectorAll(`.${SECTION_CLASS}`).forEach((part) => {
+        part.remove();
+      });
+    });
+    return ({ config, settings, answers, words }) => {
+      if (settings.has("contentWarningsExpanded")) for (const section of document.querySelectorAll(`.${SECTION_CLASS}`)) section.open = JE.currentSettings?.contentWarningsExpanded === true;
+      if (!config.size && !answers && !words) return;
+      revision++;
+      picked = reading = catalogPromise = null;
+      const page = export4();
+      if (page) void processPage(page);
+    };
+  }
+  JE.initializeDoesTheDogDieScript = liveFeature(JE, {
+    name: "content-warnings",
+    config: ["DoesTheDogDieEnabled"],
+    settings: ["contentWarningsExpanded"],
+    answers: true,
+    words: true,
+    enabled: () => !!JE.pluginConfig?.DoesTheDogDieEnabled,
+    // Triggers are being picked.
+    busy: () => !!document.querySelector(".je-ddd-modal"),
+    start: initializeDoesTheDogDieScript
+  });
   var DDD_CSS = `
                 .je-ddd-section { display: flex !important; flex-direction: column; width: 100%; min-width: 0; margin: 1.5em 0; }
+                .layout-tv .je-ddd-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-ddd-section > summary { cursor: pointer; display: flex; align-items: center; gap: .5em; }
                 .je-ddd-gear { margin-left: auto; opacity: .75; cursor: pointer; font-size: 1.2em; padding: .2em; border-radius: 50%; }
                 .je-ddd-gear:hover { opacity: 1; background: rgba(255,255,255,.1); }
@@ -463,6 +747,7 @@
                 .je-ddd-group { position: sticky; top: 0; background: #262626; padding: 6px 10px; font-size: .75em; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
                 .je-ddd-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
                 .je-ddd-row:hover { background: #2a2a2a; }
+                .je-ddd-list [hidden] { display: none; }
                 .je-ddd-btns { display: flex; justify-content: flex-end; gap: 8px; }
                 .je-ddd-btns button { padding: 9px 16px; border-radius: 6px; border: 1px solid #444; background: #2a2a2a; color: #fff; cursor: pointer; }
                 .je-ddd-btns button.je-ddd-save { background: #0078d4; border: none; }

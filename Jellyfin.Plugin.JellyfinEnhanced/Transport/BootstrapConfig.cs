@@ -251,6 +251,10 @@ public sealed class BootstrapPublicConfig
     public required bool ArrLinksEnabled { get; init; }
     public required bool ShowArrLinksAsText { get; init; }
     public required bool ArrLinksShowStatusSingle { get; init; }
+    public required bool ArrSearchEnabled { get; init; }
+    public required bool ArrSearchManageEnabled { get; init; }
+    public required bool ArrProgressActive { get; init; }
+    public required bool ArrArrivalActive { get; init; }
     public required bool ArrTagsSyncEnabled { get; init; }
     public required string ArrTagsPrefix { get; init; }
     public required bool ArrTagsShowAsLinks { get; init; }
@@ -284,6 +288,10 @@ public sealed class BootstrapPublicConfig
     public required bool DownloadsFilterByUserRequests { get; init; }
     public required bool DownloadsShowHistory { get; init; }
     public required bool DownloadsHistoryAdminOnly { get; init; }
+    public required bool DownloadsTabBadgeEnabled { get; init; }
+    public required bool DownloadsTabBadgeAccent { get; init; }
+    public required bool DownloadsStatusBadgeEnabled { get; init; }
+    public required bool DownloadsStatusBadgeAccent { get; init; }
     public required bool CalendarPageEnabled { get; init; }
     public required bool CalendarUseCustomTabs { get; init; }
     public required bool CalendarUsePluginPages { get; init; }
@@ -326,7 +334,6 @@ public sealed class BootstrapPublicConfig
     public required string MaintenanceModeAffectedUsers { get; init; }
     public required bool SpoilerBlurEnabled { get; init; }
     public required int SpoilerBlurIntensity { get; init; }
-    public required bool SpoilerBlurStrictRefresh { get; init; }
     public required bool SpoilerStripSeriesOverview { get; init; }
     public required bool SpoilerStripOverview { get; init; }
     public required bool SpoilerStripTags { get; init; }

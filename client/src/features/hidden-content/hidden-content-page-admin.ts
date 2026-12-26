@@ -1,9 +1,13 @@
 import { getApi } from './host';
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import { lease } from './host';
-import { record, decodeLibraryItem, decodeSeerrItem, decodeSeerrSearch, type HiddenItem, type ListedItem } from './model';
-import type { PageState, Group, SearchResult, PageSurface } from './page-model';
-import { hiddenContentContext, host, registry, type HiddenHost } from './host';
+import { installOnce, lease, onDispose, selectionLease } from './host';
+import { pageLease } from './host';
+import { record, decodeLibraryItem, decodeSeerrSearch, isGlobalHide, isSameItem, isSameTmdbTitle, tmdbKey, type HiddenItem } from './model';
+import { asGuardedNow, offeredUsers, type SearchResult, type PageSurface } from './page-model';
+import { hiddenContentContext, host, registry, seerrPeers } from './host';
+import { isIdle, setIdle } from '../shared/idle-control';
+import { holdFocus } from '../shared/modal-focus';
+import { tmdbImage } from '../../core/tmdb-image';
+import { escapeHtml } from '../../core/ui/escape-html';
 /**
  * @file Hidden Content Page — admin cross-user view: user resolution, the
  * user filter, theming helpers, unhide routing, and the add-items modal.
@@ -15,7 +19,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
 
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
-  const featureCtx = hiddenContentContext(JE);
+  const seerr = seerrPeers(JE, hiddenContentContext(JE));
 
   const { state, POSTER_MAX_WIDTH } = internal;
   // Late-bound cross-module reference (defined in hidden-content-page-render.js).
@@ -47,15 +51,14 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
    * after the cache is invalidated (state.adminUsers reset to null). Never throws.
    */
   async function maybeInitAdminFilter() {
-    const view=lease(JE,true);
+    const view=pageLease(JE);
     // Respect the admin config toggle: when cross-user access is disabled, never build the filter
     // (and never call the admin endpoints, which the server also refuses).
     if (JE.pluginConfig && JE.pluginConfig.HiddenContentAdmin === false) return;
     if (state.adminUsers !== null || state.adminUsersLoading) return;
-    state.adminUsersLoading = true;
-    // Capture the load token: if the page is left mid-fetch (hidePage bumps the token), a late
-    // completion must NOT repopulate adminUsers — that would defeat the fresh re-init on re-open.
-    const token = state.adminLoadToken;
+    // If the page is left mid-fetch (hidePage forgets this read), a late completion must NOT repopulate
+    // adminUsers — that would defeat the fresh re-init on re-open. Choosing a user meanwhile changes nothing for it.
+    const reading = state.adminUsersLoading = {};
     try {
       const isAdmin = resolveIsAdmin();
       if (!isAdmin) return;
@@ -63,14 +66,13 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       // null = transient failure: leave adminUsers null so a later render retries, and do NOT
       // re-render here (re-rendering would re-enter this function and spin a fetch/render loop).
       if (list === null) return;
-      if (!view.current() || token !== state.adminLoadToken) return; // page left during the fetch — discard stale result
-      state.adminUsers = list;
-      // The dropdown can now be drawn from cache — repaint the current surface.
-      renderPage();
+      if (!view.current() || state.adminUsersLoading !== reading) return; // page left during the fetch — discard stale result
+      state.adminUsers = state.knownAdminUsers = list;
+      internal.offerUsers();
     } catch (e) {
       console.warn(`${logPrefix} admin filter init failed`, e);
     } finally {
-      if(token===state.adminLoadToken) state.adminUsersLoading = false;
+      if (state.adminUsersLoading === reading) state.adminUsersLoading = null;
     }
   }
 
@@ -82,7 +84,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
    * @param {string} value Selected user id (N format) or '' for own list.
    */
   async function onAdminUserChange(value: string | null) {
-    const view=lease(JE,true);
+    const view=pageLease(JE);
     const token = ++state.adminLoadToken;
     state.searchQuery = '';
     state.scopedOnly = false;
@@ -99,7 +101,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     }
 
     state.selectedAdminUserId = value;
-    const match = (state.adminUsers || []).find((u) => u.userId === value);
+    const match = offeredUsers(state).find((u) => u.userId === value);
     state.adminUserName = match ? match.userName : value;
     // Clear any prior user's items and repaint to a loading state until the fetch resolves.
     state.adminItems = null;
@@ -107,7 +109,13 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     renderPage();
 
     const items = await JE.hiddenContent.fetchUserHiddenItemsForAdmin(value);
-    if (!view.current() || token !== state.adminLoadToken) return; // a newer selection superseded this one
+    if (token !== state.adminLoadToken) return; // a newer selection superseded this one
+    if (!view.current()) {
+      // The page was left before the list came: it opens on the own list again, not on a wait nobody ends.
+      state.selectedAdminUserId = null;
+      state.adminUserName = '';
+      return;
+    }
     if (items === null) {
       // Load failed — surface an error (with retry) rather than a misleading empty grid. Leaving
       // adminItemsUserId null keeps adminReady false so the error branch renders.
@@ -154,7 +162,8 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     // color-mix() invalid AND defeat the CSS var() fallback (which only applies when the property is
     // unset), so we leave the property unset on anything the browser doesn't accept as a colour.
     if (isCssColor(tv.primaryAccent)) container.style.setProperty('--je-hc-accent', tv.primaryAccent);
-    if (isCssColor(tv.textColor)) container.style.setProperty('--je-hc-text', tv.textColor);
+    // Without a theme JE knows it is a guess, and Jellyfin's own (the sheet's fallback) is dark in light themes.
+    if (JE.themer.activeTheme?.key !== 'default' && isCssColor(tv.textColor)) container.style.setProperty('--je-hc-text', tv.textColor);
   }
 
   /**
@@ -225,16 +234,44 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
   }
 
   /**
+   * After a request about another user's list that failed or was not answered in time: the server may have done it all the
+   * same, so the list is read again. When that fails too, or something else was hidden or unhidden meanwhile, the page
+   * keeps what it has.
+   */
+  async function readListAgain(uid: string, token: { current(): boolean }) {
+    const before = state.adminItems;
+    const items = await JE.hiddenContent.fetchUserHiddenItemsForAdmin(uid);
+    if (!items || !token.current() || state.adminItems !== before) return;
+    state.adminItems = items;
+    if (Array.isArray(state.adminUsers)) state.adminUsers = state.adminUsers.map((x) => (x.userId === uid ? { ...x, count: items.length } : x));
+    renderPage();
+  }
+
+  /** Says what failed for another user, above "Add items" and this page's questions: those lie over JE's other messages. */
+  function sayFailed(key: string, userName: string) {
+    const said = JE.toast?.(JE.t(key, { userName: escapeHtml(userName) }), 5000, { failed: true });
+    if (said) said.style.zIndex = '100002';
+  }
+
+  /**
    * Performs an admin-side unhide for the currently-viewed user, then prunes the local cache and
    * repaints. Keeps the dropdown count roughly in sync without a full refetch.
    * @param {string[]} keys Item keys to unhide for state.selectedAdminUserId.
    */
   async function adminUnhide(keys: string[]) {
-    const token=selectionLease(JE,false);
+    const token=selectionLease(JE,false), account=lease(JE);
     const uid = state.selectedAdminUserId;
     if (!uid) return;
+    const userName = state.adminUserName || uid;
     const ok = await JE.hiddenContent.adminUnhideForUser(uid, keys);
-    if (!ok || !token.current()) return;
+    // Said wherever the administrator is by now, with the user's name: it can take half a minute.
+    if (!ok && account.current()) sayFailed('hidden_content_admin_unhide_failed', userName);
+    if (!token.current()) return;
+    if (!ok) {
+      renderPage(); // So that nothing stays faded out.
+      await readListAgain(uid, token);
+      return;
+    }
     const removed = new Set(keys);
     if (Array.isArray(state.adminItems)) {
       state.adminItems = state.adminItems.filter((it) => !removed.has(it._key));
@@ -247,16 +284,39 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     renderPage();
   }
 
+  // The administrator's switch for this view: another user's list leaves the page in the same moment, with what is open over
+  // it; the choice of users comes and goes on the page as it is.
+  JE.live?.feature({
+    name: 'hidden-content-admin', config: ['HiddenContentAdmin'], first: true,
+    apply() {
+      document.querySelector<HTMLElement>('.je-hidden-admin-add-overlay .je-hidden-management-close')?.click();
+      state.adminUsers = state.knownAdminUsers = null;
+      const container = state._customTabContainer || document.getElementById('je-hidden-content-container');
+      if (container?.isConnected && (state.selectedAdminUserId || !container.closest('.hide, .tabContent:not(.is-active)'))) {
+        renderPage(container);
+        return;
+      }
+      // Nobody sees the page: what it shows counts as old, so it is drawn when it is shown.
+      state.adminLoadToken++;
+      state.adminUsersLoading = null;
+    }
+  });
+
+  /** Whether an entry stands for a search result: by the item id for a library title, else by the TMDB title. */
+  const standsFor = (item: HiddenItem, result: SearchResult): boolean =>
+    result.itemId ? isSameItem(item, result.itemId) : isSameTmdbTitle(item, result.tmdbId, result.type);
+
   /**
    * Builds a hidden-content item from a Jellyfin search result and hides it for the viewed user
    * (admin adding). Updates the local cache + dropdown count and repaints.
    * @param {string} targetUserId The user to hide the item for.
    * @param {Object} result A normalized search result (library or Seerr).
-   * @returns {Promise<boolean>} true on success.
+   * @returns 'already' when the user had it hidden everywhere, false when it was not hidden.
    */
-  async function adminAddItem(targetUserId: string, result: SearchResult) {
-    const token=selectionLease(JE,false);
+  async function adminAddItem(targetUserId: string, result: SearchResult): Promise<'added' | 'already' | false> {
+    const token=selectionLease(JE,false), account=lease(JE);
     if(state.selectedAdminUserId!==targetUserId || !state.adminEditMode)return false;
+    const userName = state.adminUserName || targetUserId;
     const item = {
       itemId: result.itemId || '',
       name: result.name || '',
@@ -273,22 +333,25 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       hiddenAt: new Date().toISOString(),
     };
     const added = await JE.hiddenContent.adminHideForUser(targetUserId, [item]);
-    if (added === false) return false;
-    if (!token.current()) return true;
-    // The server returns the number of items it newly added; 0 means the user already had it hidden.
-    // Only update the local cache + dropdown count for a real add, so the count can't drift upward.
-    const didAdd = typeof added === 'number' ? added > 0 : true;
-    const key = item.itemId || ('tmdb-' + item.tmdbId);
-    if (didAdd && Array.isArray(state.adminItems) && !state.adminItems.some((i) => (i._key || i.itemId) === key)) {
-      state.adminItems = state.adminItems.concat([{ ...item, _key: key }]);
+    if (added === false && account.current()) sayFailed('hidden_content_admin_hide_failed', userName);
+    if (!added) {
+      void readListAgain(targetUserId, token);
+      return added === 0 ? 'already' : false;
     }
-    if (didAdd && Array.isArray(state.adminUsers)) {
+    if (!token.current()) return 'added';
+    const listed = state.adminItems || [];
+    if (listed.some((stored) => standsFor(stored, result))) {
+      // Hidden in a home row before: the server widened that entry instead of adding one.
+      state.adminItems = listed.map((stored) => (standsFor(stored, result) ? { ...stored, hideScope: 'global' } : stored));
+    } else {
+      const key = item.itemId || tmdbKey(Object.fromEntries(listed.map((stored) => [stored._key, stored])), item.tmdbId, item.type);
+      state.adminItems = listed.concat([{ ...item, _key: key }]);
       // Immutable update: replace the entry rather than mutating the cached object in place.
-      state.adminUsers = state.adminUsers.map((x) =>
+      if (Array.isArray(state.adminUsers)) state.adminUsers = state.adminUsers.map((x) =>
         x.userId === targetUserId ? { ...x, count: (x.count || 0) + 1 } : x);
     }
     renderPage();
-    return true;
+    return 'added';
   }
 
   /**
@@ -318,6 +381,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     const closeBtn = document.createElement('button');
     closeBtn.className = 'je-hidden-management-close';
     closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', JE.t('awards_close'));
     header.appendChild(h2);
     header.appendChild(closeBtn);
     panel.appendChild(header);
@@ -350,31 +414,29 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       release();
       if(searchTimer)clearTimeout(searchTimer);searchToken++;
       overlay.remove();
-      document.removeEventListener('keydown', esc);
+      releaseFocus();
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     closeBtn.addEventListener('click', close);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-    document.addEventListener('keydown', esc);
 
     const buildResultCard = (n: SearchResult) => {
-      const key = n.itemId || ('tmdb-' + n.tmdbId);
-      const alreadyHidden = (state.adminItems || []).some((i) => (i._key || i.itemId) === key);
+      const alreadyHidden = (state.adminItems || []).some((i) => isGlobalHide(i) && standsFor(i, n));
       const card = document.createElement('div');
       card.className = 'je-hidden-item-card';
 
       const posterWrap = document.createElement('div');
       posterWrap.className = 'je-hidden-item-poster-link';
       const img = document.createElement('img');
+      img.referrerPolicy = 'no-referrer';
       img.className = 'je-hidden-item-poster';
       img.loading = 'lazy';
       img.alt = '';
-      const tmdbPoster = n.posterPath ? ('https://image.tmdb.org/t/p/w' + POSTER_MAX_WIDTH + n.posterPath) : '';
+      const tmdbPoster = tmdbImage(`w${POSTER_MAX_WIDTH}`, n.posterPath);
       if (n.itemId) {
         // Library item → Jellyfin image, falling back to the TMDB poster if available.
-        img.src = getApi().getUrl('/Items/' + n.itemId + '/Images/Primary', { maxWidth: POSTER_MAX_WIDTH });
+        img.src = asGuardedNow(getApi().getUrl('/Items/' + n.itemId + '/Images/Primary', { maxWidth: POSTER_MAX_WIDTH }), state.guardChangedAt);
         img.onerror = tmdbPoster
           ? function () { img.onerror = function () { img.style.display = 'none'; }; img.src = tmdbPoster; }
           : function () { img.style.display = 'none'; };
@@ -393,7 +455,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       const name = document.createElement('div');
       name.className = 'je-hidden-item-name';
       name.title = n.name || '';
-      name.textContent = n.name || 'Unknown';
+      name.textContent = n.name || JE.t('requests_unknown');
       const meta = document.createElement('div');
       meta.className = 'je-hidden-item-meta';
       const sourceLabel = n.source === 'seerr'
@@ -408,13 +470,14 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       } else {
         btn.textContent = JE.t('hidden_content_admin_add_hide');
         btn.addEventListener('click', async () => {
-          btn.disabled = true;
+          if (isIdle(btn)) return;
+          setIdle(btn, true);
           btn.textContent = JE.t('hidden_content_admin_add_hiding');
           if (!selection.current() || !overlay.isConnected)return;
-          const ok = await adminAddItem(uid, n);
+          const outcome = await adminAddItem(uid, n);
           if (!selection.current() || !overlay.isConnected)return;
-          btn.textContent = ok ? JE.t('hidden_content_admin_add_added') : JE.t('hidden_content_admin_add_hide');
-          if (!ok) btn.disabled = false;
+          btn.textContent = JE.t(outcome ? `hidden_content_admin_add_${outcome}` : 'hidden_content_admin_add_hide');
+          if (!outcome) setIdle(btn, false);
         });
       }
       info.appendChild(name);
@@ -445,46 +508,57 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
       const searchFailed = (source: string) => (error: unknown) => { console.warn(`${logPrefix} Admin add search (${source}) failed:`, error); return null; };
       const libP = JE.core.api.fetch(getApi().getUrl('/Items', {
         userId: getApi().getCurrentUserId(), searchTerm: term, IncludeItemTypes: 'Movie,Series',
-        Recursive: true, Limit: 24, Fields: 'ProviderIds', ImageTypeLimit: 1, EnableImageTypes: 'Primary',
+        Recursive: true, Limit: 24, EnableTotalRecordCount: false, Fields: 'ProviderIds', ImageTypeLimit: 1, EnableImageTypes: 'Primary',
       })).then(res => {const items=record(res).Items;if(!Array.isArray(items))throw new Error('Invalid item list');return items.map(decodeLibraryItem);}).catch(searchFailed('library'));
-      // The Seerr API is installed even with the integration off, and the server then answers its routes with 503.
-      const seerrApi = JE.pluginConfig?.JellyseerrEnabled ? featureCtx.peer('jellyseerrAPI') : undefined;
+      const seerrApi = seerr.api;
       const seerrP = (seerrApi && seerrApi.search)
         ? seerrApi.search(term, 1, { throwOnError: true }).then(decodeSeerrSearch).then(res => res.results).catch(searchFailed('Seerr'))
         : Promise.resolve([]);
 
-      const [libResult, seerrResult] = await Promise.all([libP, seerrP]);
+      const libResult = await libP;
       if (token !== searchToken || !selection.current() || !overlay.isConnected) return;
-      const libItems = libResult ?? [], seerrItems = seerrResult ?? [];
-      const failures = [libResult ? '' : JE.t('hidden_content_admin_add_failed'), seerrResult ? '' : JE.t('hidden_content_admin_add_seerr_failed')].filter(Boolean);
+      const libItems = libResult ?? [];
 
       const normalized: SearchResult[] = [];
-      const seenTmdb = new Set();
+      const listed = (itemId: string) => normalized.some((n) => isSameItem(n, itemId));
       for (const r of libItems) {
         const tmdb = (r.ProviderIds && (r.ProviderIds.Tmdb || r.ProviderIds.tmdb)) || '';
-        if (tmdb) seenTmdb.add(String(tmdb));
         normalized.push({ source: 'library', itemId: r.Id || '', name: r.Name || '', type: r.Type || '',
           tmdbId: tmdb ? String(tmdb) : '', posterPath: '', year: r.ProductionYear || '' });
       }
-      for (const r of seerrItems) {
+      // The admin's own hidden list also filters this library search (Filter Search), so what it took out comes back here.
+      for (const own of JE.hiddenContent.getAllHiddenItems()) {
+        const { itemId = '', name = '', type = '' } = own;
+        if (!itemId || !['movie', 'series'].includes(type.toLowerCase()) || !name.toLowerCase().includes(term.toLowerCase()) || listed(itemId)) continue;
+        normalized.push({ source: 'library', itemId, name, type, tmdbId: String(own.tmdbId ?? ''), posterPath: '', year: '' });
+      }
+      const failure = (text: string) => Object.assign(document.createElement('div'), { className: 'je-hidden-management-empty', textContent: text });
+      const missing = libResult ? [] : [failure(JE.t('hidden_content_admin_add_failed'))];
+      // The library's titles are there now; Seerr can take a second, or half a minute when it is down. Its own are added below.
+      const fromLibrary = normalized.length;
+      if (missing.length || fromLibrary) grid.replaceChildren(...missing, ...normalized.map(buildResultCard));
+      const seerrResult = await seerrP;
+      if (token !== searchToken || !selection.current() || !overlay.isConnected) return;
+      if (!seerrResult) missing.push(failure(JE.t('hidden_content_admin_add_seerr_failed')));
+      for (const r of seerrResult ?? []) {
         if (r.mediaType !== 'movie' && r.mediaType !== 'tv') continue; // skip people
-        const tmdb = String(r.id);
-        if (seenTmdb.has(tmdb)) continue; // already shown from the library
-        // In the library even when the library search failed or did not list it: a Seerr card would hide
-        // only its TMDB id, and the library hides by item id, so the title would stay visible.
-        if (r.jellyfinMediaId) continue;
-        seenTmdb.add(tmdb);
-        normalized.push({ source: 'seerr', itemId: '', name: r.title || r.name || '',
-          type: r.mediaType === 'tv' ? 'Series' : 'Movie', tmdbId: tmdb,
+        const tmdbId = String(r.id), type = r.mediaType === 'tv' ? 'Series' : 'Movie';
+        // In the library even when the library search failed or did not list it: the library hides by item id, so
+        // hiding only the TMDB id would leave the title visible.
+        const itemId = r.jellyfinMediaId || '';
+        // Without the library's answer a title Seerr has not linked may still be in it (its scan can be behind).
+        if (!libResult && !itemId) continue;
+        if (listed(itemId) || normalized.some((n) => isSameTmdbTitle(n, tmdbId, type))) continue; // already shown
+        normalized.push({ source: itemId ? 'library' : 'seerr', itemId, name: r.title || r.name || '', type, tmdbId,
           posterPath: r.posterPath || r.poster_path || '',
           year: ((r.releaseDate || r.firstAirDate || '') + '').slice(0, 4) });
       }
 
-      if (!normalized.length) { showMessage(failures.length ? failures.join(' ') : JE.t('hidden_content_admin_add_none')); return; }
-      const frag = document.createDocumentFragment();
-      for (const text of failures) frag.appendChild(Object.assign(document.createElement('div'), { className: 'je-hidden-management-empty', textContent: text }));
-      for (const n of normalized) frag.appendChild(buildResultCard(n));
-      grid.replaceChildren(frag);
+      if (!normalized.length) { showMessage(missing.length ? missing.map(each => each.textContent).join(' ') : JE.t('hidden_content_admin_add_none')); return; }
+      if (!fromLibrary) grid.replaceChildren(...missing);
+      // (Below the titles that are there: nothing somebody is about to press moves.)
+      else if (!seerrResult) grid.append(...missing.slice(-1));
+      grid.append(...normalized.slice(fromLibrary).map(buildResultCard));
     };
 
     searchInput.addEventListener('input', () => {
@@ -496,6 +570,7 @@ import { hiddenContentContext, host, registry, type HiddenHost } from './host';
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
     document.body.appendChild(overlay);
+    const releaseFocus = holdFocus(JE, panel, close);
     searchInput.focus();
   }
 

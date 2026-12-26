@@ -18,9 +18,9 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
-  var export10 = /* @__PURE__ */ sharedExport(shared2, "record");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "records");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export11 = /* @__PURE__ */ sharedExport(shared2, "record");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "records");
 
   // client/src/features/media-tags/layout/tag-styles.ts
   function createTagStyles(JE) {
@@ -47,7 +47,7 @@
     }
     const GENRE_NAME_FLOATS = ':not([data-je-slot="hover"] *)';
     function genreMap(genre) {
-      if (!export4(genre)) return {};
+      if (!export52(genre)) return {};
       return ["background", "border", "color"].some((f) => typeof genre[f] === "string") ? { "*": genre } : genre;
     }
     function posterRules(P, groups) {
@@ -62,7 +62,7 @@
         ["quality", `${M} .quality-overlay-container.quality-overlay-container .quality-overlay-label { ${fill} ${edge} }`],
         ["ageRating", `${M} .age-rating-overlay-container .age-rating-tag { background-color: var(--je-tag-bg) !important; color: var(--je-tag-fg) !important; ${edge} }`],
         ["rating", `${M} .rating-overlay-container .rating-tag { ${fill} ${ringed} }`],
-        ["rating", `${M} .rating-overlay-container .rating-tag :is(.rating-star-icon, .je-userreview-icon) { color: var(--je-tag-fg) !important; }`],
+        ...[".rating-star-icon", ".je-userreview-icon"].map((icon) => ["rating", `${M} .rating-overlay-container .rating-tag ${icon} { color: var(--je-tag-fg) !important; }`]),
         ["awards", `${M} .awards-overlay-container .awards-tag { ${fill} ${ringed} }`],
         ["logos", `${M} .logo-overlay-container .je-logo-chip[data-je-logo-style] { ${fill} ${edge} }`],
         ["custom", `${M} .custom-overlay-container.custom-overlay-container .custom-tag { ${fill} ${edge} }`],
@@ -83,7 +83,7 @@
       return Array.isArray(styles.posterGroups) ? styles.posterGroups : [];
     }
     function buildCss(input, scope) {
-      const styles = export10(input);
+      const styles = export11(input);
       const rules = [];
       if (scope !== void 0 && scope !== null && scope !== "" && !SCOPE_ID.test(scope)) {
         throw new Error("tag-styles: scope must be a single #id selector");
@@ -92,40 +92,40 @@
       const add = (selectors, body) => push(rules, (typeof selectors === "string" ? [selectors] : selectors).map((sel) => scope ? sel : sel + OUTSIDE_SCOPES).join(", "), body);
       const posterGroups = posterGroupsOf(styles);
       if (!posterGroups || posterGroups.length) rules.push(...posterRules(P, posterGroups || void 0).map((rule) => scope ? rule : rule.replace(/ (\{)/, OUTSIDE_SCOPES + " $1")));
-      const quality = export10(styles.quality);
-      const allQuality = export10(quality["*"]);
+      const quality = export11(styles.quality);
+      const allQuality = export11(quality["*"]);
       const Q = `${P}.quality-overlay-container.quality-overlay-container.quality-overlay-container .quality-overlay-label`;
       add(Q, `${decl("background", allQuality.background)}${decl("color", allQuality.color)}${decl("border-color", allQuality.border)}`);
       for (const [label, c] of Object.entries(quality)) {
-        if (label === "*" || !export4(c)) continue;
+        if (label === "*" || !export52(c)) continue;
         add(`${Q}[data-quality="${attr(label)}"]`, `${decl("background", c.background)}${decl("color", c.color)}${decl("border-color", c.border)}`);
       }
       const A = `${P}.age-rating-overlay-container .age-rating-tag`;
-      add(`${P}.age-rating-overlay-container.age-rating-overlay-container .age-rating-tag`, box(export10(styles.ageDefault)));
-      for (const board of export11(styles.age)) {
+      add(`${P}.age-rating-overlay-container.age-rating-overlay-container .age-rating-tag`, box(export11(styles.ageDefault)));
+      for (const board of export12(styles.age)) {
         const ratings = Array.isArray(board.ratings) ? board.ratings : [];
         if (!ratings.length) continue;
         add(ratings.map((r) => `${A}[rating="${attr(r)}"]`), box(board));
       }
-      const chips = export10(styles.rating);
+      const chips = export11(styles.rating);
       const R = `${P}.rating-overlay-container .rating-tag`;
-      const community = export10(chips.community);
-      const critic = export10(chips.critic);
-      const userReview = export10(chips.userReview);
+      const community = export11(chips.community);
+      const critic = export11(chips.critic);
+      const userReview = export11(chips.userReview);
       add(`${R}.rating-tag-tmdb`, decl("background", community.background) + decl("color", community.color) + ring(community.border));
       add(`${R}.rating-tag-tmdb .rating-star-icon`, decl("color", community.color));
       add(`${R}.rating-tag-critic`, decl("background", critic.background) + decl("color", critic.color) + ring(critic.border));
       add(`${R}.rating-tag-userreview`, decl("background", userReview.background) + decl("color", userReview.color) + ring(userReview.border));
       add(`${R}.rating-tag-userreview .je-userreview-icon`, decl("color", userReview.color));
       for (const [id, c] of Object.entries(chips)) {
-        if (!export4(c) || ["community", "critic", "userReview"].includes(id)) continue;
+        if (!export52(c) || ["community", "critic", "userReview"].includes(id)) continue;
         add(`${R}[data-je-rating-source="${attr(id)}"]`, decl("background", c.background) + decl("color", c.color) + ring(c.border));
       }
       const genre = genreMap(styles.genre);
       const G = `${P}.genre-overlay-container .genre-tag`;
-      add(G, box(export10(genre["*"])));
+      add(G, box(export11(genre["*"])));
       for (const [label, c] of Object.entries(genre)) {
-        if (label === "*" || !export4(c)) continue;
+        if (label === "*" || !export52(c)) continue;
         const L = `[data-je-genre="${attr(label)}"]`;
         add(`${G}${L}`, box(c));
         if (!posterGroups || posterGroups.includes("genre")) {
@@ -135,30 +135,30 @@
         add(`${G}${L} .genre-text`, decl("color", c.color));
         add(`${G}${L} .genre-text${GENRE_NAME_FLOATS}`, decl("background-color", c.background));
       }
-      for (const [id, color] of Object.entries(export10(styles.awards))) {
-        if (export4(color)) add(`${P}.awards-overlay-container .awards-tag[data-je-award="${attr(id)}"]`, decl("background", color.background) + decl("color", color.color) + ring(color.border));
+      for (const [id, color] of Object.entries(export11(styles.awards))) {
+        if (export52(color)) add(`${P}.awards-overlay-container .awards-tag[data-je-award="${attr(id)}"]`, decl("background", color.background) + decl("color", color.color) + ring(color.border));
       }
-      const status = export10(styles.status);
+      const status = export11(styles.status);
       for (const key of Object.keys(status)) {
         const c = status[key];
-        if (!export4(c) || !STATUS_KEY.test(key)) continue;
+        if (!export52(c) || !STATUS_KEY.test(key)) continue;
         const S = `${P}.status-overlay-container .status-tag[data-je-status="${key}"]`;
         add(S, box(c));
         if (key === "trending") add(`${S} .status-tag-rank`, decl("color", c.color));
       }
-      const custom = export10(styles.custom);
+      const custom = export11(styles.custom);
       const C = `${P}.custom-overlay-container.custom-overlay-container .custom-tag`;
-      add(C, box(export10(custom["*"])));
+      add(C, box(export11(custom["*"])));
       for (const [label, c] of Object.entries(custom)) {
-        if (label === "*" || !export4(c)) continue;
+        if (label === "*" || !export52(c)) continue;
         add(`${C}[data-je-custom="${attr(label)}"]`, box(c));
       }
-      add(`${P}.language-overlay-container .language-chip`, box(export10(styles.language)));
-      const languageLabels = export10(styles.languageLabels);
-      const flagColours = export10(languageLabels.flag || styles.language);
+      add(`${P}.language-overlay-container .language-chip`, box(export11(styles.language)));
+      const languageLabels = export11(styles.languageLabels);
+      const flagColours = export11(languageLabels.flag || styles.language);
       add(`${P}.language-overlay-container .language-flag:not(.language-flag-partial)`, ring(flagColours.border));
       for (const [label, color] of Object.entries(languageLabels)) {
-        if (!export4(color)) continue;
+        if (!export52(color)) continue;
         if (["subtitles", "countBadge", "code"].includes(label)) {
           const kind = label === "code" ? ".language-code" : `[data-je-language="${label}"]`;
           add(`${P}.language-overlay-container.language-overlay-container .language-chip${kind}`, box(color));
@@ -166,10 +166,10 @@
           add(`${P}.language-overlay-container.language-overlay-container.language-overlay-container .language-chip[data-je-language-label="${attr(label)}"]`, box(color));
         }
       }
-      const logos = export10(styles.logos);
+      const logos = export11(styles.logos);
       for (const key of ["provider", "company", "text"]) {
         const c = logos[key];
-        if (export4(c)) add(`${P}.logo-overlay-container .je-logo-chip[data-je-logo-style="${key}"]`, box(c));
+        if (export52(c)) add(`${P}.logo-overlay-container .je-logo-chip[data-je-logo-style="${key}"]`, box(c));
       }
       const flushStyles = JE.core?.tagLayout?.buildFlushStyles;
       if (scope && rules.length && flushStyles) rules.push(flushStyles(scope));
@@ -209,9 +209,9 @@
         });
         if (seq !== requestSeq || JE.session && !JE.session.isCurrent(epoch) || !JE.pluginConfig?.TagStyleWebActive) return;
         const css = buildCss(styles);
-        if (css) JE.core.ui.injectCss(styleId, css);
-        else JE.core.ui.removeCss(styleId);
-        const posterGroups = posterGroupsOf(export10(styles));
+        if (!css) JE.core.ui.removeCss(styleId);
+        else if (css !== document.getElementById(styleId)?.textContent) JE.core.ui.injectCss(styleId, css);
+        const posterGroups = posterGroupsOf(export11(styles));
         JE.tagPosterColours?.setActive(!posterGroups || posterGroups.length > 0);
       } catch (e) {
         console.warn(`${logPrefix} Could not load tag style overrides.`, e);

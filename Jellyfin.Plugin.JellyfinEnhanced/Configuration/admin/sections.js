@@ -125,7 +125,7 @@
             label: "DoesTheDogDie API Key",
             toConfig: (v) => String(v || "").trim(),
             fromConfig: (v) => typeof v === "string" ? v : "",
-            desc: 'Your API key from your <a class="sectionTitle" href="https://www.doesthedogdie.com/profile" target="_blank">doesthedogdie.com</a> profile page.'
+            desc: 'Your API key from your <a class="sectionTitle" href="https://www.doesthedogdie.com/profile" target="_blank" rel="noopener noreferrer">doesthedogdie.com</a> profile page.'
           }
         ]
       },
@@ -200,7 +200,7 @@
             main: true,
             label: "Enable Audio Language Tags Sync",
             descClass: "je-field-desc-xl",
-            desc: `Adds each movie's and series' audio languages as Jellyfin tags. A regional track such as en-US gets a base tag ("JE Language: English") and a regional tag ("JE Language: English (United States)").<br/><br/>Existing items are tagged by the "Sync Audio Language Tags to Jellyfin" scheduled task. New and changed items are tagged after a library scan when the Server-Side Tag Cache is enabled.`
+            desc: `Adds each movie's and series' audio languages as Jellyfin tags. A regional track such as en-US gets a base tag ("JE Language: English") and a regional tag ("JE Language: English (United States)").<br/><br/>Existing items are tagged once by themselves after you save, and after that by the "Sync Audio Language Tags to Jellyfin" scheduled task. New and changed items are tagged after a library scan when the Server-Side Tag Cache is enabled.`
           },
           {
             id: "audioLanguageTagPrefix",
@@ -268,16 +268,6 @@
         id: "overview-quick-actions-section",
         items: [{ type: "custom", html: '<div class="je-quick-actions-grid" id="je-quick-actions-grid"><button type="button" id="retestAllConnectionsBtn" class="je-quick-action" data-action="retest-all"><i class="material-icons je-quick-action-icon" aria-hidden="true">sync</i><div class="je-quick-action-text"><span class="je-quick-action-title">Re-test all service connections</span><span class="je-quick-action-detail">Re-runs the TMDB / Seerr / Sonarr / Radarr tests</span></div></button><button type="button" id="resetAllUserSettingsBtn" class="je-quick-action" data-action="apply-all-users"><i class="material-icons je-quick-action-icon" aria-hidden="true">group</i><div class="je-quick-action-text"><span class="je-quick-action-title">Apply all plugin settings to every user</span><span class="je-quick-action-detail">Copies every personal setting from the plugin (Display, Playback, ...) into each user, replacing the values they set for themselves</span></div></button><button type="button" id="clearTagCachesQuickBtn" class="je-quick-action" data-action="clear-tag-caches"><i class="material-icons je-quick-action-icon" aria-hidden="true">cleaning_services</i><div class="je-quick-action-text"><span class="je-quick-action-title">Clear all client tag caches</span><span class="je-quick-action-detail">Forces every client to rebuild its localStorage tag cache</span></div></button></div>' }]
       },
-      // Media Tags settings (quality, genre, language, rating and the other tag groups, layout, rules, colours, the tag
-      // cache and native poster tags) live on the Media Tags tab (#media-tags, outside this page's form, saved one field
-      // at a time). This card has no fields, so this page's load, Save and apply-to-users never read or write any of
-      // them; its links open that tab in place (configPage.html handles links to this page itself).
-      "media-tags": {
-        title: "Media Tags",
-        icon: "sell",
-        id: "mediaTagsCard",
-        items: [{ type: "custom", html: '<div class="je-media-tags-card"><div class="je-media-tags-card-text"><div class="fieldDescription">Poster tags (quality, genre, language, rating, age rating, status, people), their default layout, rules and colours, the tag cache and Native Poster Tags have their own tab, Media Tags, which saves each change as you make it.</div><dl class="je-media-tags-card-facts" id="jeMediaTagsCardFacts" aria-live="polite"></dl></div><a class="jea-btn jea-btn-primary je-media-tags-open" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags"><i class="material-icons" aria-hidden="true">sell</i><span>Open Media Tags</span></a><div class="je-media-tags-card-links">' + [["layout", "Layout defaults"], ["groups", "Groups"], ["rules", "Rules"], ["colours", "Colours and text"], ["badges", "Status badges"], ["server", "Tag cache &amp; native posters"]].map(([section, label]) => '<a class="je-media-tags-card-link" href="#/configurationpage?name=Jellyfin%20Enhanced&amp;jeSection=media-tags&amp;tab=' + section + '">' + label + "</a>").join("") + "</div></div>" }]
-      },
       "spoiler-guard": {
         title: "Spoiler Guard",
         icon: "blur_on",
@@ -305,7 +295,6 @@
           tog("spoilerKeepSeasonPosters", "Keep season posters visible", "When on, season posters of a protected show are shown normally, even for seasons you have not started. Descriptions and ratings stay hidden, and episode thumbnails have their own setting. Off by default because later-season artwork can give plot away; while off, users can still choose to see them in their own settings."),
           tog("spoilerKeepEpisodeThumbnails", "Keep episode thumbnails visible", "When on, the thumbnails of unwatched episodes on a protected show are shown normally. Descriptions, titles and ratings still follow the settings below, and chapter images and seek previews stay protected."),
           tog("spoilerBlurTrickplay", "Hide trickplay seek previews", "Protects the scrubbing thumbnails the player shows while you seek through an unwatched protected episode or movie. Sheets that end before your saved progress are still shown. Turn this off to always show seek previews. Users can also turn it off for themselves in their Spoiler Guard settings."),
-          tog("spoilerBlurStrictRefresh", "Strict refresh mode (full page reload after toggle)", "After a user flips Spoiler Guard on or off, card images update on the page instantly. By default, on-page text (description, episode titles, ratings) only refreshes when they navigate next. Turn this on to also reload the whole page after a toggle so the text updates straight away, at the cost of a brief page flash. Most users prefer it off for the smoother feel."),
           { type: "group", title: "Auto-enable", open: true, items: [
             tog("spoilerAutoEnableOnFirstPlay", "Auto-enable Spoiler Guard on first play of a new show", "When on, Spoiler Guard turns itself on for a series the moment a user starts Season 1 Episode 1 of a show they've never watched. They don't have to remember to flip the toggle before pressing play. Rewatches and jumping in at later episodes are ignored; only a fresh first-play counts."),
             tog("spoilerAutoEnableOnSeerrRequest", "Auto-enable Spoiler Guard on Seerr request", 'When on, requesting something through Seerr also pre-arms Spoiler Guard for that title: when the show or movie lands in the library, protection is already on for the user who requested it. Users can also pre-arm titles manually with the "Enable Spoiler Guard" button in the Seerr details popup (always available regardless of this toggle), handy when someone else requested the title first.'),
@@ -364,7 +353,7 @@
         iconImg: "mdblist-static/favicon.ico",
         items: [
           tog("mdblistRatingsEnabled", "Enable MDBList Ratings", UL("Shows TMDB, Rotten Tomatoes, IMDb, Trakt and other ratings on item-details pages", "Can fill in Jellyfin's own missing Community/Critic Rating fields", "Requires a free API key from mdblist.com"), { main: true }),
-          { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="mdblistApiKey">MDBList API Key</label><div class="je-api-row"><input id="mdblistApiKey" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="mdblistStatusIndicator" class="material-icons"></span><button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div><div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div><div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank">mdblist.com</a>.</div></div>' },
+          { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="mdblistApiKey">MDBList API Key</label><div class="je-api-row"><input id="mdblistApiKey" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="mdblistStatusIndicator" class="material-icons"></span><button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div><div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div><div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank" rel="noopener noreferrer">mdblist.com</a>.</div></div>' },
           tog("mdblistRatingsShowOnItemDetails", "Show Ratings Row on Item Details", "Displays the MDBList ratings row on item-details pages."),
           tog("mdblistRatingsShowPercentSymbol", "Show % Symbol", `Appends "%" after each rating badge's number.`),
           sel("mdblistRatingsScale", "Rating Scale", [["100", "0-100 (MDBList score)"], ["10", "0-10"], ["5", "0-5"], ["source", "Each source's own scale"]], "Scale of the numbers on the item-details ratings row. Each source's own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100."),
@@ -414,7 +403,7 @@
         title: "TMDB",
         iconImg: "selfhst/svg/tmdb.svg",
         items: [
-          { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="TMDB_API_KEY">TMDB API Key</label><div class="je-api-row"><input id="TMDB_API_KEY" name="TMDB_API_KEY" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="tmdbStatusIndicator" class="material-icons"></span><button type="button" class="testTmdbBtn jea-btn">Test</button></div></div><div class="je-setting-description" data-desc-for="TMDB_API_KEY"><div class="fieldDescription">Your API key from The Movie DB (TMDB). <a class="sectionTitle" href="https://www.themoviedb.org/settings/api" target="_blank">How to?</a> Shared with Seerr Settings. Needed by TMDB Reviews and Release Dates.</div></div>' },
+          { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="TMDB_API_KEY">TMDB API Key</label><div class="je-api-row"><input id="TMDB_API_KEY" name="TMDB_API_KEY" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="tmdbStatusIndicator" class="material-icons"></span><button type="button" class="testTmdbBtn jea-btn">Test</button></div></div><div class="je-setting-description" data-desc-for="TMDB_API_KEY"><div class="fieldDescription">Your API key from The Movie DB (TMDB). <a class="sectionTitle" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">How to?</a> Shared with Seerr Settings. Needed by TMDB Reviews and Release Dates.</div></div>' },
           {
             id: "DEFAULT_REGION",
             prop: "DEFAULT_REGION",
@@ -422,9 +411,9 @@
             type: "select",
             options: [],
             label: "Default Region",
-            desc: 'The default region for streaming provider lookup and release dates. Empty defaults to US. <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/regions.txt" target="_blank">Full List</a>'
+            desc: 'The default region for streaming provider lookup and release dates. Empty defaults to US. <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/regions.txt" target="_blank" rel="noopener noreferrer">Full List</a>'
           },
-          { type: "custom", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' }
+          { type: "custom", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' }
         ]
       },
       "elsewhere": {
@@ -439,14 +428,14 @@
             label: "Enable Elsewhere",
             desc: `Adds an "Elsewhere" panel to item detail pages showing where the title is available on streaming services in the user's region (powered by TMDB watch-provider data).`
           },
-          { type: "custom", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
+          { type: "custom", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
           {
             id: "DEFAULT_PROVIDERS",
             prop: "DEFAULT_PROVIDERS",
             type: "text",
             label: "Default Providers",
             placeholder: "e.g., Netflix,Hulu",
-            desc: 'A list of default streaming providers to show. Leave blank to show all. <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank">Full List</a>'
+            desc: 'A list of default streaming providers to show. Leave blank to show all. <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank" rel="noopener noreferrer">Full List</a>'
           },
           {
             id: "IGNORE_PROVIDERS",
@@ -454,7 +443,7 @@
             type: "text",
             label: "Ignore Providers",
             placeholder: "e.g., .*with Ads, Hulu",
-            desc: 'A list of providers to ignore from the default region (supports regex). <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank">Full List</a>'
+            desc: 'A list of providers to ignore from the default region (supports regex). <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank" rel="noopener noreferrer">Full List</a>'
           },
           {
             id: "ElsewhereUseSeerrRegion",
@@ -490,7 +479,7 @@
               desc: "Optional icon shown next to the custom message, at 24 × 24. Each viewer's browser loads it, so use a web address such as <code>https://example.com/logo.png</code> or a path Jellyfin serves such as <code>/web/favicons/touchicon.png</code>, not a file path on the server. Any image type browsers show works (PNG, SVG, WebP). To use an image from your computer, upload it below instead; an uploaded icon is used in place of this URL. Leave both blank for no icon."
             },
             { type: "custom", html: '<div class="jea-note jea-note-warn" id="je-elsewhere-icon-warning" style="display:none;"></div>' },
-            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Takes effect on the next page load.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" style="display:none;"><i class="material-icons">delete</i></button></div></div></div>' }
+            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Open pages show it at once.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div></div>' }
           ] }
         ]
       },
@@ -545,7 +534,7 @@
             type: "toggle",
             main: true,
             label: "Enable Review Translation",
-            desc: `Adds a Translate button to English TMDB and AniList reviews, translating them into the user's Jellyfin language.<br>Desktop Chrome and Edge translate on the device, with nothing sent anywhere, but only over HTTPS or localhost. Firefox, Safari, mobile browsers and the Jellyfin apps do not have a built-in translator.<br>Everyone else uses your own <a class="sectionTitle" href="https://libretranslate.com" target="_blank">LibreTranslate</a> instance, if you set one below. Only the review text is sent to it.<br>Translations are done live and are not stored. The button only shows for languages the browser or your instance offers.`
+            desc: `Adds a Translate button to English TMDB and AniList reviews, translating them into the user's Jellyfin language.<br>Desktop Chrome and Edge translate on the device, with nothing sent anywhere, but only over HTTPS or localhost. Firefox, Safari, mobile browsers and the Jellyfin apps do not have a built-in translator.<br>Everyone else uses your own <a class="sectionTitle" href="https://libretranslate.com" target="_blank" rel="noopener noreferrer">LibreTranslate</a> instance, if you set one below. Only the review text is sent to it.<br>Translations are done live and are not stored. The button only shows for languages the browser or your instance offers.`
           },
           {
             id: "reviewTranslationUrl",
@@ -608,7 +597,7 @@
               prop: "ShowUserRatingOnPosters",
               type: "toggle",
               label: "Show average user rating on poster cards",
-              desc: 'When Rating Tags are enabled, overlay a <span class="je-msym-rounded" style="font-size:14px;vertical-align:middle;color:#e91e8c;">person_heart</span> chip on poster cards showing the average rating from all user reviews.'
+              desc: 'When Rating Tags are enabled, overlay a <span class="je-msym-rounded" aria-hidden="true" style="font-size:14px;vertical-align:middle;color:#e91e8c;">person_heart</span> chip on poster cards showing the average rating from all user reviews.'
             },
             {
               id: "showUserRatingDash",
@@ -616,7 +605,7 @@
               type: "toggle",
               default: true,
               label: "Show a dash on posters for unrated items",
-              desc: 'When Rating Tags are enabled, a <span class="je-msym-rounded" style="font-size:14px;vertical-align:middle;color:#e91e8c;">person_heart</span> chip appears on every poster. Enable this to show a dash for items the user has not rated yet. Disable to hide the chip entirely for unrated items.'
+              desc: 'When Rating Tags are enabled, a <span class="je-msym-rounded" aria-hidden="true" style="font-size:14px;vertical-align:middle;color:#e91e8c;">person_heart</span> chip appears on every poster. Enable this to show a dash for items the user has not rated yet. Disable to hide the chip entirely for unrated items.'
             }
           ] }
         ]
@@ -855,19 +844,23 @@
     });
   }
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
   // client/src/admin/config/sections/pages.ts
   function definePages(define) {
     const PP = "https://github.com/IAmParadox27/jellyfin-plugin-pages";
     const CT = "https://github.com/IAmParadox27/jellyfin-plugin-custom-tabs";
-    const ppLink = `<a class="sectionTitle" href="${PP}" target="_blank">Plugin Pages</a>`;
+    const ppLink = `<a class="sectionTitle" href="${PP}" target="_blank" rel="noopener noreferrer">Plugin Pages</a>`;
     const PP_NOTE = "<strong>Note:</strong> Plugin Pages 3.0 or newer applies this without a Jellyfin restart. Older versions need one after enabling this option for the first time.";
     const PP_BADGE = '<span class="je-installed-badge" data-plugin="pluginpages"><i class="material-icons" aria-hidden="true">check_circle</i>Plugin Pages detected</span>';
     const CT_BADGE = '<span class="je-installed-badge" data-plugin="customtabs"><i class="material-icons" aria-hidden="true">check_circle</i>Custom Tabs detected</span>';
-    const escAttr = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     function placement(o) {
       const code = `<div class="${o.cls}"></div>`;
       const gate = `${o.p}UseCustomTabs,${o.en}`;
-      const guide = `<details class="jea-howto"><summary>Custom Tabs setup guide ${CT_BADGE}</summary><p class="fieldDescription">Display the ${o.noun} in a Custom Tabs tab instead of the sidebar link.</p><p class="fieldDescription je-needs-customtabs">You need the <a class="sectionTitle" href="${CT}" target="_blank">Custom Tabs</a> plugin.</p><ol class="fieldDescription"><li class="je-needs-customtabs">Install the <strong>Custom Tabs</strong> plugin and all its prerequisites.</li><li>Navigate to Dashboard &gt; Plugins &gt; Custom Tabs and add a new tab.</li><li>Add "Display Text" according to your preference (e.g., "${o.text}").</li><li>Copy the code below and paste it into the 'HTML Content' field.</li></ol><div class="je-copy-code-wrapper"><button class="je-copy-html-btn jea-btn" data-copy-text='${escAttr(code)}' type="button"><i class="material-icons je-copy-icon">content_copy</i><span class="copy-btn-text je-copy-btn-text">Copy</span></button><pre class="je-code-pre"><code>${escAttr(code)}</code></pre></div><div class="fieldDescription">Already have Custom Tabs installed? <a class="sectionTitle je-custom-tabs-link" href="#/configurationpage?name=Custom%20Tabs">Click here to configure it.</a></div></details>`;
+      const guide = `<details class="jea-howto"><summary>Custom Tabs setup guide ${CT_BADGE}</summary><p class="fieldDescription">Display the ${o.noun} in a Custom Tabs tab instead of the sidebar link.</p><p class="fieldDescription je-needs-customtabs">You need the <a class="sectionTitle" href="${CT}" target="_blank" rel="noopener noreferrer">Custom Tabs</a> plugin.</p><ol class="fieldDescription"><li class="je-needs-customtabs">Install the <strong>Custom Tabs</strong> plugin and all its prerequisites.</li><li>Navigate to Dashboard &gt; Plugins &gt; Custom Tabs and add a new tab.</li><li>Add "Display Text" according to your preference (e.g., "${o.text}").</li><li>Copy the code below and paste it into the 'HTML Content' field.</li></ol><div class="je-copy-code-wrapper"><button class="je-copy-html-btn jea-btn" data-copy-text='${escapeHtml(code)}' type="button"><i class="material-icons je-copy-icon" aria-hidden="true">content_copy</i><span class="copy-btn-text je-copy-btn-text">Copy</span></button><pre class="je-code-pre"><code>${escapeHtml(code)}</code></pre></div><div class="fieldDescription">Already have Custom Tabs installed? <a class="sectionTitle je-custom-tabs-link" href="#/configurationpage?name=Custom%20Tabs">Click here to configure it.</a></div></details>`;
       return {
         type: "group",
         title: "Where it appears",
@@ -882,7 +875,7 @@
           },
           { id: `${o.p}UsePluginPages`, type: "toggle", manual: true, label: o.ppLabel, desc: `${o.ppIntro}<br/>${PP_NOTE} ${PP_BADGE}` },
           { id: `${o.p}UseCustomTabs`, type: "toggle", manual: true, label: o.ctLabel, desc: guide },
-          { type: "html", html: `<div class="je-note-banner je-v12-tab-hint-banner" id="je-v12-hint-${o.hint}" style="display:none;"><i class="material-icons je-note-icon">info</i><div>On Jellyfin 12, <strong>"Add ${o.name} as a native Home tab"</strong> is more reliable than Custom Tabs. The two cannot be enabled together.</div></div>` },
+          { type: "html", html: `<div class="je-note-banner je-v12-tab-hint-banner" id="je-v12-hint-${o.hint}" style="display:none;"><i class="material-icons je-note-icon" aria-hidden="true">info</i><div>On Jellyfin 12, <strong>"Add ${o.name} as a native Home tab"</strong> is more reliable than Custom Tabs. The two cannot be enabled together.</div></div>` },
           {
             id: `${o.p}AutoCreateCustomTab`,
             type: "toggle",
@@ -891,12 +884,12 @@
             rowClass: "je-customtabs-automanage",
             rowAttrs: { "data-gated-by": gate },
             descAttrs: { "data-gated-by": gate },
-            desc: `Jellyfin Enhanced will create the matching Custom Tabs entry on save. Turning off "${o.ctLabel}" removes the entry; turning it back on re-creates it. Leave unchecked to manage the Custom Tabs entry yourself.`
+            desc: `Jellyfin Enhanced will create the matching Custom Tabs entry. Turning off "${o.ctLabel}" removes the entry; turning it back on re-creates it. Leave unchecked to manage the Custom Tabs entry yourself.`
           }
         ]
       };
     }
-    const note = (html, icon) => ({ type: "note", html: icon ? `<i class="material-icons je-info-icon">${icon}</i> ` + html : html });
+    const note = (html, icon) => ({ type: "note", html: icon ? `<i class="material-icons je-info-icon" aria-hidden="true">${icon}</i> ` + html : html });
     const T = (id, prop, label, desc, extra) => ({ id, prop, type: "toggle", label, ...desc === void 0 ? {} : { desc }, ...extra });
     const HC_DEFAULT = (id, label, desc, on) => T(id, id.charAt(0).toUpperCase() + id.slice(1), label, desc, on ? { default: true } : {});
     define({
@@ -1132,8 +1125,34 @@
             "downloadsHistoryAdminOnly",
             "DownloadsHistoryAdminOnly",
             "Restrict Download History to Admins",
-            "When enabled, only Jellyfin administrators see the Download History section. Regular users won't see it at all.",
+            "When enabled, only Jellyfin administrators and Trusted users see the Download History section. Other users won't see it at all.",
             { showIf: "downloadsShowHistory" }
+          ),
+          T(
+            "downloadsTabBadgeEnabled",
+            "DownloadsTabBadgeEnabled",
+            "Show Pending Count on the Requests Tab",
+            "Shows the number of requests waiting for approval on the Requests tab of the Home page. Only people who can approve requests (Jellyfin administrators and Seerr users with Admin or Manage Requests) see it. Needs the Requests tab (native or Custom Tabs)."
+          ),
+          T(
+            "downloadsTabBadgeAccent",
+            "DownloadsTabBadgeAccent",
+            "Colour the Requests Tab While Requests Are Waiting",
+            "Also colours the Requests tab with the theme accent while at least one request is waiting.",
+            { showIf: "downloadsTabBadgeEnabled" }
+          ),
+          T(
+            "downloadsStatusBadgeEnabled",
+            "DownloadsStatusBadgeEnabled",
+            "Show Request Updates on the Requests Tab",
+            "Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Users can turn it off for themselves in their Enhanced settings. Needs the Requests tab (native or Custom Tabs)."
+          ),
+          T(
+            "downloadsStatusBadgeAccent",
+            "DownloadsStatusBadgeAccent",
+            "Colour the Requests Tab While There Are Updates",
+            "Also colours the Requests tab with the theme accent until the user opens the page.",
+            { showIf: "downloadsStatusBadgeEnabled" }
           ),
           T(
             "downloadsPagePollingEnabled",
@@ -1150,7 +1169,7 @@
             max: 300,
             default: 30,
             label: "Poll Interval (seconds)",
-            desc: "How often to refresh download status automatically. Minimum is 30 seconds and applies only when auto-refresh is enabled.",
+            desc: "How often the Requests page refreshes download status while auto-refresh is on. It also sets how often the download ring and import pickup (under Search &amp; Manage) check Sonarr/Radarr, with or without auto-refresh. Minimum is 30 seconds.",
             showIf: "downloadsPagePollingEnabled",
             toConfig: (v) => {
               const n = Math.floor(Number(v));
@@ -1289,7 +1308,7 @@
             "activityFeedOwnOnlyForNonAdmins",
             "ActivityFeedOwnOnlyForNonAdmins",
             "Non-admins only see their own activity",
-            "When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators still see everyone."
+            "When enabled, regular users only see their own watched, favorited and reviewed entries. Administrators and Trusted users still see everyone."
           )
         ]
       },
@@ -1345,7 +1364,7 @@
 
   // client/src/admin/config/sections/extras.ts
   function defineExtras(define) {
-    const shot = (alt, file, small) => '<details class="je-screenshot-details"><summary class="je-screenshot-summary">View Screenshot</summary><a href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Enhanced@main/docs/images/' + file + '" target="_blank"><img alt="' + alt + '" class="' + (small ? "je-screenshot-img-sm" : "je-screenshot-img") + '" data-je-cdn="je-docs-img/' + file + '"/></a></details>';
+    const shot = (alt, file, small) => '<details class="je-screenshot-details"><summary class="je-screenshot-summary">View Screenshot</summary><a href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Enhanced@main/docs/images/' + file + '" target="_blank" rel="noopener noreferrer"><img alt="' + alt + '" class="' + (small ? "je-screenshot-img-sm" : "je-screenshot-img") + '" data-je-cdn="je-docs-img/' + file + '"/></a></details>';
     define({
       "extras-ui": {
         title: "UI Tweaks",
@@ -1356,7 +1375,7 @@
             prop: "ColoredRatingsEnabled",
             type: "toggle",
             label: "Colored Ratings Backgrounds",
-            desc: 'Applies color-coded backgrounds to media ratings. If you notice missing or incorrect ratings, please submit a PR to <a class="sectionTitle" href="https://github.com/n00bcodr/Jellyfin-Enhanced/" target="_blank">Jellyfin-Enhanced</a>.' + shot("Colored Ratings Example", "ratings.png")
+            desc: 'Applies color-coded backgrounds to media ratings. If you notice missing or incorrect ratings, please submit a PR to <a class="sectionTitle" href="https://github.com/n00bcodr/Jellyfin-Enhanced/" target="_blank" rel="noopener noreferrer">Jellyfin-Enhanced</a>.' + shot("Colored Ratings Example", "ratings.png")
           },
           {
             id: "themeSelectorEnabled",
@@ -1403,6 +1422,13 @@
           { id: "activeStreamsAllUsers", prop: "ActiveStreamsAllUsers", type: "toggle", label: "Show widget to non-admins" }
         ]
       },
+      "extras-trusted": {
+        title: "Trusted Users",
+        icon: "verified_user",
+        items: [
+          { type: "custom", html: `<details id="trustedUsersDetails" class="jea-group" open><summary>Trusted users <span id="trustedUsersCount">(none)</span></summary><div class="jea-group-body"><div class="fieldDescription" style="margin-bottom: 0.8em;">Non-admin users you trust with what is otherwise admin-only, without making them administrators. A trusted user gets:<ul style="margin: 0.5em 0 0.5em 1.2em; padding: 0;"><li><strong>Active Streams:</strong> the header widget and live sessions, even with <em>Show widget to non-admins</em> off.</li><li><strong>Activity Feed:</strong> everyone's activity, even with <em>Non-admins only see their own activity</em> on.</li><li><strong>Download History:</strong> the History section, even with <em>Restrict Download History to Admins</em> on.</li></ul>Everything else stays admin-only.</div><div id="trustedUsersContainer" class="je-user-grid"><span class="je-loading-text">Loading users...</span></div></div></details><input id="trustedUsers" type="hidden" value=""/>` }
+        ]
+      },
       "extras-links": {
         title: "External Links",
         icon: "link",
@@ -1444,7 +1470,7 @@
               rows: 3,
               placeholder: "Page Name | icon_name",
               label: "Sidebar Custom Links",
-              desc: '<strong>Format:</strong> <code>Configuration Page Name | Material Icon Name</code><br/><strong>Important:</strong> Use the exact name that appears in the configuration page URL (e.g., "Jellyfin%20Tweaks" becomes "Jellyfin Tweaks").<br/><a class="sectionTitle" href="https://fonts.google.com/icons?icon.set=Material+Icons" target="_blank">Browse Material Icons</a><br/>Use "Test Links" to preview your links in the sidebar. They appear immediately and disappear on page refresh.'
+              desc: '<strong>Format:</strong> <code>Configuration Page Name | Material Icon Name</code><br/><strong>Important:</strong> Use the exact name that appears in the configuration page URL (e.g., "Jellyfin%20Tweaks" becomes "Jellyfin Tweaks").<br/><a class="sectionTitle" href="https://fonts.google.com/icons?icon.set=Material+Icons" target="_blank" rel="noopener noreferrer">Browse Material Icons</a><br/>Use "Test Links" to preview your links in the sidebar. They appear immediately and disappear on page refresh.'
             },
             { type: "button", id: "testCustomPluginLinksBtn", label: "Test Links" }
           ] }
@@ -1470,7 +1496,7 @@
             label: "Splash Screen Image URL",
             desc: "URL for the splash screen image. Defaults to Jellyfin banner."
           },
-          { type: "note", tone: "warn", html: 'Might cause strange behaviour if <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar" target="_blank">jellyfin-plugin-media-bar</a> is installed. All changes require a page refresh; if old settings persist, force clear the browser cache.' }
+          { type: "note", tone: "warn", html: 'Might cause strange behaviour if <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-media-bar" target="_blank" rel="noopener noreferrer">jellyfin-plugin-media-bar</a> is installed. Changes are seen the next time a page is loaded.' }
         ]
       },
       "extras-branding": {
@@ -1478,14 +1504,14 @@
         icon: "image",
         class: "je-fieldset-wide",
         items: [
-          { type: "note", html: "Uploaded icon / favicon / logo images are applied automatically at request time. Changes apply on next page load (a hard refresh may be needed if your browser cached the old image)." },
+          { type: "note", html: "Uploaded icon / favicon / logo images are applied automatically at request time. They are seen when a page is loaded; if the old image stays, your browser kept it and a hard refresh helps." },
           { type: "custom", html: '<div class="je-branding-grid">' + [
             ["iconTransparent", "Icon Transparent", "The icon in the top-left beside the server version", "536×536px &nbsp;·&nbsp; PNG with transparency"],
-            ["favicon", "Favicon", "Favicon in the browser tab", "256×256px (.png) &nbsp;·&nbsp; ICO, PNG, or SVG"],
+            ["favicon", "Favicon", "Favicon in the browser tab", "256×256px (.png) &nbsp;·&nbsp; ICO or PNG"],
             ["bannerDark", "Banner Dark", "Splash Screen Banner for Light Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["bannerLight", "Banner Light", "Splash Screen Banner for Dark Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["touchicon", "Apple Touch Icon", "Icon shown when adding to iOS Home Screen", "180×180px &nbsp;·&nbsp; PNG"]
-          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" style="display:none;"><i class="material-icons">delete</i></button></div></div>').join("") + "</div>" }
+          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div>').join("") + "</div>" }
         ]
       },
       "keyboard": {
@@ -1500,7 +1526,7 @@
             desc: 'Disables all keyboard shortcuts, and hides the "Shortcuts" tab in the Enhanced Panel.'
           },
           { type: "note", html: '<strong>Users can customize their own settings from the Enhanced Panel:</strong> press <code>?</code> (default shortcut), long-press the profile picture in the top-right corner, use the "Jellyfin Enhanced" link in the sidebar, or open it from the playback controls menu (mobile only).' },
-          { type: "html", html: '<div class="fieldDescription je-sc-help">Click a key, then press the new key combination (for example <kbd>Shift+A</kbd>). <b>Delete</b> disables the shortcut for every user, <b>Backspace</b> restores its default. Users can still change their own keys from their Enhanced Panel.</div><div id="shortcut-error-comment" style="display: none; color: #ff6b6b; margin-top:5px;"></div><div id="shortcut-grid"></div>' }
+          { type: "html", html: '<div class="fieldDescription je-sc-help">Click a key, then press the new key combination (for example <kbd>Shift+A</kbd>). <b>Delete</b> disables the shortcut for every user, <b>Backspace</b> restores its default. Users can still change their own keys from their Enhanced Panel.</div><div id="shortcut-error-comment" style="display: none; color: var(--je-bad-text); margin-top:5px;"></div><div id="shortcut-grid"></div>' }
         ]
       }
     });
@@ -1546,7 +1572,7 @@
             "TMDB API Key",
             "jellyseerrTmdbStatusIndicator",
             '<button type="button" class="testTmdbBtn jea-btn">Test</button>',
-            'Your API key from The Movie DB (TMDB). <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">How to?</a><br/>TMDB API key for automatic movie collection requests and Seerr Collection Results. Shared with Elsewhere Settings'
+            'Your API key from The Movie DB (TMDB). <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">How to?</a><br/>TMDB API key for automatic movie collection requests and Seerr Collection Results. Shared with Elsewhere Settings'
           ) },
           { type: "group", title: "Advanced URL Mappings", items: [
             {
@@ -1564,7 +1590,7 @@
             { type: "button", id: "validateSeerrMappingsBtn", label: "Validate Mappings" },
             { type: "custom", html: '<div id="seerrMappingsValidationResult" style="display: none;"></div>' }
           ] },
-          { type: "note", html: `<b>Jellyfin Enhanced is not affiliated with Seerr.</b> Seerr is an independent project. This plugin only uses Seerr's public API to integrate request and discovery features into Jellyfin. Please report plugin issues to the <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/issues" target="_blank" rel="noopener">Jellyfin Enhanced issue tracker</a>, not the Seerr team.` }
+          { type: "note", html: `<b>Jellyfin Enhanced is not affiliated with Seerr.</b> Seerr is an independent project. This plugin only uses Seerr's public API to integrate request and discovery features into Jellyfin. Please report plugin issues to the <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/issues" target="_blank" rel="noopener noreferrer">Jellyfin Enhanced issue tracker</a>, not the Seerr team.` }
         ]
       },
       "seerr-search": {
@@ -1586,7 +1612,7 @@
             rows: 3,
             label: "Ignore matching allowed tags for Seerr",
             placeholder: "^JE Arr Tag: \\d+-.+$",
-            desc: "Enter one .NET regular expression per line. All Seerr and TMDB parental checks in JE (searches, details, requests and lookups) ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags. If a line is not a valid pattern, every allowed tag applies and the server log names the line.<br/>Jellyfin library rules, blocked tags and rating limits still apply."
+            desc: "Enter one .NET regular expression per line. All Seerr and TMDB parental checks in JE (searches, details, requests and lookups) ignore any allowed tag that matches a pattern for any viewer. Matching ignores case. Leave blank to use all allowed tags.<br/>Jellyfin library rules, blocked tags and rating limits still apply."
           },
           {
             id: "jellyseerrSearchExcludeLibraryItems",
@@ -1960,7 +1986,7 @@
             desc: `Only applies when Quality Profile Mode is set to "Original". If the watched movie was requested with a 4K profile, the auto-request will use Seerr's default profile instead. This prevents requests from failing or requiring manual approval for users who don't have 4K request permissions in Seerr. Disable this if all your users have 4K request access and you want to preserve the original 4K profile.`
           },
           { type: "custom", html: '<div id="autoMovieRequestCustomSettings" class="jea-custom-box" style="display:none;"><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestServer">Radarr Server</label><select id="autoMovieRequestServer" name="autoMovieRequestServer" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestProfile">Quality Profile</label><select id="autoMovieRequestProfile" name="autoMovieRequestProfile" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestRootFolder">Root Folder</label><select id="autoMovieRequestRootFolder" name="autoMovieRequestRootFolder" class="jea-input"></select></div><div class="je-setting-description" data-desc-for="autoMovieRequestRootFolder"><div class="fieldDescription">These settings are only used when Quality Profile Mode is set to "Custom".</div></div></div>' },
-          { type: "note", html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
+          { type: "note", html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank" rel="noopener noreferrer">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank" rel="noopener noreferrer">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
         ]
       },
       "seerr-auto-request-removal": {
@@ -2009,7 +2035,7 @@
         title: "Watchlist",
         icon: "bookmark_added",
         items: [
-          { type: "note", html: 'A <strong>Jellyfin watchlist</strong> is the list kept by KefinTweaks (items a user has "liked"). Each user also has a <strong>Seerr watchlist</strong>. These settings decide how the two lists follow each other. <strong>Adding</strong> and <strong>removing</strong> are chosen separately. Each sync runs from Jellyfin Dashboard &gt; Scheduled Tasks.<br/><strong>Note:</strong> Requires <a class="je-bold-link" href="https://github.com/ranaldsgift/KefinTweaks" target="_blank">KefinTweaks</a> to actually show the Jellyfin watchlist. <span class="je-installed-badge" data-plugin="kefintweaks"><i class="material-icons" aria-hidden="true">check_circle</i>KefinTweaks detected</span>' },
+          { type: "note", html: 'A <strong>Jellyfin watchlist</strong> is the list kept by KefinTweaks (items a user has "liked"). Each user also has a <strong>Seerr watchlist</strong>. These settings decide how the two lists follow each other. <strong>Adding</strong> and <strong>removing</strong> are chosen separately. Each sync runs from Jellyfin Dashboard &gt; Scheduled Tasks.<br/><strong>Note:</strong> Requires <a class="je-bold-link" href="https://github.com/ranaldsgift/KefinTweaks" target="_blank" rel="noopener noreferrer">KefinTweaks</a> to actually show the Jellyfin watchlist. <span class="je-installed-badge" data-plugin="kefintweaks"><i class="material-icons" aria-hidden="true">check_circle</i>KefinTweaks detected</span>' },
           { type: "group", title: "Adding items", open: true, items: [
             { type: "note", html: "Choose which direction new items travel. Turn on both to have a new item added on either side appear on the other." },
             {
@@ -2023,14 +2049,14 @@
               id: "syncJellyseerrWatchlist",
               prop: "SyncJellyseerrWatchlist",
               type: "toggle",
-              label: "Seerr → Jellyfin: add Seerr watchlist items to Jellyfin",
+              label: "Seerr to Jellyfin: add Seerr watchlist items to Jellyfin",
               desc: 'Items a user adds to their Seerr watchlist are added to their Jellyfin watchlist (only if the item is in your library).<br/>Runs in Scheduled Tasks &gt; "Sync Watchlist from Seerr to Jellyfin".'
             },
             {
               id: "syncJellyfinWatchlistToSeerr",
               prop: "SyncJellyfinWatchlistToSeerr",
               type: "toggle",
-              label: "Jellyfin → Seerr: add Jellyfin watchlist items to Seerr",
+              label: "Jellyfin to Seerr: add Jellyfin watchlist items to Seerr",
               desc: 'Items a user adds to their Jellyfin watchlist are added to their Seerr watchlist.<br/>Runs in Scheduled Tasks &gt; "Sync Watchlist from Jellyfin to Seerr".'
             },
             {
@@ -2039,7 +2065,7 @@
               type: "toggle",
               default: true,
               label: "Don't re-add items a user removed from Jellyfin",
-              desc: "An item from Seerr is put on a user's Jellyfin watchlist only once. If they remove it, the Seerr → Jellyfin sync will not put it back."
+              desc: "An item from Seerr is put on a user's Jellyfin watchlist only once. If they remove it, the sync from Seerr to Jellyfin will not put it back."
             },
             // Clamped to 1..3650 on save; shown only while the toggle above is on and the removal mode below leaves
             // something to re-add (updateWatchlistMemoryVisibility in page/dependencies.ts).
@@ -2063,8 +2089,8 @@
               default: "jellyfin",
               label: "When an item is removed from a watchlist",
               options: [
-                ["jellyfin", "Jellyfin decides: removed from Jellyfin → also removed from Seerr"],
-                ["seerr", "Seerr decides: removed from Seerr → also removed from Jellyfin"],
+                ["jellyfin", "Jellyfin decides: removed from Jellyfin, so also removed from Seerr"],
+                ["seerr", "Seerr decides: removed from Seerr, so also removed from Jellyfin"],
                 ["both", "Both stay in sync: a removal on either side is copied to the other"],
                 ["off", "Never remove anything automatically"]
               ],
@@ -2084,7 +2110,7 @@
             label: "Auto import Jellyfin users to Seerr",
             desc: 'Automatically import Jellyfin users into Seerr so they can use Seerr Search without needing to visit Seerr directly. New users are imported the first time they use Seerr Search; a scheduled task also bulk-imports periodically. Already-imported users are skipped.<br/>Configure the bulk import frequency in Jellyfin Dashboard &gt; Scheduled Tasks &gt; "Import Jellyfin Users to Seerr".'
           },
-          { type: "custom", html: '<details id="blockedUsersDetails" class="jea-group"><summary>Blocked Users <span id="blockedUsersCount">(none)</span></summary><div class="jea-group-body"><div class="fieldDescription">Select users to exclude from Seerr import. Blocked users will never be looked up or imported. No API calls are made for them.</div><div id="blockedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div><div id="blockedUsersScrollHint" style="display: none;">▼ scroll for more</div></div></details><input id="jellyseerrImportBlockedUsers" type="hidden" value=""/>' },
+          { type: "custom", html: '<details id="blockedUsersDetails" class="jea-group"><summary>Blocked Users <span id="blockedUsersCount">(none)</span></summary><div class="jea-group-body"><div class="fieldDescription">Select users to exclude from Seerr import. Blocked users will never be looked up or imported. No API calls are made for them.</div><div id="blockedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div><div id="blockedUsersScrollHint" style="display: none;"><span class="je-sign">▼</span> scroll for more</div></div></details><input id="jellyseerrImportBlockedUsers" type="hidden" value=""/>' },
           { type: "button", id: "btnImportJellyseerrUsers", label: "Import Users Now", variant: "primary" },
           { type: "custom", html: '<div id="importUsersResult" style="display: none; margin-top:10px;"></div>' }
         ]
@@ -2127,7 +2153,7 @@
             default: 30,
             label: "User ID Cache TTL (min)",
             toConfig: (v) => Math.trunc(v) || 30,
-            desc: "How long the Jellyfin → Seerr user ID mapping is cached. Default: 30 minutes."
+            desc: "How long JE remembers which Jellyfin user is which Seerr user. Default: 30 minutes."
           }
         ]
       }
@@ -2182,6 +2208,7 @@
       else legacy();
     });
   }
+  var wholeNumber = (value) => Math.round(value);
   function defineArr(define) {
     define({
       "arr-sonarr": {
@@ -2190,7 +2217,7 @@
         attrs: { "data-dep-setup": "" },
         items: [
           { type: "note", html: "Automated TV show collection management and monitoring. Add one instance per Sonarr server." },
-          { type: "custom", html: '<div id="sonarrInstancesList"></div><div class="je-arr-action-row"><button id="addSonarrInstance" class="jea-btn" type="button">+ Add Sonarr instance</button><button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button><button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div><div id="sonarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div><div id="sonarrMappingsValidationResult"></div>' }
+          { type: "custom", html: '<div id="sonarrInstancesList"></div><div class="je-arr-action-row je-arr-instance-actions"><button id="addSonarrInstance" class="jea-btn je-arr-add" type="button">+ Add Sonarr instance</button><button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button><button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button></div><div id="sonarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div><div id="sonarrMappingsValidationResult"></div>' }
         ]
       },
       "arr-radarr": {
@@ -2199,7 +2226,7 @@
         attrs: { "data-dep-setup": "" },
         items: [
           { type: "note", html: "Automated movie collection management and monitoring. Add one instance per Radarr server." },
-          { type: "custom", html: '<div id="radarrInstancesList"></div><div class="je-arr-action-row"><button id="addRadarrInstance" class="jea-btn" type="button">+ Add Radarr instance</button><button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button><button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div><div id="radarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div><div id="radarrMappingsValidationResult"></div>' }
+          { type: "custom", html: '<div id="radarrInstancesList"></div><div class="je-arr-action-row je-arr-instance-actions"><button id="addRadarrInstance" class="jea-btn je-arr-add" type="button">+ Add Radarr instance</button><button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button><button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button></div><div id="radarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div><div id="radarrMappingsValidationResult"></div>' }
         ]
       },
       "arr-bazarr": {
@@ -2279,8 +2306,8 @@
           ] }
         ]
       },
-      // Maintainerr and Reclaimerr (upstream da0ea773): the main form owns these fields (saved with the page's Save
-      // button). Exactly one of the two is the removal tool: each card has a Use switch, turning one on turns the other
+      // Maintainerr and Reclaimerr (upstream da0ea773): the main form owns these fields (saved and
+      // applied like every other field of the page). Exactly one of the two is the removal tool: each card has a Use switch, turning one on turns the other
       // off (page/service-status.ts), and the settings of the one that is off are kept and collapse. The options both
       // share (the live state, the item menu, the home row, the refresh interval) are in the Leaving soon card. The cards
       // live here, the Services tab shows linked copies, and the Media Tags tab (Status badges > Leaving soon) shows the
@@ -2292,7 +2319,7 @@
         iconImg: "selfhst/svg/maintainerr.svg",
         attrs: { "data-dep-setup": "" },
         items: [
-          { type: "note", html: "Maintainerr decides which items leave your library and when. Jellyfin Enhanced reads its collections for the <strong>Leaving soon</strong> tag and home row, and lets administrators <strong>mark, keep and postpone</strong> removals from an item's &#8942; menu. Set Maintainerr up first: the plugin never creates collections. It adds items to the <em>manual</em> collection you made for that library. The shared options are in the <strong>Leaving soon</strong> card." },
+          { type: "note", html: `Maintainerr decides which items leave your library and when. Jellyfin Enhanced reads its collections for the <strong>Leaving soon</strong> tag and home row, and lets administrators <strong>mark, keep and postpone</strong> removals from an item's <span class="je-sign">&#8942;</span> menu. Set Maintainerr up first: the plugin never creates collections. It adds items to the <em>manual</em> collection you made for that library. The shared options are in the <strong>Leaving soon</strong> card.` },
           {
             id: "LeavingSoonMaintainerrEnabled",
             prop: "LeavingSoonMaintainerrEnabled",
@@ -2326,7 +2353,7 @@
         iconImg: "selfhst/svg/reclaimerr.svg",
         attrs: { "data-dep-setup": "" },
         items: [
-          { type: "note", html: "Reclaimerr decides which items leave your library, like Maintainerr. Needs <strong>Reclaimerr 0.6.15 or newer</strong> (development builds such as <code>0.6.15-dev.1</code> count). Jellyfin Enhanced reads what Reclaimerr will remove (cleanup candidates, scheduled deletions and approved requests waiting for their day) for the <strong>Leaving soon</strong> tag, page and home row. Administrators can <strong>mark, keep and postpone</strong> from an item's &#8942; menu and approve or deny removal requests on the Leaving soon page, and users can <strong>request a removal</strong>. The shared options are in the <strong>Leaving soon</strong> card." },
+          { type: "note", html: `Reclaimerr decides which items leave your library, like Maintainerr. Needs <strong>Reclaimerr 0.6.15 or newer</strong> (development builds such as <code>0.6.15-dev.1</code> count). Jellyfin Enhanced reads what Reclaimerr will remove (cleanup candidates, scheduled deletions and approved requests waiting for their day) for the <strong>Leaving soon</strong> tag, page and home row. Administrators can <strong>mark, keep and postpone</strong> from an item's <span class="je-sign">&#8942;</span> menu and approve or deny removal requests on the Leaving soon page, and users can <strong>request a removal</strong>. The shared options are in the <strong>Leaving soon</strong> card.` },
           {
             id: "ReclaimerrEnabled",
             prop: "ReclaimerrEnabled",
@@ -2361,7 +2388,7 @@
             default: false,
             label: "Let users request removals",
             showIf: "ReclaimerrEnabled",
-            desc: "Adds <strong>Request removal</strong> to the &#8942; menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user's linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token's <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server's IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses."
+            desc: `Adds <strong>Request removal</strong> to the <span class="je-sign">&#8942;</span> menu (needs <strong>Mark, keep and postpone from the item menu</strong> on), filed as the user's linked Reclaimerr account. With Reclaimerr 0.6.25 or newer and the token's <strong>delete requests: create</strong> scope that is all it takes, except for a single season. Otherwise, in Reclaimerr, set <code>FORWARD_AUTH_ENABLED=true</code> and add this server's IP to <code>FORWARD_AUTH_TRUSTED_PROXIES</code>. Anything that reaches Reclaimerr from that IP can sign in as any Reclaimerr user, so use one only this server uses.`
           },
           {
             id: "ReclaimerrUserHeader",
@@ -2391,14 +2418,14 @@
         attrs: { "data-dep-setup": "" },
         items: [
           { type: "note", html: "What the <strong>Leaving soon</strong> tag, the item menu and the home row use, whichever of Maintainerr and Reclaimerr is on. Turn one of them on in its card first." },
-          { type: "custom", html: '<div class="inputContainer jea-row"><div class="je-api-row"><span id="maintainerrStatusIndicator" class="material-icons" aria-hidden="true"></span><button type="button" id="maintainerrRefreshBtn" class="jea-btn"><i class="material-icons" aria-hidden="true" style="font-size:1.1em;vertical-align:middle;margin-right:4px">refresh</i>Refresh now</button></div><div id="maintainerrStatusLine" class="jea-hint">&nbsp;</div><div id="maintainerrRowLine" class="jea-hint"></div><div class="jea-hint">Save first: Refresh uses the saved settings. Cards never ask the removal tool; the server reads it on the schedule below and keeps the answer in the tag cache.</div></div>' },
+          { type: "custom", html: '<div class="inputContainer jea-row"><div class="je-api-row"><span id="maintainerrStatusIndicator" class="material-icons" aria-hidden="true"></span><button type="button" id="maintainerrRefreshBtn" class="jea-btn"><i class="material-icons" aria-hidden="true" style="font-size:1.1em;vertical-align:middle;margin-right:4px">refresh</i>Refresh now</button></div><div id="maintainerrStatusLine" class="jea-hint">&nbsp;</div><div id="maintainerrRowLine" class="jea-hint"></div><div class="jea-hint">Refresh uses the saved settings. Cards never ask the removal tool; the server reads it on the schedule below and keeps the answer in the tag cache.</div></div>' },
           {
             id: "LeavingSoonMaintainerrActions",
             prop: "LeavingSoonMaintainerrActions",
             type: "toggle",
             default: true,
             label: "Mark, keep and postpone from the item menu",
-            desc: "Administrators get <strong>Mark for removal</strong>, <strong>Keep</strong> and <strong>Postpone removal</strong> in a movie or series' &#8942; menu (with Reclaimerr, each takes an exact day). Maintainerr: items are added to or removed from its existing manual collection for their library. Marking applies at once, with an Undo."
+            desc: `Administrators get <strong>Mark for removal</strong>, <strong>Keep</strong> and <strong>Postpone removal</strong> in a movie or series' <span class="je-sign">&#8942;</span> menu (with Reclaimerr, each takes an exact day). Maintainerr: items are added to or removed from its existing manual collection for their library. Marking applies at once, with an Undo.`
           },
           {
             id: "LeavingSoonHomeRow",
@@ -2406,7 +2433,7 @@
             type: "toggle",
             default: true,
             label: "Leaving soon home row",
-            desc: 'A <strong>Leaving soon</strong> row on the <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-home-sections/" target="_blank" rel="noopener">Home Screen Sections</a> home page, soonest removal first. Needs the Home Screen Sections and File Transformation plugins. It is added enabled for everyone; users with their own section list can turn it on or off there.'
+            desc: 'A <strong>Leaving soon</strong> row on the <a class="sectionTitle" href="https://github.com/IAmParadox27/jellyfin-plugin-home-sections/" target="_blank" rel="noopener noreferrer">Home Screen Sections</a> home page, soonest removal first. Needs the Home Screen Sections and File Transformation plugins. It is added enabled for everyone; users with their own section list can turn it on or off there.'
           },
           {
             type: "custom",
@@ -2461,6 +2488,80 @@
           }
         ]
       },
+      "arr-search": {
+        title: "Search & Manage",
+        icon: "search",
+        items: [
+          {
+            id: "arrSearchEnabled",
+            prop: "ArrSearchEnabled",
+            type: "toggle",
+            main: true,
+            label: "Enable Search in the item menu",
+            desc: "Adds <strong>Search in Sonarr/Radarr</strong> and <strong>Interactive Search</strong> to the item menu for administrators. Automatic search works for movies, series, seasons and episodes. Interactive Search lets you pick a release for a movie, season or episode."
+          },
+          {
+            id: "arrSearchManageEnabled",
+            prop: "ArrSearchManageEnabled",
+            type: "toggle",
+            label: "Enable Manage (monitor and add)",
+            desc: "Adds <strong>Manage in Sonarr/Radarr</strong> to the item menu. Administrators can change monitoring, add a movie or series, start a search and follow downloads."
+          },
+          {
+            id: "arrStatusArtworkProgressEnabled",
+            prop: "ArrStatusArtworkProgressEnabled",
+            type: "toggle",
+            default: true,
+            label: "Show download progress on artwork",
+            desc: "While a title is in a Sonarr/Radarr download queue, its poster on the details page and its library cards show a ring with the percentage (a spinning ring when the percentage is unknown, a full pulsing ring while it is being imported). A better copy of a title you already have shows the ring without darkening the artwork. Administrators only. Needs Search to be on and an enabled Sonarr or Radarr instance."
+          },
+          {
+            id: "arrArrivalEnabled",
+            prop: "ArrArrivalEnabled",
+            type: "toggle",
+            default: true,
+            label: "Pick up Sonarr/Radarr imports right away and refresh open pages",
+            desc: "When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes itself (a season or series page once per visit). Never while you are playing, typing or have a dialog open. Brand-new movies and series are still left to the library scan. If Jellyfin sees your media under different folders than Sonarr/Radarr, add <strong>Path mappings</strong> on each instance above. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Needs Search to be on and an enabled Sonarr or Radarr instance."
+          },
+          // A linked copy of the Requests card's Poll Interval (engine/mirrors.ts keeps the two in step; the original saves it), so
+          // the setting stays reachable while the ring or pickup uses it with that page or its auto-refresh off.
+          {
+            id: "downloadsPollIntervalSeconds--mirror",
+            type: "number",
+            manual: true,
+            min: 30,
+            max: 300,
+            label: "Poll Interval (seconds)",
+            desc: "How often the download ring and import pickup check Sonarr/Radarr (more often while a download is moving and a page shows its progress). The same setting as <strong>Poll Interval</strong> under Requests Page, which also sets how often that page auto-refreshes. Minimum is 30 seconds.",
+            showIf: { anyOf: ["arrStatusArtworkProgressEnabled", "arrArrivalEnabled"] }
+          },
+          // Upstream has the two properties without a control; here every setting can be changed from this page.
+          { type: "group", title: "Pickup timing", showIf: "arrArrivalEnabled", items: [
+            {
+              id: "arrBridgeStableSeconds",
+              prop: "ArrBridgeStableSeconds",
+              type: "number",
+              min: 0,
+              max: 60,
+              default: 3,
+              label: "Wait for a finished file (seconds)",
+              toConfig: wholeNumber,
+              desc: "An imported file is picked up once it has stopped changing for this long (0&ndash;60). Raise it when files are still being copied to slow or network storage after the import."
+            },
+            {
+              id: "arrBridgeMetadataWaitMinutes",
+              prop: "ArrBridgeMetadataWaitMinutes",
+              type: "number",
+              min: 1,
+              max: 120,
+              default: 10,
+              label: "Wait for metadata (minutes)",
+              toConfig: wholeNumber,
+              desc: "How long (1&ndash;120) pickup waits for Jellyfin to read an imported file and its metadata. After that, a file Jellyfin has read is shown as it is, and any other import is left to the library scan."
+            }
+          ] }
+        ]
+      },
       "arr-tags": {
         title: "Tags Sync",
         icon: "label",
@@ -2471,7 +2572,7 @@
             type: "toggle",
             main: true,
             label: "Enable Tags Sync",
-            desc: 'Fetches all tags from Radarr and Sonarr instances defined above and adds them as Jellyfin tags.<br/><strong>Note:</strong> Run the sync task from Dashboard &gt; Scheduled Tasks &gt; "Sync Tags from *arr to Jellyfin" and configure how often it should run.'
+            desc: 'Fetches all tags from Radarr and Sonarr instances defined above and adds them as Jellyfin tags.<br/><strong>Note:</strong> The sync runs once by itself after you save a change here. Set how often it runs after that in Dashboard &gt; Scheduled Tasks &gt; "Sync Tags from *arr to Jellyfin".'
           },
           {
             id: "arrTagsPrefix",
@@ -2540,7 +2641,7 @@
         icon: "insights",
         class: "je-fieldset-wide",
         items: [
-          { type: "note", html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/" target="_blank" rel="noopener">what each option collects and why</a>.' },
+          { type: "note", html: 'Fully opt-in and off by default. No URLs, API keys, usernames, filenames, or media titles are ever collected. Turning this on always includes just an anonymous install ID, plugin version, and Jellyfin version/target, enough to answer "how many installs are on the latest version." Untick all three options to share only that. Use the preview below to see exactly what would be sent, or read <a class="sectionTitle" href="https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/community-analytics/" target="_blank" rel="noopener noreferrer">what each option collects and why</a>.' },
           {
             id: "analyticsEnabled",
             type: "toggle",
@@ -2578,7 +2679,7 @@
             type: "toggle",
             manual: true,
             label: "Enable Maintenance Mode",
-            desc: "When enabled, the selected action is applied to affected users immediately on save. A banner is shown on the Jellyfin login page. Admins are <strong>never</strong> affected. Disabling restores all users automatically."
+            desc: "When enabled, the selected action is applied to affected users as soon as you click Apply. A banner is shown on the Jellyfin login page. Admins are <strong>never</strong> affected. Disabling restores all users automatically."
           },
           {
             id: "maintenanceModeDurationMinutes",
@@ -2683,7 +2784,7 @@
             prop: "DevMode",
             type: "toggle",
             label: "Dev Mode",
-            desc: "Disables JS caching so scripts are always re-fetched from the server. Default: OFF."
+            desc: "Disables JS caching so scripts are always re-fetched from the server. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF."
           },
           { type: "note", tone: "warn", html: "Do not change this if you do not know why you are changing it." }
         ]
@@ -2699,7 +2800,7 @@
         icon: "favorite",
         items: [
           { type: "note", html: "Jellyfin Enhanced builds on the work of other Jellyfin community projects. Thank you to their authors." },
-          { type: "html", html: '<ul class="jea-credits"><li><strong>Media Tags</strong><span>Based on <a href="https://github.com/BobHasNoSoul/Jellyfin-Qualitytags/" target="_blank" rel="noopener">Jellyfin-Qualitytags</a> by BobHasNoSoul</span></li><li><strong>Custom pause screen</strong><span>Based on <a href="https://github.com/BobHasNoSoul/Jellyfin-PauseScreen" target="_blank" rel="noopener">Jellyfin-PauseScreen</a> by BobHasNoSoul</span></li><li><strong>MDBList ratings</strong><span>Based on <a href="https://github.com/xroguel1ke/jellyfin_ratings" target="_blank" rel="noopener">jellyfin_ratings</a> by xroguel1ke</span></li><li><strong>Metadata icons</strong><span>Uses <a href="https://github.com/Druidblack/jellyfin-icon-metadata" target="_blank" rel="noopener">jellyfin-icon-metadata</a> by Druidblack</span></li></ul>' }
+          { type: "html", html: '<ul class="jea-credits"><li><strong>Media Tags</strong><span>Based on <a href="https://github.com/BobHasNoSoul/Jellyfin-Qualitytags/" target="_blank" rel="noopener noreferrer">Jellyfin-Qualitytags</a> by BobHasNoSoul</span></li><li><strong>Custom pause screen</strong><span>Based on <a href="https://github.com/BobHasNoSoul/Jellyfin-PauseScreen" target="_blank" rel="noopener noreferrer">Jellyfin-PauseScreen</a> by BobHasNoSoul</span></li><li><strong>MDBList ratings</strong><span>Based on <a href="https://github.com/xroguel1ke/jellyfin_ratings" target="_blank" rel="noopener noreferrer">jellyfin_ratings</a> by xroguel1ke</span></li><li><strong>Metadata icons</strong><span>Uses <a href="https://github.com/Druidblack/jellyfin-icon-metadata" target="_blank" rel="noopener noreferrer">jellyfin-icon-metadata</a> by Druidblack</span></li></ul>' }
         ]
       }
     });
@@ -2763,7 +2864,6 @@
    *  { id: 'spoilerKeepSeasonPosters', type: 'toggle' }
    *  { id: 'spoilerKeepEpisodeThumbnails', type: 'toggle' }
    *  { id: 'spoilerBlurTrickplay', type: 'toggle' }
-   *  { id: 'spoilerBlurStrictRefresh', type: 'toggle' }
    *  { id: 'spoilerAutoEnableOnFirstPlay', type: 'toggle' }
    *  { id: 'spoilerAutoEnableOnSeerrRequest', type: 'toggle' }
    *  { id: 'spoilerAutoEnableOnLibraryAdd', type: 'toggle' }
@@ -2854,6 +2954,10 @@
    *  { id: 'downloadsPageShowIssues', type: 'toggle' }
    *  { id: 'downloadsShowHistory', type: 'toggle' }
    *  { id: 'downloadsHistoryAdminOnly', type: 'toggle' }
+   *  { id: 'downloadsTabBadgeEnabled', type: 'toggle' }
+   *  { id: 'downloadsTabBadgeAccent', type: 'toggle' }
+   *  { id: 'downloadsStatusBadgeEnabled', type: 'toggle' }
+   *  { id: 'downloadsStatusBadgeAccent', type: 'toggle' }
    *  { id: 'downloadsPagePollingEnabled', type: 'toggle' }
    *  { id: 'downloadsPollIntervalSeconds', type: 'number' }
    *  { id: 'calendarPageEnabled', type: 'toggle' }
@@ -2980,6 +3084,12 @@
    *  { id: 'arrLinksEnabled', type: 'toggle' }
    *  { id: 'showArrLinksAsText', type: 'toggle' }
    *  { id: 'arrLinksShowStatusSingle', type: 'toggle' }
+   *  { id: 'arrSearchEnabled', type: 'toggle' }
+   *  { id: 'arrSearchManageEnabled', type: 'toggle' }
+   *  { id: 'arrStatusArtworkProgressEnabled', type: 'toggle' }
+   *  { id: 'arrArrivalEnabled', type: 'toggle' }
+   *  { id: 'arrBridgeStableSeconds', type: 'number' }
+   *  { id: 'arrBridgeMetadataWaitMinutes', type: 'number' }
    *  { id: 'arrTagsSyncEnabled', type: 'toggle' }
    *  { id: 'arrTagsPrefix', type: 'text' }
    *  { id: 'arrTagsClearOldTags', type: 'toggle' }

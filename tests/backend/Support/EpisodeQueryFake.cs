@@ -8,7 +8,7 @@ namespace JE.Tests;
 /// <summary>
 /// Answers library queries over a fixed set of episodes the way Jellyfin's item
 /// repository does for the fields the Status Tags lookups use: parent (season
-/// or series), premiere date range, season/episode numbers and their minimum
+/// or series), series key, premiere date range, season/episode numbers and their minimum
 /// and not-equal filters, ordering (unset values sort first ascending, last
 /// descending, as in SQLite), paging, counts and id-only queries. Item and count queries match a recursive ParentId as an
 /// ancestor (Jellyfin's LibraryManager rewrites it into AncestorIds, and an
@@ -43,6 +43,7 @@ internal sealed class EpisodeQueryFake(IEnumerable<Episode> episodes)
         if (q.IncludeItemTypes.Length > 0 && !q.IncludeItemTypes.Contains(BaseItemKind.Episode)) return [];
         IEnumerable<Episode> found = _episodes.Where(e => q.ParentId == Guid.Empty
             || (directParent ? e.ParentId == q.ParentId : e.SeasonId == q.ParentId || e.SeriesId == q.ParentId));
+        if (!string.IsNullOrWhiteSpace(q.SeriesPresentationUniqueKey)) found = found.Where(e => e.SeriesPresentationUniqueKey == q.SeriesPresentationUniqueKey);
         if (q.MinPremiereDate is { } min) found = found.Where(e => e.PremiereDate >= min);
         if (q.MaxPremiereDate is { } max) found = found.Where(e => e.PremiereDate <= max);
         if (q.ParentIndexNumber is { } season) found = found.Where(e => e.ParentIndexNumber == season);

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Media;
 
@@ -35,7 +36,12 @@ internal static class TrackRoles
         => stream.Role == SecondaryRole || IsSecondaryAudio(stream.Title, stream.DisplayTitle);
 
     /// <summary>True for a commentary or audio-description audio track, from its title.</summary>
-    internal static bool IsSecondaryAudio(string? title, string? displayTitle)
+    internal static bool IsSecondaryAudio(string? title, string? displayTitle) => SecondaryTitles.Get((title, displayTitle));
+
+    // A library repeats a few hundred track titles.
+    private static readonly PureMemo<(string? Title, string? DisplayTitle), bool> SecondaryTitles = new(4096, key => ReadSecondaryAudio(key.Title, key.DisplayTitle));
+
+    private static bool ReadSecondaryAudio(string? title, string? displayTitle)
     {
         var text = (title ?? string.Empty) + " | " + (displayTitle ?? string.Empty);
         return SecondaryAudioWords.IsMatch(text) || AudioDescriptionAbbreviation.IsMatch(text);

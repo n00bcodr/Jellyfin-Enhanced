@@ -1,10 +1,9 @@
 // A discovery controller's section: built around its header, put in its place on the page, and the row
-// that says a lookup failed. The parts come from JE.discoverySection, read at call time (the controller
-// is bundled apart from it); without it the same parts are built here, with no join.
-import { filterOf, type SeerrDiscoveryHost } from '../host-discovery';
+// that says a lookup failed. The parts come from JE.discoverySection, read at call time: the controller
+// is bundled apart from it.
+import { filterOf, sectionOf, type SeerrDiscoveryHost } from '../host-discovery';
 import { createSay } from './say';
 import type { FilterChange, SectionPage, SortChange } from './types';
-import { createCustomElement } from '../../shared/dom';
 
 /** How long a list section is put back after the list page drops it while it settles. */
 const KEEP_ATTACHED_MS = 6000;
@@ -25,33 +24,25 @@ export function createSectionChassis(JE: SeerrDiscoveryHost, { key, page, person
         name?: string): HTMLElement {
         const header = filterOf(JE).createSectionHeader(title, key, showFilter, onFilterChange, onSortChange, name,
             personScope ? 'person' : 'feed');
-        if (JE.discoverySection?.buildSection) return JE.discoverySection.buildSection({ key, page, header });
-        // (Without the section module: the same parts, with no join.)
-        const section = document.createElement('div');
-        section.className = `verticalSection jellyseerr-${key}-discovery-section jellyseerr-discovery-section${page === 'list' ? '' : ' detailVerticalSection'}`;
-        section.setAttribute(`data-jellyseerr-${key}-discovery`, 'true');
-        section.appendChild(header);
-        const itemsContainer = createCustomElement('div', 'emby-itemscontainer');
-        itemsContainer.className = 'itemsContainer vertical-wrap';
-        section.appendChild(itemsContainer);
-        return section;
+        return sectionOf(JE).buildSection({ key, page, header });
+    }
+
+    /** The header made again, over the list as it is: its words, and what it says of the list, are those of now. */
+    function renewHeader(section: HTMLElement, title: string, onFilterChange: FilterChange, onSortChange: SortChange, name?: string): void {
+        const former = section.querySelector('.jellyseerr-discovery-header');
+        const header = createSectionContainer(title, !!former?.hasAttribute('data-has-filter'), onFilterChange, onSortChange, name).firstElementChild;
+        if (!former || !header) return;
+        const kinds = former.getAttribute('data-je-kinds');
+        if (kinds !== null) header.setAttribute('data-je-kinds', kinds);
+        const keyed = [...former.querySelectorAll('button')].findIndex(button => button === document.activeElement);
+        former.replaceWith(header);
+        if (keyed >= 0) header.querySelectorAll('button')[keyed]?.focus();
+        sectionOf(JE).attachJoin(section, page === 'list');
     }
 
     /** Puts the section in its place on the page (see JE.discoverySection.placeSection). */
     function placeInPage(anchor: HTMLElement, section: HTMLElement): boolean {
-        if (JE.discoverySection?.placeSection) return JE.discoverySection.placeSection(anchor, section, page);
-        // (Without the section module: the same place, with no join.)
-        if (page === 'detail') {
-            section.style.order = '99'; // after Jellyfin's own lists under a theme that orders them (section.ts)
-            const view = anchor.closest<HTMLElement>('.itemDetailPage') ?? anchor;
-            (view.querySelector<HTMLElement>('.detailPagePrimaryContent .detailSection') ?? anchor).appendChild(section);
-            return true;
-        }
-        const own = anchor.closest('.verticalSection');
-        const wrapper = own ? own.parentElement : anchor.parentElement;
-        if (!wrapper) return false;
-        wrapper.appendChild(section);
-        return true;
+        return sectionOf(JE).placeSection(anchor, section, page);
     }
 
     /** Places the section; its header keeps to the top of the screen, just under Jellyfin's own, while it is read. */
@@ -61,27 +52,26 @@ export function createSectionChassis(JE: SeerrDiscoveryHost, { key, page, person
         return true;
     }
 
-    /** A section that says Seerr did not answer, with a button to try again (null without the section module). */
-    function buildRetrySection(onAction: () => void): HTMLElement | null {
-        if (!JE.discoverySection?.buildRetrySection) return null;
-        return JE.discoverySection.buildRetrySection(key, label('discovery_load_failed', 'Seerr did not answer.'),
+    /** A section that says Seerr did not answer, with a button to try again. */
+    function buildRetrySection(onAction: () => void): HTMLElement {
+        return sectionOf(JE).buildRetrySection(key, label('discovery_load_failed', 'Seerr did not answer.'),
             label('discovery_retry', 'Try again'), onAction);
     }
 
-    /** The cards that hold a list section's place until its first page lands (none without the section module). */
-    function placeholders(cardClass: string): DocumentFragment | null {
-        const parts = JE.discoverySection;
-        return parts?.buildPlaceholderCards ? parts.buildPlaceholderCards(parts.PLACEHOLDER_CARDS, cardClass) : null;
+    /** The cards that hold a list section's place until its first page lands. */
+    function placeholders(cardClass: string): DocumentFragment {
+        const parts = sectionOf(JE);
+        return parts.buildPlaceholderCards(parts.PLACEHOLDER_CARDS, cardClass);
     }
 
     /**
-     * The list page may still be settling when the section goes in (as soon as the container exists, not once it is
-     * full). If a re-render drops the section in the first seconds, put it back (`shownView`: the page the router showed).
+     * The list page may still be settling when the section goes in (as soon as it has titles of its own). If a re-render drops the section in the first seconds, put it back (`shownView`: the page the router showed).
      */
     function keepAttached(section: HTMLElement, listPage: HTMLElement, signal: AbortSignal, shownView: () => HTMLElement | null): void {
         // Unique id per call: a stale handle unsubscribing a shared id would drop the successor's.
         const handle = JE.helpers?.onBodyMutation?.(`jellyseerr-${key}-discovery-keepattached-${++keepAttachedSequence}`, () => {
-            if (signal.aborted) return;
+            // (Taken out with nothing in it, it is no longer wanted.)
+            if (signal.aborted || !(section.matches('.je-retry-row') || section.querySelector('.card, .jellyseerr-filters-none'))) return;
             const detached = !section.isConnected;
             if (!detached && !section.closest('.page.hide')) return;
             // (Not the section's own list: the page's.)
@@ -97,5 +87,5 @@ export function createSectionChassis(JE: SeerrDiscoveryHost, { key, page, person
         signal.addEventListener('abort', stop, { once: true });
     }
 
-    return { createSectionContainer, placeInPage, place, buildRetrySection, placeholders, keepAttached };
+    return { createSectionContainer, renewHeader, placeInPage, place, buildRetrySection, placeholders, keepAttached };
 }

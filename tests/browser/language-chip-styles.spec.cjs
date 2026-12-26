@@ -1,21 +1,18 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const { readFileSync } = require('node:fs');
-const { brotliDecompressSync } = require('node:zlib');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced');
+const { test, expect, loadScripts, fontFace } = require('./helpers/tag-page.cjs');
 const fixture = require('../fixtures/language-chip-styles.json');
-const en = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
-const font = brotliDecompressSync(readFileSync(path.join(root, 'Assets/PosterTags/fonts/NotoSans-Bold.ttf.br'))).toString('base64');
 test.use({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, isMobile: false });
 
 for (const [index, preset] of fixture.presets.entries()) {
   test(`language Codes, CC, SDH and Multi share the chip base under ${preset.id}${preset.document ? ' with label colours' : ''}`, async ({ page }) => {
-    await page.setContent(`<style>@font-face {font-family: 'Noto Sans'; font-weight:700; src:url(data:font/ttf;base64,${font})} body{font-family:'Noto Sans';background:#334}.cardScalable{position:relative;width:180px;height:270px}.je-tag-host{position:absolute;inset:0;container-type:inline-size}</style><div class="card"><div class="cardScalable"><div class="je-tag-host"></div></div></div>`);
-    await page.evaluate(en => {
-      window.JellyfinEnhanced = { currentSettings: { tagLayoutSettingsVersion:1, tagGroupCaps:{language:10}, languageTagsEnabled:true, languageTagsStyle:'codes', languageTagsShowSubtitles:true, languageTagsCountBadge:'both' }, pluginConfig:{}, helpers:{}, t:key=>en[key]||key,
+    await page.setContent(`<style>body{font-family:'Noto Sans';background:#334}.cardScalable{position:relative;width:180px;height:270px}.je-tag-host{position:absolute;inset:0;container-type:inline-size}</style><div class="card"><div class="cardScalable"><div class="je-tag-host"></div></div></div>`);
+    await fontFace(page, 'Noto Sans', 'font-weight:700');
+    await page.evaluate(() => {
+      let texts;
+      const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
+      window.JellyfinEnhanced = { currentSettings: { tagLayoutSettingsVersion:1, tagGroupCaps:{language:10}, languageTagsEnabled:true, languageTagsStyle:'codes', languageTagsShowSubtitles:true, languageTagsCountBadge:'both' }, pluginConfig:{}, helpers:{}, t:key=>en(key)||key,
         tagPipeline:{registerRenderer(name,r){r.injectCss?.()},clearProcessed(){},scheduleScan(){}} };
-    }, en);
-    for (const file of ['core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','core/media-language.js','tags/tag-layout-styles.js','tags/qualitytags.js','tags/languagetags.js','tags/tag-styles.js']) await page.addScriptTag({path:path.join(root,'js',file)});
+    });
+    await loadScripts(page, ['english','core/ui-kit.js','core/tag-renderer-base.js','core/tag-layout.js','core/media-language.js','tags/tag-layout-styles.js','tags/qualitytags.js','tags/languagetags.js','tags/tag-styles.js']);
     await page.evaluate(({fixture,index}) => {
       const JE = JellyfinEnhanced, row = fixture.presets[index], host = document.querySelector('.je-tag-host');
       JE.initializeQualityTags(); JE.initializeLanguageTags();

@@ -205,7 +205,7 @@
       return `<li class="je-ta-rule" data-index="${i}" data-enabled="${enabled}"${editing ? ' data-editing="true"' : ""}>
             <span class="je-ta-rule-n">${i + 1}</span>
             <input type="checkbox" data-act="enable" ${enabled ? "checked" : ""} aria-label="${ctx.esc(A.fmt("{name} enabled", { name }))}">
-            <span class="je-ta-rule-text">${ctx.esc(when)} → <strong>${ctx.esc(look)}</strong>${extra}</span>
+            <span class="je-ta-rule-text">${ctx.esc(when)} <span class="je-sign">→</span> <strong>${ctx.esc(look)}</strong>${extra}</span>
             <span class="je-ta-rule-tools">
                 <button type="button" class="je-ta-button" data-act="edit" aria-label="${ctx.esc(A.fmt("Edit rule: {rule}", { rule: name }))}"${editing ? ' aria-current="true"' : ""}>${ctx.tx("Edit")}</button>
                 <button type="button" class="je-ta-icon-btn" data-act="move" data-dir="-1" aria-label="${ctx.esc(A.fmt("Move {name} up", { name }))}" ${i === 0 ? "disabled" : ""}><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
@@ -476,13 +476,19 @@
             const again = find(body, `.je-ta-rule[data-index="${to}"] [data-act="move"][data-dir="${button.dataset.dir}"]`);
             focus(again && !isDisabled(again) ? again : body.querySelector(`.je-ta-rule[data-index="${to}"] [data-act="enable"]`));
           } else if (button.dataset.act === "delete") {
-            const before = rulesOf(ctx.config);
-            rules.splice(i, 1);
+            const [removed] = rules.splice(i, 1);
             const editing = editsOf(ctx);
             if (editing.index === i) backToAdding();
             else if (editing.index > i) edits.set(ctx, { ...editing, index: editing.index - 1 });
             ctx.set("TagLookRules", rules.length ? rules : null);
-            ctx.snack(A.fmt("Rule {n} deleted", { n: i + 1 }), () => ctx.set("TagLookRules", before));
+            ctx.snack(A.fmt("Rule {n} deleted", { n: i + 1 }), () => {
+              const now = rulesOf(ctx.config);
+              const at = Math.min(i, now.length);
+              if (removed) now.splice(at, 0, removed);
+              const open = editsOf(ctx);
+              if (open.index >= at) edits.set(ctx, { ...open, index: open.index + 1 });
+              ctx.set("TagLookRules", now);
+            });
             focus(body.querySelector(`.je-ta-rule[data-index="${Math.min(i, rules.length - 1)}"] [data-act="delete"]`) || body.querySelector('[data-rule="field"]'));
           }
         });
@@ -645,7 +651,7 @@
           const batch = missing.slice(i, i + 50);
           try {
             const client = apiClient();
-            const resp = await client.getJSON(client.getUrl(`Users/${currentUserId(client)}/Items`, { Ids: batch.join(","), EnableImages: false, EnableUserData: false }));
+            const resp = await client.getJSON(client.getUrl("Items", { userId: currentUserId(client), Ids: batch.join(","), EnableImages: false, EnableUserData: false }));
             if (!ctx.isCurrent()) return false;
             const items = resp && typeof resp === "object" ? Reflect.get(resp, "Items") : void 0;
             for (const item of Array.isArray(items) ? items : []) {
@@ -700,7 +706,7 @@
       tab: "rules",
       order: 30,
       title: "Server-wide item looks",
-      hint: "Looks one title gets for every user, set with For everyone in the item's Media Tags editor (its ⋮ menu). A user's own locked look wins; rules never change these.",
+      hint: "Looks one title gets for every user, set with For everyone in the item's Media Tags editor (in the menu with the three dots). A user's own locked look wins; rules never change these.",
       writes: ["TagLookItemOverrides"],
       render(ctx, body) {
         const heading = find(body.closest("[data-section]"), "h3");

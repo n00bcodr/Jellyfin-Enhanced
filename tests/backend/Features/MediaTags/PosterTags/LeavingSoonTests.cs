@@ -51,7 +51,7 @@ public sealed class LeavingSoonTests : IDisposable
     /// </summary>
     private sealed class MaintainerrFixture : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         public string Url { get; }
         public List<(string Path, string? Key)> Seen { get; } = new();
@@ -69,13 +69,8 @@ public sealed class LeavingSoonTests : IDisposable
 
         public MaintainerrFixture(string basePath = "")
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            Url = $"http://127.0.0.1:{port}{basePath}";
-            _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            _listener.Start();
+            (_listener, var root) = Loopback.Listen();
+            Url = root + basePath;
             _ = Task.Run(async () =>
             {
                 while (!_stop.IsCancellationRequested)
@@ -183,9 +178,9 @@ public sealed class LeavingSoonTests : IDisposable
 
     private static Media[] Members(int count) => Enumerable.Range(0, count).Select(_ => new Media(Guid.NewGuid().ToString(), null, "2026-10-25T10:00:00Z")).ToArray();
 
-    private LeavingSoonService Service(ILibraryManager? library = null, DateTimeOffset? now = null)
+    private LeavingSoonService Service(ILibraryManager? library = null, DateTimeOffset? now = null, IHttpClientFactory? clients = null)
     {
-        var service = new LeavingSoonService(new Clients(), Path.Combine(_core.Root, "leaving-soon.json"), library, _core.Logger);
+        var service = new LeavingSoonService(clients ?? new Clients(), Path.Combine(_core.Root, "leaving-soon.json"), library, _core.Logger) { Timeout = Until.Hang };
         var clock = now ?? Added.AddDays(1);
         service.Now = () => clock;
         return service;
@@ -232,7 +227,7 @@ public sealed class LeavingSoonTests : IDisposable
         f.Plugin.Configuration.LeavingSoonMaintainerrActions = false;
         using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger,
             new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), leavingSoonService: Service(library.Object));
-        var task = new RefreshLeavingSoonTagsTask(cache, f.Core.Manager, f.Core.Logger);
+        var task = new RefreshLeavingSoonTagsTask(cache, f.Core.Logger);
 
         // A source, but no badge, home row or action reads it: the run asks nothing.
         f.Core.Manager.SaveUserConfiguration(Guid.NewGuid().ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { StatusTagsLeaving = false });
@@ -242,6 +237,29 @@ public sealed class LeavingSoonTests : IDisposable
         // One user with the badge on: the due refresh runs.
         f.Core.Manager.SaveUserConfiguration(Guid.NewGuid().ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { StatusTagsLeaving = true });
         await task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+        Assert.Equal(1, server.Requests);
+    }
+
+    // The dashboard said "Completed" while Maintainerr was down or refused the key, and the badges got older.
+    [Theory]
+    [InlineData(503, "HTTP 503")]
+    [InlineData(401, "HTTP 401")]
+    public async Task A_scheduled_refresh_that_could_not_read_Maintainerr_does_not_end_as_completed(int status, string reason)
+    {
+        using var f = new ApiPluginFixture();
+        using var server = new MaintainerrFixture();
+        var library = new Mock<ILibraryManager>();
+        f.Plugin.Configuration.LeavingSoonMaintainerrUrl = server.Url;
+        f.Plugin.Configuration.StatusTagsLeaving = true;
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger,
+            new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger), leavingSoonService: Service(library.Object));
+        var task = new RefreshLeavingSoonTagsTask(cache, f.Core.Logger);
+        server.Answer = r => MaintainerrFixture.Json(r, "{}", status);
+
+        Assert.Contains(reason, (await Assert.ThrowsAsync<InvalidOperationException>(() => task.ExecuteAsync(new Progress<double>(), CancellationToken.None))).Message);
+        Assert.Equal(1, server.Requests);
+        // A run before the next try is due asks nothing. It is still not known what is leaving, so it does not end as completed either.
+        Assert.Contains(reason, (await Assert.ThrowsAsync<InvalidOperationException>(() => task.ExecuteAsync(new Progress<double>(), CancellationToken.None))).Message);
         Assert.Equal(1, server.Requests);
     }
 
@@ -294,13 +312,11 @@ public sealed class LeavingSoonTests : IDisposable
     public void A_leaving_alternate_version_also_marks_the_primary_item_the_library_shows()
     {
         var primary = Guid.NewGuid(); var alt = Guid.NewGuid();
-        var members = new[] { new LeavingSoonService.MaintainerrMember(alt, null, "movie", 1000, -7, true, 3) };
-        var oneVersion = new HashSet<string>();
+        var members = new[] { new LeavingSoonService.MaintainerrMember(alt, null, "movie", 1000, -7, 3) };
         var sizes = new Dictionary<string, long>();
-        var items = LeavingSoonService.ToItems(members, null, out var owners, id => id == alt ? primary : null, oneVersion, sizes);
+        var items = LeavingSoonService.ToItems(members, null, out var owners, id => id == alt ? primary : null, sizes);
         Assert.Equal(new[] { alt.ToString("N"), primary.ToString("N") }.Order(), items.Keys.Order());
         Assert.Equal(-7, owners[primary.ToString("N")]);
-        Assert.Equal(items.Keys.Order(), oneVersion.Order());
         Assert.Equal(3, sizes[primary.ToString("N")]);
     }
 
@@ -619,7 +635,9 @@ public sealed class LeavingSoonTests : IDisposable
         Func<int, int, HttpListenerResponse, Task> good = (page, size, r) => MaintainerrFixture.Json(r, PageOf(members, page, size));
         var answer = good;
         server.Page = (_, page, size, r) => answer(page, size, r);
-        var service = Service();
+        var slow = new UnansweredRequests();
+        static bool IsPage(HttpRequestMessage request, int page) => request.RequestUri!.AbsolutePath.EndsWith("/content/" + page, StringComparison.Ordinal);
+        var service = Service(clients: slow.Clients);
         var config = Config(server.Url, key: "page-secret-key");
         Assert.True(await service.RefreshAsync(config, true, CancellationToken.None));
         Assert.Equal(600, service.Status(config).Items);
@@ -644,12 +662,14 @@ public sealed class LeavingSoonTests : IDisposable
             ("HTTP 500", (_, r) => MaintainerrFixture.Json(r, "{\"message\":\"boom\"}", 500)),
             ("not a Maintainerr collections answer", (_, r) => MaintainerrFixture.Json(r, string.Empty)),
             ("not a Maintainerr collections answer", (_, r) => MaintainerrFixture.Json(r, "<html>login</html>")),
-            ("timed out", Second(async r => { await Task.Delay(2000); await MaintainerrFixture.Json(r, PageOf(members, 2, 500)); })),
+            ("timed out", Second(r => MaintainerrFixture.Json(r, PageOf(members, 2, 500)))),
         };
         foreach (var failure in failures)
         {
             answer = (page, _, r) => failure.Page(page, r);
-            service.Timeout = failure.Error == "timed out" ? TimeSpan.FromMilliseconds(400) : TimeSpan.FromSeconds(20);
+            // The slow second page is never answered; its timeout, and no other request's, is short.
+            slow.Unanswered = request => failure.Error == "timed out" && IsPage(request, 2);
+            slow.Sending = request => service.Timeout = failure.Error == "timed out" && IsPage(request, 1) ? TimeSpan.FromMilliseconds(1) : Until.Hang;
             Assert.False(await service.RefreshAsync(config, true, CancellationToken.None));
             var s = service.Status(config);
             Assert.Equal(failure.Error, s.LastError);
@@ -658,8 +678,9 @@ public sealed class LeavingSoonTests : IDisposable
             Assert.NotNull(service.Get(onPageTwo, config));
         }
 
-        // (The fixture answers one request at a time, so the next ones wait for the slow page to finish.)
-        service.Timeout = TimeSpan.FromSeconds(20);
+        slow.Unanswered = _ => false;
+        slow.Sending = _ => { };
+        service.Timeout = Until.Hang;
         Assert.Equal(0, receiver.Requests);
         Assert.DoesNotContain("page-secret-key", File.ReadAllText(_core.Logger.CurrentLogFilePath));
 
@@ -673,9 +694,9 @@ public sealed class LeavingSoonTests : IDisposable
 
         // A refresh cancelled between pages records nothing.
         var attempt = service.Status(config).LastAttempt;
-        var slow = Second(async r => { await Task.Delay(2000); await MaintainerrFixture.Json(r, "[]"); });
-        answer = (page, _, r) => slow(page, r);
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        using var cancel = new CancellationTokenSource();
+        slow.Unanswered = request => IsPage(request, 2);
+        slow.Sending = request => { if (IsPage(request, 2)) cancel.Cancel(); };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RefreshAsync(config, true, cancel.Token));
         Assert.Equal(attempt, service.Status(config).LastAttempt);
         Assert.Equal(600, service.Status(config).Items);
@@ -730,14 +751,25 @@ public sealed class LeavingSoonTests : IDisposable
         Assert.Equal(now.AddHours(6).ToUnixTimeMilliseconds(), s.NextRefresh);
         Assert.Equal(1, s.Items);
         Assert.Equal(1, s.Dated);
+
+        // Fewer hours between two count for the answer that is there; more do not put off what was due sooner.
+        var asked = server.Requests;
+        now = now.AddHours(2);
+        config.LeavingSoonRefreshHours = 3;
+        await service.RefreshAsync(config, false, CancellationToken.None);
+        Assert.Equal(asked, server.Requests);
+        Assert.Equal(now.AddHours(1).ToUnixTimeMilliseconds(), service.Status(config).NextRefresh);
+        config.LeavingSoonRefreshHours = 2;
+        await service.RefreshAsync(config, false, CancellationToken.None);
+        Assert.Equal(asked + 1, server.Requests);
     }
 
     [Fact]
     public async Task Malformed_slow_oversized_and_unreachable_answers_are_failures_with_a_short_reason()
     {
         using var server = new MaintainerrFixture();
-        var service = Service();
-        service.Timeout = TimeSpan.FromMilliseconds(300);
+        var slow = new UnansweredRequests();
+        var service = Service(clients: slow.Clients);
         var config = Config(server.Url);
 
         server.Answer = r => MaintainerrFixture.Json(r, "<html>login</html>");
@@ -748,8 +780,10 @@ public sealed class LeavingSoonTests : IDisposable
         await service.RefreshAsync(config, true, CancellationToken.None);
         Assert.Equal("not a Maintainerr collections answer", service.Status(config).LastError);
 
-        server.Answer = async r => { await Task.Delay(2000); await MaintainerrFixture.Json(r, "[]"); };
+        slow.Unanswered = _ => true;
+        service.Timeout = TimeSpan.FromMilliseconds(1);
         await service.RefreshAsync(config, true, CancellationToken.None);
+        slow.Unanswered = _ => false;
         Assert.Equal("timed out", service.Status(config).LastError);
 
         server.Answer = async r =>
@@ -759,7 +793,7 @@ public sealed class LeavingSoonTests : IDisposable
             var chunk = new byte[1024 * 1024];
             for (var i = 0; i < 17; i++) await r.OutputStream.WriteAsync(chunk);
         };
-        service.Timeout = TimeSpan.FromSeconds(20);
+        service.Timeout = Until.Hang;
         await service.RefreshAsync(config, true, CancellationToken.None);
         Assert.Equal("answer too large", service.Status(config).LastError);
 
@@ -928,10 +962,10 @@ public sealed class LeavingSoonTests : IDisposable
     public async Task Cancellation_stops_a_refresh_without_recording_a_failure()
     {
         using var server = new MaintainerrFixture();
-        server.Answer = async r => { await Task.Delay(3000); await MaintainerrFixture.Json(r, "[]"); };
-        var service = Service();
+        using var cancel = new CancellationTokenSource();
+        var slow = new UnansweredRequests { Unanswered = _ => true, Sending = _ => cancel.Cancel() };
+        var service = Service(clients: slow.Clients);
         var config = Config(server.Url);
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RefreshAsync(config, true, cancel.Token));
         Assert.Null(service.Status(config).LastAttempt);
     }
@@ -940,11 +974,14 @@ public sealed class LeavingSoonTests : IDisposable
     public async Task Existing_collections_named_by_the_administrator_mark_their_members_without_a_date()
     {
         var library = new Mock<ILibraryManager>();
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Member" };
-        var other = new Movie { Id = Guid.NewGuid(), Name = "Other" };
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member" };
+        var other = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Other" };
         var box = new BoxSet { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = movie.Id }] };
         var unrelated = new BoxSet { Id = Guid.NewGuid(), Name = "Favourites", LinkedChildren = [new LinkedChild { ItemId = other.Id }] };
-        var items = new List<BaseItem> { movie, other, box, unrelated };
+        // A collection kept as a folder in the library: its film is in it, not linked.
+        var inside = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Inside" };
+        var folder = new BoxSet { Id = Guid.NewGuid(), Name = "To be deleted", Children = [inside] };
+        var items = new List<BaseItem> { movie, other, box, unrelated, inside, folder };
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => items.Where(i => q.IncludeItemTypes == null || q.IncludeItemTypes.Length == 0 || q.IncludeItemTypes.Contains(i.GetBaseItemKind())).ToArray());
         library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => items.SingleOrDefault(i => i.Id == id));
         var previous = BaseItem.LibraryManager;
@@ -959,6 +996,9 @@ public sealed class LeavingSoonTests : IDisposable
             Assert.Null(service.Get(other.Id, config));
             var s = service.Status(config);
             Assert.Equal((2, 1, 1, 0), (s.Collections, s.CollectionsFound, s.Items, s.Dated));
+            var kept = Config(names: "To be deleted");
+            Assert.True(await service.RefreshAsync(kept, false, CancellationToken.None));
+            Assert.Equal(new TagLeaving { Collections = folder.Id.ToString("N") }, service.Get(inside.Id, kept));
             // Removing the names clears the facts.
             var none = Config();
             Assert.True(await service.RefreshAsync(none, false, CancellationToken.None));
@@ -975,8 +1015,8 @@ public sealed class LeavingSoonTests : IDisposable
         var library = new Mock<ILibraryManager>();
         var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
         var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
-        var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Movie" };
+        var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Movie" };
         var items = new List<BaseItem> { series, season, episode, movie };
         library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).Select(i => i.Id).ToArray());
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).ToArray());
@@ -1026,7 +1066,7 @@ public sealed class LeavingSoonTests : IDisposable
         var season = new Season { Id = Guid.NewGuid(), Name = "Season 2", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 2 };
         var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 2 };
         var member = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member" };
-        var dated = new Movie { Id = Guid.NewGuid(), Name = "Dated" };
+        var dated = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Dated" };
         var hiddenBox = new BoxSet { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }, new LinkedChild { ItemId = dated.Id }] };
         var unrelatedBox = new BoxSet { Id = Guid.NewGuid(), Name = "Unrelated" };
         var items = new List<BaseItem> { series, season, episode, member, dated, hiddenBox };
@@ -1096,7 +1136,7 @@ public sealed class LeavingSoonTests : IDisposable
             Assert.Null(cache.GetLeavingForUser(episode, viewer));
             Assert.Equal(new TagLeaving { DeleteAt = deleteAt }, cache.GetLeavingForUser(dated, viewer));
             Assert.Equal(new TagLeaving(), cache.GetLeavingForUser(episode, admin));
-            Assert.Null(cache.FilterLeavingForUser(shared, viewer).Leaving);
+            Assert.Null(cache.FilterForUser(shared, member.Id, viewer).Leaving);
 
             // A delta with nothing new still reports the viewer's current revision.
             var cursor = viewed.Values.Max(e => e.LastUpdated);
@@ -1108,7 +1148,7 @@ public sealed class LeavingSoonTests : IDisposable
             Assert.Equal(hiddenRevision, serializedRevision);
             var serializedAdmin = cache.GetShareableCacheForUser(admin, out _, out _, out _, out var shareKey);
             Assert.NotNull(shareKey);
-            cache.StoreSerializedItems(shareKey!, JsonSerializer.SerializeToUtf8Bytes(serializedAdmin), serializedAdmin.Count);
+            cache.StoreSerializedItems(shareKey!, TagCachePieces.Of(serializedAdmin, JsonSerializerOptions.Default), serializedAdmin.Count);
             Assert.False(cache.TryGetSerializedItems(viewer, out _, out _, out var responseRevision, out _, out _, out _));
             Assert.Equal(hiddenRevision, responseRevision);
             cache.SaveToDisk();
@@ -1122,7 +1162,7 @@ public sealed class LeavingSoonTests : IDisposable
 
             // Native posters follow the viewer's access too.
             var resolver = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, null!);
-            using var native = new PosterTagDataProvider(cache, library.Object, new SpoilerTagDataStripper(library.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
+            using var native = new PosterTagDataProvider(cache, library.Object, SeriesProgressFake.Stripper(library.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
                 new PosterTagReviewRatings(f.Core.Manager, new PosterTagUserCache(Mock.Of<IUserManager>()), f.Core.Logger), f.Core.Logger);
             Assert.Null(native.GetPinnedSnapshot(member.Id, viewer, includeStatus: true)!.Entry.Leaving);
             Assert.Equal(new TagLeaving(), native.GetPinnedSnapshot(member.Id, admin, includeStatus: true)!.Entry.Leaving);
@@ -1154,10 +1194,10 @@ public sealed class LeavingSoonTests : IDisposable
             {
                 f.Plugin.Configuration.SpoilerStripTags = stripTags;
                 var guard = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, null!);
-                var stripper = new SpoilerTagDataStripper(library.Object, userData.Object, guard);
+                var stripper = SeriesProgressFake.Stripper(library.Object, userData.Object, guard);
                 var controller = ApiAssetTests.Controller(f.Core, users.Object, cache, library.Object, userData.Object, f.Core.Manager, guard, stripper);
                 controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id);
-                var answer = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(admin.Id, new BaseItem[] { member, series, season, episode }.Select(i => i.Id.ToString()).ToArray()));
+                var answer = Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagData(admin.Id, new BaseItem[] { member, series, season, episode }.Select(i => i.Id.ToString()).ToArray()).GetAwaiter().GetResult());
                 var facts = JsonSerializer.SerializeToElement(answer.Value).GetProperty("Items").EnumerateArray().ToList();
                 Assert.Equal(4, facts.Count);
                 foreach (var fact in facts)
@@ -1189,7 +1229,7 @@ public sealed class LeavingSoonTests : IDisposable
     {
         using var f = new ApiPluginFixture();
         var library = new Mock<ILibraryManager>();
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Movie" };
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Movie" };
         var items = new List<BaseItem> { movie };
         library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).Select(i => i.Id).ToArray());
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).ToArray());
@@ -1219,8 +1259,8 @@ public sealed class LeavingSoonTests : IDisposable
             {
                 var run = cache.RefreshLeavingAsync(force: true, cancel.Token);
                 // Saved: the refresh now waits for the cache.
-                while (service.Get(movie.Id, f.Plugin.Configuration)?.DeleteAt != Added.AddDays(20).ToUnixTimeMilliseconds()) await Task.Delay(10);
-                await Task.Delay(50);
+                await Until.QueuedFor(rebuild);
+                Assert.Equal(Added.AddDays(20).ToUnixTimeMilliseconds(), service.Get(movie.Id, f.Plugin.Configuration)?.DeleteAt);
                 cancel.Cancel();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
             }
@@ -1245,8 +1285,9 @@ public sealed class LeavingSoonTests : IDisposable
             using (var cancel = new CancellationTokenSource())
             {
                 var run = cache.RefreshLeavingAsync(force: true, cancel.Token);
-                while (service.Get(movie.Id, f.Plugin.Configuration)?.DeleteAt != Added.AddDays(30).ToUnixTimeMilliseconds()) await Task.Delay(10);
-                await Task.Delay(50);
+                // Saved: the refresh now waits for the cache.
+                await Until.QueuedFor(rebuild);
+                Assert.Equal(Added.AddDays(30).ToUnixTimeMilliseconds(), service.Get(movie.Id, f.Plugin.Configuration)?.DeleteAt);
                 cancel.Cancel();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
             }
@@ -1264,8 +1305,8 @@ public sealed class LeavingSoonTests : IDisposable
     {
         using var f = new ApiPluginFixture();
         var library = new Mock<ILibraryManager>();
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Movie" };
-        var gone = new Movie { Id = Guid.NewGuid(), Name = "Gone" };
+        var movie = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Movie" };
+        var gone = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Gone" };
         var items = new List<BaseItem> { movie, gone };
         library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).Select(i => i.Id).ToArray());
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(items, q).ToArray());
@@ -1547,6 +1588,12 @@ public sealed class LeavingSoonTests : IDisposable
         }
 
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value));
+        if (!authenticated)
+        {
+            Assert.False(document.RootElement.TryGetProperty("LeavingSoonAvailable", out _));
+            return;
+        }
+
         Assert.True(document.RootElement.GetProperty("LeavingSoonAvailable").GetBoolean());
         Assert.True(document.RootElement.GetProperty("StatusTagsLeaving").GetBoolean());
         Assert.False(document.RootElement.GetProperty("StatusTagsDirectPlay").GetBoolean());

@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Запрашивается…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Запрошено {count} сезон(ов) \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Ошибка при запросе сезонов",
+    "jellyseerr_not_requested": "Запрос на «{title}» не отправлен.",
     "jellyseerr_modal_title_movie": "Запросить фильм",
     "jellyseerr_modal_requested_by": "Запросил(а)",
     "jellyseerr_modal_overview": "Обзор",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Следующий трейлер",
     "tv_clip_auto_next": "Автопереход к следующему",
     "tv_clip_pause": "Пауза",
-    "tv_clip_other": "Выбрать другой трейлер"
+    "tv_clip_other": "Выбрать другой трейлер",
+    "requests_pending_badge_label": "{count} ожидающих запросов",
+    "requests_pending_badge_label_one": "{count} ожидающий запрос"
 }

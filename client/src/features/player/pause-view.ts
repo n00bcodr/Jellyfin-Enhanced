@@ -1,5 +1,6 @@
 import type { PlayerBridge } from './host';
-import { record } from './wire';
+import type { Item } from './wire';
+import { dateLocale } from '../shared/date-locale';
 type Translate = PlayerBridge['t'];
 export function renderPauseProgress(progressBar: HTMLElement, progressMeta: HTMLElement, current: number, duration: number, t: Translate) {
           const fill = progressBar.firstElementChild;
@@ -22,13 +23,24 @@ export function renderPauseProgress(progressBar: HTMLElement, progressMeta: HTML
             if (duration > 0 && current < duration) {
               const remainingSeconds = duration - current;
               const endTime = new Date(Date.now() + remainingSeconds * 1000);
-              const formattedEndTime = endTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+              const formattedEndTime = endTime.toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
               endsAtEl.textContent = t('pausescreen_ends_at', { time: formattedEndTime });
             } else {
               endsAtEl.textContent = ''; // Clear it if video is over
             }
           }
         }
+export function formatRuntime(runTimeTicks: number | undefined) {
+          if (!runTimeTicks) return "";
+          const totalMinutes = Math.floor(runTimeTicks / 600000000);
+          const hours = Math.floor(totalMinutes / 60);
+          const minutes = totalMinutes % 60;
+          return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+        }
+
+/** Whether asking again can help after this HTTP status: not when the server refuses the request itself. */
+export const worthRetrying = (status: number) => status >= 500 || status === 408 || status === 429;
+
 function formatClock(sec: number) {
           if (!isFinite(sec) || sec <= 0) return "0:00";
           const s = Math.floor(sec % 60).toString().padStart(2, '0');
@@ -49,28 +61,28 @@ export function continuesPlayback(JE: Pick<PlayerBridge, 'isVideoPage'>, video: 
     return !!video?.isConnected && !!JE.isVideoPage?.();
 }
 
-/** A JE dialog that handles its own keys (subtitle sync's): the pause screen leaves its keys and its focus to it. */
-export const OWN_KEYS_DIALOG = '[data-je-own-keys]';
+/** Every window, sheet and menu that can lie over the player: Jellyfin's, the Enhanced panel and JE's own. */
+const WINDOWS = '[data-je-own-keys], #jellyfin-enhanced-panel, .je-bm-player-modal-overlay, .dialogContainer .dialog, .dialog.opened, '
+    + '.actionSheet, .MuiModal-root, [role="dialog"]:not(#pause-screen-overlay)';
+
+/** Whether an element belongs to such a window: its keys are the window's, not the pause screen's. */
+export const inWindow = (target: EventTarget | null): boolean => target instanceof Element && !!target.closest(WINDOWS);
+
+/** Whether such a window is open. The pause screen waits for it: it would take the focus out of what is being typed or chosen. */
+export const windowOpen = (): boolean => [...document.querySelectorAll(WINDOWS)].some(element => {
+    const { display, visibility } = getComputedStyle(element);
+    return display !== 'none' && visibility !== 'hidden' && !element.closest('.hide, [hidden], [aria-hidden="true"]');
+});
 
 /**
- * The signed-in user's id and token from jellyfin-web's stored credentials, for the active server.
- * @param activeServerId - The active server's id, when the client knows it (it may throw before sign-in).
+ * Where a title's picture of one kind is. The title says which of its own it has, and which logo and backdrop it takes
+ * from its season or series: only those are asked for. It does not say whether those have a disc.
  */
-export function storedCredentials(activeServerId: () => string | null): { token: string; userId: string } | null {
-    const creds = localStorage.getItem("jellyfin_credentials");
-    if (!creds) return null;
-    try {
-        const parsed = record(JSON.parse(creds));
-        const servers = Array.isArray(parsed.Servers) ? parsed.Servers.map(record) : [];
-        // Prefer the ACTIVE server's entry — with multiple stored servers
-        // Servers[0] may hold another server's user id/token.
-        let active = null;
-        try { active = activeServerId(); } catch { active = null; }
-        // Fail closed: when the active server is known but has no stored
-        // entry, do NOT fall back to another server's token/user id.
-        const server = active ? servers.find(s => s.Id === active) : servers[0];
-        return server && typeof server.AccessToken === 'string' && typeof server.UserId === 'string' ? { token: server.AccessToken, userId: server.UserId } : null;
-    } catch {
-        return null;
-    }
+export function pauseImageUrls(kind: 'Logo' | 'Disc' | 'Backdrop', item: Item, domain: string, itemId: string): string[] {
+    const of = (id: string | undefined, tag?: string) => id ? [`${domain}/Items/${encodeURIComponent(id)}/Images/${kind}${tag ? `?tag=${encodeURIComponent(tag)}` : ''}`] : [];
+    const own = kind === 'Backdrop' ? item.BackdropImageTags?.[0] : item.ImageTags?.[kind];
+    if (own) return of(itemId, own);
+    if (kind === 'Disc') return [...of(item.ParentId), ...of(item.SeriesId)];
+    const [parent, tag] = kind === 'Logo' ? [item.ParentLogoItemId, item.ParentLogoImageTag] : [item.ParentBackdropItemId, item.ParentBackdropImageTags?.[0]];
+    return tag ? of(parent, tag) : [];
 }

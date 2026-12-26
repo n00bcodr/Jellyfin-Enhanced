@@ -21,7 +21,6 @@ export interface UiHost {
     themeVariables(): ThemeVariables;
     contains(parent: EventTarget | null, child: EventTarget): boolean;
     isElement(target: EventTarget | null): target is Element;
-    log(message: string): void;
 }
 /** Narrow legacy bridge; unrelated feature fields remain owned by their modules. */
 export function uiBridge(): UiBridge {
@@ -43,6 +42,5 @@ export function browserUiHost(bridge: UiBridge): UiHost {
         themeVariables: () => bridge.themer?.getThemeVariables() ?? {},
         contains: (parent, child) => parent instanceof Node && child instanceof Node && parent.contains(child),
         isElement: (target): target is Element => target instanceof Element,
-        log: message => console.log(`🪼 Jellyfin Enhanced: ${message}`)
     };
 }

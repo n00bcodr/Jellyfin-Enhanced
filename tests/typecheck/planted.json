@@ -2691,6 +2691,234 @@
    ],
    "alsoAccept": [],
    "startInLine": 7
+  },
+  {
+   "id": 122,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/admin/config/page/types.ts",
+   "line": 1,
+   "start": 7,
+   "end": 12,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { ShortcutEntry } from '../domain/shortcuts';",
+   "note": "export type { ShortcutEntry } from '../domain/shortcuts';",
+   "expect": [
+    {
+     "file": "src/admin/config/page/types.ts",
+     "line": 1,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 123,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/hidden-content/public-api.ts",
+   "line": 11,
+   "start": 734,
+   "end": 739,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { HomeRemovalFacade } from './host';",
+   "note": "export type { HomeRemovalFacade } from './host';",
+   "expect": [
+    {
+     "file": "src/features/hidden-content/public-api.ts",
+     "line": 11,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 124,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/media-tags/public-api.ts",
+   "line": 64,
+   "start": 3697,
+   "end": 3702,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { PosterColours } from './layout/poster-colours';",
+   "note": "export type { PosterColours } from './layout/poster-colours'",
+   "expect": [
+    {
+     "file": "src/features/media-tags/public-api.ts",
+     "line": 64,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 125,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/media-tags/public-api.ts",
+   "line": 67,
+   "start": 3932,
+   "end": 3937,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { TagLayout } from './layout/tag-layout';",
+   "note": "export type { TagLayout } from './layout/tag-layout';",
+   "expect": [
+    {
+     "file": "src/features/media-tags/public-api.ts",
+     "line": 67,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 126,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/media-tags/public-api.ts",
+   "line": 68,
+   "start": 3986,
+   "end": 3991,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { TagLook } from './layout/tag-look';",
+   "note": "export type { TagLook } from './layout/tag-look';",
+   "expect": [
+    {
+     "file": "src/features/media-tags/public-api.ts",
+     "line": 68,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 127,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/media-tags/settings/host.ts",
+   "line": 9,
+   "start": 626,
+   "end": 631,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { CustomTagRule, PanelApiClient, PanelBridge, PanelTagLayout, PluginConfig, Settings } from '../../settings-panel/public-api';",
+   "note": "export type { CustomTagRule, PanelApiClient, PanelBridge, Pa",
+   "expect": [
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/media-tags/settings/host.ts",
+     "line": 9,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 128,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/settings-panel/public-api.ts",
+   "line": 6,
+   "start": 278,
+   "end": 283,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { PanelContext, SearchHit } from './context';",
+   "note": "export type { PanelContext, SearchHit } from './context';",
+   "expect": [
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 6,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 6,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
+  },
+  {
+   "id": 129,
+   "kind": "type-reexport-without-type (isolatedModules)",
+   "file": "src/features/settings-panel/public-api.ts",
+   "line": 9,
+   "start": 510,
+   "end": 515,
+   "original": "type ",
+   "replacement": "",
+   "context": "export type { CustomTagRule, HiddenContentSettingKey, PanelApiClient, PanelBridge, PanelTagLayout, PluginConfig, Settings } from './host';",
+   "note": "export type { CustomTagRule, HiddenContentSettingKey, PanelA",
+   "expect": [
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    },
+    {
+     "file": "src/features/settings-panel/public-api.ts",
+     "line": 9,
+     "code": "TS1205"
+    }
+   ],
+   "alsoAccept": [],
+   "startInLine": 7
   }
  ],
  "fixtures": {
@@ -2742,6 +2970,20 @@
    {
     "line": 3,
     "code": "TS2322"
+   }
+  ],
+  "no-unused-locals.ts": [
+   {
+    "line": 2,
+    "code": "TS6133"
+   },
+   {
+    "line": 3,
+    "code": "TS6133"
+   },
+   {
+    "line": 5,
+    "code": "TS6133"
    }
   ],
   "opt-shared.ts": [],

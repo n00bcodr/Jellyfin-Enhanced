@@ -1,0 +1,32 @@
+{
+  "Bookmarks": {
+    "bm_1740942251512_k3x9q": {
+      "ItemId": "0000000000000000000000000abc0001",
+      "TmdbId": "900001",
+      "TvdbId": "",
+      "MediaType": "movie",
+      "Name": "Old Film – Director’s Cut",
+      "Timestamp": 3723.418,
+      "Label": "The scene with the \"lamp\"",
+      "CreatedAt": "2025-03-02T19:04:11.512Z",
+      "UpdatedAt": "2025-03-02T19:04:11.512Z",
+      "SyncedFrom": "",
+      "SeasonNumber": null,
+      "EpisodeNumber": null
+    },
+    "bm_1740942260001_p0a7z": {
+      "ItemId": "0000000000000000000000000abc0002",
+      "TmdbId": "900002",
+      "TvdbId": "800002",
+      "MediaType": "tv",
+      "Name": "Old Series",
+      "Timestamp": 61.0,
+      "Label": "",
+      "CreatedAt": "2025-03-02T19:04:11.512Z",
+      "UpdatedAt": "2025-03-02T19:04:11.512Z",
+      "SyncedFrom": "0000000000000000000000000abc0001",
+      "SeasonNumber": 0,
+      "EpisodeNumber": 3
+    }
+  }
+}

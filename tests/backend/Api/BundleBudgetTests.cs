@@ -1,13 +1,13 @@
 using System.IO.Compression;
 using System.Text.Json;
-using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 using JE.Tests.Architecture;
 
 namespace JE.Tests;
 
 // canopy K1 bundle-size gate (also `scripts/restructure-gates.sh size`): the served GET /JellyfinEnhanced/bundle.js
-// identity body must stay within client/bundle-budget.json, raw and gzip-9. The budget is a ratchet: a history entry
-// may lower the limits freely, but one that raises either limit must say why.
+// identity body must stay within client/bundle-budget.json, raw and gzip-9. The limits are far above today's size on
+// purpose: they catch an accident, not a feature (what a Home load asks for is limited by
+// scripts/bundle-budgets.json). A history entry that raises either limit must say why.
 public class BundleBudgetTests
 {
     private static JsonElement Budget()
@@ -29,8 +29,7 @@ public class BundleBudgetTests
     [Fact]
     public void ServedBundleIsWithinTheCheckedInBudget()
     {
-        using var fixture = new CoreFixture();
-        var script = ClientScriptBundle.BuildUncached("budget-check", fixture.Logger).Script;
+        var script = WholeBundle.Script;
         var (raw, gzip) = Limits(Budget().GetProperty("limits"));
         var gzipped = Gzip9(script);
         Assert.True(script.Length <= raw,

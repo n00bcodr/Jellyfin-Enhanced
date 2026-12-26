@@ -1,0 +1,16 @@
+{
+  "Shortcuts": [
+    {
+      "Name": "OpenSearch",
+      "Key": "F",
+      "Label": "Open Search",
+      "Category": "Global"
+    },
+    {
+      "Name": "SubtitleMenu",
+      "Key": "",
+      "Label": "Subtitle Menu",
+      "Category": "Player"
+    }
+  ]
+}

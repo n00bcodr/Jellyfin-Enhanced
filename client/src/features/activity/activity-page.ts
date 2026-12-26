@@ -2,14 +2,17 @@ import {readFeed, readSessions} from './model';
 import type {ActivityItem, Entry, Stream} from './model';
 import { activityHost } from './host';
 import { currentLease, record } from '../shared/wire';
-import { pageHeader, emptyStateHtml, errorStateHtml } from '../shared/page-chrome';
-import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamMeta } from './activity-feed-sections';
+import { headStart } from '../shared/head-start';
+import { notUpdatedLine, outlasts } from '../shared/last-shown';
+import { drawRows, setText, type DrawnRows, type KeyedRow } from '../shared/keyed-rows';
+import { pageHeader, refreshButton, emptyStateHtml, errorStateHtml } from '../shared/page-chrome';
+import { FEED_LIMIT, addExpander, fromStart, pagedSection, paintSection, streamMeta, type RowPainter } from './activity-feed-sections';
 // /js/extras/activity-page.js
 // Core Activity Feed renderer: three sections -- Active Streams (live, reuses
 // GET /JellyfinEnhanced/active-streams/sessions), Watch History (threshold-
 // gated "Watched" entries from GET /JellyfinEnhanced/activity, distinguishing
 // started-vs-finished), and Reviews (Reviewed + Favorited entries merged).
-// Exposes JE.activityPage = { injectStyles, renderForCustomTab } so any host
+// Exposes JE.activityPage = { injectStyles, prepare, renderForCustomTab, stopPolling } so any host
 // container -- the native Home tab, a Custom Tabs panel, or the Plugin Pages
 // standalone page -- can mount the same rendering logic. See
 // activity-custom-tab.js for the container-finding/mounting side.
@@ -65,12 +68,13 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         const style = document.createElement('style');
         style.id = 'je-activity-feed-styles';
         style.textContent = `
-.je-activity-feed { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
+:root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
+.je-activity-feed { width: 100%; box-sizing: border-box; padding: 12px 3vw 48px; }
 .je-activity-section { margin-bottom: 32px; }
 .je-activity-section-header {
   display: flex; align-items: center; gap: 10px;
-  font-size: 20px; font-weight: 700; color: rgba(255,255,255,0.95);
-  padding: 0 6px 10px; border-bottom: 2px solid rgba(255,255,255,0.12);
+  font-size: 20px; font-weight: 700; color: rgba(var(--je-ink) / 0.95);
+  padding: 0 6px 10px; border-bottom: 2px solid rgba(var(--je-ink) / 0.12);
   margin-bottom: 4px;
 }
 .je-activity-section-header .material-icons { font-size: 22px; opacity: 0.85; }
@@ -79,17 +83,17 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
   align-items: center;
   gap: 16px;
   padding: 14px 6px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+  border-bottom: 1px solid rgba(var(--je-ink) / 0.08);
 }
 .je-activity-avatar {
   width: 48px; height: 48px; border-radius: 50%;
   flex-shrink: 0; object-fit: cover;
-  background: rgba(255,255,255,0.08);
+  background: rgba(var(--je-ink) / 0.08);
 }
 .je-activity-icon {
   width: 48px; height: 48px; border-radius: 50%;
   flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-  background: rgba(255,255,255,0.08);
+  background: rgba(var(--je-ink) / 0.08);
   font-size: 24px;
 }
 .je-activity-icon.je-activity-watched { color: var(--je-activity-accent, #00a4dc); }
@@ -97,7 +101,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
 .je-activity-icon.je-activity-favorited { color: #e0457b; }
 .je-activity-icon.je-activity-reviewed { color: #f2b01e; }
 .je-activity-body { flex: 1 1 auto; min-width: 0; }
-.je-activity-line { font-size: 17px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255,255,255,0.92); }
+.je-activity-line { font-size: 17px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(var(--je-ink) / 0.92); }
 .je-activity-user { font-weight: 700; }
 .je-activity-item-name { font-weight: 700; color: inherit; text-decoration: none; cursor: pointer; }
 .je-activity-item-name:hover { text-decoration: underline; }
@@ -107,17 +111,17 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .je-activity-rating { margin-top: 4px; display: inline-flex; align-items: center; gap: 0.5em; }
-.je-activity-rating-star { position: relative; display: inline-block; width: 15px; height: 15px; color: rgba(255,255,255,0.28); }
+.je-activity-rating-star { position: relative; display: inline-block; width: 15px; height: 15px; color: rgba(var(--je-ink) / 0.28); }
 .je-activity-rating-star svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
 .je-activity-rating-star-fill { color: #f2b01e; }
 .je-activity-progress {
   margin-top: 6px; height: 4px; border-radius: 2px;
-  background: rgba(255,255,255,0.12); overflow: hidden; max-width: 320px;
+  background: rgba(var(--je-ink) / 0.12); overflow: hidden; max-width: 320px;
 }
-.je-activity-progress-fill { height: 100%; background: var(--je-activity-accent, #00a4dc); }
+.je-activity-progress-fill { height: 100%; background: var(--je-activity-accent, #00a4dc); forced-color-adjust: none; }
 .je-activity-thumb {
   border-radius: 4px; object-fit: cover;
-  flex-shrink: 0; background: rgba(255,255,255,0.08); cursor: pointer;
+  flex-shrink: 0; background: rgba(var(--je-ink) / 0.08); cursor: pointer;
 }
 .je-activity-thumb.je-thumb-landscape { width: 120px; height: 68px; }
 .je-activity-thumb.je-thumb-portrait { width: 56px; height: 84px; }
@@ -128,7 +132,6 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
 }
 .je-activity-toggle:hover, .je-activity-toggle:focus-visible { text-decoration: underline; }
 .je-activity-meta { font-size: 13px; opacity: 0.65; margin-top: 4px; }
-.je-activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .je-activity-filter, .je-activity-type-filter {
   background: color-mix(in srgb, currentColor 8%, transparent); color: inherit;
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
@@ -150,8 +153,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
   .je-activity-row { padding: 16px 10px; }
 }
 @media (max-width: 600px) {
-  .je-activity-feed { padding: 14px 0px 32px; }
-  .je-activity-feed .je-page-topbar { padding: 0 8px; }
+  .je-activity-feed { padding: 12px 3.3vw 32px; }
   .je-activity-section { margin-bottom: 22px; }
   .je-activity-section-header { font-size: 17px; padding: 0 2px 8px; }
   .je-activity-row { padding: 10px 2px; gap: 10px; }
@@ -213,16 +215,22 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         if (!hasPrimaryImage) {
             const icon = document.createElement('div');
             icon.className = 'je-activity-icon je-activity-avatar-icon';
-            icon.innerHTML = '<i class="material-icons">person</i>';
+            icon.innerHTML = '<i class="material-icons" aria-hidden="true">person</i>';
             return icon;
         }
         const avatar = document.createElement('img');
         avatar.className = 'je-activity-avatar';
         avatar.alt = '';
-        avatar.src = ApiClient().getUrl(`Users/${userId}/Images/Primary`) + '?height=72&quality=80';
+        avatar.decoding = 'async';
+        avatar.src = ApiClient().getUrl('UserImage', { userId });
         avatar.onerror = () => { avatar.replaceWith(buildAvatarElement(userId, false)); };
         return avatar;
     }
+
+    /** Whose row it is. The server knows no name for an account that is deleted. */
+    const userNameOf = (entry: Entry) => entry.UserName || translate('reviews_user', 'User');
+    // Deleted accounts have no name: their rows all say the same, so the picker has one entry for them together.
+    const personOf = (entry: Entry) => entry.UserName ? entry.UserId : 'deleted';
 
     /** Reviews section row: Reviewed (rating + snippet) or Favorited. */
     function renderRow(entry: Entry) {
@@ -238,7 +246,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         line.className = 'je-activity-line';
         const verbText = JE.t(VERB_KEY[entry.ActivityType] || '') || entry.ActivityType.toLowerCase();
         line.innerHTML = `<span class="je-activity-user"></span> ${verbText} <a href="#" class="je-activity-item-name"></a>`;
-        line.querySelector('.je-activity-user')!.textContent = entry.UserName;
+        line.querySelector('.je-activity-user')!.textContent = userNameOf(entry);
         const nameLink = line.querySelector('.je-activity-item-name')!;
         nameLink.textContent = getItemDisplayName(entry.Item);
         nameLink.addEventListener('click', (e) => { e.preventDefault(); navigateToItem(entry.Item.Id); });
@@ -288,7 +296,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         const verbFallback = entry.Completed ? 'completed watching' : 'watched';
         const verbText = JE.t(verbKey) || verbFallback;
         line.innerHTML = `<span class="je-activity-user"></span> ${verbText} <a href="#" class="je-activity-item-name"></a>`;
-        line.querySelector('.je-activity-user')!.textContent = entry.UserName;
+        line.querySelector('.je-activity-user')!.textContent = userNameOf(entry);
         const nameLink = line.querySelector('.je-activity-item-name')!;
         nameLink.textContent = getItemDisplayName(entry.Item);
         nameLink.addEventListener('click', (e) => { e.preventDefault(); navigateToItem(entry.Item.Id); });
@@ -341,16 +349,35 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
             thumb.className = `je-activity-thumb ${imageType === 'Thumb' ? 'je-thumb-landscape' : 'je-thumb-portrait'}`;
             thumb.src = ApiClient().getImageUrl(posterId, { type: imageType || 'Primary', width: imageType === 'Thumb' ? 120 : 56, quality: 80 });
             thumb.alt = '';
+            thumb.decoding = 'async';
             thumb.addEventListener('click', () => { navigateToItem(item.Id); });
             return thumb;
         }
         const icon = document.createElement('div');
         icon.className = `je-activity-icon je-activity-${activityType.toLowerCase()}`;
         icon.style.cursor = 'pointer';
-        icon.innerHTML = `<i class="material-icons">${VERB_ICON[activityType] || 'play_circle'}</i>`;
+        icon.innerHTML = `<i class="material-icons" aria-hidden="true">${VERB_ICON[activityType] || 'play_circle'}</i>`;
         icon.addEventListener('click', () => { navigateToItem(item.Id); });
         return icon;
     }
+
+    /** The age of a drawn row, which grows while the entry stays the same. */
+    const touchTime = (row: HTMLElement, entry: Entry): void => { setText(row.querySelector('.je-activity-time'), relativeTime(entry.Timestamp)); };
+    const reviewPainter: RowPainter<Entry> = { make: renderRow, touch: touchTime };
+    const watchPainter: RowPainter<Entry> = { make: renderWatchRow, touch: touchTime };
+
+    /** How far a live stream is: the only parts of its row that change while it plays. */
+    function touchSessionRow(row: HTMLElement, session: Stream) {
+        setText(row.querySelector('.je-activity-meta'), streamMeta(session, translate));
+        const fill = row.querySelector<HTMLElement>('.je-activity-progress-fill');
+        const width = streamProgress(session);
+        if (fill && fill.style.width !== width) fill.style.width = width;
+    }
+    const streamProgress = (session: Stream): string =>
+        // As the browser writes it back ("25%", not "25.0%"), so a paused stream's bar compares equal.
+        `${Number(Math.min(100, ((session.PlayState.PositionTicks || 0) / (session.NowPlayingItem.RunTimeTicks || 1)) * 100).toFixed(1))}%`;
+    /** Everything a live stream's row shows except how far it is (touchSessionRow). */
+    const streamKey = (session: Stream): string => JSON.stringify({ ...session, PlayState: { ...session.PlayState, PositionTicks: null } });
 
     /** Active Streams section row -- live now-playing session. */
     function renderSessionRow(session: Stream) {
@@ -377,26 +404,22 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         nameLink.addEventListener('click', (e) => { e.preventDefault(); navigateToItem(item.Id); });
         body.appendChild(line);
 
-        const dur = item.RunTimeTicks || 0;
-        const pos = ps.PositionTicks || 0;
-
         // How it is playing, on what, and how long is left (upstream c930a60b).
         const meta = document.createElement('div');
         meta.className = 'je-activity-meta';
-        meta.textContent = streamMeta(session, translate);
         body.appendChild(meta);
 
-        if (dur > 0) {
+        if (item.RunTimeTicks) {
             const bar = document.createElement('div');
             bar.className = 'je-activity-progress';
             const fill = document.createElement('div');
             fill.className = 'je-activity-progress-fill';
-            fill.style.width = `${Math.min(100, (pos / dur) * 100).toFixed(1)}%`;
             bar.appendChild(fill);
             body.appendChild(bar);
         }
 
         row.appendChild(body);
+        touchSessionRow(row, session);
 
         // Prefer a Thumb image (own, then inherited from season/series) since
         // it matches the landscape row layout; fall back to the series
@@ -417,13 +440,14 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
             thumb.className = `je-activity-thumb ${posterType === 'Thumb' ? 'je-thumb-landscape' : 'je-thumb-portrait'}`;
             thumb.src = ApiClient().getImageUrl(posterId, { type: posterType || 'Primary', tag: posterTag, width: posterType === 'Thumb' ? 120 : 56, quality: 80 });
             thumb.alt = '';
+            thumb.decoding = 'async';
             thumb.addEventListener('click', () => { navigateToItem(item.Id); });
             row.appendChild(thumb);
         } else {
             const icon = document.createElement('div');
             icon.className = 'je-activity-icon je-activity-watched';
             icon.style.cursor = 'pointer';
-            icon.innerHTML = `<i class="material-icons">${ps.IsPaused ? 'pause_circle' : 'play_circle'}</i>`;
+            icon.innerHTML = `<i class="material-icons" aria-hidden="true">${ps.IsPaused ? 'pause_circle' : 'play_circle'}</i>`;
             icon.addEventListener('click', () => { navigateToItem(item.Id); });
             row.appendChild(icon);
         }
@@ -438,7 +462,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
 
         const header = document.createElement('div');
         header.className = 'je-activity-section-header';
-        header.innerHTML = `<i class="material-icons">${icon}</i><span></span>`;
+        header.innerHTML = `<i class="material-icons" aria-hidden="true">${icon}</i><span></span>`;
         header.querySelector('span')!.textContent = title;
         section.appendChild(header);
 
@@ -451,56 +475,42 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         return { section, body };
     }
 
-    /** Replaces a section body with one row per item, or the empty message. */
-    function fillRows<T>(body: HTMLElement, items: T[], rowFn: (item: T) => HTMLElement, emptyText: string) {
-        body.textContent = '';
-        if (!items || items.length === 0) {
-            body.innerHTML = emptyStateHtml(emptyText);
-            return;
-        }
-        for (const item of items) body.appendChild(rowFn(item));
+    // What the page shows, asked for when the user is about to open it.
+    const readFeedNow = () => JE.core.api.plugin(`/activity?limit=${FEED_LIMIT}`, { skipCache: true });
+    const readStreamsNow = () => JE.core.api.plugin('/active-streams/sessions', { skipCache: true });
+    const lease = () => currentLease(JE.session, getApi);
+    const feedAhead = headStart(lease, readFeedNow);
+    const streamsAhead = headStart(lease, readStreamsNow);
+    const showsStreams = () => !!(JE.pluginConfig?.ActiveStreamsEnabled && JE.pluginConfig.ActivityFeedShowActiveStreams);
+    const showsFeed = () => !!(JE.pluginConfig?.ActivityFeedShowWatched || JE.pluginConfig?.ActivityFeedShowFavorited || JE.pluginConfig?.ActivityFeedShowReviewed);
+    function prepare() {
+        if (showsFeed()) feedAhead.start();
+        if (showsStreams()) streamsAhead.start();
     }
 
     let activeStreamsPollTimer: ReturnType<typeof setInterval> | null = null;
+    /** Changes whenever the page is shown or left: answers asked for before then draw nothing. */
     let pollGeneration = 0;
     let streamsRequest = 0;
-    let activeContainer: HTMLElement | undefined;
-    let activeIdentity: () => boolean = () => true;
+    /** The mounted page. `enter`: it is shown again; `current`: it still is; `streams`: reads its active streams, if it shows any. */
+    interface MountedPage { container: HTMLElement; chosen(): { user: string; type: string }; enter(): void; current(): boolean; load(): Promise<unknown>; streams(): (() => void) | undefined }
+    let mounted: MountedPage | undefined;
     let removeRouteListener: (() => void) | undefined;
-    let disconnectObserver: MutationObserver | undefined;
     ctx.own.activityPage?.stopPolling();
-    JE.session?.onUserChange('activity-page',stopActiveStreamsPolling);
+    JE.session?.onUserChange('activity-page', unmount);
+    /** The page is no longer on screen: nothing polls or draws until it is shown again. What it drew stays. */
     function stopActiveStreamsPolling() {
-        // Invalidate pending initial loads too: they must not restart a poller
-        // after the user leaves this tab or a newer render replaces it.
         pollGeneration++;
-        activeContainer?.replaceChildren();activeContainer=undefined;
         removeRouteListener?.();removeRouteListener=undefined;
-        disconnectObserver?.disconnect();disconnectObserver=undefined;
         if (activeStreamsPollTimer) {
             clearInterval(activeStreamsPollTimer);
             activeStreamsPollTimer = null;
         }
     }
-
-    async function refreshActiveStreams(section: HTMLElement, body: HTMLElement, generation: number) {
-        const request=++streamsRequest;
-        try {
-            const sessions = readSessions(await JE.core.api.plugin('/active-streams/sessions',{skipCache:true}));
-            if (generation !== pollGeneration || request!==streamsRequest || !section.isConnected || !activeIdentity()) return;
-            const active = (sessions || []).filter(s => s.NowPlayingItem);
-            fillRows(body, active, renderSessionRow, JE.t('active_streams_none') || 'No Active Streams');
-        } catch (e) {
-            if (generation !== pollGeneration || request!==streamsRequest || !section.isConnected || !activeIdentity()) return;
-            if(!record(e) || (e.status!==403 && e.status!==404 && e.status!==401)) {
-              body.innerHTML=errorStateHtml(translate("activity_error","Failed to load recent activity."));return;
-            }
-            // Feature disabled or this viewer isn't allowed to see it -- drop
-            // the whole section rather than show an error for something that
-            // isn't actually broken.
-            if(activeStreamsPollTimer){clearInterval(activeStreamsPollTimer);activeStreamsPollTimer=null;}
-            section.remove();
-        }
+    /** Ends the page and empties it: another host takes over, or another user signed in. */
+    function unmount() {
+        stopActiveStreamsPolling();
+        mounted?.container.replaceChildren();mounted=undefined;
     }
 
     /**
@@ -508,6 +518,8 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
      * Custom Tabs panel, or the Plugin Pages standalone page's container --
      * all equally valid mount points, this doesn't care which).
      * @param {HTMLElement} host
+     * @param again Shown by watchTabPage, which also says when it is left; true when the host still holds what an
+     *   earlier visit drew. Without it leaving the address it was opened at ends the page and empties it.
      */
     // The header adds jeTab=activity to an existing numeric native-tab URL.
     // This selects the same mounted feed; other route/tab changes still retire it.
@@ -526,34 +538,55 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         return path + '?' + params.toString();
     }
 
-    async function renderForCustomTab(host: HTMLElement) {
+    async function renderForCustomTab(host: HTMLElement, again?: boolean) {
         applyThemeVars();
-        stopActiveStreamsPolling();
-        const generation = pollGeneration;
-        activeIdentity=currentLease(JE.session,getApi);
-        const identity=activeIdentity;
+        let page = again && mounted?.container.parentElement === host ? mounted : undefined;
+        if (page) { stopActiveStreamsPolling(); page.enter(); } else page = mounted = mount(host, again);
+        const visit = pollGeneration;
+        await page.load();
+        // Left meanwhile. Opened again, the page is current, but polling is for that visit to start.
+        const refreshStreams = visit === pollGeneration && page.current() ? page.streams() : undefined;
+        if (refreshStreams) activeStreamsPollTimer = setInterval(() => { if (document.visibilityState !== 'hidden') refreshStreams(); }, ACTIVE_STREAMS_POLL_MS);
+    }
+
+    function mount(host: HTMLElement, again: boolean | undefined): MountedPage {
+        // Drawn anew over itself (another section, other words): the person and type chosen stay.
+        const chosen = mounted?.chosen();
+        unmount();
+        let generation = pollGeneration;
+        const identity = currentLease(JE.session, getApi);
         host.textContent = '';
         const container = document.createElement('div');
         container.className = 'je-activity-feed';
         host.appendChild(container);
-        activeContainer=container;
-        const route=activityRoute(window.location.hash);
-        const onRoute=()=>{if(activityRoute(window.location.hash)!==route && generation===pollGeneration)stopActiveStreamsPolling();};
-        window.addEventListener("hashchange",onRoute);removeRouteListener=()=>window.removeEventListener("hashchange",onRoute);
-        const current=()=>activityRoute(window.location.hash)===route && generation===pollGeneration && container.isConnected && identity();
-        disconnectObserver=new MutationObserver(()=>{if(!container.isConnected && generation===pollGeneration)stopActiveStreamsPolling();});
-        disconnectObserver.observe(document.body,{childList:true,subtree:true});
+        if (again === undefined) {
+            const route = activityRoute(window.location.hash);
+            const onRoute = () => { if (activityRoute(window.location.hash) !== route && generation === pollGeneration) unmount(); };
+            window.addEventListener('hashchange', onRoute);
+            removeRouteListener = () => window.removeEventListener('hashchange', onRoute);
+        }
+        const current = () => generation === pollGeneration && container.isConnected && identity();
 
         const config = JE.pluginConfig || {};
 
-        // Top bar: title + manual refresh (re-fetches every section in place, no full page reload). The refresh
-        // button's busy state is the shared header's (upstream c930a60b).
-        const header = pageHeader({
-            title: translate('activity_title', 'Activity'),
-            refreshLabel: translate('common_refresh', 'Refresh'),
-            onRefresh: () => loadAll(),
-        });
-        container.appendChild(header.el);
+        // Reads every section again in place (no full page reload).
+        const refresh = refreshButton(translate('common_refresh', 'Refresh'), () => loadAll());
+        const notUpdated = notUpdatedLine();
+        container.appendChild(notUpdated.line);
+        /** What could not be read again: said once for the page. */
+        const away = new Set<'feed' | 'streams'>();
+        const saidAt: { feed?: number; streams?: number } = {};
+        function sayAway(): void {
+            notUpdated.say(away.size ? translate('activity_error', 'Failed to load recent activity.') : null);
+        }
+        function answered(part: 'feed' | 'streams'): void { saidAt[part] = Date.now(); if (away.delete(part)) sayAway(); }
+        /** Whether what a part shows stays although it could not be read again. */
+        function stays(part: 'feed' | 'streams', error: unknown): boolean {
+            const stay = outlasts(JE.live?.kept, error, saidAt[part] ?? 0);
+            if (stay) away.add(part); else { away.delete(part); saidAt[part] = 0; }
+            sayAway();
+            return stay;
+        }
         // Beside the refresh button: upstream's user picker, shown only when more than one person appears in the
         // feed, and this tree's activity type filter.
         const userSelect = document.createElement('select');
@@ -562,11 +595,10 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         userSelect.setAttribute('aria-label', translate('activity_all_users', 'All users'));
         const filters=document.createElement('select');filters.className='je-activity-type-filter';filters.setAttribute('aria-label',translate('activity_filter','Activity type'));
         for(const [value,label] of [['',translate('activity_filter_all','All activity')],['Watched',translate('activity_section_watch_history','Watch history')],['Reviewed',translate('panel_settings_spoiler_guard_override_reviews','Reviews')],['Favorited',translate('activity_filter_favorites','Favorites')]]) {const option=document.createElement('option');option.value=value||'';option.textContent=label||'';filters.append(option);}
-        const actions = document.createElement('div');
-        actions.className = 'je-activity-actions';
-        actions.append(userSelect, filters, header.refreshBtn);
-        header.el.appendChild(actions);
-        let userFilter = '';
+        container.prepend(pageHeader({ title: translate('activity_title', 'Activity'), icon: 'history' }, userSelect, filters, refresh));
+        let userFilter = chosen?.user ?? '';
+        const shows: Record<string, unknown> = { Watched: config.ActivityFeedShowWatched, Reviewed: config.ActivityFeedShowReviewed, Favorited: config.ActivityFeedShowFavorited };
+        if (chosen && shows[chosen.type]) filters.value = chosen.type;
         let feed: Entry[]=[];let feedRequest=0;let feedError=false;
 
 
@@ -574,7 +606,7 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         // toggle is on -- an empty section with a heading and nothing under
         // it is worse than no section at all.
         let activeSection: ReturnType<typeof renderSection> | null = null;
-        if (config.ActiveStreamsEnabled && config.ActivityFeedShowActiveStreams) {
+        if (showsStreams()) {
             activeSection = renderSection(
                 container, JE.t('activity_section_active_streams') || 'Active Streams', 'cast');
         }
@@ -591,13 +623,17 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         }
 
         const emptyText = translate('activity_empty', 'No recent activity yet.');
-        const watchRows = watch ? pagedSection<Entry>(watch.body, renderWatchRow) : null;
-        const reviewRows = reviews ? pagedSection<Entry>(reviews.body, renderRow) : null;
+        const watchRows = watch ? pagedSection<Entry>(watch.body, watchPainter) : null;
+        const reviewRows = reviews ? pagedSection<Entry>(reviews.body, reviewPainter) : null;
 
         /** Fills the user picker from the feed; hides it when there is nobody to choose between. */
+        let listedUsers = '';
         function syncUserFilter() {
             const users = new Map<string, string>();
-            for (const entry of feed) if (!users.has(entry.UserId)) users.set(entry.UserId, entry.UserName);
+            for (const entry of feed) if (!users.has(personOf(entry))) users.set(personOf(entry), userNameOf(entry));
+            const listed = JSON.stringify([...users].sort());
+            if (listed === listedUsers) return;
+            listedUsers = listed;
             if (userFilter && !users.has(userFilter)) userFilter = '';
             userSelect.textContent = '';
             userSelect.appendChild(new Option(translate('activity_all_users', 'All users'), ''));
@@ -609,42 +645,82 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
         /** Repaints the history and review sections from the loaded feed for the chosen user and type. */
         function paintFeed() {
           const selected=filters.value;
-          const mine=feed.filter(i=>!userFilter || i.UserId===userFilter);
-          if(watch && watchRows){watch.section.hidden=!!selected && selected!=='Watched';watchRows.items=mine.filter(i=>i.ActivityType==='Watched');paintSection(watchRows,emptyText,translate);}
-          if(reviews && reviewRows){reviews.section.hidden=selected==='Watched';reviewRows.items=mine.filter(i=>(i.ActivityType==='Reviewed'||i.ActivityType==='Favorited')&&(!selected||i.ActivityType===selected)).sort((a,b)=>b.Timestamp-a.Timestamp);paintSection(reviewRows,emptyText,translate);}
+          const mine=feed.filter(i=>!userFilter || personOf(i)===userFilter);
+          let room=window.innerHeight;
+          if(watch && watchRows){watch.section.hidden=!!selected && selected!=='Watched';watchRows.items=mine.filter(i=>i.ActivityType==='Watched');const left=paintSection(watchRows,emptyText,translate,room);if(!watch.section.hidden)room=left;}
+          if(reviews && reviewRows){reviews.section.hidden=selected==='Watched';reviewRows.items=mine.filter(i=>(i.ActivityType==='Reviewed'||i.ActivityType==='Favorited')&&(!selected||i.ActivityType===selected)).sort((a,b)=>b.Timestamp-a.Timestamp);paintSection(reviewRows,emptyText,translate,room);}
         }
         /** A filter change starts each section from its first page again. A failed load keeps its error. */
         function repaintFromStart() {
           if(!current() || feedError)return;
-          if(watchRows)watchRows.shown=PAGE_SIZE;
-          if(reviewRows)reviewRows.shown=PAGE_SIZE;
+          if(watchRows)fromStart(watchRows);
+          if(reviewRows)fromStart(reviewRows);
           paintFeed();
         }
         userSelect.addEventListener('change',()=>{userFilter=userSelect.value;repaintFromStart();});
         filters.onchange=repaintFromStart;
-        async function loadAll() {
+        let streamRows: DrawnRows = new Map();
+        /** What stands in place of the streams, as their only row: the next poll that says the same touches nothing. */
+        const notice = (html: string): KeyedRow => ({ key: html, make: () => {
+            const row = document.createElement('div');
+            row.innerHTML = html;
+            return row;
+        } });
+        async function refreshActiveStreams(section: HTMLElement, body: HTMLElement, read = readStreamsNow) {
+            const request = ++streamsRequest;
+            const obsolete = () => !current() || request !== streamsRequest;
+            try {
+                const active = readSessions(await read()).filter(s => s.NowPlayingItem);
+                if (obsolete()) return;
+                answered('streams');
+                if (!section.isConnected) notUpdated.line.after(section);
+                streamRows = drawRows(body, active.length ? active.map(stream => ({
+                    key: streamKey(stream), make: () => renderSessionRow(stream), touch: row => { touchSessionRow(row, stream); },
+                })) : [notice(emptyStateHtml(JE.t('active_streams_none') || 'No Active Streams'))], streamRows);
+            } catch (e) {
+                if (obsolete() || stays('streams', e)) return;
+                if (!record(e) || (e.status !== 403 && e.status !== 404 && e.status !== 401)) {
+                    streamRows = drawRows(body, [notice(errorStateHtml(translate('activity_error', 'Failed to load recent activity.')))], streamRows);
+                    return;
+                }
+                // Feature disabled or this viewer isn't allowed to see it -- drop
+                // the whole section rather than show an error for something that
+                // isn't actually broken. The next visit asks again.
+                if (activeStreamsPollTimer) { clearInterval(activeStreamsPollTimer); activeStreamsPollTimer = null; }
+                section.remove();
+            }
+        }
+        /** `opening`: the page is being shown, so what was asked for ahead of time will do. */
+        async function loadAll(opening = false) {
             if(!current())return false;
             const request=++feedRequest;let succeeded=true;
             const tasks = [];
-            if (activeSection) {
-                tasks.push(refreshActiveStreams(activeSection.section, activeSection.body, generation));
+            if (activeSection && (opening || activeSection.section.isConnected)) {
+                tasks.push(refreshActiveStreams(activeSection.section, activeSection.body, opening ? streamsAhead.take : readStreamsNow));
             }
 
             if (watch || reviews) {
                 tasks.push((async () => {
                     try {
-                        const data = await JE.core.api.plugin(`/activity?limit=${FEED_LIMIT}`,{skipCache:true});
+                        const data = await (opening ? feedAhead.take() : readFeedNow());
                         const items = readFeed(data);
 
                         if(!current() || request!==feedRequest)return;
+                        answered('feed');
                         feedError=false;feed=items;syncUserFilter();paintFeed();
                     } catch (e) {
                         if(!current() || request!==feedRequest)return;
-                        succeeded=false;feedError=true;
+                        succeeded=false;
                         console.warn(`${LOG} Failed to load activity feed`, e);
-                        const errorHtml = errorStateHtml(translate('activity_error', 'Failed to load recent activity.'));
-                        if (watch) watch.body.innerHTML = errorHtml;
-                        if (reviews) reviews.body.innerHTML = errorHtml;
+                        if(stays('feed', e))return;
+                        feedError=true;
+                        if(feed.length){feed=[];syncUserFilter();}
+                        const errorHtml = errorStateHtml(translate('activity_error', 'Failed to load recent activity.'), translate('discovery_retry', 'Try again'));
+                        for (const section of [watch, reviews]) {
+                            if (!section) continue;
+                            section.body.innerHTML = errorHtml;
+                            section.body.querySelector('button')?.addEventListener('click', () => refresh.click());
+                        }
                     }
                 })());
             }
@@ -653,23 +729,22 @@ import { FEED_LIMIT, PAGE_SIZE, addExpander, pagedSection, paintSection, streamM
             return succeeded && current() && request===feedRequest;
         }
 
-        await loadAll();
-
-        if (!current()) return;
-        if (activeSection?.section.isConnected) {
-            activeStreamsPollTimer = setInterval(() => {
-                if (generation !== pollGeneration) return;
-                if (!container.isConnected || !identity()) { stopActiveStreamsPolling(); return; }
-                if (document.visibilityState === 'hidden') return;
-                if (activeSection) refreshActiveStreams(activeSection.section, activeSection.body, generation);
-            }, ACTIVE_STREAMS_POLL_MS);
-        }
+        return { container, current, chosen: () => ({ user: userFilter, type: filters.value }), load: () => loadAll(true), enter() { generation = pollGeneration; }, streams() {
+            const shown = activeSection;
+            if (!shown?.section.isConnected) return undefined;
+            return () => {
+                if (current()) void refreshActiveStreams(shown.section, shown.body);
+                else stopActiveStreamsPolling();
+            };
+        } };
     }
 
     ctx.own.activityPage = {
         injectStyles,
+        prepare,
         renderForCustomTab,
-        stopPolling: stopActiveStreamsPolling
+        pause: stopActiveStreamsPolling,
+        stopPolling: unmount
     };
 
 })();

@@ -60,4 +60,49 @@ public class PosterEpisodeSelectorTests
     {
         foreach(var episodes in new BaseItem[][]{[],[Episode(1),Episode(0,MediaStreamType.Subtitle)]}){var offsets=new List<int>();Assert.Null(TagEpisodeSelector.GetFirstEpisode(Library(episodes,offsets).Object,new Series()));}
     }
+
+    /// <summary>
+    /// The first episode of a series or season costs one read of two rows by the series' own key; the walk by ancestor,
+    /// which reads the library's whole ancestor table, is left for a first episode that key does not settle.
+    /// </summary>
+    [Theory]
+    [InlineData("settled", 0)]
+    [InlineData("no streams", 1)]
+    [InlineData("another copy of the series", 1)]
+    [InlineData("a version that ranks equal", 1)]
+    [InlineData("no key", 1)]
+    public void The_first_episode_is_read_by_the_series_key_and_the_library_is_walked_only_when_that_does_not_settle_it(string first, int walks)
+    {
+        var user = new User("test", "default", "default") { Id = Guid.NewGuid() };
+        var series = new Series { Id = Guid.NewGuid(), PresentationUniqueKey = first == "no key" ? null : "show-key" };
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = series.Id, SeriesPresentationUniqueKey = series.PresentationUniqueKey, IndexNumber = 2 };
+        foreach (var container in new BaseItem[] { series, season })
+        {
+            StreamEpisode Make(string name, params MediaStreamType[] streams)
+            {
+                var episode = Episode(2, streams);
+                (episode.SeriesId, episode.SeasonId, episode.SortName, episode.PremiereDate) = (series.Id, season.Id, name, new DateTime(2020, 1, 1));
+                return episode;
+            }
+
+            var walked = Make("walked", MediaStreamType.Audio);
+            var keyed = Make("a", first == "no streams" ? [] : [MediaStreamType.Audio]);
+            if (first == "another copy of the series") keyed.SeriesId = keyed.SeasonId = Guid.NewGuid();
+            var next = Make(first == "a version that ranks equal" ? "a" : "b", MediaStreamType.Audio);
+            var queries = new List<InternalItemsQuery>();
+            var library = new Mock<ILibraryManager>();
+            library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => { queries.Add(q); return q.ParentId == Guid.Empty ? [keyed, next] : [walked]; });
+
+            Assert.Same(walks == 0 ? keyed : walked, TagEpisodeSelector.GetFirstEpisode(library.Object, container, user));
+
+            Assert.Equal(walks, queries.Count(q => q.ParentId != Guid.Empty));
+            Assert.All(queries, q => Assert.Same(user, q.User));
+            foreach (var q in queries.Where(q => q.ParentId == Guid.Empty))
+            {
+                Assert.Equal("show-key", q.SeriesPresentationUniqueKey);
+                Assert.Equal(2, q.Limit);
+                Assert.Equal((container == season ? 2 : null, container == season ? null : 0), (q.ParentIndexNumber, q.ParentIndexNumberNotEquals));
+            }
+        }
+    }
 }

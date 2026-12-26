@@ -1,3 +1,4 @@
+import type { Info } from './item-answers';
 /** Existing bookmark.json records are patched, never reconstructed on ordinary saves. */
 export interface Details {
  itemId: string; tmdbId?: string | null | undefined; tvdbId?: string | null | undefined;
@@ -23,22 +24,27 @@ export interface Item {
 }
 export interface BookmarkApi {
  add(timestamp: number, label?: string): Promise<IdentifiedBookmark | null>;
- update(id: string, updates: Partial<Bookmark>): Promise<boolean>;
+ update(id: string, updates: Partial<Bookmark>): Promise<boolean | null>;
  delete(id: string): Promise<boolean | null>; deleteAll(): Promise<boolean>;
- findForItem(itemId: string, tmdbId?: string | null, tvdbId?: string | null, seasonNumber?: number | null, episodeNumber?: number | null): { bookmarks: IdentifiedBookmark[]; exactMatches: IdentifiedBookmark[]; providerMatches: IdentifiedBookmark[]; hasIdMismatch: boolean };
+ findForItem(itemId: string, tmdbId?: string | null, tvdbId?: string | null, seasonNumber?: number | null, episodeNumber?: number | null, mediaType?: string | null): { bookmarks: IdentifiedBookmark[]; exactMatches: IdentifiedBookmark[]; providerMatches: IdentifiedBookmark[]; hasIdMismatch: boolean };
  showModal(mode?: string, bookmark?: IdentifiedBookmark | null): Promise<void>;
- updateMarkers(): Promise<void>; formatTimestamp(seconds: number): string;
- syncBookmarks(old: IdentifiedBookmark[], details: Details, offset?: number, options?: { replaceOriginals?: boolean }): Promise<IdentifiedBookmark[]>;
- cleanupOrphaned(): Promise<{cleaned: number; errors: number}>; backfillEpisodeMetadata(): Promise<void>;
+ updateMarkers(): Promise<boolean>; formatTimestamp(seconds: number): string;
+ syncBookmarks(old: IdentifiedBookmark[], details: Details, offset?: number, options?: { replaceOriginals?: boolean; complete?: () => Promise<Details>; failure?: string }): Promise<IdentifiedBookmark[]>;
+ cleanupOrphaned(): Promise<{cleaned: number; errors: number; told?: true}>; backfillEpisodeMetadata(): Promise<void>;
  itemDetails(itemId: string): Promise<Details | null>;
  adjustOffsets(bookmarks: IdentifiedBookmark[], offset: number): Promise<number>;
 }
 export interface Library {
- renderIfSectionExists(): void; hookViewEvents(): void; renderBookmarksLibrary(container: HTMLElement): Promise<void>;
- renderBookmarkItems(container: HTMLElement, groups: Record<string, Group>, tab: string): Promise<void>;
- formatTimestamp(seconds: number): string; parseTimestampInput(value: unknown): number | null;
- findAndOfferReplacement(group: Group, button: HTMLButtonElement): Promise<void>;
- showOffsetAdjustmentModal(group: Group): void; showDuplicatesSyncModal(bookmarks: BookmarkMap): void;
- isPluginPagesActive(): boolean; showPage(): void; injectNavigation(): void; setupNavigationWatcher(): void;
- handleNavigation(): void; interceptNavigation(event: Event): void; handleViewShow(event: Event): void; handleNavClick(event: Event): void;
+ renderIfSectionExists(matches?: NodeListOf<Element>): void; hookViewEvents(): void;
+ /** Draws what is on screen anew, now or when it is next shown. */
+ redraw(): void;
+ /** The library is switched off: its dialogs close and nothing of it is left on the page. */
+ clear(): void; renderBookmarksLibrary(container: HTMLElement): Promise<void>;
+ renderBookmarkItems(container: HTMLElement, groups: Record<string, Group>, tab: string, options?: {query?: string; again?: boolean}): Promise<void>;
+ /** What Jellyfin said about an item that was on screen, while that may still be used. */
+ knownItem(itemId: string): Info | undefined;
+ findAndOfferReplacement(group: Group): void;
+ showOffsetAdjustmentModal(group: Group): void; showDuplicatesSyncModal(bookmarks: BookmarkMap): Promise<void>;
+ showPage(): void; hidePage(): void;
+ handleNavigation(): void; handleViewShow(event: Event): void; handleNavClick(event: Event): void;
 }

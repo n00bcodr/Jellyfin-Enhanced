@@ -1,6 +1,41 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/shared/standalone-page.ts
+  var BEHIND = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-behind");
+  var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  function shownView(...own) {
+    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
+    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+  }
+  function viewBehind(page, covered) {
+    const behind = covered[BEHIND] ?? covered;
+    if (behind === covered) {
+      const heading = pageHeading();
+      behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
+    }
+    return page[BEHIND] = behind;
+  }
+  function restoreView(previous, closing, detail) {
+    previous.classList.remove("hide");
+    const saved = previous[TITLE];
+    if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
+      window.LibraryMenu?.setTitle(saved);
+    }
+    previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, ...detail } }));
+  }
+  function retitle(view, title) {
+    const before = view?.getAttribute("data-title");
+    if (!view || !before || before === title) return;
+    view.setAttribute("data-title", title);
+    const heading = pageHeading();
+    if (!showsTitle(before, heading)) return;
+    document.title = title;
+    if (heading) heading.textContent = title;
+  }
+
   // client/src/host/context.ts
   function featureContext(feature, core, slots) {
     const shared = core.core?.featureContext;
@@ -53,6 +88,14 @@
   function isAbortError(error) {
     return isRecord(error) && error.name === "AbortError";
   }
+  function abortError(message = "Aborted") {
+    const error = new Error(message);
+    error.name = "AbortError";
+    return error;
+  }
+  function throwIfAborted(signal) {
+    if (signal?.aborted) throw abortError();
+  }
   var text = (value) => typeof value === "string" ? value : "";
   var dateOf = (item) => text(item.releaseDate) || text(item.firstAirDate);
   var ratingOf = (item) => Number(item.jeSortRating) || Number(item.voteAverage) || 0;
@@ -74,9 +117,18 @@
   function clampPages(totalPages) {
     return Math.min(Number(totalPages) || 1, TMDB_MAX_PAGE);
   }
+  function pageRange(start, count, total) {
+    const pages = [];
+    for (let page = start; page < start + count && page <= total; page++) pages.push(page);
+    return pages;
+  }
   function estimateYield(stats, cold, floor) {
     if (stats.fetched < 20) return cold;
     return Math.min(1, Math.max(floor, stats.rendered / stats.fetched));
+  }
+  var PLACES = 4;
+  function pagesAtOnce(feedCount) {
+    return Math.max(1, Math.floor(PLACES / feedCount));
   }
   var resultKey = (item) => `${String(item.mediaType)}-${String(item.id)}`;
   function unseenResults(results, shown) {
@@ -89,13 +141,47 @@
     });
   }
 
+  // client/src/features/seerr/discovery/first-page.ts
+  var newCursor = () => ({ page: 1, hasMore: true, total: Infinity });
+  function createOpening(correct) {
+    const waiting = [];
+    let isDrawn = false;
+    return {
+      corrected(answer) {
+        if (isDrawn) correct(answer);
+        else waiting.push(answer);
+      },
+      drawn() {
+        isDrawn = true;
+        waiting.splice(0).forEach(correct);
+      }
+    };
+  }
+
+  // client/src/features/seerr/discovery/reread.ts
+  var MAX_REREAD = 8;
+  async function rereadPages(cursor, read, signal) {
+    const answers = await Promise.all(pageRange(1, Math.min(MAX_REREAD, Math.max(1, cursor.page)), cursor.total).map(read));
+    throwIfAborted(signal);
+    const failed = answers.findIndex((answer) => answer.failed);
+    const pages = failed < 0 ? answers : answers.slice(0, failed);
+    Object.assign(cursor, newCursor(), { page: pages.length });
+    const last = pages[pages.length - 1];
+    if (last) cursor.total = clampPages(last.totalPages);
+    cursor.hasMore = cursor.page < cursor.total;
+    return pages.flatMap((page) => page.results);
+  }
+  function inShownOrder(shown, results) {
+    const now = new Map(results.map((item) => [resultKey(item), item]));
+    return [...[...shown.keys()].flatMap((key) => now.get(key) ?? []), ...unseenResults(results, shown)];
+  }
+
   // client/src/features/seerr/recommendations/stage.ts
   var LOG_PREFIX = "🪼 Jellyfin Enhanced: Recommendations:";
   var PAGE_ID = "je-recommendations-page";
   var CATEGORY_PAGE_ID = "je-recommendations-category-page";
   var SORT_MODULE = "recommendationsCategory";
   var FILTER_MODULE = "recommendations";
-  var OTHER_PAGE = `.mainAnimatedPage:not(.hide):not(#${PAGE_ID}):not(#${CATEGORY_PAGE_ID})`;
   function recommendationsHost() {
     const { JE } = discoveryHost();
     const own = discoveryContext(JE).own;
@@ -144,9 +230,17 @@
     }
     return taken;
   }
-  function mergeFeedResults(st, feeds, perFeed, active, interleave) {
+  function mergeFeedResults(st, feeds, perFeed, active, interleave, withRequests) {
     if (isMerged(st)) {
-      feeds.forEach((feed, index) => feed.buffer.push(...perFeed[index] ?? []));
+      const refresh = (feed) => {
+        if (feed.buffer.length && feed.bufferedFrom) feed.buffer.splice(0, feed.buffer.length, ...feed.bufferedFrom({ results: feed.buffer }).results);
+      };
+      feeds.forEach((feed, index) => {
+        refresh(feed);
+        feed.buffer.push(...perFeed[index] ?? []);
+        feed.bufferedFrom = withRequests;
+      });
+      for (const feed of active) if (!feeds.includes(feed)) refresh(feed);
       return takeInOrder(active, st.sort);
     }
     const [first = [], second] = perFeed;
@@ -190,14 +284,14 @@
         })),
         controller,
         yieldStats: { fetched: 0, rendered: 0 },
-        shown: /* @__PURE__ */ new Set()
+        shown: /* @__PURE__ */ new Map()
       };
     }
     function retire(st) {
       st.controller?.abort();
       filter().cleanupScrollObserver(st);
     }
-    const fetchPage = (st, feed, page) => part(P, "feedPage")(feed.path, feed.kind, page, st.controller ? { signal: st.controller.signal } : {}, feed.sort);
+    const fetchPage = (st, feed, page, onFresh) => part(P, "feedPage")(feed.path, feed.kind, page, { signal: st.controller?.signal, onFresh }, feed.sort);
     const keepOnPage = (st, results) => st.feeds.every((feed) => feed.kind) ? results : filter().keepByFilters(FILTER_MODULE, results);
     function uncheckable(st) {
       if (st.feeds.every((feed) => feed.kind) || !JE.discoveryFilters?.checkableOnLoaded) return false;
@@ -210,10 +304,11 @@
       return st.feeds.filter((feed) => !feed.mediaType || mode === MIXED || (mode === MOVIES ? feed.mediaType === "movie" : feed.mediaType === "tv"));
     }
     function prefetchCategoryPages(st, count) {
-      for (const feed of activeFeeds(st)) {
-        if (!feed.hasMore || feed.failing && st.feeds.length > 1) continue;
-        for (const page of nextPages(feed, count)) {
-          fetchPage(st, feed, page).catch(() => {
+      const ahead = activeFeeds(st).filter((feed) => feed.hasMore && !(feed.failing && st.feeds.length > 1)).map((feed) => ({ feed, pages: nextPages(feed, count) }));
+      for (let index = 0; index < count; index++) {
+        for (const { feed, pages } of ahead) {
+          const page = pages[index];
+          if (page !== void 0) fetchPage(st, feed, page).catch(() => {
           });
         }
       }
@@ -230,7 +325,7 @@
     function renderBatch(st, container, batch) {
       const results = unseenResults(batch, st.shown);
       const fragment = filter().createCardsFragment(keepOnPage(st, results), { cardClass: "portraitCard" });
-      for (const item of results) st.shown.add(resultKey(item));
+      for (const item of results) st.shown.set(resultKey(item), item);
       const rendered = fragment.childNodes.length;
       st.yieldStats.fetched += results.length;
       st.yieldStats.rendered += rendered;
@@ -301,10 +396,11 @@
         if (feeds.length === 0) return { pages: 0, rendered: 0 };
         const wantCards = JE.seamlessScroll?.cardsNeeded?.(container, hint, FEED_PAGE_SIZE) || FEED_PAGE_SIZE;
         const yieldRatio = estimateYield(st.yieldStats, CATEGORY_YIELD_COLD, CATEGORY_YIELD_FLOOR);
-        let count = Math.min(MAX_PAGES_PER_LOAD, Math.max(1, Math.ceil(wantCards / (FEED_PAGE_SIZE * feeds.length * yieldRatio))));
+        let count = Math.min(MAX_PAGES_PER_LOAD, pagesAtOnce(feeds.length), Math.max(1, Math.ceil(wantCards / (FEED_PAGE_SIZE * feeds.length * yieldRatio))));
         count = Math.min(count, Math.floor(pageBudget / feeds.length));
         if (count < 1) return { pages: 0, rendered: 0 };
         const plans = feeds.map((feed) => ({ feed, pages: nextPages(feed, feed.failing && st.feeds.length > 1 ? 1 : count) }));
+        const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
         const settled = await Promise.all(plans.map(({ feed, pages }) => Promise.allSettled(pages.map((page) => fetchPage(st, feed, page)))));
         if (isStale?.()) return { pages: 0, rendered: 0 };
         const perFeed = [];
@@ -320,13 +416,13 @@
               break;
             }
             feed.failing = false;
-            rows.push(...commitPage(feed, pages[position] ?? feed.page + 1, outcome.value));
+            rows.push(...commitPage(feed, pages[position] ?? feed.page + 1, withRequests ? withRequests(outcome.value) : outcome.value));
             committed++;
           }
           perFeed.push(rows);
         }
         if (failures.length > 0 && committed === 0) throw failures[0];
-        const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave));
+        const rendered = renderBatch(st, container, mergeFeedResults(st, feeds, perFeed, activeFeeds(st), interleave, withRequests));
         const pagesFetched = plans.reduce((total, plan) => total + plan.pages.length, 0);
         const remainingBudget = pageBudget === Infinity ? Infinity : Math.max(0, pageBudget - pagesFetched);
         const prefetch = rendered > 0 ? count : Math.min(count, Math.floor(remainingBudget / feeds.length));
@@ -353,18 +449,26 @@
         noteIfNothing(st, container);
         return;
       }
-      const settled = await Promise.allSettled(st.feeds.map((feed) => fetchPage(st, feed, 1)));
+      const opening = createOpening(({ results }) => {
+        if (isStale()) return;
+        filter().correctCards(container, results, { cardClass: "portraitCard" });
+        renderBatch(st, container, results);
+      });
+      const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
+      const onFresh = isMerged(st) ? void 0 : opening.corrected;
+      const settled = await Promise.allSettled(st.feeds.map((feed) => fetchPage(st, feed, 1, onFresh)));
       if (isStale()) return;
       const perFeed = st.feeds.map((feed, index) => {
         const outcome = settled[index];
-        if (outcome?.status === "fulfilled") return commitPage(feed, 1, outcome.value);
+        if (outcome?.status === "fulfilled") return commitPage(feed, 1, withRequests ? withRequests(outcome.value) : outcome.value);
         feed.page = 0;
         feed.hasMore = true;
         feed.failing = true;
         console.error(`${LOG_PREFIX} Failed to load category page 1; it will be retried`, outcome?.reason);
         return [];
       });
-      renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave));
+      renderBatch(st, container, mergeFeedResults(st, st.feeds, perFeed, activeFeeds(st), interleave, withRequests));
+      opening.drawn();
     }
     function armScroll(container) {
       const st = state().categoryState;
@@ -389,23 +493,21 @@
       page.setAttribute("data-type", "custom");
       page.innerHTML = PAGE_MARKUP;
       page.querySelector("#je-recommendations-category-back")?.addEventListener("click", () => {
-        const address = JE.discoveryAddress;
-        if (urlMode && isRecord(history.state) && history.state[BACK_KEY] === true) history.back();
-        else if (urlMode && address) {
-          address.go(address.addressWith(window.location.hash, null, address.current(FILTER_MODULE, null), false));
-          hideCategoryPage();
-        } else if (historyEntryActive) history.back();
+        if (historyEntryActive || urlMode && isRecord(history.state) && history.state[BACK_KEY] === true) history.back();
         else closeCategoryPage();
       });
       (document.querySelector(".mainAnimatedPages") ?? document.body).appendChild(page);
       return page;
     }
     function closeCategoryPage() {
+      const address = JE.discoveryAddress;
+      if (urlMode && address) address.go(address.addressWith(window.location.hash, null, address.current(FILTER_MODULE, null), false));
       const returnToPage = state().categoryReturnsToPage && part(P, "isPageHash")(window.location.hash);
       hideCategoryPage();
       if (returnToPage) part(P, "showPage")();
     }
     let historyEntryActive = false;
+    let focusBehind;
     let openCategory = null;
     let urlMode = false;
     let openTicket = 0;
@@ -435,6 +537,54 @@
       loadInitialCategoryPage(next, container, stale).then(() => {
         if (!stale()) armScroll(container);
       }).catch((error) => console.error(`${LOG_PREFIX} Failed to reload category`, error));
+    }
+    async function reread(category, container) {
+      const pageState = state();
+      const before = pageState.categoryState;
+      retire(before);
+      const next = pageState.categoryState = newCategoryState(category);
+      next.filtered = before.filtered;
+      const signal = next.controller?.signal ?? new AbortController().signal;
+      next.isLoading = true;
+      const withRequests = JE.jellyseerrAPI?.answerFromNow?.();
+      const perFeed = await Promise.all(next.feeds.map(async (feed, index) => {
+        const cursor = { ...newCursor(), page: before.feeds[index]?.page ?? 1 };
+        const rows = await rereadPages(cursor, (page) => fetchPage(next, feed, page).catch(() => ({ results: [], failed: true })), signal);
+        Object.assign(feed, { page: cursor.page, hasMore: cursor.hasMore, seen: rows.length, totalPages: Number.isFinite(cursor.total) ? cursor.total : 0 });
+        return rows;
+      })).catch(() => null);
+      next.isLoading = false;
+      if (!perFeed || pageState.categoryState !== next || !pageState.categoryPageVisible) return;
+      const current = withRequests ? perFeed.map((results) => withRequests({ results }).results) : perFeed;
+      const now = inShownOrder(before.shown, mergeFeedResults(next, next.feeds, current, activeFeeds(next), interleave, withRequests));
+      for (const item of now) next.shown.set(resultKey(item), item);
+      showAgain(next, container);
+      armScroll(container);
+    }
+    function showAgain(st, container) {
+      filter().correctCards(container, keepOnPage(st, [...st.shown.values()]), { cardClass: "portraitCard", whole: true });
+      ensureFilterControl(st, container);
+      noteIfNothing(st, container);
+    }
+    function renewCategory({ answers, words }) {
+      const container = document.getElementById("je-recommendations-category-container");
+      if (!openCategory || !container || !state().categoryPageVisible) return;
+      if (JE.pluginConfig?.JellyseerrEnabled === false) {
+        closeCategoryPage();
+        return;
+      }
+      const { key, category: before } = openCategory;
+      const category = part(P, "resolveCategory")(key) ?? before;
+      openCategory = { key, category };
+      const st = state().categoryState;
+      const otherFeeds = JSON.stringify(category.feeds) !== JSON.stringify(before.feeds);
+      if (otherFeeds || answers && isMerged(st) || st.shown.size === 0 && !uncheckable(st)) reload(container);
+      else if (answers && !uncheckable(st)) reread(category, container).catch((error) => console.error(`${LOG_PREFIX} Failed to follow the settings`, error));
+      else showAgain(st, container);
+      if (!otherFeeds && !words) return;
+      const title = document.getElementById("je-recommendations-category-title");
+      if (title) title.textContent = category.title;
+      showControls(key, category, container);
     }
     function showControls(categoryKey, category, container) {
       const st = state().categoryState;
@@ -488,7 +638,7 @@
       const genre = /^genre-(movie|tv)-\d+$/.exec(categoryKey)?.[1];
       if (found || genre !== "movie" && genre !== "tv") return found;
       const list = await part(P, "fetchGenreSlider")(genre);
-      if (!list.length) return null;
+      if (!list?.length) return null;
       if (genre === "movie") P.MOVIE_GENRES = list;
       else P.TV_GENRES = list;
       return part(P, "resolveCategory")(categoryKey);
@@ -521,11 +671,12 @@
       const category = await resolve(categoryKey);
       if (!category || ticket !== openTicket || pageOf() !== from) return;
       if (fromUrl && JE.discoveryAddress?.categoryOfHash(window.location.hash) !== categoryKey) return;
-      if (!JE.pluginConfig?.RecommendationsPageEnabled) return;
+      if (!JE.pluginConfig?.RecommendationsPageEnabled || JE.pluginConfig.JellyseerrEnabled === false) return;
       if (fromUrl) JE.discoveryAddress?.adopt(FILTER_MODULE, SORT_MODULE, { withSort: true });
       const pageState = state();
       const fromPage = pageState.pageVisible;
-      if (fromPage) part(P, "hidePage")();
+      if (!pageState.categoryPageVisible) focusBehind = !fromPage && JE.core?.ui?.isTvLayout?.() ? JE.core.ui.rememberFocus?.() : void 0;
+      if (fromPage) part(P, "hidePage")(true);
       retire(pageState.categoryState);
       pageState.categoryPageVisible = true;
       pageState.categoryReturnsToPage = fromPage || pageState.categoryReturnsToPage;
@@ -539,9 +690,9 @@
       title.textContent = category.title;
       showControls(categoryKey, category, container);
       markHistory(categoryKey, fromUrl);
-      const activePage = document.querySelector(`.mainAnimatedPage:not(.hide):not(#${CATEGORY_PAGE_ID})`);
+      const activePage = shownView(CATEGORY_PAGE_ID);
       if (activePage) {
-        pageState.categoryPreviousPage = activePage;
+        pageState.categoryPreviousPage = viewBehind(page, activePage);
         activePage.classList.add("hide");
         activePage.dispatchEvent(new CustomEvent("viewhide", { bubbles: true, detail: { type: "interior" } }));
       }
@@ -559,6 +710,8 @@
       const pageState = state();
       if (!pageState.categoryPageVisible) return;
       pageState.categoryPageVisible = false;
+      const toPage = pageState.categoryReturnsToPage && part(P, "isPageHash")(window.location.hash);
+      if (!toPage) P.dropRows?.();
       pageState.categoryReturnsToPage = false;
       releaseHistoryEntry();
       retire(pageState.categoryState);
@@ -574,13 +727,14 @@
       }
       const previous = pageState.categoryPreviousPage;
       pageState.categoryPreviousPage = null;
-      if (previous && !document.querySelector(OTHER_PAGE)) {
-        previous.classList.remove("hide");
-        previous.dispatchEvent(new CustomEvent("viewshow", { bubbles: true, detail: { type: "interior", isRestored: true, jeRestored: true } }));
+      if (previous && !shownView(PAGE_ID, CATEGORY_PAGE_ID)) {
+        restoreView(previous, page, { jeRestored: true });
+        focusBehind?.();
       }
+      focusBehind = void 0;
       openCategory = null;
       urlMode = false;
-      P.syncFilters?.();
+      if (!toPage) P.syncFilters?.();
     }
     const homeShowing = () => !!document.querySelector("#indexPage:not(.hide)");
     function openFromUrl(key) {
@@ -612,6 +766,20 @@
       openFromUrl(wanted);
       return true;
     }
+    JE.live?.feature({
+      name: "recommendations-content",
+      answers: true,
+      words: true,
+      config: ["JellyseerrEnabled", "JellyseerrExcludeLibraryItems", "JellyseerrExcludeBlocklistedItems"],
+      // The controls are made again for other words: not under a menu that hangs from them.
+      busy: (change) => change.words && !!document.querySelector('.je-reco-tools [aria-expanded="true"], #je-recommendations-category-controls [aria-expanded="true"]'),
+      apply(change) {
+        if (change.answers) part(P, "forgetGenres")();
+        if (change.words) for (const id of [PAGE_ID, CATEGORY_PAGE_ID]) retitle(document.getElementById(id), translate(JE, "recommendations_title"));
+        renewCategory(change);
+        part(P, "renewRows")(change);
+      }
+    });
     P.createCategoryPageContainer = createCategoryPageContainer;
     P.loadMoreCategoryItems = loadMoreCategoryItems;
     P.showCategoryPage = showCategoryPage;

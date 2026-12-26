@@ -17,6 +17,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.LeavingSoonSources;
 
@@ -63,6 +64,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly SemaphoreSlim _refresh = new(1, 1);
         private readonly object _sync = new();
         private Snapshot _snapshot = new();
+        internal readonly ReclaimerrFilms Films;
         private string? _loggedRedirectHost;
 
         /// <summary>The clock (tests replace it).</summary>
@@ -89,12 +91,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             _library = library;
             _logger = logger;
             _path = path;
+            Films = new ReclaimerrFilms(http, logger);
             try
             {
                 if (!File.Exists(_path)) return;
                 var disk = JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path));
                 // An older layout is read again by the next refresh.
-                if (disk?.Schema == SnapshotSchema) _snapshot = disk;
+                if (disk?.Schema != SnapshotSchema) return;
+                _snapshot = disk;
+                if (disk is { Films: { } films, LastSuccess: { } read }) Films.Restore(disk.Signature, DateTimeOffset.FromUnixTimeMilliseconds(read), films.Files);
             }
             catch (Exception ex) { _logger.Warning($"[LeavingSoon] Could not read snapshot: {ex.Message}"); }
         }
@@ -105,18 +110,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// URL guard never checked.
         /// </summary>
         public static IHttpClientBuilder AddHttpClient(IServiceCollection services)
-            => services.AddHttpClient(ClientName).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+            => services.AddHttpClient(ClientName).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(Shared.Arr.GuardedConnect.CreateHandler)
+                .AddHttpMessageHandler(() => new Infrastructure.Http.SilentServiceHandler());
 
         /// <summary>
         /// What the facts depend on: the chosen removal tool with its URL and key or token, and the names. Only a digest
         /// is kept. With Maintainerr on it is the digest earlier versions kept, so an update does not read it again.
         /// </summary>
-        internal static string Signature(PluginConfiguration config) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            (UsesReclaimerr(config) ? "reclaimerr\n" + (IsMaintainerrUrl(config.ReclaimerrUrl) ? config.ReclaimerrUrl.Trim().TrimEnd('/') : string.Empty) : string.Empty)
-            + (!UsesReclaimerr(config) && IsMaintainerrUrl(config.LeavingSoonMaintainerrUrl) ? config.LeavingSoonMaintainerrUrl.Trim().TrimEnd('/') : string.Empty)
-            + (!UsesReclaimerr(config) && !config.LeavingSoonMaintainerrEnabled ? "\nmaintainerr-off" : string.Empty)
-            + "\n" + (UsesReclaimerr(config) ? (config.ReclaimerrToken ?? string.Empty).Trim() : (config.LeavingSoonMaintainerrApiKey ?? string.Empty).Trim())
-            + "\n" + string.Join("\n", CollectionNames(config.LeavingSoonCollections).Select(n => n.ToLowerInvariant()).Order(StringComparer.Ordinal)))));
+        internal static string Signature(PluginConfiguration config) => Settings(config).Signature;
+
+        /// <summary><see cref="LeavingSoonSources.Configured"/>, for callers that ask once per title.</summary>
+        internal static bool HasSource(PluginConfiguration? config) => config != null && Settings(config).Configured;
+
+        // Every title of the library is looked up under them while the tag index is built, an episode three times, so the
+        // digest is worked out once per choice.
+        private static SourceSettings Settings(PluginConfiguration config)
+        {
+            var choice = new Choice(UsesReclaimerr(config), config.ReclaimerrUrl, config.ReclaimerrToken, config.LeavingSoonMaintainerrEnabled, config.LeavingSoonMaintainerrUrl, config.LeavingSoonMaintainerrApiKey, config.LeavingSoonCollections);
+            if (_settings is { } known && known.Of == choice) return known;
+            return _settings = new(choice, Configured(config), Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                (choice.Reclaimerr ? "reclaimerr\n" + (IsMaintainerrUrl(choice.ReclaimerrUrl) ? choice.ReclaimerrUrl!.Trim().TrimEnd('/') : string.Empty) : string.Empty)
+                + (!choice.Reclaimerr && IsMaintainerrUrl(choice.MaintainerrUrl) ? choice.MaintainerrUrl!.Trim().TrimEnd('/') : string.Empty)
+                + (!choice.Reclaimerr && !choice.Maintainerr ? "\nmaintainerr-off" : string.Empty)
+                + "\n" + (choice.Reclaimerr ? (choice.ReclaimerrToken ?? string.Empty).Trim() : (choice.MaintainerrApiKey ?? string.Empty).Trim())
+                + "\n" + string.Join("\n", CollectionNames(choice.Collections).Select(n => n.ToLowerInvariant()).Order(StringComparer.Ordinal))))));
+        }
+
+        private static volatile SourceSettings? _settings;
+
+        private readonly record struct Choice(bool Reclaimerr, string? ReclaimerrUrl, string? ReclaimerrToken, bool Maintainerr, string? MaintainerrUrl, string? MaintainerrApiKey, string? Collections);
+
+        private sealed record SourceSettings(Choice Of, bool Configured, string Signature);
 
         /// <summary>
         /// Whether anything reads the leaving facts: a source is set and the badge default, the Leaving soon page, the
@@ -133,8 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>The facts for one item under the current configuration (cache-only), or null.</summary>
         public TagLeaving? Get(Guid itemId, PluginConfiguration? config)
         {
-            if (itemId == Guid.Empty || !Configured(config)) return null;
-            var signature = Signature(config!);
+            if (itemId == Guid.Empty || config == null || Settings(config) is not { Configured: true, Signature: var signature }) return null;
             lock (_sync)
             {
                 if (_snapshot.Signature != signature) return null;
@@ -176,7 +199,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <paramref name="access"/> (the user's accessible ids, N format) holds one of its
         /// collections. The provenance never leaves the server.
         /// </summary>
-        public static TagLeaving? Visible(TagLeaving? leaving, IReadOnlySet<string> access)
+        public static TagLeaving? Visible(TagLeaving? leaving, ItemAccess access)
         {
             if (leaving?.Collections is not { } ids) return leaving;
             foreach (var id in ids.Split(','))
@@ -253,8 +276,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>
-        /// The removal tool's members as of the last read (item id and delete time), for the lists (the Leaving soon page, the home row,
-        /// the item list route): the facts anyone who can see the item may see. Empty while no tool is set up. With Reclaimerr, a hidden
+        /// The removal tool's members as of the last read (item id and delete time). What an account is shown is <see cref="Listed"/>. Empty while no tool is set up. With Reclaimerr, a hidden
         /// alternate version of a merged movie is left out when its primary (the movie card) is listed too, as the read marks it: listing
         /// both would show the movie twice. One merged only after the last read still has just the alternate, which then stays listed so
         /// the movie does not vanish. The alternate keeps its fact for its own badge either way.
@@ -280,20 +302,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return UsesReclaimerr(config) ? list.Where(m => PrimaryVersionOf(m.Item1) is not { } primary || !listed.Contains(primary)).ToList() : list;
         }
 
-        /// <summary>Whether only one version of the item's title is leaving (a scheduled deletion of one movie file) as of the last read.</summary>
-        public bool IsVersionOnly(Guid itemId, PluginConfiguration? config)
+        /// <summary>
+        /// What is leaving as one account sees it, soonest first (undated last), for the Leaving soon page, the home row and the item
+        /// list: each title once, with the day, the size the removal tool gives and whether another version stays. Reclaimerr's films go
+        /// file by file (<see cref="LeavingFilms"/>), so one of which this account can open no file that leaves is not on its list; what
+        /// is no film is, and whoever asks looks whether the account can open it.
+        /// </summary>
+        public IEnumerable<LeavingTitle> Listed(PluginConfiguration? config, Func<BaseItem, bool> canOpen)
         {
-            if (itemId == Guid.Empty || config == null || !ApiConfigured(config)) return false;
-            var signature = Signature(config);
-            lock (_sync) return _snapshot.Signature == signature && _snapshot.ApiVersions.Contains(itemId.ToString("N"));
+            if (config == null || !ApiConfigured(config)) return [];
+            Snapshot now;
+            lock (_sync) now = _snapshot;
+            if (now.Signature != Signature(config)) return [];
+            LeavingTitle Whole(Guid id, long? at) => new(id, at, false, now.ApiSizes.TryGetValue(id.ToString("N"), out var size) ? size : null);
+            // Maintainerr goes by titles. What an earlier version of JE read of Reclaimerr is shown until it is read again.
+            if (now.Films is not { } films) return MaintainerrItems(config).OrderBy(m => m.DeleteAt ?? long.MaxValue).Select(m => Whole(m.ItemId, m.DeleteAt));
+            var ofFilms = films.Films.Values.SelectMany(entries => entries).Select(entry => entry.Owner).ToHashSet();
+            var others = now.Api.Where(m => !now.ApiCollections.TryGetValue(m.Key, out var owner) || !ofFilms.Contains(owner));
+            return films.Listed(others.Select(m => Whole(Guid.ParseExact(m.Key, "N"), m.Value)), film => Films.Last(config, new(film), Now()).Files, Find, canOpen);
         }
 
-        /// <summary>The bytes the item's leaving frees, as the removal tool said at the last read (Reclaimerr only), or null.</summary>
-        public long? SizeOf(Guid itemId, PluginConfiguration? config)
+        /// <summary>The library's item, or null.</summary>
+        internal BaseItem? Find(Guid id) => _library?.GetItemById(id);
+
+        /// <summary>
+        /// The rule for "One version" as of the last read, for what Reclaimerr says beside the removal list (deletions on hold
+        /// or done). <paramref name="alsoNamed"/>: deletions that the list may not have, as film and file. Null: not known.
+        /// </summary>
+        internal LeavingFilms? Rule(PluginConfiguration config, IEnumerable<(int Film, int? File)> alsoNamed)
         {
-            if (itemId == Guid.Empty || config == null || !ApiConfigured(config)) return null;
-            var signature = Signature(config);
-            lock (_sync) return _snapshot.Signature == signature && _snapshot.ApiSizes.TryGetValue(itemId.ToString("N"), out var size) ? size : null;
+            Snapshot now;
+            lock (_sync) now = _snapshot;
+            if (now.Films is not { } films || now.Signature != Signature(config)) return null;
+            var rule = new LeavingFilms { Complete = films.Complete, Named = [.. films.Named], Whole = [.. films.Whole] };
+            foreach (var (film, file) in alsoNamed) rule.Name(film, file);
+            return rule;
         }
 
         /// <summary>What the admin page shows: counts, times and the last failure (never the URL or key).</summary>
@@ -325,7 +368,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     CollectionsFound = current ? _snapshot.CollectionsFound : 0,
                     LastSuccess = current ? _snapshot.LastSuccess : null,
                     LastAttempt = current ? _snapshot.LastAttempt : null,
-                    NextRefresh = current ? _snapshot.NextRefresh : null,
+                    NextRefresh = current ? DueAt(_snapshot, config!) : null,
                     LastError = current ? _snapshot.LastError : null,
                 };
             }
@@ -355,7 +398,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var signature = Signature(config);
                 var now = Now().ToUnixTimeMilliseconds();
                 var sameSource = before.Signature == signature;
-                if (!force && sameSource && before.NextRefresh is { } due && now < due) return false;
+                // Read by an earlier version of JE, which did not note the files of films.
+                var filmsMissing = UsesReclaimerr(config) && before is { Films: null, LastError: null };
+                if (!force && sameSource && !filmsMissing && DueAt(before, config) is { } due && now < due) return false;
 
                 var next = new Snapshot { Signature = signature, LastAttempt = now, Failures = sameSource ? before.Failures : 0, Revision = before.Revision, PublishedRevision = before.PublishedRevision };
                 string? error = null;
@@ -366,7 +411,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         var read = UsesReclaimerr(config)
                             ? await FetchReclaimerrAsync(config, token).ConfigureAwait(false)
                             : await FetchMaintainerrAsync(config, token).ConfigureAwait(false);
-                        (next.Api, next.ApiCollections, next.ApiVersions, next.ApiSizes) = (read.Items, read.Collections, read.Versions.Order(StringComparer.Ordinal).ToList(), read.Sizes);
+                        (next.Api, next.ApiCollections, next.ApiSizes, next.Films) = read;
+                        // A file that is off the list may have been deleted: then it is not one that stays.
+                        if (read.Films is { } listed)
+                        {
+                            var was = sameSource ? before.Films?.Films : null;
+                            foreach (var film in was?.Where(f => f.Value.Any(e => e.File is { } file && !listed.Named.Contains(file))).Select(f => f.Key) ?? []) Films.Forget(config, film, Now());
+                            listed.Files = FilesOf(listed, config);
+                        }
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception ex)
@@ -379,8 +431,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         var keep = sameSource && ex is not ReclaimerrApi.VersionException;
                         next.Api = keep ? before.Api : new Dictionary<string, long?>();
                         next.ApiCollections = keep ? before.ApiCollections : new Dictionary<string, int>(StringComparer.Ordinal);
-                        next.ApiVersions = keep ? before.ApiVersions : new List<string>();
                         next.ApiSizes = keep ? before.ApiSizes : new Dictionary<string, long>(StringComparer.Ordinal);
+                        next.Films = keep ? before.Films : null;
                     }
                 }
 
@@ -402,7 +454,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     }
                 }
 
-                var cadence = TimeSpan.FromHours(Math.Clamp(config.LeavingSoonRefreshHours, 1, 168));
+                var cadence = Cadence(config);
                 if (error == null)
                 {
                     next.Failures = 0;
@@ -428,6 +480,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
 
                 Save();
+                if (next.Films is { } films && films != before.Films) FilmsRead = ReadFilmsAsync(films, config);
                 return changed;
             }
             finally
@@ -435,6 +488,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 _refresh.Release();
             }
         }
+
+        /// <summary>When the next refresh is due: as noted, or sooner when the hours between two were shortened since.</summary>
+        private static long? DueAt(Snapshot snapshot, PluginConfiguration config) => snapshot.NextRefresh is { } noted
+            ? Math.Min(noted, (snapshot.LastAttempt ?? 0) + (long)Cadence(config).TotalMilliseconds)
+            : null;
+
+        private static TimeSpan Cadence(PluginConfiguration config) => TimeSpan.FromHours(Math.Clamp(config.LeavingSoonRefreshHours, 1, 168));
 
         /// <summary>The wait after the <paramref name="failures"/>th failure in a row: 15 minutes, doubling, at most the cadence.</summary>
         internal static TimeSpan RetryDelay(int failures, TimeSpan cadence)
@@ -444,16 +504,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>A short reason for the admin page, without the URL or key (a failure status is its number only).</summary>
-        private static string Describe(Exception ex) => ex is MaintainerrHttp.MaintainerrException m
-            ? "HTTP " + m.Status.ToString(CultureInfo.InvariantCulture)
-            : MaintainerrHttp.Describe(ex);
+        private static string Describe(Exception ex) => ex switch
+        {
+            MaintainerrHttp.MaintainerrException m => "HTTP " + m.Status.ToString(CultureInfo.InvariantCulture),
+            // Everything read from Maintainerr here is its collections and their members.
+            NotToolAnswerException { FromReclaimerr: false } => MaintainerrHttp.Describe(new JsonException()),
+            _ => MaintainerrHttp.Describe(ex),
+        };
 
         /// <summary>How many members one page of a collection is asked for.</summary>
         private const int PageSize = 500;
         /// <summary>Most pages read per collection (20,000 members).</summary>
         private const int MaxMemberPages = 40;
 
-        private async Task<(Dictionary<string, long?> Items, Dictionary<string, int> Collections, HashSet<string> Versions, Dictionary<string, long> Sizes)> FetchMaintainerrAsync(PluginConfiguration config, CancellationToken token)
+        private async Task<(Dictionary<string, long?> Items, Dictionary<string, int> Collections, Dictionary<string, long> Sizes, LeavingFilms? Films)> FetchMaintainerrAsync(PluginConfiguration config, CancellationToken token)
         {
             var baseUrl = config.LeavingSoonMaintainerrUrl.Trim().TrimEnd('/');
             using var document = await GetJsonAsync(config, baseUrl + "/api/collections", token).ConfigureAwait(false);
@@ -502,7 +566,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var parsed = ParseCollections(document.RootElement, Now(), id =>
                     pages.TryGetValue(id, out var docs) ? docs.SelectMany(d => d.RootElement.GetProperty("items").EnumerateArray()).ToList() : null);
                 var resolved = ToItems(parsed, TmdbLookup, out var collections);
-                return (resolved, collections, new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, long>(StringComparer.Ordinal));
+                return (resolved, collections, new Dictionary<string, long>(StringComparer.Ordinal), null);
             }
             finally
             {
@@ -519,20 +583,58 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// requests waiting for their day, each with the Jellyfin items it names, its day and the size it frees. A candidate's id
         /// (or a schedule's id negated) stands in for the collection, so keep and postpone address what governs the badge.
         /// </summary>
-        private async Task<(Dictionary<string, long?> Items, Dictionary<string, int> Collections, HashSet<string> Versions, Dictionary<string, long> Sizes)> FetchReclaimerrAsync(PluginConfiguration config, CancellationToken token)
+        private async Task<(Dictionary<string, long?> Items, Dictionary<string, int> Collections, Dictionary<string, long> Sizes, LeavingFilms? Films)> FetchReclaimerrAsync(PluginConfiguration config, CancellationToken token)
         {
             var (entries, complete) = await ReclaimerrApi.ListPagesAsync(_http, config, "/api/v1/leaving-soon", ReclaimerrMaxPages, Timeout, LogRedirect, token).ConfigureAwait(false);
             if (!complete) _logger.Warning($"[LeavingSoon] Reclaimerr lists more than {ReclaimerrMaxPages * ReclaimerrApi.PageSize} leaving entries; only the soonest are read.");
-            var members = ParseReclaimerrLeaving(entries, Now(), out var unmatched, out var outOfRange);
-            if (outOfRange > 0) _logger.Warning($"[LeavingSoon] Skipped {outOfRange} of Reclaimerr's leaving entries with a date more than ten years away.");
             // Ids of items this server does not have (another media server Reclaimerr knows) name nothing here.
-            members = members.Where(m => m.ItemId is { } id && _library?.GetItemById(id) != null).ToList();
+            var films = new LeavingFilms { Complete = complete };
+            var members = ParseReclaimerrLeaving(entries, Now(), out var unmatched, out var outOfRange, films, id => _library?.GetItemById(id) != null);
+            if (outOfRange > 0) _logger.Warning($"[LeavingSoon] Skipped {outOfRange} of Reclaimerr's leaving entries with a date more than ten years away.");
             if (unmatched > 0) _logger.Debug($"[LeavingSoon] {unmatched} of Reclaimerr's leaving entries name no Jellyfin item.");
-            var versions = new HashSet<string>(StringComparer.Ordinal);
             var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
-            var resolved = ToItems(members, null, out var collections, primaryOf: PrimaryVersionOf, versionOnly: versions, sizes: sizes);
-            return (resolved, collections, versions, sizes);
+            var resolved = ToItems(members, null, out var collections, primaryOf: PrimaryVersionOf, sizes: sizes);
+            return (resolved, collections, sizes, films);
         }
+
+        /// <summary>What is known of the films on the list that go by files. (One that leaves whole needs no look at its files.)</summary>
+        private Dictionary<int, List<FilmFile>> FilesOf(LeavingFilms films, PluginConfiguration config)
+            => films.InVersions.Select(film => (Film: film, Films.Last(config, new(film), Now()).Files)).Where(f => f.Files != null).ToDictionary(f => f.Film, f => f.Files!.ToList());
+
+        /// <summary>
+        /// Has the files of the listed films read, behind whoever had the list read: it is there without them, and an action does not
+        /// wait for them. They are then kept for after a restart too.
+        /// </summary>
+        private async Task ReadFilmsAsync(LeavingFilms films, PluginConfiguration config, bool unknownOnly = false)
+        {
+            var reading = Films.ReadAsync(config, films.InVersions.Select(film => new FilmAsked(film)).Where(film => !unknownOnly || Films.Last(config, film, Now()).Files == null), Now(), Timeout);
+            if (reading.IsCompleted) return;
+            await reading.ConfigureAwait(false);
+            lock (_sync) films.Files = FilesOf(films, config);
+            Save();
+        }
+
+        private static readonly TimeSpan MissingFilmsEvery = TimeSpan.FromMinutes(5);
+        private DateTimeOffset _missingFilmsAt = DateTimeOffset.MinValue;
+
+        /// <summary>
+        /// Has the listed films read again of which no files are known, as after a failure: the next refresh can be hours away. For a page
+        /// that is looked at; it does not wait, and one that fails each time is not asked for at every look.
+        /// </summary>
+        internal void ReadMissingFilms(PluginConfiguration config)
+        {
+            LeavingFilms films;
+            lock (_sync)
+            {
+                if (_snapshot.Films is not { } listed || _snapshot.Signature != Signature(config) || !FilmsRead.IsCompleted || Now() - _missingFilmsAt < MissingFilmsEvery) return;
+                (films, _missingFilmsAt) = (listed, Now());
+            }
+
+            FilmsRead = ReadFilmsAsync(films, config, unknownOnly: true);
+        }
+
+        /// <summary>Ends when the files of the films on the list were read (for tests).</summary>
+        internal Task FilmsRead { get; private set; } = Task.CompletedTask;
 
         /// <summary>The primary version of a hidden alternate version of a movie, or null.</summary>
         private Guid? PrimaryVersionOf(Guid id)
@@ -545,8 +647,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// negated. Candidates count while their timer is scheduled, eligible or postponed, schedules while scheduled or running (a
         /// blocked or failed one waits for an administrator). <paramref name="unmatched"/> counts entries that name no Jellyfin item, and
         /// <paramref name="outOfRange"/> those skipped for a date more than ten years away (one such entry must not stop the rest).
+        /// Items this server does not have (<paramref name="has"/>) are left out. <paramref name="films"/> gets the entries about films,
+        /// file by file.
         /// </summary>
-        internal static IReadOnlyList<MaintainerrMember> ParseReclaimerrLeaving(IEnumerable<JsonElement> entries, DateTimeOffset now, out int unmatched, out int outOfRange)
+        internal static IReadOnlyList<MaintainerrMember> ParseReclaimerrLeaving(IEnumerable<JsonElement> entries, DateTimeOffset now, out int unmatched, out int outOfRange, LeavingFilms? films = null, Func<Guid, bool>? has = null)
         {
             var members = new List<MaintainerrMember>();
             unmatched = 0;
@@ -555,9 +659,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 if (e.ValueKind != JsonValueKind.Object) continue;
                 string? Str(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                int? Num(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n > 0 ? n : null;
+                int? Num(string name) => RemovalToolJson.Int(e, name) is { } n && n > 0 ? n : null;
                 var scope = Str("scope");
                 if (scope is not ("movie" or "version" or "series" or "season")) continue;
+                var film = Str("media_type") == "movie" ? Num("media_id") : null;
+                var file = Num("movie_version_id");
+                if (film is { } named) films?.Name(named, file);
                 var source = Str("source");
                 var state = Str("state");
                 int owner;
@@ -577,15 +684,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (Math.Abs(date.ToUnixTimeMilliseconds() - now.ToUnixTimeMilliseconds()) > MaxDateDistanceMs) { outOfRange++; continue; }
                 long? size = e.TryGetProperty("size_bytes", out var bytes) && bytes.ValueKind == JsonValueKind.Number && bytes.TryGetInt64(out var b) && b >= 0 ? b : null;
                 var ids = new List<Guid>();
+                var files = new List<Guid>();
                 if (e.TryGetProperty("media_server_items", out var items))
                 {
                     ids.AddRange(ReclaimerrApi.JellyfinIds(items, "source_item_id"));
                     // A movie's media source id is the version's own item (a hidden alternate version of a merged movie).
-                    if (Str("media_type") == "movie") ids.AddRange(ReclaimerrApi.JellyfinIds(items, "source_media_id").Where(id => !ids.Contains(id)));
+                    if (Str("media_type") == "movie") files.AddRange(ReclaimerrApi.JellyfinIds(items, "source_media_id"));
                 }
 
-                if (ids.Count == 0) { unmatched++; continue; }
-                foreach (var id in ids) members.Add(new MaintainerrMember(id, null, scope == "series" ? "show" : scope == "season" ? "season" : "movie", date.ToUnixTimeMilliseconds(), owner, scope == "version", size));
+                if (ids.Count + files.Count == 0) { unmatched++; continue; }
+                var here = ids.Union(files).Where(id => has == null || has(id)).ToList();
+                // What goes with one file is that file's own item, not the film it belongs to. A file that is gone already takes nothing with it.
+                var going = file != null && files.Count > 0 ? here.Intersect(files).ToList() : here;
+                if (going.Count == 0) continue;
+                foreach (var id in here) members.Add(new MaintainerrMember(id, null, scope == "series" ? "show" : scope == "season" ? "season" : "movie", date.ToUnixTimeMilliseconds(), owner, size));
+                if (film is not { } of || films == null) continue;
+                if (!films.Films.TryGetValue(of, out var known)) films.Films[of] = known = [];
+                known.Add(new LeavingFilms.Entry(owner, file, going, date.ToUnixTimeMilliseconds(), size));
             }
 
             return members;
@@ -623,9 +738,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <remarks>
         /// Reclaimerr's members (upstream da0ea773, da3d9ee9) use the same record: <see cref="ItemId"/> is a Jellyfin item its
         /// leaving-soon feed names, <see cref="CollectionId"/> the candidate id or a scheduled deletion's id negated,
-        /// <see cref="OneVersion"/> says only one file of the title is leaving and <see cref="Size"/> is the bytes it frees.
+        /// and <see cref="Size"/> the bytes it frees.
         /// </remarks>
-        internal sealed record MaintainerrMember(Guid? ItemId, string? TmdbId, string Type, long? DeleteAt, int? CollectionId = null, bool OneVersion = false, long? Size = null);
+        internal sealed record MaintainerrMember(Guid? ItemId, string? TmdbId, string Type, long? DeleteAt, int? CollectionId = null, long? Size = null);
 
         /// <summary>
         /// Read <c>GET /api/collections</c>: an array of collections (or one wrapped in
@@ -799,22 +914,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// giving the Maintainerr collection each item was found in (<paramref name="collections"/>, the one whose
         /// delete time won, so a postpone or removal addresses the collection that governs the badge). With
         /// <paramref name="primaryOf"/>, an item that is a hidden alternate version also marks the primary version the
-        /// library shows; <paramref name="versionOnly"/> and <paramref name="sizes"/> collect, from the member whose time
-        /// won, the items where only one version is leaving and the bytes leaving frees.
+        /// library shows; <paramref name="sizes"/> collects, from the member whose time won, the bytes leaving frees.
         /// </summary>
-        internal static Dictionary<string, long?> ToItems(IReadOnlyList<MaintainerrMember> members, Func<string, string, IReadOnlyList<Guid>>? tmdbLookup, out Dictionary<string, int> collections, Func<Guid, Guid?>? primaryOf = null, HashSet<string>? versionOnly = null, Dictionary<string, long>? sizes = null)
+        internal static Dictionary<string, long?> ToItems(IReadOnlyList<MaintainerrMember> members, Func<string, string, IReadOnlyList<Guid>>? tmdbLookup, out Dictionary<string, int> collections, Func<Guid, Guid?>? primaryOf = null, Dictionary<string, long>? sizes = null)
         {
             var items = new Dictionary<string, long?>(StringComparer.Ordinal);
             var owners = new Dictionary<string, int>(StringComparer.Ordinal);
-            void Add(Guid id, long? at, int? collection, bool oneVersion, long? size)
+            void Add(Guid id, long? at, int? collection, long? size)
             {
                 var key = id.ToString("N");
                 if (!items.TryGetValue(key, out var old) || Earliest(new TagLeaving { DeleteAt = old }, new TagLeaving { DeleteAt = at })!.DeleteAt != old)
                 {
                     items[key] = at;
                     if (collection is { } c) owners[key] = c; else owners.Remove(key);
-                    // Only one file of the title is leaving; the soonest member decides, and its size is what leaving frees.
-                    if (oneVersion) versionOnly?.Add(key); else versionOnly?.Remove(key);
+                    // The soonest member decides, and its size is what leaving frees.
                     if (size is { } bytes && sizes != null) sizes[key] = bytes; else sizes?.Remove(key);
                 }
                 else if (collection is { } c && !owners.ContainsKey(key)) owners[key] = c;
@@ -824,15 +937,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 if (member.ItemId is { } id)
                 {
-                    Add(id, member.DeleteAt, member.CollectionId, member.OneVersion, member.Size);
+                    Add(id, member.DeleteAt, member.CollectionId, member.Size);
                     // A hidden alternate version (the 4K of a merged movie): the card the library shows is its primary version, so
                     // that one carries the fact too (a version of the title is leaving).
-                    if (primaryOf?.Invoke(id) is { } primary && primary != Guid.Empty && primary != id) Add(primary, member.DeleteAt, member.CollectionId, member.OneVersion, member.Size);
+                    if (primaryOf?.Invoke(id) is { } primary && primary != Guid.Empty && primary != id) Add(primary, member.DeleteAt, member.CollectionId, member.Size);
                     continue;
                 }
 
                 if (tmdbLookup == null || member.TmdbId == null || member.Type is not ("movie" or "show")) continue;
-                foreach (var found in tmdbLookup(member.Type, member.TmdbId)) Add(found, member.DeleteAt, member.CollectionId, member.OneVersion, member.Size);
+                foreach (var found in tmdbLookup(member.Type, member.TmdbId)) Add(found, member.DeleteAt, member.CollectionId, member.Size);
             }
 
             collections = owners;
@@ -845,12 +958,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private IReadOnlyList<Guid> TmdbLookup(string type, string tmdb)
         {
             if (_library == null) return Array.Empty<Guid>();
-            _tmdbIndex ??= _library.GetItemList(new InternalItemsQuery
+            _tmdbIndex ??= _library.ReadInPages(_library.GetItemIds(new InternalItemsQuery
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
                 Recursive = true,
                 IsVirtualItem = false,
-            }).Select(i => (Key: (i.GetBaseItemKind() == BaseItemKind.Series ? "show:" : "movie:") + i.GetProviderId(MetadataProvider.Tmdb), i.Id))
+            })).Select(i => (Key: (i.GetBaseItemKind() == BaseItemKind.Series ? "show:" : "movie:") + i.GetProviderId(MetadataProvider.Tmdb), i.Id))
               .Where(p => !p.Key.EndsWith(':'))
               .GroupBy(p => p.Key, StringComparer.Ordinal)
               .ToDictionary(g => g.Key, g => g.Select(p => p.Id).ToList(), StringComparer.Ordinal);
@@ -868,15 +981,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (_library == null) return (members, collections);
             var wanted = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
             var by = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var boxSet in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.BoxSet }, Recursive = true }))
+            foreach (var boxSet in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.BoxSet }, Recursive = true, DtoOptions = LibraryReads.StoredColumns }))
             {
                 if (boxSet is not Folder folder || boxSet.Name == null || !wanted.Contains(boxSet.Name.Trim())) continue;
                 var collection = boxSet.Id.ToString("N");
                 collections.Add(collection);
-                foreach (var child in folder.GetLinkedChildren())
+                foreach (var member in _library.MemberIds(folder))
                 {
-                    if (child == null) continue;
-                    var key = child.Id.ToString("N");
+                    var key = member.ToString("N");
                     if (!by.TryGetValue(key, out var list)) by[key] = list = new List<string>(1);
                     list.Add(collection);
                 }
@@ -927,10 +1039,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             public Dictionary<string, long?> Api { get; set; } = new(StringComparer.Ordinal);
             /// <summary>Maintainerr members (N format) → the Maintainerr collection (id) whose delete time governs them. Absent in older snapshots until the next read.</summary>
             public Dictionary<string, int> ApiCollections { get; set; } = new(StringComparer.Ordinal);
-            /// <summary>Members (N format) where only one version of the title is leaving (a scheduled deletion or candidate of one movie file). Absent in older snapshots until the next read.</summary>
-            public List<string> ApiVersions { get; set; } = new();
             /// <summary>Members (N format) → the bytes leaving frees, as the removal tool says (Reclaimerr only; Maintainerr gives none).</summary>
             public Dictionary<string, long> ApiSizes { get; set; } = new(StringComparer.Ordinal);
+            /// <summary>Reclaimerr's films, file by file. Null with Maintainerr, and in older snapshots until the next read, which is then due.</summary>
+            public LeavingFilms? Films { get; set; }
             /// <summary>Collection members (N format) → the ids of the leaving collections holding them (sorted, comma-separated).</summary>
             public Dictionary<string, string> Named { get; set; } = new(StringComparer.Ordinal);
             /// <summary>The ids (N format) of the leaving collections the last read found.</summary>

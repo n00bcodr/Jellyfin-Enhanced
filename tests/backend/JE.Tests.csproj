@@ -10,6 +10,8 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <AssemblyName>JE.Tests</AssemblyName>
+    <!-- Runner/FastHost.cs is the entry point (tests/backend/fast.py starts it); `dotnet test` never calls it. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../fixtures/native-overflow/*.png;../fixtures/native-overflow/metrics.json" LogicalName="NativeOverflow.%(Filename)%(Extension)" />
@@ -34,6 +36,7 @@
     <EmbeddedResource Include="../fixtures/genre-styles.json" LogicalName="GenreStyles.json" />
     <EmbeddedResource Include="../fixtures/hidden-tag-labels.json" LogicalName="HiddenTagLabels.json" />
     <EmbeddedResource Include="../fixtures/admin-tags-page-fields.json" LogicalName="AdminTagsPageFields.json" />
+    <EmbeddedResource Include="../fixtures/tag-cache-lean-wire.json" LogicalName="TagCacheLeanWire.json" />
     <ProjectReference Include="../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -46,6 +49,7 @@
     <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="8.3.1.1" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" PrivateAssets="all" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.11" />
     <Using Include="Xunit" />
   </ItemGroup>
 

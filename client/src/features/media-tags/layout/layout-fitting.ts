@@ -1,8 +1,19 @@
 import { COMPACT_QUALITY } from '../types/quality/compact-quality';
-export { COMPACT_QUALITY } from '../types/quality/compact-quality';
 import * as rules from './layout-rules';
 import type { LayoutSettings } from './layout-rules';
-export const SHAPE_RATIO = 1.2;
+const SHAPE_RATIO = 1.2;
+/** The selectors of a list, split at its own commas. */
+function selectorsOf(list: string): string[] {
+    const out = [''];
+    let depth = 0;
+    for (const c of list.replace(/\/\*[\s\S]*?\*\//g, '')) {
+        if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth--;
+        if (c === ',' && depth === 0) out.push('');
+        else out[out.length - 1] += c;
+    }
+    return out.map((selector) => selector.trim());
+}
 export function preserveLegacySizing(css: string) {
     return css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule: string, selector: string, body: string) => {
         if (!body.includes('--je-tag-scale'))
@@ -13,8 +24,9 @@ export function preserveLegacySizing(css: string) {
             return rule;
         const scoped = selector.includes('.je-tag-host')
             ? selector.trim().replace(/\.je-tag-host/g, '.je-tag-host[data-je-legacy]')
-            : `.je-tag-host[data-je-legacy] :is(${selector.trim()})`;
-        return `${rule}\n${scoped} {${original}}`;
+            // One by one: a list inside one :is() is a rule the browser tries on every element of the page. (Nothing in :is() stands for a pseudo-element.)
+            : selectorsOf(selector).filter((one) => !one.includes('::')).map((one) => `.je-tag-host[data-je-legacy] :is(${one})`).join(', ');
+        return scoped ? `${rule}\n${scoped} {${original}}` : rule;
     });
 }
 export function revealSettings(conf: LayoutSettings) {

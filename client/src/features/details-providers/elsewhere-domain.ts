@@ -1,5 +1,6 @@
 /** Pure logic for "Jellyfin Elsewhere" streaming-provider lookups. */
 import { field, int, isRecord, list, str, text } from './wire';
+import { ignoredProviders } from '../shared/ignored-providers';
 
 export interface StreamingService { provider_id?: number; provider_name: string; logo_path: string }
 export interface RegionProviders { link?: string; flatrate?: StreamingService[] }
@@ -56,27 +57,27 @@ export function regionOf(data: WatchProviders | null, region: string): RegionPro
 }
 
 export interface ProviderFilters { defaults: readonly string[]; ignore: readonly string[] }
-/**
- * Admin default-provider allowlist, then ignore patterns (regular
- * expressions; an invalid pattern list is reported and skipped).
- */
-export function applyProviderFilters(services: StreamingService[] | undefined, filters: ProviderFilters, report: (error: unknown) => void): StreamingService[] {
-    let filtered = services || [];
-    if (filters.defaults.length > 0) filtered = filtered.filter(service => filters.defaults.includes(service.provider_name));
-    if (filters.ignore.length > 0) {
-        try {
-            const patterns = filters.ignore.map(pattern => new RegExp(pattern, 'i'));
-            filtered = filtered.filter(service => !patterns.some(regex => regex.test(service.provider_name)));
-        } catch (error) {
-            report(error);
-        }
-    }
-    return filtered;
+/** The admin's default services only, if any are named, then without the ignored ones. */
+export function applyProviderFilters(services: StreamingService[] | undefined, filters: ProviderFilters): StreamingService[] {
+    const { defaults } = filters, ignored = ignoredProviders(filters.ignore);
+    return (services || []).filter(({ provider_name: name }) => (!defaults.length || defaults.includes(name)) && !ignored(name));
 }
 
 export function isDefaultSeasonOrder(order: string | undefined): boolean {
     const value = (order || '').toString().trim().toLowerCase();
     return value === '' || value === 'aired' || value === 'airdate' || value === 'default';
+}
+
+/** One answer per key. A failure is null and asked again; one that comes late leaves alone what has taken its place since. */
+export function askOnce<T>(kept: Map<string, Promise<T | null>>, key: string, ask: () => Promise<T | null>): Promise<T | null> {
+    const known = kept.get(key);
+    if (known) return known;
+    const answer: Promise<T | null> = ask().catch(() => {
+        if (kept.get(key) === answer) kept.delete(key);
+        return null;
+    });
+    kept.set(key, answer);
+    return answer;
 }
 
 /** Concurrency-limited ordered map. */
@@ -94,9 +95,8 @@ export async function mapWithLimit<T, R>(items: readonly T[], limit: number, map
     return results;
 }
 
-/** Ranges of consecutive season numbers ("1–3, 5"), specials separate. */
-export interface SeasonLabelParts { single: number | null; specialsOnly: boolean; ranges: string[]; hasSpecials: boolean }
-export function seasonLabelParts(seasonNumbers: readonly number[]): SeasonLabelParts {
+/** What a group of seasons is called: "Season 2", or ranges of consecutive ones ("Seasons 1–3, 5"), the specials last. */
+export function seasonLabel(seasonNumbers: readonly number[], t: (key: string, params?: Record<string, string | number>) => string): string {
     const numbers = seasonNumbers.filter(n => n > 0);
     const ranges: string[] = [];
     for (let i = 0; i < numbers.length;) {
@@ -105,12 +105,9 @@ export function seasonLabelParts(seasonNumbers: readonly number[]): SeasonLabelP
         ranges.push(j > i ? `${numbers[i]}–${numbers[j]}` : String(numbers[i]));
         i = j + 1;
     }
-    const hasSpecials = seasonNumbers.includes(0);
-    return {
-        single: ranges.length === 1 && !hasSpecials && numbers.length === 1 ? (numbers[0] ?? null) : null,
-        specialsOnly: ranges.length === 0 && hasSpecials,
-        ranges, hasSpecials
-    };
+    const specials = seasonNumbers.includes(0) ? [t('jellyseerr_season_specials')] : [];
+    if (numbers.length === 1 && !specials.length) return t('elsewhere_season_label', { number: numbers[0] ?? '' });
+    return ranges.length === 0 && specials[0] ? specials[0] : t('elsewhere_seasons_label', { range: [...ranges, ...specials].join(', ') });
 }
 
 export interface SeasonEntry { number: number; services: StreamingService[]; link: string | undefined }
@@ -129,11 +126,10 @@ export function groupSeasonsByProviders(seasons: readonly SeasonEntry[]): Season
     return groups.length > 0 ? groups : null;
 }
 
-/** "A", "A and B", "A, B and C". */
-export function joinRegionNames(names: readonly string[]): string {
-    if (names.length === 1) return names[0] ?? '';
-    if (names.length === 2) return names.join(' and ');
-    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+/** "A", "A and B", "A, B and C", as `locale` writes a list; only commas where the browser cannot say. */
+export function joinRegionNames(names: readonly string[], locale: string | undefined): string {
+    // British English has no comma before "and".
+    try { return new Intl.ListFormat(/^en\b/i.test(locale ?? 'en') ? 'en-GB' : locale).format(names); } catch { return names.join(', '); }
 }
 
 /** regions.txt: `CODE<TAB>Name` lines, `#` comments. */
@@ -162,18 +158,13 @@ export const FALLBACK_PROVIDERS: readonly string[] = [
     'JioCinema', 'Disney+ Hotstar', 'ZEE5', 'SonyLIV'
 ];
 
-/** The user-facing reason for a failed TMDB lookup. */
-export function streamingErrorMessage(error: unknown): string {
-    const message = str(field(error, 'message')) || '';
-    if (error instanceof TypeError && message === 'Failed to fetch') return 'TMDB API is unreachable.';
-    // A non-JSON 200 (reverse proxy error page or middleware intercept).
-    if (error instanceof SyntaxError) return 'Received an unexpected response from the server. Check your reverse proxy or Jellyfin configuration.';
-    if (message.includes('401')) return 'Invalid TMDB API Key.';
-    if (message.includes('404')) return 'The requested item could not be found on TMDB.';
-    if (message.includes('429')) return 'Too many requests. Please wait a moment and try again.';
-    // JE.core.api throws Error('HTTP <status>') for non-OK responses.
-    if (message.startsWith('HTTP 5')) return 'The TMDB service is temporarily unavailable. Please try again later.';
-    return message || 'An unknown error occurred';
+/** Why a TMDB lookup failed, in the user's language. Only an administrator can do something about a refused key or a status. */
+export function streamingErrorText(error: unknown, translate: (key: string) => string, isAdmin: boolean): string {
+    const status = Number(field(error, 'status')) || Number(/^HTTP (\d{3})/.exec(str(field(error, 'message')) || '')?.[1]) || null;
+    if (status === 404) return translate('elsewhere_error_not_found');
+    if (status === 429) return translate('elsewhere_error_busy');
+    if (status === 401 && isAdmin) return translate('elsewhere_error_key');
+    return translate('elsewhere_error_no_answer') + (status && isAdmin ? ` (HTTP ${status})` : '');
 }
 
 /** Saved per-user settings, with the admin region as the default. */

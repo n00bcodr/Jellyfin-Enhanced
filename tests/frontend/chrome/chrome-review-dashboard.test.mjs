@@ -43,3 +43,21 @@ test('CHR-ICONS-2: transient failed refresh preserves same-owner saved links',as
  await h.JE.initializePluginIcons();await h.clock.advance(500);const alpha=h.link('Alpha');
  fail=true;h.JE.customPlugins.refresh();await h.clock.advance(500);assert.equal(h.link('Alpha'),alpha);
 });
+
+/** window.ApiClient as a getter that hands out a new object on every read. */
+function newClientPerRead(h, more = {}) {
+ let reads=0;
+ Object.defineProperty(h.window,'ApiClient',{configurable:true,get:()=>({serverId:()=>'server-a',getCurrentUserId:()=>'user-a',accessToken:()=>'token',getUrl:path=>`http://jellyfin.test${path}`,
+  getPluginConfiguration:async()=>{reads++;return {CustomPluginLinks:'Alpha|star'};},...more})});
+ return ()=>reads;
+}
+test('plugin icons: a client object that is new on every read is still the same administrator',async t=>{
+ const h=icons(t);const reads=newClientPerRead(h);
+ await h.JE.initializePluginIcons();await h.clock.advance(5000);
+ assert.ok(h.link('Alpha'));assert.equal(reads(),1);
+});
+test('plugin icons: a client that never says who it is for is not asked without end',async t=>{
+ const h=icons(t);const reads=newClientPerRead(h,{serverId:()=>null,getCurrentUserId:()=>null});
+ await h.JE.initializePluginIcons();await h.clock.advance(5000);
+ assert.ok(reads()<=4,`${reads()} reads in 5 seconds`);
+});

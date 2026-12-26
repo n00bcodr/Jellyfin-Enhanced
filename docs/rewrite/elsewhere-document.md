@@ -14,8 +14,12 @@ GET returns the stored document as JSON, with `Cache-Control: no-store`.
 | --- | --- |
 | No file | `200` with the `ElsewhereSettings` defaults; nothing is written |
 | Valid document | `200` with every stored field, including unknown ones |
-| Empty, malformed, non-UTF-8, not an object, or a duplicate key | `500`; the file is untouched |
-| An editable field of the wrong type, or two casings of one field | `500`; the file is untouched |
+| Comments, a comma after the last entry, UTF-16 with a byte order mark | `200`, as every release up to 12.19 |
+| `"SeasonProviders":"true"` or `1`, `"Region":5` | `200` with `true` and `"5"`, as every release up to 12.19 |
+| A field twice, in any casing | `200`: the last one counts, two lists are one, as every release up to 12.19 |
+| Empty, malformed, non-UTF-8, or not an object | `500`; the file is untouched |
+| An editable field no release could read, such as `"SeasonProviders":"abc"` | `500`; the file is untouched |
+| A null inside a list, `"Regions":[null,"DE"]` | `200` with `["DE"]`. Releases up to 12.19 answered the null |
 | Unreadable entry, or a symbolic link | `500`; it is never treated as absent |
 
 Only an absent file has defaults. Nothing is quarantined, repaired or replaced, so
@@ -23,8 +27,8 @@ an administrator resolves a rejected document by correcting or removing the file
 
 An editable field that is missing or null is valid and means "unset", because older
 documents can contain either. GET returns it as stored and does not fill it in; the
-client applies the same defaults. A wrong type is corruption, including values the
-old lenient read coerced, such as `"SeasonProviders":"true"` or `"Region":5`.
+client applies the same defaults. Every other value is what the typed reader of
+[persistence.md](persistence.md) makes of it; reading does not write it back.
 
 Editable field names are returned in canonical casing. The client's names are exact
 while earlier server versions matched any casing, so a stored `region` would
@@ -69,7 +73,7 @@ it can hold exactly: `1E2` becomes `100.0`, and both `-0` and `-0.0` lose their 
   It does not detect a form opened from an older copy. The form sends all four
   fields, so of two open tabs the later save wins for those fields. Unknown fields
   survive either way. Preventing this needs a revision in the route and client.
-- **Bootstrap stays lenient.** `GetBootstrap` still reads this document through
-  `GetUserConfiguration`, and the fallback loader keeps defaults after a failed GET.
+- **Bootstrap stays lenient.** `GetBootstrap` reads this document into its type and
+  sends null when that fails, and the fallback loader keeps defaults after a failed GET.
   Provider panels can therefore show defaults for a corrupt document. Neither path
   writes: the settings form loads its own document, and a failed load prevents Save.

@@ -1,6 +1,6 @@
 import type * as rules from './layout-rules';
 import { LAYOUT_SLOTS, type Group, type LayoutDocument, type LayoutSettings, type ShapeLook } from './layout-rules';
-import type { CardController } from './layout-runtime-types';
+import type { CardController, SettingsNow } from './layout-runtime-types';
 import type { TagLayout } from './tag-layout';
 import type { LayoutLock, LookRule, TagLook } from './tag-look';
 
@@ -125,6 +125,8 @@ export interface LayoutState {
     sizeObserver: ResizeObserver | null;
     readonly genreAfterFit: Set<HTMLElement>;
     revealedCard: HTMLElement | null;
+    /** The card the pointer or focus has just come to: revealed once it has stayed there (fit-apply.ts). */
+    arriving: { card: HTMLElement; stop(): void } | null;
     moreTipSeq: number;
     reinitPending: Promise<void> | null;
     // ── Resting flow and whole pixels (upstream abcaa16d: flow.ts, flow-idle.ts, live.ts, snap*.ts) ──
@@ -150,6 +152,8 @@ export interface LayoutState {
     readonly uninspected: WeakSet<HTMLElement>;
     /** Layout pixels per CSS pixel: the grid boxes are snapped to. 0 until the browser has said (snap.ts watchScale). */
     layoutScale: number;
+    /** Goes up when the settings cards are laid out by change, or a group is switched off: a host laid out under an older number is not reused (moved-cards.ts). */
+    settingsRevision: number;
     readonly flowCounters: FlowCounters;
     readonly snapCounters: SnapCounters;
 }
@@ -201,6 +205,7 @@ export function createLayoutState(): LayoutState {
         sizeObserver: null,
         genreAfterFit: new Set(),
         revealedCard: null,
+        arriving: null,
         moreTipSeq: 0,
         reinitPending: null,
         fittedWidths: new WeakMap(),
@@ -216,6 +221,7 @@ export function createLayoutState(): LayoutState {
         lastLeft: { host: null, at: 0 },
         uninspected: new WeakSet(),
         layoutScale: 0,
+        settingsRevision: 0,
         flowCounters: { probes: 0, inspections: 0 },
         snapCounters: { passes: 0, cards: 0, moved: 0, deferred: 0, passMs: 0, held: 0 },
     };
@@ -234,6 +240,7 @@ export interface LayoutFns {
     chipLabel: (chip: HTMLElement) => string;
     clearAll: () => void;
     clearCard: (target: HTMLElement) => void;
+    placeTogether: (place: () => void) => void;
     commitGroup: (target: HTMLElement, groupId: string, overlay: HTMLElement) => boolean;
     contextOf: <T>(map: WeakMap<HTMLElement, T>, el: HTMLElement) => T | undefined;
     controllerFor: (target: HTMLElement, create: boolean) => CardController | null;
@@ -245,6 +252,7 @@ export interface LayoutFns {
     ensureHost: (target: HTMLElement) => HTMLElement | null;
     findHost: (target: HTMLElement) => HTMLElement | null;
     fitReveal: (host: HTMLElement | null | undefined) => void;
+    revealDrawn: (ctrl: CardController) => void;
     flushFit: () => void;
     forget: (ctrl: CardController) => void;
     getGroup: (target: HTMLElement, groupId: string) => HTMLElement | null;
@@ -277,9 +285,14 @@ export interface LayoutFns {
     reservesCaption: (conf: LayoutSettings, el: HTMLElement) => boolean;
     resolveLayout: (cardContext: CardContext) => rules.LayoutSettings;
     resumePresentation: (target: HTMLElement) => void;
+    resumeDue: () => boolean;
+    presentWhenBack: (ctrl: CardController) => void;
+    hostsOnScreen: (hosts: Iterable<HTMLElement>) => ReadonlySet<HTMLElement> | null;
+    presentLater: (ctrl: CardController) => void;
     scheduleFit: (ctrl: CardController) => void;
     setCardContext: (target: HTMLElement, entry: unknown, itemId: string, cardId?: string) => boolean;
     setPreviewLook: (target: HTMLElement, look: PreviewLook | null) => void;
+    settingsNow: () => SettingsNow;
     settingsSource: () => { settings: (rules.LayoutDocument & { tagsHideOnHover?: unknown; }) | undefined; plugin: rules.LayoutDocument | undefined; enabled: string; };
     shapeOf: (cardContext: CardContext) => string;
     shapeOfCard: (el: Element | null) => "landscape" | "list" | "portrait" | null;
@@ -291,6 +304,7 @@ export interface LayoutFns {
     // ── Resting flow and whole pixels (upstream abcaa16d) ──
     watchSize: (host: HTMLElement) => void;
     edgeOf: (ctrl: CardController) => number;
+    afterPaint: (fn: () => void) => void;
     forgetPageCss: () => void;
     flowFor: (ctrl: CardController, conf: LayoutSettings, read?: boolean) => boolean | null;
     syncFlow: (ctrl: CardController, conf: LayoutSettings) => void;
@@ -300,12 +314,14 @@ export interface LayoutFns {
     measurableKinds: (ctrl: CardController, conf: LayoutSettings) => Array<[HTMLElement, string]>;
     awaitSize: (ctrl: CardController) => void;
     awaitImages: (ctrl: CardController) => void;
+    endImageWait: (ctrl: CardController) => void;
     imagesLoading: (slot: Element) => boolean;
     queueReprobe: () => void;
     inspectLater: (ctrl: CardController, hovered: boolean) => void;
     queueFlow: (ctrl: CardController) => void;
     queueIdle: () => void;
     flushAlike: (cards?: CardController[]) => number;
+    endSnapWait: (host: HTMLElement) => void;
     snapSupported: () => boolean;
     snapReady: () => boolean;
     scheduleSnap: (ctrl: CardController, settle?: boolean) => void;
@@ -316,6 +332,8 @@ export interface LayoutFns {
     applySnap: (plans: import('./snap').SnapPlan[]) => void;
     flushSnap: () => void;
     watchFonts: () => void;
+    watchGlyphs: () => void;
+    refitCard: (ctrl: CardController) => void;
     bandNudges: (slot: HTMLElement, origin: { x: number; y: number }, items: import('./snap').SnapItem[]) => Array<{ vx: number; left: number } | null>;
     watchBand: (slot: HTMLElement) => void;
     noteBandWrite: (slot: Element) => void;

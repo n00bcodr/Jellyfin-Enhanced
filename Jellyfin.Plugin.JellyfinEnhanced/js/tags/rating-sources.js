@@ -9,8 +9,37 @@
     return host.JellyfinEnhanced;
   }
 
+  // client/src/features/shared/rating-settings.ts
+  var RATING_SOURCE_IDS = [
+    "community",
+    "critic",
+    "imdb",
+    "tmdb",
+    "rtCritic",
+    "rtAudience",
+    "metacritic",
+    "letterboxd",
+    "trakt",
+    "myAnimeList",
+    "metacriticUser",
+    "rogerEbert",
+    "mdblist"
+  ];
+  function isRatingSource(value) {
+    return typeof value === "string" && RATING_SOURCE_IDS.some((id) => id === value);
+  }
+  function normalizeRatingSources(value) {
+    return Array.isArray(value) ? [...new Set(value.filter(isRatingSource))] : null;
+  }
+  function resolveRatingMinScore(userValue, adminValue) {
+    const minimum = Number(userValue ?? adminValue ?? 0);
+    return Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0;
+  }
+  function resolveRatingColorByScore(userValue, adminValue) {
+    return (userValue ?? adminValue) === true;
+  }
+
   // client/src/features/media-tags/types/ratings/rating-data.ts
-  var IDS = ["community", "critic", "imdb", "tmdb", "rtCritic", "rtAudience", "metacritic", "letterboxd", "trakt", "myAnimeList", "metacriticUser", "rogerEbert", "mdblist"];
   var NAMES = { "imdb": "IMDb", "tmdb": "TMDb", "metacritic": "Metacritic", "letterboxd": "Letterboxd", "trakt": "Trakt", "myAnimeList": "MyAnimeList", "metacriticUser": "Metacritic user", "rogerEbert": "Roger Ebert", "mdblist": "MDBList" };
   var NAME_KEYS = { community: "rating_source_community", critic: "rating_source_critic", rtCritic: "rating_source_rtCritic", rtAudience: "rating_source_rtAudience" };
   var COLORS = { community: "#ffc107", critic: "#ef4135", imdb: "#f5c518", tmdb: "#01b4a4", rtCritic: "#ef4135", rtAudience: "#ffeab0", metacritic: "#ffcc33", letterboxd: "#00e054", trakt: "#ed1c24", myAnimeList: "#2e51a2", metacriticUser: "#00ce7a", rogerEbert: "#e8a33d", mdblist: "#4aa3df" };
@@ -53,6 +82,7 @@
       const icon = fact.id === "community" || fact.id === "critic" ? document2.createElement("span") : logo(fact.id, fact.value);
       if (fact.id === "community") {
         icon.className = "material-icons rating-star-icon";
+        icon.setAttribute("translate", "no");
         icon.textContent = "star";
       }
       if (fact.id === "critic")
@@ -68,19 +98,12 @@
   }
 
   // client/src/features/media-tags/types/ratings/rating-sources.ts
-  function isRatingSource(value) {
-    return typeof value === "string" && IDS.some((id) => id === value);
-  }
-  function normalizeSources(value) {
-    return Array.isArray(value) ? [...new Set(value.filter(isRatingSource))] : null;
-  }
   function settings(user = {}, admin = {}) {
     const enabled = (personal, server) => typeof personal === "boolean" ? personal : server !== false;
-    const minimum = Number(user.ratingTagsMinScore ?? admin.RatingTagsMinScore ?? 0);
     return {
-      sources: normalizeSources(user.ratingTagsSources) ?? ["critic", "community"].filter((id) => id === "community" ? enabled(user.ratingTagsShowCommunity, admin.RatingTagsShowCommunity) : enabled(user.ratingTagsShowCritic, admin.RatingTagsShowCritic)),
-      minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(10, minimum)) : 0,
-      color: (user.ratingTagsColorByScore ?? admin.RatingTagsColorByScore) === true,
+      sources: normalizeRatingSources(user.ratingTagsSources) ?? ["critic", "community"].filter((id) => id === "community" ? enabled(user.ratingTagsShowCommunity, admin.RatingTagsShowCommunity) : enabled(user.ratingTagsShowCritic, admin.RatingTagsShowCritic)),
+      minimum: resolveRatingMinScore(user.ratingTagsMinScore, admin.RatingTagsMinScore),
+      color: resolveRatingColorByScore(user.ratingTagsColorByScore, admin.RatingTagsColorByScore),
       ...admin.MdblistRatingsScaleOnPosters === true ? { scales: posterScales(admin) } : {}
     };
   }
@@ -150,9 +173,9 @@
   function createRatingSources(host) {
     const policy = (user = host.settings(), admin = host.config()) => settings(user, admin);
     return {
-      IDS,
+      IDS: RATING_SOURCE_IDS,
       COLORS,
-      normalizeSources,
+      normalizeSources: normalizeRatingSources,
       settings: policy,
       scoreColor,
       name: (id) => sourceName(id, host.translate),

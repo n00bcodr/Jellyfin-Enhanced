@@ -62,20 +62,20 @@ jobs:
           dotnet-version: '10.0.x'
       # Dependabot bumps package versions but cannot update the per-target lock files
       # (packages.jf12.lock.json), so the locked restore below would stop with NU1004.
-      # Regenerate this target's lock files and fail with the fix instead.
+      # Check them here first and fail with the fix instead. The restore stays in
+      # locked mode (NU1004 names the packages that changed) so nothing is resolved
+      # outside the lock files.
       - name: Check NuGet lock files (Dependabot)
         if: github.event.pull_request.user.login == 'dependabot[bot]'
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
-            dotnet restore "$project" -p:JellyfinTarget="$TARGET" --force-evaluate
+            if ! dotnet restore "$project" -p:JellyfinTarget="$TARGET" --locked-mode; then
+              echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate the jf12 lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
+              exit 1
+            fi
           done
-          if ! git diff --quiet -- '*.lock.json'; then
-            git --no-pager diff -- '*.lock.json'
-            echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate the jf12 lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
-            exit 1
-          fi
       # The item-look HTTP tests drive the production page/store/transport in jsdom.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -108,6 +108,11 @@ jobs:
       - run: npm ci
       - run: python3 -m unittest discover -s tests/runner/tests -v
       - run: python3 tests/run.py frontend
+      # The served bundle is made of the minified twins (min/js); the other runs load the readable js.
+      - name: Frontend tests on the minified files
+        run: npm run test:frontend
+        env:
+          JE_TEST_MIN_TWINS: '1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

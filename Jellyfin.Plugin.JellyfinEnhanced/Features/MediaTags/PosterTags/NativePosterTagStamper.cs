@@ -21,12 +21,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
     /// </summary>
     public sealed class NativePosterTagStampSession
     {
-        internal NativePosterTagStampSession(JUser user, PosterTagSettings settings, string marker, UserSpoilerBlur? spoilerState)
+        internal NativePosterTagStampSession(JUser user, PosterTagSettings settings, string marker, UserSpoilerBlur? spoilerState, MovieScopeBatch? movieScope)
         {
             User = user;
             Settings = settings;
             Marker = marker;
             SpoilerState = spoilerState;
+            MovieScope = movieScope;
             Instant = DateTimeOffset.UtcNow;
         }
 
@@ -39,6 +40,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         internal string Marker { get; }
 
         internal UserSpoilerBlur? SpoilerState { get; }
+
+        // Collection scope of the movies stamped in this response, resolved once
+        // (the request's batch, shared with the field strip).
+        internal MovieScopeBatch? MovieScope { get; }
 
         // Image owners looked up during this response (ParentPrimaryImageItemId).
         internal Dictionary<Guid, (string? Type, string? SeriesIdN)> Owners { get; } = new();
@@ -120,7 +125,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             var user = _users.Get(userId);
             if (user == null) return null;
             var spoilerState = cfg.SpoilerBlurEnabled ? _spoilerResolver.LoadUserState(httpContext, userId) : null;
-            return new NativePosterTagStampSession(user, settings, _identity.MintMarker(userId), spoilerState);
+            var movieScope = spoilerState != null ? MovieScopeBatch.ForRequest(httpContext, spoilerState) : null;
+            return new NativePosterTagStampSession(user, settings, _identity.MintMarker(userId), spoilerState, movieScope);
         }
 
         /// <summary>Stamps the eligible Primary image tags of one item DTO.</summary>
@@ -188,7 +194,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             var flags = topRight ? PosterTagVariantFlags.TopRightOffset : PosterTagVariantFlags.None;
             if (watchedAll) flags |= PosterTagVariantFlags.WatchedAll;
             // Same "guarded kind" rule the tag strip uses (SpoilerTagDataStripper).
-            if (session.SpoilerState != null && _stripper.IsGuarded(session.SpoilerState, ownerId, ownerType, ownerSeriesIdN))
+            if (session.SpoilerState != null && _stripper.IsGuarded(session.SpoilerState, ownerId, ownerType, ownerSeriesIdN, session.MovieScope))
             {
                 flags |= PosterTagVariantFlags.SpoilerScoped;
             }

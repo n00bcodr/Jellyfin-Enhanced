@@ -1,7 +1,7 @@
-import { getApi, lease, invalidatePolicy } from './host';
-import { installOnce, onDispose, selectionLease, enqueueWrite, pendingWrites } from './host';
-import type { HiddenDataSurface } from './host';
-import { decodeDocument, settingsFor, normalizeId, widestScope, sameValue, earliestHiddenAt, aliasMetadata, withChanges, withPlainNames, mergeHomeScope as mergeCwScope, type HiddenDocument, type HiddenItem, type Settings } from './model';
+import { lease, invalidatePolicy } from './host';
+import { installOnce, enqueueWrite, withTimeout } from './host';
+import type { HiddenDataSurface, HiddenTitle } from './host';
+import { decodeDocument, isGlobalHide, settingsFor, tmdbKey, tmdbKinds, normalizeId, widestScope, sameValue, earliestHiddenAt, aliasMetadata, withChanges, withPlainNames, mergeHomeScope as mergeCwScope, type HiddenDocument, type HiddenItem, type Settings } from './model';
 import { host, registry, type HiddenHost } from './host';
 /**
  * @file Hidden Content — data store, lookup sets, and the public data API.
@@ -26,21 +26,29 @@ import { host, registry, type HiddenHost } from './host';
     // ============================================================
 
     const hiddenIdSet = new Set<string>();
+    /** `movie:<id>` and `tv:<id>` of the titles hidden everywhere. */
     const hiddenTmdbIdSet = new Set<string>();
+    /** The titles hidden in one row only, by the scope they were hidden with. */
+    const hiddenIdsByScope = new Map<string, Set<string>>();
+    /** The keys of the entries, by their Jellyfin ID as normalizeId writes it, and by what hiddenTmdbIdSet has of them. Made by entryKeys(). */
+    let keysOf: Map<string, string[]> | null = null;
     let hiddenData: HiddenDocument | null = null;
     // The stored list as this session last read or wrote it: what it changed since then is its own.
     let storedCopy: HiddenDocument = {items:{},settings:{}};
+    /** The same with its names as they are stored (withPlainNames); null while the server's own spelling of an entry is not known. */
+    let asStored: HiddenDocument | null = null;
     let loadValid = true;
     let dataOwner:ReturnType<typeof lease>|null=null;
     let editSequence=0;
     let policyRevision=0;
-    let refreshSequence=0;
+    /** The read of a list that was not there when it was needed. */
+    let asking: Promise<boolean> | null = null;
     const itemEdits=new Map<string,number>();
     const itemIntents=new Map<string,number>();
     let intentReset=0;
-    /** Track actual policy changes; equivalent refreshes preserve Undo applicability. */
-    function noteItemChanges(before:HiddenDocument['items'],after:HiddenDocument['items'],forced:string[]=[],scopedMirror=false):void {
-        for(const key of new Set([...Object.keys(before),...Object.keys(after),...forced])) {
+    /** Track actual policy changes; equivalent refreshes preserve Undo applicability. `among`: the entries that can differ. */
+    function noteItemChanges(before:HiddenDocument['items'],after:HiddenDocument['items'],forced:string[]=[],scopedMirror=false,among:readonly string[]=[...Object.keys(before),...Object.keys(after)]):void {
+        for(const key of new Set([...among,...forced])) {
             if(!forced.includes(key)&&sameValue(before[key],after[key]))continue;
             const version=++editSequence;
             itemEdits.set(key,version);
@@ -87,19 +95,21 @@ import { host, registry, type HiddenHost } from './host';
      * Returns the merged settings object (defaults + user overrides).
      * @returns {Object} Merged settings with boolean flags for every filter surface.
      */
-    function assertWritable() { getHiddenData(); if (!loadValid || !dataOwner?.current()) throw new Error("Hidden Content policy unavailable; reload before editing"); }
+    function assertWritable() { getHiddenData(); if (!loadValid || !dataOwner?.current()) throw new Error("Hidden Content policy unavailable"); }
 
     /**
      * Whether an edit must be refused because the list is not loaded (it failed to load, or after a user switch the
-     * incoming user's list has not loaded yet). When it must, logs and tells the user to reload, and returns true.
+     * incoming user's list has not loaded yet). When it must, it says so, asks for the list, so that trying again helps, and
+     * returns true.
      */
     function refuseEditIfNotLoaded(): boolean {
         getHiddenData();
         if (loadValid && dataOwner?.current()) return false;
         console.warn('🪼 Jellyfin Enhanced: Hidden Content list did not load; change not made so the stored list is kept');
         try {
-            JE.toast?.(JE.t('hidden_content_not_loaded'), 5000);
+            JE.toast?.(JE.t('hidden_content_not_loaded_retry'), 5000, { failed: true });
         } catch { /* toast helper unavailable; the warning above stands */ }
+        asking ??= refresh().finally(() => { asking = null; });
         return true;
     }
 
@@ -107,27 +117,84 @@ import { host, registry, type HiddenHost } from './host';
     function assertEditable() { refuseEditIfNotLoaded(); assertWritable(); }
 
     function getSettings() {
-        const data = getHiddenData();
-        return settingsFor(data);
+        const settings = settingsFor(getHiddenData());
+        // Off for everybody: nothing is filtered and no button shown, whatever the user chose.
+        return JE.pluginConfig?.HiddenContentEnabled === false ? { ...settings, enabled: false } : settings;
+    }
+
+    const tmdbMarks = (item: HiddenItem) => item.tmdbId && isGlobalHide(item) ? tmdbKinds(item.type).map(kind => `${kind}:${item.tmdbId}`) : [];
+
+    function clearSets() { for (const known of [hiddenIdSet, hiddenTmdbIdSet, hiddenIdsByScope]) known.clear(); keysOf = null; }
+
+    /** Whether an ID is hidden everywhere, or in which row, as this entry says. */
+    function markHidden(id: string, item: HiddenItem) {
+        if (isGlobalHide(item)) { hiddenIdSet.add(id); return; }
+        const scope = (item.hideScope ?? '').toLowerCase(), ids = hiddenIdsByScope.get(scope);
+        if (ids) ids.add(id); else hiddenIdsByScope.set(scope, new Set([id]));
+    }
+
+    function addKey(keys: Map<string, string[]>, key: string, item: HiddenItem) {
+        for (const mark of [normalizeId(item.itemId), ...tmdbMarks(item)]) {
+            const known = keys.get(mark);
+            if (known) known.push(key); else if (mark) keys.set(mark, [key]);
+        }
+    }
+
+    /** Which entries an ID or a TMDB number has. The whole list is gone through once, when this is first asked: not at the start. */
+    function entryKeys(): Map<string, string[]> {
+        if (keysOf) return keysOf;
+        keysOf = new Map();
+        const { items } = getHiddenData();
+        for (const key of Object.keys(items)) { const item = items[key]; if (item) addKey(keysOf, key, item); }
+        return keysOf;
+    }
+
+    /** Takes an entry into the lookups. */
+    function enlist(key: string, item: HiddenItem) {
+        const id = normalizeId(item.itemId);
+        if (id) markHidden(id, item);
+        for (const mark of tmdbMarks(item)) hiddenTmdbIdSet.add(mark);
+        if (keysOf) addKey(keysOf, key, item);
+    }
+
+    /** Takes an entry out of the lookups. What other entries say of the same title stays. */
+    function delist(key: string) {
+        const { items } = getHiddenData(), keys = entryKeys(), item = items[key];
+        if (!item) return;
+        const id = normalizeId(item.itemId);
+        for (const mark of [id, ...tmdbMarks(item)]) {
+            const others = keys.get(mark)?.filter(other => other !== key) ?? [];
+            if (others.length) keys.set(mark, others); else { keys.delete(mark); hiddenTmdbIdSet.delete(mark); }
+        }
+        if (!id) return;
+        hiddenIdSet.delete(id);
+        for (const ids of hiddenIdsByScope.values()) ids.delete(id);
+        for (const other of keys.get(id) ?? []) if (items[other]) markHidden(id, items[other]);
+    }
+
+    /** Builds the lookups from the whole list. Only for a list that is another one: a change here goes through applyItems. */
+    function rebuildSets() {
+        clearSets();
+        const { items } = getHiddenData();
+        for (const key of Object.keys(items)) { const item = items[key]; if (item) enlist(key, item); }
     }
 
     /**
-     * Rebuilds the in-memory ID Sets from the current hidden-data items map.
-     * Must be called after any mutation to `hiddenData.items`.
+     * Puts a change made here in place: `items` is the list with it, `keys` name the entries that differ. Nothing else is
+     * looked at: the list can hold thousands, and somebody waits for the press to be answered.
      */
-    function rebuildSets() {
-        hiddenIdSet.clear();
-        hiddenTmdbIdSet.clear();
+    function applyItems(items: HiddenDocument['items'], keys: Iterable<string>) {
         const data = getHiddenData();
-        const items = data.items || {};
-        for (const key of Object.keys(items)) {
-            const item = items[key];
-            if (!item) continue;
-            const scope = (item.hideScope || 'global').toLowerCase();
-            if (scope !== 'global') continue;
-            if (item.itemId) hiddenIdSet.add(normalizeId(item.itemId));
-            if (item.tmdbId) hiddenTmdbIdSet.add(String(item.tmdbId));
-        }
+        for (const key of keys) if (data.items[key]) delist(key);
+        hiddenData = { ...data, items };
+        JE.userConfig = JE.userConfig || {};
+        JE.userConfig.hiddenContent = hiddenData;
+        for (const key of keys) { const item = items[key]; if (item) enlist(key, item); }
+    }
+
+    /** Whether the title with this TMDB number is hidden everywhere; `type` is its media type, as its source names it. */
+    function hidesTmdbTitle(tmdbId: unknown, type: unknown) {
+        return !!tmdbId && tmdbKinds(type).some(kind => hiddenTmdbIdSet.has(`${kind}:${String(tmdbId)}`));
     }
 
     /**
@@ -155,6 +222,11 @@ import { host, registry, type HiddenHost } from './host';
         }
     }
 
+    /** The entries with these keys that the list has, each once. */
+    function entriesAt(items: HiddenDocument['items'], keys: readonly string[]): [string, HiddenItem][] {
+        return [...new Set(keys)].flatMap((key): [string, HiddenItem][] => { const item=items[key]; return item ? [[key,item]] : []; });
+    }
+
     // ============================================================
     // Event emission
     // ============================================================
@@ -174,32 +246,42 @@ import { host, registry, type HiddenHost } from './host';
     }
 
     // Re-fetch from server and replace local cache. Don't call immediately after a server-direct write from THIS tab — use markScopedHidden().
-    async function refresh() {
-        const before=JSON.stringify(hiddenData);
-        const revision=policyRevision,requestId=++refreshSequence;
+    // It takes its turn among the saves: a read that overlapped one could be older than what that save stored.
+    // False when nothing was applied: the read failed, or the list changed meanwhile.
+    function refresh(): Promise<boolean> { return enqueueWrite(JE, readAgain).catch(() => false); }
+    /** `document` is the list as the server has it now: it becomes this session's, under the changes not saved yet. */
+    function takeStored(document: unknown, owner = lease(JE)): void {
+        asStored = null; // (Also when it cannot be read.)
+        const text = decodeDocument(document), read = withPlainNames(text);
+        const next = loadValid && dataOwner?.current() ? withChanges(storedCopy, getHiddenData(), read) : read;
+        const changed = !loadValid || !sameValue(hiddenData, next);
+        // The same list stays the same object: what was drawn from it is still right.
+        if (!changed && hiddenData) { storedCopy = read; asStored = text; dataOwner = owner; return; }
+        loadValid = true;
+        JE.userConfig = JE.userConfig || {};
+        JE.userConfig.hiddenContent = next;
+        noteItemChanges(hiddenData?.items??{},next.items);
+        hiddenData = next; storedCopy = read; asStored = text; dataOwner=owner;
+        rebuildSets();
+        emitChange();
+        refreshNativeCardVisibility();
+    }
+    async function readAgain() {
+        const before=hiddenData, held=storedCopy; // every change makes a new one
+        const revision=policyRevision;
         const requestToken=lease(JE), api=requestToken.api;
         const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
         try {
             const userId = api.getCurrentUserId();
             if (!userId) return false;
-            const fresh = await api.ajax({
+            const fresh = await withTimeout(api.ajax({
                 type: 'GET',
                 url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json?_=${Date.now()}`),
                 dataType: 'json'
-            });
+            }));
             if (!requestToken.current() || (JE.session && !JE.session.isCurrent(requestEpoch))) return false;
-            if (revision!==policyRevision || requestId!==refreshSequence || before!==JSON.stringify(hiddenData)) return false;
-            const read = withPlainNames(decodeDocument(fresh));
-            // Changes this session has not saved yet stay on top of the list as read.
-            const next = loadValid && dataOwner?.current() ? withChanges(storedCopy, getHiddenData(), read) : read;
-            loadValid = true;
-            JE.userConfig = JE.userConfig || {};
-            JE.userConfig.hiddenContent = next;
-            noteItemChanges(hiddenData?.items??{},next.items);
-            hiddenData = next; storedCopy = read; dataOwner=requestToken;
-            rebuildSets();
-            emitChange();
-            refreshNativeCardVisibility();
+            if (revision!==policyRevision || held!==storedCopy || before!==hiddenData) return false;
+            takeStored(fresh, requestToken);
             return true;
         } catch (e) {
             console.warn('🪼 Jellyfin Enhanced: Failed to refresh hidden-content', e);
@@ -207,7 +289,7 @@ import { host, registry, type HiddenHost } from './host';
         }
     }
 
-    // Client-side mirror of MergeHomeScope in HiddenContentController.cs (scoped home-row hide write).
+    // Client-side mirror of MergeHomeScope in Features/HiddenContent/JeHiddenContentController.cs (scoped home-row hide write).
 
     // Rank-based widest-scope mirror of server's WiderScope — commutative max function for use in folds.
     // Disjoint rank-2 scopes (continuewatching ⊕ nextup) compose to homesections.
@@ -216,9 +298,15 @@ import { host, registry, type HiddenHost } from './host';
     // Looks up under hyphenated AND N-format keys (server canonical is hyphenated; some callers pass N-format from data-id).
     // The server wrote the entry, so it is recorded as stored first: a save never sends it as this session's change, and
     // removes it when this session has unhidden the item since the write was sent (then only `storedOnly` is recorded).
-    function markScopedHidden(itemId: string, scope?: string, storedOnly = false) {
+    // `written` is the entry the server answered with: it fills in what this session's own entry does not say.
+    function markScopedHidden(itemId: string, scope?: string, storedOnly = false, written?: HiddenItem) {
         if (!itemId) return;
-        if (!storedOnly) markScopedHidden(itemId, scope, true);
+        // One time for both copies: a difference between them would count as this session's own change.
+        const now = new Date().toISOString();
+        recordScopedHidden(itemId, scope, true, now, written);
+        if (!storedOnly) recordScopedHidden(itemId, scope, false, now, written);
+    }
+    function recordScopedHidden(itemId: string, scope: string | undefined, storedOnly: boolean, now: string, written: HiddenItem | undefined) {
         const _scope = (scope || 'continuewatching').toLowerCase();
         const local = getHiddenData(), data = storedOnly ? storedCopy : local;
         const items = (data.items) || {};
@@ -233,7 +321,8 @@ import { host, registry, type HiddenHost } from './host';
         const variants = [items[itemId], items[hyphenated], items[noHyphen]].filter((item): item is HiddenItem => item !== undefined);
         const widestExisting = variants.reduce((acc, e) => widestScope(acc, e.hideScope || 'global'), '');
         const finalScope = mergeCwScope(widestExisting, _scope);
-        const existing = aliasMetadata(variants);
+        const known = written ? [...variants, written] : variants;
+        const existing = aliasMetadata(known);
         const altPresent = (hyphenated !== itemId && items[hyphenated]) || (noHyphen !== itemId && items[noHyphen]);
         if (items[itemId] && items[itemId]?.hideScope === finalScope && !altPresent) return;
         // Pick the earliest hiddenAt across variants so re-affirming doesn't reset history.
@@ -244,7 +333,7 @@ import { host, registry, type HiddenHost } from './host';
             name: existing?.name || '',
             type: existing?.type || '',
             tmdbId: existing?.tmdbId || '',
-            hiddenAt: earliestHiddenAt(variants),
+            hiddenAt: earliestHiddenAt(known, now),
             posterPath: existing?.posterPath || '',
             seriesId: existing?.seriesId || '',
             seriesName: existing?.seriesName || '',
@@ -255,13 +344,13 @@ import { host, registry, type HiddenHost } from './host';
         const nextItems = { ...items, [itemId]: merged };
         if (hyphenated !== itemId) delete nextItems[hyphenated];
         if (noHyphen !== itemId) delete nextItems[noHyphen];
-        if (storedOnly) { storedCopy = { ...data, items: nextItems }; return; }
-        noteItemChanges(data.items,nextItems,[],true);
-        hiddenData = { ...data, items: nextItems };
-        JE.userConfig = JE.userConfig || {};
-        JE.userConfig.hiddenContent = hiddenData;
-        rebuildSets();
+        if (storedOnly) { storedCopy = { ...data, items: nextItems }; asStored = null; return; }
+        const changed = [itemId, hyphenated, noHyphen];
+        noteItemChanges(data.items,nextItems,[],true,changed);
+        applyItems(nextItems, new Set(changed));
         emitChange();
+        // (With the list switched off a look at the cards shows them all, also those taken off a home row.)
+        if (getSettings().enabled) refreshNativeCardVisibility();
     }
 
     // ============================================================
@@ -281,15 +370,13 @@ import { host, registry, type HiddenHost } from './host';
     }
 
     /**
-     * Checks if an item is hidden by its TMDB ID.
+     * Checks if a title is hidden by its TMDB ID.
      * @param {string|number} tmdbId The TMDB ID.
-     * @returns {boolean} `true` if the item is hidden.
+     * @param {string} [mediaType] 'movie' or 'tv'; without it a hidden film or show with that ID matches.
+     * @returns {boolean} `true` if the title is hidden.
      */
-    function isHiddenByTmdbId(tmdbId: unknown) {
-        if (!tmdbId) return false;
-        const settings = getSettings();
-        if (!settings.enabled) return false;
-        return hiddenTmdbIdSet.has(String(tmdbId));
+    function isHiddenByTmdbId(tmdbId: unknown, mediaType?: unknown) {
+        return getSettings().enabled && hidesTmdbTitle(tmdbId, mediaType);
     }
 
     /**
@@ -312,9 +399,10 @@ import { host, registry, type HiddenHost } from './host';
         assertEditable();
         const data = getHiddenData();
         if(!itemId && !tmdbId)throw new Error('Hidden item needs a Jellyfin or TMDB identity');
-        const requestedKey=itemId||`tmdb-${tmdbId}`;
-        const aliases=Object.entries(data.items).filter(([key,value])=>key===requestedKey || !!itemId&&normalizeId(value.itemId)===normalizeId(itemId));
-        const key=aliases.find(([key])=>key===requestedKey)?.[0]??aliases[0]?.[0]??requestedKey;
+        const requestedKey=itemId||tmdbKey(data.items,tmdbId??'',type);
+        const id=normalizeId(itemId), known=hiddenIdSet.has(id) || [...hiddenIdsByScope.values()].some(ids=>ids.has(id));
+        const aliases=entriesAt(data.items,[requestedKey,...known ? entryKeys().get(id)??[] : []]);
+        const key=aliases[0]?.[0]??requestedKey;
         const variants=aliases.map(([,value])=>value);
         const previous=data.items[key];
         const metadata=aliasMetadata(previous?[previous,...variants.filter(item=>item!==previous)]:variants);
@@ -330,19 +418,17 @@ import { host, registry, type HiddenHost } from './host';
         };
         const items={...data.items};for(const [alias] of aliases)delete items[alias];items[key]=newItem;
         const affected=[...new Set([...aliases.map(([alias])=>alias),key])];
-        noteItemChanges(data.items,items,affected);
+        noteItemChanges(data.items,items,affected,false,affected);
         const appliedVersions=new Map(affected.map(key=>[key,itemEdits.get(key)]));
-        hiddenData={...data,items};JE.userConfig.hiddenContent=hiddenData;
-        rebuildSets();debouncedSave();emitChange();
-        showUndoToast(name||'Item',key,()=>{
+        applyItems(items,affected);debouncedSave();emitChange();
+        showUndoToast(name||JE.t('hidden_content_item'),key,()=>{
             assertEditable();
             const current=getHiddenData();
             if(affected.some(key=>itemEdits.get(key)!==appliedVersions.get(key)||!sameValue(current.items[key],items[key])))return;
             const restored={...current.items};
             for(const key of affected){if(data.items[key])restored[key]=data.items[key];else delete restored[key];}
-            noteItemChanges(current.items,restored,affected);
-            hiddenData={...current,items:restored};JE.userConfig.hiddenContent=hiddenData;
-            rebuildSets();debouncedSave();emitChange();refreshNativeCardVisibility();
+            noteItemChanges(current.items,restored,affected,false,affected);
+            applyItems(restored,affected);debouncedSave();emitChange();refreshNativeCardVisibility();
         });
         refreshNativeCardVisibility();
     }
@@ -350,35 +436,50 @@ import { host, registry, type HiddenHost } from './host';
     /**
      * Unhides an item by removing it from the hidden-content data store.
      * Restores visibility for the item's native cards.
-     * @param {string} itemId The storage key or Jellyfin item ID to unhide.
+     * @param {string} itemId The storage key or Jellyfin item ID to unhide. A storage key removes that entry alone (the
+     *   list can hold a Continue Watching removal and a hide of the same item, each listed on its own); any other
+     *   spelling of an ID removes every entry stored for it.
+     * @returns {boolean} Whether an entry was removed.
      */
     function unhideItem(itemId: string) {
         assertEditable();
+        const { items } = getHiddenData();
+        return removeEntries(items[itemId] ? [itemId] : [...entryKeys().get(normalizeId(itemId)) ?? []], itemId);
+    }
+
+    /**
+     * Unhides a title where it is hidden everywhere, whichever way it was stored: by its Jellyfin ID, by its TMDB ID, or
+     * both. For the buttons that show a title as hidden. Hides limited to a home row stay: they are entries of their own.
+     * @returns {boolean} Whether an entry was removed.
+     */
+    function unhideTitle({ itemId, tmdbId, mediaType }: HiddenTitle) {
+        assertEditable();
+        const marks=[normalizeId(itemId), ...tmdbId ? tmdbKinds(mediaType).map(kind=>`${kind}:${tmdbId}`) : []], known=entryKeys();
+        const keys=entriesAt(getHiddenData().items, marks.flatMap(mark=>known.get(mark) ?? [])).filter(([,item])=>isGlobalHide(item)).map(([key])=>key);
+        return removeEntries(keys, itemId || '');
+    }
+
+    /** Removes these entries, saves, and shows their cards again. `asked` is the ID the user acted on. */
+    function removeEntries(keys: string[], asked: string) {
         const data = getHiddenData();
         const newItems = { ...data.items };
-        let restoredJellyfinId = '';
-
-        const direct=newItems[itemId];
-        const wanted=normalizeId(direct?.itemId || (itemId.startsWith('tmdb-') ? '' : itemId));
-        for(const [key,item] of Object.entries(newItems)) {
-            if(key===itemId || (wanted && normalizeId(item.itemId)===wanted)) {
-                restoredJellyfinId=item.itemId || restoredJellyfinId;
-                delete newItems[key];
-            }
+        const idsToRestore = new Set<string>();
+        for (const key of keys) {
+            const restored=newItems[key]?.itemId;
+            if (restored) idsToRestore.add(restored);
+            delete newItems[key];
         }
 
-        noteItemChanges(data.items,newItems,[itemId]);
-        hiddenData = { ...data, items: newItems };
-        JE.userConfig.hiddenContent = hiddenData;
-        rebuildSets();
+        noteItemChanges(data.items,newItems,asked ? [asked] : [],false,keys);
+        applyItems(newItems, keys);
         debouncedSave();
         emitChange();
 
-        const idsToRestore = new Set<string>();
-        if (restoredJellyfinId) idsToRestore.add(restoredJellyfinId);
-        else if (itemId && !String(itemId).startsWith('tmdb-')) idsToRestore.add(itemId);
+        if (idsToRestore.size === 0 && asked && !asked.startsWith('tmdb-')) idsToRestore.add(asked);
+        // What another entry still hides stays hidden: the refresh below hides those cards again before the next paint.
         restoreNativeCardsForIds(idsToRestore);
         refreshNativeCardVisibility();
+        return keys.length > 0;
     }
 
     /**
@@ -419,18 +520,15 @@ import { host, registry, type HiddenHost } from './host';
     }
 
     /**
-     * Filters Jellyseerr discovery/search results, removing hidden items by TMDB ID.
+     * Filters Jellyseerr discovery/search results, removing hidden items by TMDB ID and media type.
      * @param {Array} results Array of Jellyseerr result objects.
      * @param {string} surface The surface name (e.g. 'discovery', 'search').
      * @returns {Array} Filtered array.
      */
-    function filterJellyseerrResults<T extends {id?: unknown; tmdbId?: unknown}>(results: T[], surface: string) {
+    function filterJellyseerrResults<T extends {id?: unknown; tmdbId?: unknown; mediaType?: unknown}>(results: T[], surface: string) {
         if (!shouldFilterSurface(surface)) return results;
         if (!Array.isArray(results)) return results;
-        return results.filter((item) => {
-            const tmdbId = item.id || item.tmdbId;
-            return !hiddenTmdbIdSet.has(String(tmdbId));
-        });
+        return results.filter((item) => !hidesTmdbTitle(item.id || item.tmdbId, item.mediaType));
     }
 
     /**
@@ -439,7 +537,7 @@ import { host, registry, type HiddenHost } from './host';
      * @param {Array} events Array of calendar event objects.
      * @returns {Array} Filtered array.
      */
-    function filterCalendarEvents<T extends {tmdbId?: unknown; itemId?: unknown; title?: string}>(events: T[]) {
+    function filterCalendarEvents<T extends {tmdbId?: unknown; type?: unknown; itemId?: unknown; title?: string}>(events: T[]) {
         if (!shouldFilterSurface('calendar')) return events;
         if (!Array.isArray(events)) return events;
 
@@ -460,7 +558,7 @@ import { host, registry, type HiddenHost } from './host';
         }
 
         return events.filter((event) => {
-            if (event.tmdbId && hiddenTmdbIdSet.has(String(event.tmdbId))) return false;
+            if (hidesTmdbTitle(event.tmdbId, event.type)) return false;
             if (event.itemId && hiddenIdSet.has(normalizeId(event.itemId))) return false;
             if (event.title && hiddenNames.has(event.title.toLowerCase())) return false;
             return true;
@@ -472,12 +570,11 @@ import { host, registry, type HiddenHost } from './host';
      * @param {Array} items Array of request item objects.
      * @returns {Array} Filtered array.
      */
-    function filterRequestItems<T extends {tmdbId?: unknown; id?: unknown; jellyfinMediaId?: unknown}>(items: T[]) {
+    function filterRequestItems<T extends {tmdbId?: unknown; type?: unknown; jellyfinMediaId?: unknown}>(items: T[]) {
         if (!shouldFilterSurface('requests')) return items;
         if (!Array.isArray(items)) return items;
         return items.filter((item) => {
-            const tmdbId = item.tmdbId || item.id;
-            if (tmdbId && hiddenTmdbIdSet.has(String(tmdbId))) return false;
+            if (hidesTmdbTitle(item.tmdbId, item.type)) return false;
             if (item.jellyfinMediaId && hiddenIdSet.has(normalizeId(item.jellyfinMediaId))) return false;
             return true;
         });
@@ -509,9 +606,9 @@ import { host, registry, type HiddenHost } from './host';
     function resetFromUserConfig() {
         policyRevision++; intentReset++; itemIntents.clear();
         try {
-            const next = JE.userConfig?.hiddenContent == null ? { items: {}, settings: {} } : withPlainNames(decodeDocument(JE.userConfig.hiddenContent));
+            const text = JE.userConfig?.hiddenContent == null ? { items: {}, settings: {} } : decodeDocument(JE.userConfig.hiddenContent), next = withPlainNames(text);
             // A list that failed to load (null) is unknown, not empty: nothing shows as hidden and edits are refused.
-            hiddenData = next; storedCopy = next; dataOwner=lease(JE); itemEdits.clear(); loadValid = JE.userConfig?.hiddenContent != null; rebuildSets();
+            hiddenData = next; storedCopy = next; asStored = text; dataOwner=lease(JE); itemEdits.clear(); loadValid = JE.userConfig?.hiddenContent != null; rebuildSets();
         } catch (error) { hiddenData ??= {items:{},settings:{}}; loadValid = false; console.warn("Invalid hidden-content policy", error); }
     }
 
@@ -529,9 +626,11 @@ import { host, registry, type HiddenHost } from './host';
             if (dataOwner !== owner) return written;
             const local=getHiddenData(), next=withChanges(sent, local, written), changed=!sameValue(local, next);
             if (changed) noteItemChanges(local.items, next.items);
-            storedCopy = written; hiddenData = next; JE.userConfig.hiddenContent = next;
+            // The same list stays the same object: what was drawn from it is still up to date.
+            storedCopy = !changed && next === written ? local : written; asStored = merged;
+            hiddenData = changed ? next : local; JE.userConfig.hiddenContent = hiddenData;
             if (changed) { rebuildSets(); emitChange(); refreshNativeCardVisibility(); }
-            return written;
+            return storedCopy;
         } };
     }
 
@@ -541,10 +640,9 @@ import { host, registry, type HiddenHost } from './host';
     // from the incoming user's config once the re-bootstrap has loaded it.
     JE.session?.onUserChange('hidden-content-data', () => {
         policyRevision++; intentReset++; itemIntents.clear();
-        hiddenData = { items: {}, settings: {} }; storedCopy = hiddenData;
+        hiddenData = { items: {}, settings: {} }; storedCopy = hiddenData; asStored = null;
         loadValid = false; dataOwner=null; itemEdits.clear();
-        hiddenIdSet.clear();
-        hiddenTmdbIdSet.clear();
+        clearSets();
     });
     document.addEventListener('je:user-data-loaded', () => {
         resetFromUserConfig();
@@ -560,6 +658,7 @@ import { host, registry, type HiddenHost } from './host';
         captureItemIntent,
         isLoadOk:()=>loadValid,
         hiddenIdSet,
+        hiddenIdsByScope,
         normalizeId,
         getHiddenData,
         getSettings,
@@ -567,11 +666,13 @@ import { host, registry, type HiddenHost } from './host';
         shouldFilterSurface,
         emitChange,
         refresh,
+        takeStored,
         markScopedHidden,
         isHidden,
         isHiddenByTmdbId,
         hideItem,
         unhideItem,
+        unhideTitle,
         updateSettings,
         getAllHiddenItems,
         getHiddenCount,
@@ -581,6 +682,8 @@ import { host, registry, type HiddenHost } from './host';
         unhideAll,
         resetFromUserConfig,
         rebaseOnto,
+        storedList: () => storedCopy,
+        storedText: () => asStored,
     });
 
 })(host.JellyfinEnhanced);

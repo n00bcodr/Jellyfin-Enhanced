@@ -13,7 +13,7 @@ type NavigationSource = () => { onNavigate?: (callback: () => void) => unknown }
  * Whether an element sits inside (or is) an element hidden by its own inline `display: none`, read from the markup
  * without a style or layout pass. False says nothing: a stylesheet may still hide it.
  */
-export function hiddenByInlineStyle(element: Element): boolean {
+function hiddenByInlineStyle(element: Element): boolean {
     for (let node: Element | null = element; node && node !== document.body; node = node.parentElement) {
         if ((node as HTMLElement).style?.display === 'none') return true;
     }

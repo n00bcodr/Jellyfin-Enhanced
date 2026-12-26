@@ -6,24 +6,16 @@ import type { QuotaSide, SeerrMediaItem } from './types';
 
 /** Pure display rules shared by the Seerr UI entries. Time and translation are supplied by the caller. */
 
-/** "Estimated in …" for a download's ETA (English, as before), or null when unknown. */
-export function formatEtaText(downloadStatus: unknown, now: number): string | null {
+/** "Estimated in 2 hours" for a download's ETA, written in `locale` (that of the texts of `t`), or null when unknown. */
+export function formatEtaText(downloadStatus: unknown, now: number, t: Translate, locale: string | undefined): string | null {
     if (!isRecord(downloadStatus)) return null;
     const rawEta = downloadStatus.estimatedCompletionTime;
     if (!rawEta || !(isString(rawEta) || isNumber(rawEta))) return null;
-    const timeUntilMs = new Date(rawEta).getTime() - now;
-    if (Number.isNaN(timeUntilMs)) return null;
-    if (timeUntilMs <= 0) return 'Estimated soon';
-    const minutes = Math.round(timeUntilMs / 60000);
-    if (minutes >= 1440) {
-        const days = Math.round(minutes / 1440);
-        return `Estimated in ${days} day${days !== 1 ? 's' : ''}`;
-    }
-    if (minutes >= 60) {
-        const hours = Math.round(minutes / 60);
-        return `Estimated in ${hours} hour${hours !== 1 ? 's' : ''}`;
-    }
-    return `Estimated in ${minutes} min`;
+    const minutes = Math.round((new Date(rawEta).getTime() - now) / 60000);
+    if (Number.isNaN(minutes)) return null;
+    if (minutes <= 0) return t('jellyseerr_eta_soon');
+    const [amount, unit] = minutes >= 1440 ? [minutes / 1440, 'day'] as const : minutes >= 60 ? [minutes / 60, 'hour'] as const : [minutes, 'minute'] as const;
+    return t('jellyseerr_eta', { time: new Intl.RelativeTimeFormat(locale).format(Math.round(amount), unit) });
 }
 /** Download progress 0–100 from size/sizeLeft, or null without a usable size. */
 export function progressPercent(size: unknown, sizeLeft: unknown): number | null {

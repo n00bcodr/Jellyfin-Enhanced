@@ -1,10 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
 
@@ -30,7 +30,8 @@ public static class StatusRules
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private static readonly ShortDateTable ShortDates = Read<ShortDateTable>("tags.status-short-dates")!;
     private static readonly Vocabulary Table = Read<Vocabulary>("tags.status-vocabulary")!;
-    private static readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> Locales = new(StringComparer.OrdinalIgnoreCase);
+    // By the name a browser or a setting gives, which can be any.
+    private static readonly BoundedMap<string, IReadOnlyDictionary<string, string>> Locales = new(64, comparer: StringComparer.OrdinalIgnoreCase);
     public static StatusThresholds Thresholds => Table.Thresholds;
 
     /// <summary>Known web style ids and their English names, also used by the Tag Styles catalog.</summary>
@@ -293,8 +294,8 @@ public static class StatusRules
     }
 
     private static IReadOnlyDictionary<string, string> LocaleStrings(string name)
-        => Locales.GetOrAdd(name, static locale => Read<Dictionary<string, string>>("locales." + locale)
-            ?? Read<Dictionary<string, string>>("locales." + locale.Split('-')[0]) ?? new Dictionary<string, string>());
+        => Locales.GetOrAdd(name, static locale => Shared.Text.LocaleFiles.For(locale)
+            .Select(static file => Read<Dictionary<string, string>>("locales." + file)).FirstOrDefault(static strings => strings != null) ?? new Dictionary<string, string>());
 
     private static string Translate(string key, CultureInfo culture)
     {

@@ -6,8 +6,9 @@ export interface HiddenItem extends Record<string, unknown> {
 }
 export interface HiddenDocument extends Record<string, unknown> { items: Record<string, HiddenItem>; settings: Record<string, unknown> }
 export type ListedItem = HiddenItem & { _key: string };
-export interface AdminUser { userId: string; userName: string; count: number }
-export const defaults = {
+/** `unreadable`: the server could not read this user's list, so `count` says nothing. */
+export interface AdminUser { userId: string; userName: string; count: number; unreadable: boolean }
+const defaults = {
  enabled:true, filterLibrary:true, filterDiscovery:true, filterUpcoming:true, filterCalendar:true,
  filterSearch:false, filterRecommendations:true, filterRequests:true, filterNextUp:true,
  filterContinueWatching:true, showHideConfirmation:true, showHideButtons:true, showButtonJellyseerr:true,
@@ -19,7 +20,45 @@ export function record(value: unknown): Record<string, unknown> {
  return value as Record<string, unknown>;
 }
 export function normalizeId(id: unknown): string {
- return typeof id === 'string' || typeof id === 'number' || typeof id === 'bigint' ? String(id).replace(/-/g,'').toLowerCase() : '';
+ if (typeof id === 'number' || typeof id === 'bigint') return String(id).replace(/-/g,'');
+ // Most have no dash. A list of thousands is gone through as a page starts, and each card of a page is looked up.
+ return typeof id === 'string' ? (id.includes('-') ? id.replace(/-/g,'') : id).toLowerCase() : '';
+}
+/** TMDB numbers films and shows separately, so a number means a title only together with its kind. */
+export type TmdbKind = 'movie' | 'tv';
+/**
+ * The kinds of title a stored type, or a result's media type, stands for: both when it does not say. None for an
+ * episode, a season or a person, which have numbers of their own. A Seerr collection is stored as a film.
+ */
+export function tmdbKinds(type: unknown): readonly TmdbKind[] {
+ switch (typeof type === 'string' ? type.toLowerCase() : '') {
+  case 'movie': case 'collection': return ['movie'];
+  case 'series': case 'tv': return ['tv'];
+  case 'episode': case 'season': case 'person': return [];
+  default: return ['movie','tv'];
+ }
+}
+/**
+ * Where a title known by its TMDB number alone is stored: `tmdb-<id>`, or `tmdb-<kind>-<id>` when that key already holds
+ * a title of the other kind. HiddenContentTitles.Key is the server's copy of this rule.
+ */
+export function tmdbKey(items: Record<string, HiddenItem>, tmdbId: string | number, type: unknown): string {
+ const plain=`tmdb-${tmdbId}`, kinds=tmdbKinds(type), held=items[plain];
+ if (kinds.length!==1) return plain;
+ const typed=`tmdb-${kinds[0]}-${tmdbId}`;
+ return items[typed] || held && !tmdbKinds(held.type).some(kind=>kinds.includes(kind)) ? typed : plain;
+}
+/** Hidden everywhere, not in a home row only. */
+/** Whether the server names it as the reader's Spoiler Guard allows: an episode, or a part of a film or an episode. */
+export const isNamedByGuard = ({ type }: { type?: string | null | undefined }): boolean => /^(?:episode|video)$/i.test(type ?? '');
+export const isGlobalHide = (item: HiddenItem): boolean => (item.hideScope || 'global').toLowerCase()==='global';
+export function isSameItem(item: { itemId?: string }, itemId: unknown): boolean {
+ const wanted=normalizeId(itemId);
+ return wanted!=='' && normalizeId(item.itemId)===wanted;
+}
+export function isSameTmdbTitle(item: { type?: string; tmdbId?: string | number }, tmdbId: unknown, type: unknown): boolean {
+ const kinds=tmdbKinds(type);
+ return !!tmdbId && String(item.tmdbId ?? '')===String(tmdbId) && tmdbKinds(item.type).some(kind=>kinds.includes(kind));
 }
 const itemStrings = ['itemId','name','type','posterPath','seriesId','seriesName','hiddenAt','hideScope'] as const;
 // Seerr cards used to store titles HTML-escaped; such names read back as the title they escaped.
@@ -40,28 +79,39 @@ export function withPlainNames(doc: HiddenDocument): HiddenDocument {
  }
  return items ? { ...doc, items } : doc;
 }
+const owns = (source: object, key: string): boolean => Object.prototype.hasOwnProperty.call(source,key);
 function field(source: Record<string, unknown>, name: string): unknown {
- return Object.prototype.hasOwnProperty.call(source,name) ? source[name] : source[name[0]?.toUpperCase() + name.slice(1)];
+ return owns(source,name) ? source[name] : source[name[0]?.toUpperCase() + name.slice(1)];
 }
+/** The spellings of the fields read here: each one's in the server's files, by that and by the one used here. */
+const STORED_AS = {
+ itemId:'ItemId', name:'Name', type:'Type', posterPath:'PosterPath', seriesId:'SeriesId', seriesName:'SeriesName', hiddenAt:'HiddenAt',
+ hideScope:'HideScope', tmdbId:'TmdbId', seasonNumber:'SeasonNumber', episodeNumber:'EpisodeNumber',
+ ItemId:'ItemId', Name:'Name', Type:'Type', PosterPath:'PosterPath', SeriesId:'SeriesId', SeriesName:'SeriesName', HiddenAt:'HiddenAt',
+ HideScope:'HideScope', TmdbId:'TmdbId', SeasonNumber:'SeasonNumber', EpisodeNumber:'EpisodeNumber'
+} as const;
+/**
+ * One stored entry. Fields unknown here are kept as they are, before the known ones. A list can hold thousands, and it
+ * is read again at every save: an entry is put together once, field by field, never by taking fields away from a copy
+ * (which leaves an object that is slow to compare and to write ever after).
+ */
 export function decodeItem(value: unknown): HiddenItem {
  const raw = record(value);
- const item: HiddenItem = { ...raw };
- for(const key of [...itemStrings,'tmdbId','seasonNumber','episodeNumber']) delete item[key];
+ const read = (key: keyof typeof STORED_AS): unknown => (raw[key] !== undefined || owns(raw,key) ? raw[key] : raw[STORED_AS[key]]);
+ const item: HiddenItem = Object.keys(raw).every(key=>owns(STORED_AS,key)) ? {} : Object.fromEntries(Object.entries(raw).filter(([key])=>!owns(STORED_AS,key)));
  for (const key of itemStrings) {
-  const v = field(raw,key);
+  const v = read(key);
   if (v !== undefined && v !== null) { if (typeof v !== 'string') throw new Error(`Invalid ${key}`); item[key]=v; }
  }
- const tmdb = field(raw,'tmdbId');
+ const tmdb = read('tmdbId');
  if (tmdb !== undefined && tmdb !== null) {
   if (typeof tmdb !== 'string' && (typeof tmdb !== 'number' || !Number.isFinite(tmdb))) throw new Error('Invalid tmdbId');
   item.tmdbId=tmdb;
  }
  for (const key of ['seasonNumber','episodeNumber'] as const) {
-  const v=field(raw,key);
+  const v=read(key);
   if (v !== undefined) { if (v !== null && (typeof v !== 'number' || !Number.isFinite(v))) throw new Error(`Invalid ${key}`); item[key]=v; }
  }
- // Remove only recognized PascalCase aliases, never unknown extension data.
- for (const key of [...itemStrings,'tmdbId','seasonNumber','episodeNumber']) delete item[key[0]?.toUpperCase()+key.slice(1)];
  return item;
 }
 export function decodeDocument(value: unknown): HiddenDocument {
@@ -91,7 +141,7 @@ export function decodeUsers(value: unknown): AdminUser[] {
  return users.map(value=>{
   const u=record(value);
   if (typeof u.userId!=='string'||typeof u.userName!=='string'||typeof u.count!=='number'||!Number.isInteger(u.count)||u.count<0) throw new Error('Invalid admin user');
-  return {userId:u.userId,userName:u.userName,count:u.count};
+  return {userId:u.userId,userName:u.userName,count:u.count,unreadable:u.unreadable===true};
  });
 }
 export function widestScope(a: string | undefined, b: string | undefined): string {
@@ -138,16 +188,17 @@ export function sameValue(left:unknown,right:unknown):boolean {
  if(left===null || right===null || typeof left!=='object' || typeof right!=='object')return false;
  if(Array.isArray(left)||Array.isArray(right))return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((v,i)=>sameValue(v,right[i]));
  const a=record(left),b=record(right),keys=Object.keys(a);
- return keys.length===Object.keys(b).length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameValue(a[k],b[k]));
+ return keys.length===Object.keys(b).length&&keys.every(k=>owns(b,k)&&sameValue(a[k],b[k]));
 }
 /**
  * `onto` with each top-level field, item and setting that differs between `base` and `edited` taken from `edited`.
  * An item `base` holds that is changed or removed is also replaced or removed under a spelling of its key (compared
  * as IDs are, see normalizeId) that `base` does not hold: that is the server's copy of the same entry (it keys a
  * Continue Watching hide by the dashed ID, this client by the ID it was given). A key `base` holds and the changes
- * leave alone stays, as do entries under other spellings of an added key.
+ * leave alone stays, as do entries under other spellings of an added key. `onto` itself when nothing was edited.
  */
 export function withChanges(base:HiddenDocument,edited:HiddenDocument,onto:HiddenDocument):HiddenDocument {
+ if(base===edited)return onto;
  const apply=<T>(from:Record<string,T>,to:Record<string,T>,target:Record<string,T>,respell=false):Record<string,T> => {
   const out={...target};
   const changed=[...new Set([...Object.keys(from),...Object.keys(to)])].filter(key=>!sameValue(from[key],to[key]));
@@ -162,6 +213,13 @@ export function withChanges(base:HiddenDocument,edited:HiddenDocument,onto:Hidde
   return out;
  };
  return {...apply(base,edited,onto),items:apply(base.items,edited.items,onto.items,true),settings:apply(base.settings,edited.settings,onto.settings)};
+}
+/** Whether everything `before` hides is still hidden in `after`, as widely or everywhere, under the same settings. */
+export function onlyHidesMore(before:HiddenDocument,after:HiddenDocument):boolean {
+ return sameValue(before.settings,after.settings)&&Object.entries(before.items).every(([key,item])=>{
+  const now=after.items[key];
+  return now===item||!!now&&(isGlobalHide(now)||now.hideScope===item.hideScope)&&['itemId','tmdbId','type'].every(name=>now[name]===item[name]);
+ });
 }
 /** Ask the same parser which decimal fraction supplies the clock, ignoring comments/date fields. */
 function parsedFraction(stamp:string,time:number):string {
@@ -190,14 +248,14 @@ function compareHiddenTimes(left:string,right:string):number {
  const ax=x.padEnd(width,'0'),by=y.padEnd(width,'0');
  return ax<by?-1:ax>by?1:0;
 }
-/** Retain the original spelling of the earliest known hide time across aliases. */
-export function earliestHiddenAt(items:HiddenItem[]):string {
+/** Retain the original spelling of the earliest known hide time across aliases; `now` when none has one. */
+export function earliestHiddenAt(items:HiddenItem[],now=new Date().toISOString()):string {
  let selected='';
  for(const item of items) {
   const stamp=item.hiddenAt;if(!stamp)continue;
   if(!selected || compareHiddenTimes(stamp,selected)<0)selected=stamp;
  }
- return selected||new Date().toISOString();
+ return selected||now;
 }
 /** Prefer the primary record's populated metadata, then fall back through its aliases. */
 export function aliasMetadata(items:HiddenItem[]):HiddenItem {
@@ -213,4 +271,9 @@ export function aliasMetadata(items:HiddenItem[]):HiddenItem {
   if(value!==undefined)merged[key]=value;
  }
  return merged;
+}
+/** Sorts a list by when each entry was hidden, latest first. The dates are read once, not at every comparison. */
+export function newestFirst<T extends HiddenItem>(items: T[]): T[] {
+ const at = new Map(items.map(item => [item, item.hiddenAt ? new Date(item.hiddenAt).getTime() : 0]));
+ return items.sort((a, b) => (at.get(b) ?? 0) - (at.get(a) ?? 0));
 }

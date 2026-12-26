@@ -62,22 +62,33 @@ export function createArrTests(m: ArrTestsDeps) {
             indicator.style.color = 'var(--primary-accent-color, #00a4dc)';
 
             var arrCacheKey = type + ':' + m.connections._jeNormalizeArrUrl(urlVal);
+            /** False, with the icon cleared, once the card's address or key is no longer what this test ran with. */
+            const stillTested = (): boolean => {
+                if (needControl(card.querySelector('.arr-instance-url')).value.trim() === urlVal
+                    && needControl(card.querySelector('.arr-instance-apikey')).value.trim() === apiKeyVal) return true;
+                indicator.classList.remove('status-check');
+                indicator.textContent = '';
+                return false;
+            };
             try {
                 var endpoint = type === 'sonarr' ? 'sonarr' : 'radarr';
                 var validationUrl = ApiClient.getUrl('/JellyfinEnhanced/arr/validate/' + endpoint, { url: urlVal });
                 await ApiClient.ajax({ type: 'GET', url: validationUrl, dataType: 'json', headers: { 'X-Arr-ApiKey': apiKeyVal } });
+                if (!stillTested()) return;
 
                 indicator.textContent = 'check_circle';
-                indicator.style.color = '#52b54b';
+                indicator.style.color = 'var(--je-good-text)';
                 indicator.classList.remove('status-check');
                 try { m.connections.setConnectionTestResult(arrCacheKey, 'ok', 'Connected', _testToken); } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to ' + nameVal + '!' });
             } catch (e) {
+                // The mark says that the test runs: it stays until all of the answer has been read.
+                const failed = await requestFailureWithBody(e);
+                if (!stillTested()) return;
                 indicator.classList.remove('status-check');
                 indicator.textContent = 'error';
-                indicator.style.color = '#dc3545';
+                indicator.style.color = 'var(--je-bad-text)';
 
-                const failed = await requestFailureWithBody(e);
                 var msg = connectionErrorMessage(failed, nameVal, urlVal);
                 try {
                     var shortArrDetail = failed.status === 401 ? 'API key rejected'
@@ -93,13 +104,7 @@ export function createArrTests(m: ArrTestsDeps) {
             m.gatedHelp.updateAllDependencies();
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         connectionErrorMessage,
         testInstanceConnection,
     };

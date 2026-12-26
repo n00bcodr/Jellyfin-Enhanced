@@ -1,20 +1,33 @@
-import { client, optionalClient, type LoaderNamespace, type Translations, type UserConfigView } from '../../host/bootstrap-pages-host';
+import type { BootstrapResponse } from '../../contracts/generated';
+import { client, optionalClient, read, type LoaderClient, type LoaderNamespace, type Translations, type UserConfigView } from '../../host/bootstrap-pages-host';
 import { aliasNamespace } from '../../host/component-groups-host';
+import { switchHostLanguage } from '../../host/language-host';
 import { createBootstrapClient, type BootstrapClient } from './bootstrap-client';
 import { createConfigLoader, type ConfigLoader } from './config-loader';
+import { hideEarly } from './early-hiding';
+import { showsPosters, watchFirstView, type FirstView } from './first-view';
+import { createGroupRules } from './group-rules';
+import { CORE_UNAVAILABLE } from './group-loader';
 import { createComponentGroups, type ComponentGroupsRuntime } from './group-triggers';
+import { createLiveLoader, type LiveLoader } from './live';
+import type { WordsChange } from './live-update';
+import { followSignInPage, publicConfig } from './sign-in-page';
+import { followSplashSetting } from './splash';
 import { createIdentityScope, currentUserId, type IdentityScope } from './identity';
 import { isRecord } from './keys';
-import { appendScript } from './script-loader';
-import { getScriptVersion, scriptTagVersion } from './script-tag';
+import { followPluginMenus } from './plugin-menus';
+import { scriptRan, serverAnswers } from './script-loader';
+import { addressOf, scriptTagVersion } from './script-tag';
 import { loadTranslations, registerSessionIntegration } from './session-integration';
-import { buildUserConfigFromBootstrap, fetchUserScopedConfig, seedDisplayLanguage } from './user-config';
+import { followDisplayLanguage } from './language';
+import { buildUserConfigFromBootstrap, fetchUserScopedConfig } from './user-config';
 
 const INIT_POLL_INTERVAL_MS = 50;
+/** While the host is restoring a stored session and everything asked for it is on its way. */
+const SIGN_IN_POLL_INTERVAL_MS = 10;
 const MAX_MISMATCH_RETRIES = 600; // ~30s at 50ms intervals.
-/** A configuration that could not be read is asked for again after 1 s, doubling to a minute. */
-const CONFIG_RETRY_MS = 1000;
-const CONFIG_RETRY_MAX_MS = 60_000;
+/** The pause before a server that is away is asked again: 1 s, doubling to a minute. */
+const retryPause = (attempt: number): number => Math.min(60_000, 1000 * 2 ** attempt);
 
 /** Whether the stored credentials belong to another server (stale from a previous one). */
 export function hasServerIdMismatch(): boolean {
@@ -34,67 +47,64 @@ export function hasServerIdMismatch(): boolean {
     }
 }
 
-/** Load the translation module, which exposes JE.loadTranslations. */
-async function loadTranslationsModule(JE: LoaderNamespace): Promise<void> {
-    if (typeof JE.loadTranslations === 'function') return;
-    await new Promise<void>(resolve => {
-        appendScript(client().getUrl(`/JellyfinEnhanced/js/enhanced/translations.js?v=${getScriptVersion()}`), undefined, resolve, error => {
-            console.error('🪼 Jellyfin Enhanced: Failed to load translations module', error);
-            resolve();
-        });
+/** The load of the translation module, which exposes JE.loadTranslations: once per page, and again only after a failure. */
+let translationsModule: Promise<void> | null = null;
+export function loadTranslationsModule(JE: LoaderNamespace, api: LoaderClient = client()): Promise<void> {
+    // Lets translations.js skip its /version fetch.
+    if (!JE.pluginVersion || JE.pluginVersion === 'unknown') JE.pluginVersion = scriptTagVersion() || 'unknown';
+    return translationsModule ??= scriptRan(api.getUrl(addressOf('enhanced/translations.js')), () => !!JE.loadTranslations).then(ran => {
+        if (ran) return;
+        console.error('🪼 Jellyfin Enhanced: Failed to load translations module');
+        translationsModule = null;
     });
 }
 
+const words = (JE: LoaderNamespace): Promise<Translations> => loadTranslationsModule(JE).then(() => loadTranslations(JE));
+
+/**
+ * Download the component groups an answer's first plan needs, as soon as it is there, and return them. The plan is made
+ * over a copy of the namespace: nothing of the answer reaches the live one before the host has signed in as its user.
+ */
+export function prepareComponents({ JE, contracts, identity, groups }: BootDependencies, api: LoaderClient, bootstrap: BootstrapResponse, had = true): string[] | null {
+    const planned: LoaderNamespace = { ...JE, pluginConfig: { ...bootstrap.PublicConfig }, userConfig: buildUserConfigFromBootstrap(bootstrap.UserSettings, api) };
+    const config = createConfigLoader(planned, contracts, identity);
+    config.applyPrivateConfig(bootstrap.PrivateConfig);
+    config.applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+    return groups.prepare(api, bootstrap, createGroupRules(planned, config.pluginPagesInstalled), had || protectsTitles(bootstrap.PublicConfig, bootstrap.UserSettings.HiddenContent, bootstrap));
+}
+
+/**
+ * Whether JE leaves the processor and the connection to the first posters of the page: where it has nothing to do on them (protectsTitles),
+ * and where no splash screen of its own stands over them until it is ready.
+ */
+export const postersComeFirst = (answer: BootstrapResponse): boolean => showsPosters() && !answer.PublicConfig.EnableCustomSplashScreen
+    && !protectsTitles(answer.PublicConfig, answer.UserSettings.HiddenContent, answer);
+
 /** Fallback config and version; a failed config is null (unknown), a failed version is 'unknown'. */
 function loadPluginData(): Promise<[unknown, unknown]> {
-    const api = client();
-    const configPromise = api.ajax({ type: 'GET', url: api.getUrl('/JellyfinEnhanced/public-config'), dataType: 'json' }).catch((error: unknown) => {
+    const configPromise = publicConfig(client()).catch((error: unknown) => {
         console.error('🪼 Jellyfin Enhanced: Failed to fetch public config', error);
         return null;
     });
-    const versionPromise = api.ajax({ type: 'GET', url: api.getUrl('/JellyfinEnhanced/version'), dataType: 'text' }).catch((error: unknown) => {
+    const versionPromise = read('/JellyfinEnhanced/version', undefined, 'text').catch((error: unknown) => {
         console.error('🪼 Jellyfin Enhanced: Failed to fetch version', error);
         return 'unknown';
     });
     return Promise.all([configPromise, versionPromise]);
 }
 
-/** Injects the Druidblack metadata icons sheet and flattens JE's own link buttons to match. */
+/** Has the Druidblack metadata icons sheet while it is `enabled`, and marks the page for JE's own links (features/shared/flat-link.ts). */
 function injectMetadataIcons(JE: LoaderNamespace, enabled: boolean): void {
-    const existing = document.getElementById('metadataIconsCss');
-    if (enabled && !existing) {
-        const link = document.createElement('link');
-        link.id = 'metadataIconsCss';
-        link.rel = 'stylesheet';
-        link.href = JE.cdn.url('icon-metadata', 'public-icon.css');
-        document.head.appendChild(link);
-    } else if (!enabled && existing) {
-        existing.remove();
-    }
-    // The icon sheet flattens native link buttons by href; ours aren't matched, so flatten
-    // them too or they keep the theme's pill. Arr status border stays.
-    const flatStyle = document.getElementById('metadataIconsFlatCss');
-    if (enabled && !flatStyle) {
-        const style = document.createElement('style');
-        style.id = 'metadataIconsFlatCss';
-        style.textContent = `
-                .itemExternalLinks > a.letterboxd-link-icon,
-                .itemExternalLinks > a.seerr-link,
-                .itemExternalLinks > a.arr-link,
-                .itemExternalLinks > a.arr-tag-link {
-                    background: none !important;
-                    padding: 0 !important;
-                    border-radius: 0 !important;
-                }
-                .itemExternalLinks > a.letterboxd-link-icon::before {
-                    margin-right: 0 !important;
-                }
-            `;
-        document.head.appendChild(style);
-    } else if (!enabled && flatStyle) {
-        flatStyle.remove();
-    }
+    const link = document.getElementById('metadataIconsCss') ?? Object.assign(document.createElement('link'), { id: 'metadataIconsCss', rel: 'stylesheet', href: JE.cdn.url('icon-metadata', 'public-icon.css') });
+    document.documentElement.toggleAttribute('data-je-metadata-icons', enabled);
+    if (!enabled) link.remove(); else if (!link.isConnected) document.head.appendChild(link);
 }
+
+/**
+ * When the server last had the translation cache cleared, as this browser has handled it. Not a name of the cache's own
+ * (JE_translation_…): everything that empties the cache goes by that prefix and would delete the marker with it.
+ */
+const TRANSLATIONS_CLEARED_KEY = 'JE_translations_cleared_ts';
 
 /**
  * Only entries cached BEFORE the server's clear are stale. Entries written after it,
@@ -102,7 +112,7 @@ function injectMetadataIcons(JE: LoaderNamespace, enabled: boolean): void {
  */
 async function applyTranslationCacheClear(JE: LoaderNamespace): Promise<void> {
     const serverClear = Number(JE.pluginConfig.ClearTranslationCacheTimestamp) || 0;
-    const localClear = parseInt(localStorage.getItem('JE_translation_clear_ts') || '0', 10);
+    const localClear = parseInt(localStorage.getItem(TRANSLATIONS_CLEARED_KEY) || '0', 10);
     if (serverClear <= localClear) return;
     console.log(`🪼 Jellyfin Enhanced: Server-triggered translation cache clear (${new Date(serverClear).toISOString()})`);
     let removedAny = false;
@@ -114,17 +124,38 @@ async function applyTranslationCacheClear(JE: LoaderNamespace): Promise<void> {
         localStorage.removeItem(key);
         removedAny = true;
     }
-    localStorage.setItem('JE_translation_clear_ts', serverClear.toString());
+    localStorage.setItem(TRANSLATIONS_CLEARED_KEY, serverClear.toString());
     if (removedAny) JE.translations = await loadTranslations(JE) || {};
 }
 
+/** The words of the language in use; when none came, the page keeps those it has. */
+async function loadWords(JE: LoaderNamespace): Promise<void> {
+    const words = await loadTranslations(JE);
+    if (Object.keys(words).length) JE.translations = words;
+}
+
+/** Another language, other translations of it, other icons in them, or another user: whether the interface's words are different now. */
+async function updateWords(JE: LoaderNamespace, { config, settings, user }: WordsChange): Promise<boolean> {
+    const chosen = settings.has('displayLanguage'), language = user || chosen;
+    const icons = config.has('UseIcons') || config.has('IconStyle');
+    if (!language && !config.has('ClearTranslationCacheTimestamp')) return icons;
+    // With the language itself: two of them can have the same words, but not the same dates and numbers.
+    const before = JE.translationsFor + JSON.stringify(JE.translations), userId = currentUserId(client());
+    await applyTranslationCacheClear(JE);
+    if (language && userId && (followDisplayLanguage(JE, userId) || chosen)) switchHostLanguage();
+    await loadWords(JE);
+    return icons || JE.translationsFor + JSON.stringify(JE.translations) !== before;
+}
+
 export interface BootDependencies {
-    JE: LoaderNamespace; identity: IdentityScope; contracts: BootstrapClient; config: ConfigLoader; groups: ComponentGroupsRuntime;
+    JE: LoaderNamespace; identity: IdentityScope; contracts: BootstrapClient; config: ConfigLoader; groups: ComponentGroupsRuntime; live: LiveLoader;
 }
 export function createBootDependencies(JE: LoaderNamespace): BootDependencies {
     const identity = createIdentityScope(document);
     const contracts = createBootstrapClient(JE, identity);
-    return { JE, identity, contracts, config: createConfigLoader(JE, contracts, identity), groups: createComponentGroups(JE) };
+    const config = createConfigLoader(JE, contracts, identity);
+    const groups = createComponentGroups(JE, config.pluginPagesInstalled);
+    return { JE, identity, contracts, config, groups, live: createLiveLoader({ JE, contracts, config, groups, identity, updateWords: change => updateWords(JE, change) }) };
 }
 
 /**
@@ -146,8 +177,39 @@ async function recoverSessionChangedDuringBoot(dependencies: BootDependencies): 
 }
 
 /** Main initialization, retried until the host has a signed-in client. */
+/**
+ * Load the boot groups, asking again with a growing pause while the server cannot be reached for JE's words or for any of core:
+ * no later step can do that. The page is Jellyfin's meanwhile, without JE's splash screen over it.
+ */
+async function loadBootGroups({ JE, groups }: BootDependencies, planned: readonly string[] | null, view: FirstView | null): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            // An outage that began after the bootstrap may have kept JE's words away, while the scripts are in the browser's cache:
+            // nothing runs without words before the server is back, as the first of it names the tabs on Home.
+            const wordless = () => !Object.keys(JE.translations).length;
+            if (wordless()) JE.translations = await words(JE);
+            if (wordless() && !await serverAnswers()) throw CORE_UNAVAILABLE;
+            return await groups.loadBootGroups(planned, view);
+        } catch (error) { if (error !== CORE_UNAVAILABLE) throw error; }
+        JE.hideSplashScreen?.();
+        console.warn('🪼 Jellyfin Enhanced: The server does not answer; retrying.');
+        await new Promise<void>(resolve => { setTimeout(resolve, retryPause(attempt)); });
+    }
+}
+
+/**
+ * Whether JE takes titles off this user's pages, or guards some of them. The server does both to its own answers. What the browser adds
+ * to that (its filter, whose picture is asked for) has to be there with the posters, so this user's JE does not wait for them.
+ */
+function protectsTitles(config: { HiddenContentEnabled?: unknown; SpoilerBlurEnabled?: unknown }, hidden: unknown, bootstrap: BootstrapResponse | null): boolean {
+    const some = (list: unknown): boolean => isRecord(list) && Object.keys(list).length > 0;
+    const guarded = bootstrap?.Prefetched.SpoilerBlurSeries;
+    return (!!config.HiddenContentEnabled && isRecord(hidden) && (some(hidden.Items) || some(hidden.items)))
+        || (!!config.SpoilerBlurEnabled && (!guarded || [guarded.Series, guarded.Movies, guarded.Collections, guarded.PendingTmdb].some(some)));
+}
+
 export function createInitializer(dependencies: BootDependencies): () => Promise<void> {
-    const { JE, identity, contracts, config, groups } = dependencies;
+    const { JE, identity, contracts, config, groups, live } = dependencies;
     let mismatchRetryCount = 0;
     let configRetryCount = 0;
     const retry = () => { setTimeout(() => { void initialize(); }, INIT_POLL_INTERVAL_MS); };
@@ -166,26 +228,41 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
         }
         const api = optionalClient();
         let userId = api ? currentUserId(api) : null;
-        if (!api || !userId) { retry(); return; }
+        if (!api || !userId) {
+            if (contracts.awaitsSignIn()) setTimeout(() => { void initialize(); }, SIGN_IN_POLL_INTERVAL_MS);
+            else retry();
+            return;
+        }
         mismatchRetryCount = 0;
+        live.listen();
+        const firstView = watchFirstView();
 
         try {
-            // Stage 1+2: one bootstrap request in parallel with the translations module and
-            // locale. Per-endpoint fallback when the bootstrap fails, so nothing regresses.
+            // Stage 1+2: one bootstrap request, in parallel with the translations module and locale unless posters come first.
+            // Per-endpoint fallback when the bootstrap fails, so nothing regresses.
             const bootIdentity = identity.key(api);
             const unchanged = () => bootIdentity === identity.key(client());
-            // Lets translations.js skip its /version fetch.
-            if (!JE.pluginVersion || JE.pluginVersion === 'unknown') {
-                const version = scriptTagVersion();
-                if (version) JE.pluginVersion = version;
-            }
-            const [bootstrap, translations] = await Promise.all([
-                contracts.getBootstrap(userId).catch((error: unknown) => {
-                    console.warn('🪼 Jellyfin Enhanced: Bootstrap request failed, falling back to individual requests.', error);
-                    return null;
-                }),
-                loadTranslationsModule(JE).then((): Promise<Translations> => loadTranslations(JE))
-            ]);
+            let planned: string[] | null = null;
+            const early = showsPosters() ? null : words(JE);
+            // Jellyfin is about to draw what it kept: Home once its rows stand there, any other page now. (An answer that was asked for in advance comes before.)
+            const drawing = (): void => { if (userId && unchanged()) live.awaited(userId); };
+            if (firstView && showsPosters()) void firstView.rowsDue.then(drawing); else setTimeout(drawing);
+            const bootstrap = await contracts.getBootstrap(userId).then(async answer => {
+                if (unchanged()) {
+                    live.answered(answer);
+                    hideEarly(JE, answer, unchanged);
+                    if (firstView && postersComeFirst(answer)) {
+                        firstView.allowPictures(unchanged);
+                        await firstView.posters;
+                    }
+                }
+                if (unchanged()) planned = prepareComponents(dependencies, api, answer);
+                return answer;
+            }).catch((error: unknown) => {
+                console.warn('🪼 Jellyfin Enhanced: Bootstrap request failed, falling back to individual requests.', error);
+                return null;
+            });
+            const translations = await (early ?? words(JE));
             if (!unchanged()) { retry(); return; }
             if (bootstrap) {
                 JE.pluginConfig = { ...bootstrap.PublicConfig };
@@ -195,13 +272,14 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
                 if (!unchanged()) { retry(); return; }
                 // No configuration is not "every feature off": nothing starts until one arrives.
                 if (!isRecord(publicConfig)) {
-                    setTimeout(() => { void initialize(); }, Math.min(CONFIG_RETRY_MAX_MS, CONFIG_RETRY_MS * 2 ** configRetryCount++));
+                    setTimeout(() => { void initialize(); }, retryPause(configRetryCount++));
                     return;
                 }
                 JE.pluginConfig = publicConfig;
                 JE.pluginVersion = typeof version === 'string' && version ? version : 'unknown';
             }
-            JE.translations = translations || {};
+            config.applyActiveStreamsAnswer(bootstrap);
+            JE.translations = translations;
             if (bootstrap) config.applyPrivateConfig(bootstrap.PrivateConfig); // Null for non-admins.
             else await config.loadPrivateConfig();
 
@@ -211,11 +289,13 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
 
             await applyTranslationCacheClear(JE);
 
-            try {
-                injectMetadataIcons(JE, !!JE.pluginConfig.MetadataIconsEnabled);
-            } catch (error) {
-                console.warn('🪼 Jellyfin Enhanced: Failed to inject Metadata icons CSS', error);
-            }
+            const metadataIcons = (): void => { injectMetadataIcons(JE, !!JE.pluginConfig.MetadataIconsEnabled); };
+            metadataIcons();
+            JE.live?.feature({ name: 'metadata-icons', config: ['MetadataIconsEnabled'], apply: metadataIcons });
+            const signInPage = (): void => { followSignInPage(JE, JE.pluginConfig); };
+            signInPage();
+            JE.live?.feature({ name: 'sign-in-page', config: ['EnableLoginImage', 'MaintenanceMode*'], apply: signInPage });
+            followPluginMenus(JE, config.pluginPagesInstalled);
 
             // User-specific settings, from the bootstrap, else fetched per file.
             if (!unchanged()) { retry(); return; }
@@ -225,47 +305,55 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
             if (!loadedUserConfig || !unchanged()) { retry(); return; }
             JE.userConfig = loadedUserConfig;
 
-            if (typeof JE.initializeSplashScreen === 'function') JE.initializeSplashScreen();
+            JE.initializeSplashScreen?.();
+            followSplashSetting(JE);
+            JE.live?.feature({ name: 'splash-script', config: ['EnableCustomSplashScreen'], apply: () => { followSplashSetting(JE); } });
+
+            let view = protectsTitles(JE.pluginConfig, JE.userConfig.hiddenContent, bootstrap) ? null : firstView;
+            view?.allowPictures(unchanged);
 
             // Stage 3: the component groups this page needs. The module list lives in js/component-scripts.json
             // and its split into groups in js/component-groups.json; production loads the groups as one
             // server-side bundle, dev mode as individual files. Modules read JE.pluginConfig/JE.userConfig at
             // eval time, so this stays after config.
             await groups.setGroups(bootstrap);
-            await groups.loadBootGroups();
+            await loadBootGroups(dependencies, planned, view);
             console.log('🪼 Jellyfin Enhanced: Component scripts loaded.');
 
             // window.JE has named the plugin on every page whenever Bookmarks was enabled: the Bookmarks library
             // view set it as soon as the component scripts had run, and scripts outside JE came to use it. That
             // view loads on demand now, so the alias is set here, at the same point of the boot, with nothing
             // loaded for it.
-            if (JE.pluginConfig?.BookmarksEnabled) aliasNamespace(JE);
+            if (JE.pluginConfig.BookmarksEnabled) aliasNamespace(JE);
 
             // User-switch detection needs JE.session, so it must follow the component scripts.
-            registerSessionIntegration(JE, config, groups);
-            if (!unchanged()) userId = await recoverSessionChangedDuringBoot(dependencies);
+            registerSessionIntegration(dependencies);
+            if (!unchanged()) {
+                userId = await recoverSessionChangedDuringBoot(dependencies);
+                view = null; // Whoever is there now may guard titles.
+                firstView?.allowPictures(() => false);
+                // The first plan decided the Bookmarks fix-up from the previous user's bookmarks; the next plan
+                // decides it for this one, as stage 6 (which ran it) comes after this recovery.
+                groups.forgetBookmarkPlan();
+            }
 
             // Stage 4: settings and shortcuts, now that config.js has loaded.
-            if (typeof JE.loadSettings !== 'function' || typeof JE.initializeShortcuts !== 'function') {
-                console.error('🪼 Jellyfin Enhanced: FATAL - config.js functions not defined after script loading.');
-                JE.hideSplashScreen?.();
-                return;
-            }
             JE.currentSettings = JE.loadSettings();
             JE.initializeShortcuts();
-            if (userId) seedDisplayLanguage(JE, userId);
+            // A language chosen on another device: before anything is drawn in the one of before.
+            if (userId && followDisplayLanguage(JE, userId)) {
+                switchHostLanguage();
+                await loadWords(JE);
+            }
 
             groups.installLazyExports();
 
             // Stage 5: the theme system comes first.
-            if (typeof JE.themer?.init === 'function') {
-                JE.themer.init();
-                console.log('🪼 Jellyfin Enhanced: Theme system initialized.');
-            }
+            JE.themer?.init?.();
             window.addEventListener('beforeunload', () => { JE._cacheManager.forceSave(); });
 
             // Stage 6: the feature modules of every group loaded so far, in FEATURE_INITIALIZERS order.
-            groups.startLoadedFeatures();
+            await groups.startLoadedFeatures(view);
             // Only now ask the rules again. The first plan was made before enhanced/config.js had resolved the
             // personal settings, and the address or the user may have changed since (a sign-in redirect lands
             // on its page after boot began). Whatever that adds loads as its own batch, AFTER the features
@@ -278,6 +366,8 @@ export function createInitializer(dependencies: BootDependencies): () => Promise
             // loads on demand, await JE.loader.ensure([group]) or JE.loader.settled().
             JE.initialized = true;
             JE.hideSplashScreen?.();
+            followSplashSetting(JE);
+            live.start(bootstrap);
         } catch (error) {
             console.error('🪼 Jellyfin Enhanced: CRITICAL INITIALIZATION FAILURE:', error);
             JE.hideSplashScreen?.();

@@ -5,6 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
+using MediaBrowser.Controller.Library;
 
 namespace JE.Tests;
 
@@ -14,19 +17,37 @@ public class ApiAssetTests
         => (JePlatformController)Controller(typeof(JePlatformController), fixture, services);
 
     // Any plugin controller type: each constructor parameter is filled from `services` (first instance of a matching
-    // type), the fixture logger, or an inert SpoilerSeerrRedactor; anything else is null.
+    // type), the fixture logger, an inert SpoilerSeerrRedactor, or the real parental filter; anything else is null.
     internal static ControllerBase Controller(Type controllerType, CoreFixture fixture, params object[] services)
     {
         // Asset actions use only the logger and HTTP context; unrelated host services are deliberately absent.
         var constructor = controllerType.GetConstructors().Single();
+        // The product never treats a missing filter as "no limit", so a test about something else gets the real one, and accounts without a limit.
+        if (constructor.GetParameters().Any(p => p.ParameterType == typeof(SeerrParentalFilter)) && !services.OfType<SeerrParentalFilter>().Any())
+        {
+            if (!services.OfType<IUserManager>().Any()) services = [.. services, AccountsWithoutALimit()];
+            services = [.. services, new SeerrParentalFilter(services.OfType<IHttpClientFactory>().FirstOrDefault() ?? Moq.Mock.Of<IHttpClientFactory>(), services.OfType<IUserManager>().First(),
+                Moq.Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>(), Moq.Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>(), fixture.Logger)];
+        }
+
         var arguments = constructor.GetParameters().Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor) && !services.OfType<Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor>().Any()
-            // Inert until a test turns Spoiler Guard on, and then it supplies its own.
-            ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor(null!, null!, null!, null!, null!)
+            // Redacts nothing until a test turns Spoiler Guard on, and then it supplies its own; the start-up answer asks it for a revision.
+            ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor(services.OfType<Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerUserResolver>().FirstOrDefault()
+                ?? new(fixture.Manager, Moq.Mock.Of<MediaBrowser.Controller.Library.ILibraryManager>(), fixture.Logger, null!), null!, null!, null!, null!)
+            // The fixture's own secret, as the registration would make it.
+            : p.ParameterType == typeof(PluginSecretFile) && !services.OfType<PluginSecretFile>().Any() ? new PluginSecretFile(PluginSecretFile.DefaultPath(fixture.Paths.Object), _ => { })
             : p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Logger) ? (object)fixture.Logger : services.FirstOrDefault(p.ParameterType.IsInstanceOfType)).ToArray();
         var controller = (ControllerBase)constructor.Invoke(arguments);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         Built.AddOrUpdate(controller, Tuple.Create(fixture, services));
         return controller;
+    }
+
+    private static IUserManager AccountsWithoutALimit()
+    {
+        var users = new Moq.Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(Moq.It.IsAny<Guid>())).Returns((Guid id) => new Jellyfin.Database.Implementations.Entities.User("viewer", "default", "default") { Id = id });
+        return users.Object;
     }
 
     // The fixture and services each controller above was built from, so SiblingOf can build a feature controller from
@@ -156,7 +177,9 @@ public class ApiAssetTests
         using var fixture = new CoreFixture();
         var bundle = ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger);
         var script = Encoding.UTF8.GetString(bundle.Script);
-        var lines = script.Split('\n');
+        // Where each generated line starts, so a module's text is compared in place.
+        var starts = new List<int> { 0 };
+        for (var at = script.IndexOf('\n'); at >= 0; at = script.IndexOf('\n', at + 1)) starts.Add(at + 1);
         using var map = JsonDocument.Parse(bundle.SourceMap);
         var sections = map.RootElement.GetProperty("sections").EnumerateArray().ToArray();
         var paths = ClientScriptBundle.GetComponentScripts();
@@ -178,7 +201,7 @@ public class ApiAssetTests
             using var original = PackedResources.Open(assembly, prefix + resource)!;
             using var reader = new StreamReader(original);
             var source = reader.ReadToEnd();
-            Assert.Equal(source, string.Join('\n', lines.Skip(line)).Substring(0, source.Length));
+            Assert.Equal(source, script.Substring(starts[line], source.Length));
             using var embeddedMap = PackedResources.Open(assembly, prefix + resource + ".map");
             if (embeddedMap != null)
             {
@@ -213,17 +236,20 @@ public class ApiAssetTests
             }
         }
         Assert.True(typedSections >= 3, "The production bundle must include the typed core runtime maps.");
-        var cached = ClientScriptBundle.GetBundle("regression-version", false, fixture.Logger);
-        Assert.Same(bundle.Script, cached.Script);
-        var rebuilt = ClientScriptBundle.GetBundle("regression-version", true, fixture.Logger);
+        // The served bundles: reading a source map here would build it only for this.
+        ServedBundle Served(string version, bool rebuild) => ClientScriptBundle.GetServedBundle(version, rebuild, fixture.Logger);
+        var cached = Served("regression-version", false);
+        Assert.Same(bundle.Script, cached.Script.Identity.Bytes);
+        Assert.Same(bundle.SourceMap, cached.SourceMap.Identity.Bytes);
+        var rebuilt = Served("regression-version", true);
         Assert.NotSame(cached.Script, rebuilt.Script);
-        Assert.Equal(bundle.Script, rebuilt.Script);
+        Assert.Equal(bundle.Script, rebuilt.Script.Identity.Bytes);
         // A new cache key builds a new bundle that links its map under that key. (Every manifest module now ships a
         // typed map, so the key no longer appears in the map itself; only a legacy section's sources carry it.)
-        var changed = ClientScriptBundle.GetBundle("next-version", false, fixture.Logger);
+        var changed = Served("next-version", false);
         Assert.NotSame(rebuilt.Script, changed.Script);
-        Assert.NotSame(rebuilt.SourceMap, changed.SourceMap);
-        Assert.EndsWith("//# sourceMappingURL=bundle.js.map?v=next-version\n", Encoding.UTF8.GetString(changed.Script));
+        Assert.NotSame(rebuilt.Map, changed.Map);
+        Assert.EndsWith("//# sourceMappingURL=bundle.js.map?v=next-version\n", Encoding.UTF8.GetString(changed.Script.Identity.Bytes));
     }
 
     [Fact]

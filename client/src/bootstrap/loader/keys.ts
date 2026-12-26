@@ -14,3 +14,5 @@ export const toCamelCase = (value: unknown): unknown =>
 /** camelCase object keys to PascalCase, recursively. */
 export const toPascalCase = (value: unknown): unknown =>
     convertKeys(value, key => key.charAt(0).toUpperCase() + key.slice(1));
+/** An item's id as cards carry it: the server writes some with dashes, the page never. */
+export const plainId = (id: unknown): string => String(id ?? '').replace(/-/g, '').toLowerCase();

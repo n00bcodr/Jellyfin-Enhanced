@@ -1,15 +1,18 @@
 import type { SeerrCoreHost } from '../../host-core';
 import type { SeasonAnalysis } from '../contract';
-import { isRecord, isSafeTmdbImagePath, isString } from '../decode';
+import { isRecord, isString } from '../decode';
 import { analyzeSeasonStatuses, hasDownloads } from '../display';
-import { DISPLAY, getBadgeConfig, resolveDisplayStatus } from '../status';
+import { DISPLAY, getBadgeConfig, getChipConfig, resolveDisplayStatus } from '../status';
 import type { SeerrMediaItem } from '../types';
-import { LOG_UI, escapeWith, firstInstall, groupInternals, isAbortError } from '../runtime';
+import { LOG_UI, firstInstall, groupInternals, isAbortError } from '../runtime';
+import { escapeHtml } from '../../../../core/ui/escape-html';
+import { ignoredProviders } from '../../../shared/ignored-providers';
+import { isSafeTmdbImagePath, tmdbImage } from '../../../../core/tmdb-image';
 
 
 export interface Provider { provider_name: string; logo_path: string }
 /** Well-formed providers of one title, or null when the answer is not a list. */
-export function sanitizeProviders(list: unknown): Provider[] | null {
+function sanitizeProviders(list: unknown): Provider[] | null {
     if (!Array.isArray(list)) return null;
     const providers: Provider[] = [];
     for (const entry of list) {
@@ -36,7 +39,6 @@ export function installBadges(host: SeerrCoreHost): void {
     const { JE, document, window } = host;
     if (!firstInstall(JE, 'ui-badges')) return;
     const internals = groupInternals(JE);
-    const escapeHtml = escapeWith(JE);
 
     const badgeIconTemplates = new Map<string, HTMLTemplateElement>();
     function appendBadgeIcon(badge: HTMLElement, iconHtml: string): void {
@@ -74,6 +76,9 @@ export function installBadges(host: SeerrCoreHost): void {
         else badge.innerHTML = config.icon;
         badge.className = `jellyseerr-status-badge ${config.cssClass}`;
         badge.style.display = 'flex';
+        // The badge is a picture: what it shows is said with the poster's name.
+        badge.closest('.jellyseerr-poster-image')?.setAttribute('aria-label',
+            [item.title || item.name, JE.t(getChipConfig(displayStatus).labelKey)].filter(Boolean).join(', '));
         if (displayStatus === DISPLAY.PARTIAL && item.mediaType === 'tv' && downloads) {
             badge.style.cursor = 'pointer';
             internals.addDownloadProgressHover?.(badge, item);
@@ -128,8 +133,8 @@ export function installBadges(host: SeerrCoreHost): void {
         if (rest.length > 0) providerFlushTimer = window.setTimeout(flushProviderBatch, PROVIDER_BATCH_DELAY_MS);
         const batch: Batch = { controller: new AbortController(), lookups };
         for (const lookup of lookups) lookup.batch = batch;
-        // An answer that lands after a user switch reaches the cards that asked, but is not cached.
-        const epoch = JE.session?.getEpoch();
+        // An answer that lands after a user switch, or other settings, reaches the cards that asked, but is not cached.
+        const epoch = JE.session?.getEpoch(), asked = JE.core?.api?.manager?.cacheStamp?.();
         const items = lookups.map(l => l.key).join(',');
         const api = JE.core?.api;
         const pending = api ? api.plugin(`/watch-providers?items=${items}&region=${region}`, { signal: batch.controller.signal, priority: 'low' })
@@ -140,7 +145,7 @@ export function installBadges(host: SeerrCoreHost): void {
             for (const lookup of lookups) {
                 const providers = sanitizeProviders(results[lookup.key]);
                 if (providers && cacheable) {
-                    try { JE.core?.api?.manager?.setCache?.(lookup.cacheKey, providers); }
+                    try { JE.core?.api?.manager?.setCache?.(lookup.cacheKey, providers, asked); }
                     catch (error) { console.debug(`${LOG_UI} Provider cache write skipped:`, error); }
                 }
                 settleLookup(lookup, waiter => waiter.resolve(providers));
@@ -195,23 +200,15 @@ export function installBadges(host: SeerrCoreHost): void {
         const config = JE.pluginConfig;
         if (!config?.TmdbEnabled && !config?.JellyseerrEnabled) return;
         const defaults = configList(config.DEFAULT_PROVIDERS);
-        const ignored = configList(config.IGNORE_PROVIDERS);
+        const ignored = ignoredProviders(configList(config.IGNORE_PROVIDERS));
         try {
             if (followsSeerrRegion()) await JE.jellyseerrAPI?.getStreamingRegion();
             let providers = await getFlatrateProviders(mediaType, tmdbId, signal);
             // A signalled lookup starts only for an on-screen card: detached means torn down meanwhile.
-            if (signal && !container.isConnected) return;
+            if (signal && (signal.aborted || !container.isConnected)) return;
             if (!providers || providers.length === 0) return;
             if (defaults.length > 0) providers = providers.filter(p => defaults.includes(p.provider_name));
-            if (ignored.length > 0) {
-                try {
-                    const patterns = ignored.map(pattern => new RegExp(pattern, 'i'));
-                    providers = providers.filter(p => !patterns.some(regex => regex.test(p.provider_name)));
-                } catch (error) {
-                    console.error(`${LOG_UI} Invalid regex in IGNORE_PROVIDERS setting.`, error);
-                }
-            }
-            providers = providers.filter(p => isSafeTmdbImagePath(p.logo_path));
+            providers = providers.filter(p => !ignored(p.provider_name) && isSafeTmdbImagePath(p.logo_path));
             for (const provider of providers.slice(0, 4)) {
                 const img = document.createElement('img');
                 // Decorative, low-priority logos; width/height reserve the square w92 logo's space.
@@ -221,7 +218,8 @@ export function installBadges(host: SeerrCoreHost): void {
                 img.width = 92;
                 img.height = 92;
                 img.alt = provider.provider_name || '';
-                img.src = `https://image.tmdb.org/t/p/w92${provider.logo_path}`;
+                img.referrerPolicy = 'no-referrer';
+                img.src = tmdbImage('w92', provider.logo_path);
                 img.title = provider.provider_name;
                 img.onerror = () => {
                     img.remove();
@@ -261,14 +259,14 @@ export function installBadges(host: SeerrCoreHost): void {
         if (!container) return;
         const badge = document.createElement('div');
         badge.className = 'jellyseerr-collection-badge';
-        badge.innerHTML = `<span class="material-icons">collections</span><span>${escapeHtml(item.collection.name ?? '') || JE.t('jellyseerr_card_badge_collection')}</span>`;
-        badge.title = `Part of ${item.collection.name || 'collection'}`;
+        badge.innerHTML = `<span class="material-icons" aria-hidden="true">collections</span><span>${escapeHtml(item.collection.name ?? '') || JE.t('jellyseerr_card_badge_collection')}</span>`;
+        if (item.collection.name) badge.title = JE.t('jellyseerr_card_part_of', { name: item.collection.name });
         container.appendChild(badge);
     }
 
     internals.setStatusBadge = setStatusBadge;
     internals.fetchProviderIcons = fetchProviderIcons;
-    internals.isSafeTmdbImagePath = isSafeTmdbImagePath;
+    internals.setHasIcons = setHasIcons;
     internals.addMediaTypeBadge = addMediaTypeBadge;
     internals.addCollectionMembershipBadge = addCollectionMembershipBadge;
 }

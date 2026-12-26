@@ -118,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
             "AnalyticsInstallSecret", "LeavingSoonMaintainerrApiKey", "ReclaimerrToken",
         };
 
-        private static readonly Regex PresetIdRegex = new Regex("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled);
+        private static readonly Regex PresetIdRegex = new Regex("^[a-z0-9][a-z0-9-]{0,39}\\z", RegexOptions.Compiled);
 
         // A colour the browser may put into CSS text: its own check (isSafeCssColor, features/shared/settings-values.ts)
         // without the CSS.supports test, so nothing that ends a declaration or a rule or loads a URL.

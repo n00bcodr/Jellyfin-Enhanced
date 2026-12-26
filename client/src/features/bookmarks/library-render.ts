@@ -1,11 +1,15 @@
-import { bookmarksHost, type BookmarkHost } from './host';
-import { displayBookmarks, formatTimestamp, parseTimestampInput } from './domain';
+import { bookmarksHost, loadBookmarks, type BookmarkHost } from './host';
+import { errorStateHtml, pageHeaderHtml } from '../shared/page-chrome';
+import { findActiveTabContainer } from '../shared/tab-container';
+import { ask } from '../shared/question';
+import { required } from './dom';
+import { displayBookmarks, groupByItem, normalizeMediaType } from './domain';
 import { createLifetime } from './lifetime';
 import type { Group, Library, MediaTab } from './types';
-const { ctx, host, getApi } = bookmarksHost();
+const { ctx, getApi } = bookmarksHost();
 /**
- * Bookmarks Library View — mount detection + main library rendering,
- * plus the small shared time/type helpers.
+ * Bookmarks Library View — mount detection + main library rendering.
+ * The page is drawn once; a change of the bookmarks changes what is on it in place, in the task of the press.
  * Typed entry retaining the established library DOM and public bridge.
  */
 function install(JE: BookmarkHost) {
@@ -24,6 +28,9 @@ function install(JE: BookmarkHost) {
   const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
   let isRendering = false;
   let lastMountedContainer: HTMLElement | null = null;
+  /** When the library was drawn: coming back within REDRAW_MS shows it as it was left. */
+  let drawnAt = 0;
+  const REDRAW_MS = 60_000;
 
   // The mounted-container guard suppresses re-renders while the same DOM
   // node stays populated — which is exactly what happens across an SPA user
@@ -31,26 +38,60 @@ function install(JE: BookmarkHost) {
   // rendered bookmarks visible to user B (upstream discussion about stale
   // bookmarks after switching accounts). Drop the guard on the transition,
   // then force a fresh render once the new user's bookmarks are loaded.
-  lifetime.keep(JE.session?.onUserChange('bookmarks-library-render-state', () => {
+  lifetime.keep(JE.session?.onUserChange('bookmarks-library-render-state', forget));
+  /** The library as it is drawn. */
+  interface View { readonly container: HTMLElement; readonly frame: Element; readonly search: HTMLInputElement; update(again?: boolean): Promise<void> }
+  let view: View | null = null;
+  /** The next visit draws it anew, from nothing. */
+  function forget() {
     lastMountedContainer = null;
-  }));
-  function invalidateBookmarks() {
-    lastMountedContainer = null;
-    renderIfSectionExists();
+    view = null;
   }
-  lifetime.listen(document, 'je:user-data-loaded', invalidateBookmarks);
-  lifetime.listen(document, 'je-bookmarks-updated', invalidateBookmarks);
+  function redraw() {
+    const typed = view?.search.value ?? '', container = view?.container;
+    forget();
+    renderIfSectionExists();
+    // Only the words are other ones: the search somebody typed stays.
+    const there = view as View | null;
+    if (typed && there && there.container === container) {
+      there.search.value = typed;
+      void there.update();
+    }
+  }
+  lifetime.listen(document, 'je:user-data-loaded', () => { forget(); renderIfSectionExists(); });
+  lifetime.listen(document, 'je-bookmarks-updated', () => {
+    if (isDrawn(view)) void view.update();
+    else {
+      lastMountedContainer = null;
+      renderIfSectionExists();
+    }
+  });
+  const isDrawn = (there: View | null): there is View => !!there && there.container.isConnected && there.container.contains(there.frame);
+  /** The Spoiler Guard changed while the library was on screen: what it shows goes as soon as it is left. */
+  let outdated = false;
+  const emptyBut = (onScreen: HTMLElement | null) => {
+    for (const section of document.querySelectorAll('.sections.bookmarks')) if (section !== onScreen) section.replaceChildren();
+  };
+  // The cards may name what the guard hides now: the next visit draws them anew. Its tab would show what is left in it for a
+  // moment first, so nothing is.
+  lifetime.listen(window, 'je:spoiler-state-changed', () => {
+    const onScreen = findActiveBookmarksContainer();
+    forget();
+    outdated = onScreen !== null;
+    emptyBut(onScreen);
+  });
 
   /**
    * Render when section exists or bookmarks updated
    */
-  function renderIfSectionExists() {
+  function renderIfSectionExists(matches?: NodeListOf<Element>) {
     // Prevent re-entrant renders triggered by our own DOM mutations
-    if (isRendering) return;
+    if (isRendering || !JE.pluginConfig?.BookmarksEnabled) return;
 
-    const container = findActiveBookmarksContainer();
+    const container = findActiveBookmarksContainer(matches);
     if (!container) {
-      lastMountedContainer = null;
+      if (outdated) { outdated = false; emptyBut(null); }
+      if (Date.now() - drawnAt >= REDRAW_MS) lastMountedContainer = null;
       return;
     }
 
@@ -62,7 +103,9 @@ function install(JE: BookmarkHost) {
     if (shouldRender) {
       revealSection(container);
       isRendering = true;
+      outdated = false;
       lastMountedContainer = container;
+      drawnAt = Date.now();
       let completed = false;
       renderBookmarksLibrary(container).then(() => {
         completed = true;
@@ -83,26 +126,20 @@ function install(JE: BookmarkHost) {
     }
   }
 
-  /**
-   * Find the bookmarks container inside the active (non-hidden) home page.
-   * Returns null if no visible container exists -- never falls back to a
-   * stale DOM-cached copy.
-   * @returns {HTMLElement|null}
-   */
-  function findActiveBookmarksContainer() {
-    const all = document.querySelectorAll<HTMLElement>('.sections.bookmarks');
-    for (let i = all.length - 1; i >= 0; i--) {
-      const el = all[i];
-      if (el && JE.helpers.isActiveTabContainer(el)) return el;
-    }
-    return null;
+  /** The placeholder in the visible Home tab (`matches`: the tab watcher's query of them). */
+  const findActiveBookmarksContainer = (matches?: NodeListOf<Element>) => findActiveTabContainer(JE.helpers, '.sections.bookmarks', matches);
+
+  function clear() {
+    forget();
+    for (const name of ['library-items', 'library-modals', 'library-replacements', 'library-render']) ctx.own.bookmarkLifetimes?.[name]?.cancelPending?.();
+    document.querySelectorAll('.sections.bookmarks').forEach(section => { section.replaceChildren(); });
   }
 
   /**
    * Bind to viewshow so CustomTabs triggers render
    */
   function hookViewEvents() {
-    lifetime.keep(JE.core.navigation.onViewPage((v, el, hash, itemPromise, rawEvent) => {
+    lifetime.keep(JE.core.navigation.onViewPage((_view, _element, _hash, _itemPromise, rawEvent) => {
       // Only real viewshow events carry the shown view element on
       // e.detail.view; router-internal notifications (rawEvent == null) were
       // never seen by the old document-level listener either.
@@ -124,225 +161,143 @@ function install(JE: BookmarkHost) {
     container.style.removeProperty('visibility');
   }
 
+  /** The read of the stored bookmarks under way: showing the page twice asks once. */
+  let asking: Promise<boolean> | null = null;
   /**
-   * Render bookmarks library content
+   * The bookmarks did not come with the start-up answers (a server that was busy or away): asks for them now. When they do
+   * not come either the page says so, rather than showing an empty library, and a press asks again.
+   */
+  async function loadStored(container: HTMLElement): Promise<void> {
+    const isCurrent = lifetime.current();
+    asking ??= loadBookmarks(JE, getApi).finally(() => { asking = null; });
+    const loaded = await asking;
+    if (!isCurrent()) return;
+    if (loaded) return renderBookmarksLibrary(container);
+    container.innerHTML = errorStateHtml(JE.t('page_load_failed'), JE.t('bookmark_item_retry'));
+    container.querySelector('button')?.addEventListener('click', () => { void renderBookmarksLibrary(container); }, { once: true });
+  }
+
+  /**
+   * Render bookmarks library content: all of it into a container that does not have it yet, otherwise what changed since,
+   * and what Jellyfin says about the items on screen.
    */
   async function renderBookmarksLibrary(container: HTMLElement) {
+    if (JE.userConfig?.bookmarkRevision === null) { await loadStored(container); return; }
+    const isNew = !isDrawn(view) || view.container !== container;
+    if (isNew) view = createView(container);
+    await view?.update(!isNew);
+  }
+
+  /** Draws what stays: the search, the tabs and the buttons. */
+  function createView(container: HTMLElement): View {
     const isCurrent = lifetime.current();
-    console.log(`${logPrefix} Rendering bookmarks library...`);
-    if (JE.userConfig?.bookmarkRevision === null) {
-      // The loader could not read the stored bookmarks: say so rather than showing an empty library.
-      const failed = document.createElement('div'), icon = document.createElement('div'), title = document.createElement('div');
-      failed.className = 'je-bookmarks-empty';
-      icon.className = 'je-bookmarks-empty-icon material-icons'; icon.setAttribute('aria-hidden', 'true'); icon.textContent = 'error_outline';
-      title.className = 'je-bookmarks-empty-title'; title.textContent = JE.t('bookmarks_library_load_failed');
-      failed.append(icon, title);
-      container.replaceChildren(failed);
-      return;
-    }
-
-    const bookmarks = displayBookmarks(JE.userConfig?.bookmark?.bookmarks);
-    const bookmarkEntries = Object.entries(bookmarks);
-
-    // Group by item
-    const groupedByItem: Record<string, Group & {type: MediaTab}> = Object.create(null);
-    const typeCounts = {
-      tv: { items: 0, bookmarks: 0 },
-      movie: { items: 0, bookmarks: 0 },
-      other: { items: 0, bookmarks: 0 }
-    };
-
-    for (const [id, bm] of bookmarkEntries) {
-      const key = bm.itemId || bm.tmdbId || bm.tvdbId || 'unknown';
-      const normalizedType = normalizeMediaType(bm.mediaType);
-      if (!groupedByItem[key]) {
-        groupedByItem[key] = {
-          details: bm,
-          bookmarks: [],
-          type: normalizedType
-        };
-        if (typeCounts[normalizedType]) {
-          typeCounts[normalizedType].items += 1;
-        }
-      }
-      groupedByItem[key]?.bookmarks.push({ ...bm, id });
-      typeCounts[normalizedType].bookmarks += 1;
-    }
-
-    // Sort bookmarks within each group by timestamp
-    Object.values(groupedByItem).forEach(group => {
-      group.bookmarks.sort((a, b) => a.timestamp - b.timestamp);
-    });
-
-    const totalBookmarks = bookmarkEntries.length;
-    const tabOrder: MediaTab[] = ['movie', 'tv', 'other'];
+    const groupsNow = (): Record<string, Group> => groupByItem(displayBookmarks(JE.userConfig?.bookmark?.bookmarks));
+    const has = (groups: Record<string, Group>, tab: MediaTab): boolean => Object.values(groups).some(group => group.type === tab);
+    const first = groupsNow(), tabs: MediaTab[] = ['movie', 'tv', 'other'];
     let currentTab = normalizeMediaType(container.dataset.currentTab || 'movie');
-    if (!typeCounts[currentTab] || typeCounts[currentTab].items === 0) {
-      const fallback = tabOrder.find(t => typeCounts[t].items > 0);
-      if (fallback) currentTab = fallback;
-    }
-    container.dataset.currentTab = currentTab;
+    if (!has(first, currentTab)) currentTab = tabs.find(tab => has(first, tab)) ?? currentTab;
+    const names: Record<MediaTab, string> = { movie: 'bookmarks_library_tab_movies', tv: 'bookmarks_library_tab_series', other: 'bookmarks_library_tab_others' };
+    const button = (className: string, icon: string, words: string) => `
+      <button class="${JE.escapeHtml(className)} je-btn-footer">
+        <span class="material-icons" aria-hidden="true">${JE.escapeHtml(icon)}</span>
+        <span>${JE.t(words)}</span>
+      </button>`;
 
-    // Create UI
     container.innerHTML = `
       <div class="je-bookmarks-wrapper">
-        <input type="search" class="je-bookmark-search je-input" aria-label="Search bookmarks" placeholder="Search bookmarks">
+        ${pageHeaderHtml({ title: JE.t('bookmarks_library_title'), icon: 'bookmark', count: 0 })}
+        <input type="search" class="je-bookmark-search je-input" aria-label="${JE.escapeHtml(JE.t('bookmark_search'))}" placeholder="${JE.escapeHtml(JE.t('bookmark_search'))}">
         <div class="je-bookmark-tabs">
-          <button class="je-tab ${currentTab === 'movie' ? 'active' : ''}" data-tab="movie">
-            ${JE.t('bookmarks_library_tab_movies')}
-          </button>
-          <button class="je-tab ${currentTab === 'tv' ? 'active' : ''}" data-tab="tv">
-            ${JE.t('bookmarks_library_tab_series')}
-          </button>
-          <button class="je-tab ${currentTab === 'other' ? 'active' : ''}" data-tab="other">
-            ${JE.t('bookmarks_library_tab_others')}
-          </button>
+          ${tabs.map(tab => `<button class="je-tab" data-tab="${JE.escapeHtml(tab)}">${JE.t(names[tab])}</button>`).join('')}
         </div>
-
         <div class="bookmarks-container">
-          ${totalBookmarks === 0 ? `
-            <div class="je-bookmarks-empty">
-              <div class="je-bookmarks-empty-icon material-icons" aria-hidden="true">bookmark_border</div>
-              <div class="je-bookmarks-empty-title">${JE.t('bookmarks_library_empty_title')}</div>
-              <div class="je-bookmarks-empty-hint">${JE.t('bookmarks_library_empty_hint')}</div>
-            </div>
-          ` : `
-            <div class="je-bookmarks-grid" id="bookmarks-items-container"></div>
-            <div class="je-bookmark-actions-footer">
-              <button class="btnFindDuplicates je-btn-footer">
-                <span class="material-icons" aria-hidden="true">merge</span>
-                <span>${JE.t('bookmarks_library_button_find_duplicates')}</span>
-              </button>
-              <button class="btnCleanupBookmarks je-btn-footer">
-                <span class="material-icons" aria-hidden="true">cleaning_services</span>
-                <span>${JE.t('bookmarks_library_button_cleanup')}</span>
-              </button>
-              <button class="btnDeleteAllBookmarks je-btn-footer je-btn-footer-delete">
-                <span class="material-icons" aria-hidden="true">delete</span>
-                <span>${JE.t('bookmarks_library_button_delete_all')}</span>
-              </button>
-            </div>
-          `}
+          <div class="je-bookmarks-empty">
+            <div class="je-bookmarks-empty-icon material-icons" aria-hidden="true">bookmark_border</div>
+            <div class="je-bookmarks-empty-title">${JE.t('bookmarks_library_empty_title')}</div>
+            <div class="je-bookmarks-empty-hint">${JE.t('bookmarks_library_empty_hint')}</div>
+          </div>
+          <div class="je-bookmarks-grid" id="bookmarks-items-container"></div>
+          <div class="je-bookmark-actions-footer">
+            ${button('btnFindDuplicates', 'merge', 'bookmarks_library_button_find_duplicates')}
+            ${button('btnCleanupBookmarks', 'cleaning_services', 'bookmarks_library_button_cleanup')}
+            ${button('btnDeleteAllBookmarks je-btn-footer-delete', 'delete', 'bookmarks_library_button_delete_all')}
+          </div>
         </div>
       </div>
     `;
+    const frame = required<HTMLElement>(container, '.je-bookmarks-wrapper'), search = required<HTMLInputElement>(frame, '.je-bookmark-search');
+    const body = required<HTMLElement>(frame, '.bookmarks-container'), grid = required<HTMLElement>(body, '.je-bookmarks-grid');
+    const count = required<HTMLElement>(frame, '.je-page-count');
+    const empty = required<HTMLElement>(body, '.je-bookmarks-empty'), full = [grid, required<HTMLElement>(body, '.je-bookmark-actions-footer')];
 
-    const search = container.querySelector<HTMLInputElement>('.je-bookmark-search');
-    const applySearch = () => {
-      const text = search?.value.trim().toLocaleLowerCase() || '';
-      container.querySelectorAll<HTMLElement>('.je-bookmark-item').forEach(card => {
-        card.hidden = !((card.textContent || '').toLocaleLowerCase().includes(text));
-      });
+    let groups = first, isEmpty: boolean | undefined;
+    const drawItems = (again = false) => renderBookmarkItems(grid, groups, currentTab, { query: search.value, again });
+    function drawTab(tab: MediaTab) {
+      currentTab = container.dataset.currentTab = tab;
+      for (const button of frame.querySelectorAll<HTMLElement>('.je-tab')) button.classList.toggle('active', button.dataset.tab === tab);
+    }
+    drawTab(currentTab);
+    search.addEventListener('input', () => { if (isCurrent()) void drawItems(); });
+    for (const button of frame.querySelectorAll<HTMLElement>('.je-tab')) button.addEventListener('click', () => {
+      if (!isCurrent()) return;
+      drawTab(normalizeMediaType(button.dataset.tab));
+      void drawItems();
+    });
+
+    // Duplicate bookmark groups and the offer to merge them, from the records as they are now
+    required<HTMLButtonElement>(frame, '.btnFindDuplicates').addEventListener('click', () => {
+      if (isCurrent()) void showDuplicatesSyncModal(displayBookmarks(JE.userConfig?.bookmark?.bookmarks));
+    });
+    const cleanup = required<HTMLButtonElement>(frame, '.btnCleanupBookmarks');
+    cleanup.addEventListener('click', () => { if (isCurrent()) void cleanUp(cleanup); });
+    required<HTMLButtonElement>(frame, '.btnDeleteAllBookmarks').addEventListener('click', () => { if (isCurrent()) void deleteAll(); });
+
+    return {
+      container, frame, search,
+      async update(again) {
+        groups = groupsNow();
+        count.textContent = String(Object.values(groups).reduce((sum, group) => sum + group.bookmarks.length, 0));
+        const isEmptyNow = Object.keys(groups).length === 0;
+        if (isEmptyNow !== isEmpty) body.replaceChildren(...(isEmptyNow ? [empty] : full));
+        isEmpty = isEmptyNow;
+        await drawItems(again);
+      }
     };
-    search?.addEventListener('input', applySearch);
-    // Attach button handlers
-    const findDuplicatesBtn = container.querySelector<HTMLButtonElement>('.btnFindDuplicates');
-    const cleanupBtn = container.querySelector<HTMLButtonElement>('.btnCleanupBookmarks');
-    const deleteAllBtn = container.querySelector<HTMLButtonElement>('.btnDeleteAllBookmarks');
+  }
 
-    findDuplicatesBtn?.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-      findDuplicatesBtn.disabled = true;
-      const label = findDuplicatesBtn.querySelector<HTMLElement>('span:last-child');
-      if (!label) return;
-      const origText = label.innerHTML;
-      label.innerHTML = '<span class="material-icons" style="animation: spin 1s linear infinite;">refresh</span>';
-
-      // Surface duplicate bookmark groups and offer merging
-      showDuplicatesSyncModal(bookmarks);
-
-      findDuplicatesBtn.disabled = false;
-      label.innerHTML = origText;
-    });
-
-    cleanupBtn?.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-      cleanupBtn.disabled = true;
-      const label = cleanupBtn.querySelector<HTMLElement>('span:last-child');
-      const origText = label?.innerHTML;
-      if (label) label.innerHTML = '<span class="material-icons" style="animation: spin 1s linear infinite;">refresh</span>';
-
-      try {
-        const result = await ctx.own.bookmarks.cleanupOrphaned();
-        if (!isCurrent()) return;
-        if (isCurrent()) JE.toast(JE.t('bookmark_cleanup_complete').replace('{count}', String(result.cleaned)), 4000);
-        renderBookmarksLibrary(container);
-      } catch (error) {
-        console.error('Cleanup failed:', error);
-        if (isCurrent()) JE.toast(JE.t('bookmark_cleanup_failed'), 3000);
-      } finally {
-        cleanupBtn.disabled = false;
-        if (label && origText) label.innerHTML = origText;
+  /** Which items are gone only the server knows: the button turns until it has said so. */
+  async function cleanUp(button: HTMLButtonElement) {
+    const isCurrent = lifetime.current(), label = required<HTMLElement>(button, 'span:last-child'), words = label.textContent;
+    button.disabled = true;
+    label.innerHTML = '<span class="material-icons" aria-hidden="true" style="animation: spin 1s linear infinite;">refresh</span>';
+    try {
+      const { cleaned, errors, told } = await ctx.own.bookmarks.cleanupOrphaned();
+      if (isCurrent() && !told) {
+        const words = !errors ? 'bookmark_cleanup_complete' : cleaned ? 'bookmark_cleanup_partly' : 'bookmark_cleanup_failed';
+        JE.toast(JE.t(words, { count: Number(cleaned) }), 4000, { failed: errors > 0 });
       }
-    });
-
-    deleteAllBtn?.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-      if (!confirm(JE.t('bookmark_delete_all_confirm'))) return;
-
-      deleteAllBtn.disabled = true;
-      const label = deleteAllBtn.querySelector<HTMLElement>('span:last-child');
-      const origText = label?.innerHTML;
-      if (label) label.innerHTML = '<span class="material-icons" style="animation: spin 1s linear infinite;">refresh</span>';
-
-      try {
-        // Queued behind the user's other bookmark mutations; restores them if the save fails.
-        if (!await ctx.own.bookmarks.deleteAll() || !isCurrent()) return;
-        if (isCurrent()) JE.toast(JE.t('bookmark_deleted_all'), 3000);
-        renderBookmarksLibrary(container);
-      } catch (error) {
-        console.error('Delete failed:', error);
-        if (isCurrent()) JE.toast(JE.t('bookmark_delete_failed'), 3000);
-      } finally {
-        deleteAllBtn.disabled = false;
-        if (label && origText) label.innerHTML = origText;
-      }
-    });
-
-    // Render items with posters
-    if (totalBookmarks > 0) {
-      const itemsContainer = container.querySelector<HTMLElement>('#bookmarks-items-container');
-      if (itemsContainer) {
-        await renderBookmarkItems(itemsContainer, groupedByItem, currentTab);
-        if (!isCurrent()) return;
-        applySearch();
-
-        // Tab click handlers
-        container.querySelectorAll<HTMLButtonElement>('.je-tab').forEach(btn => {
-          btn.addEventListener('click', async () => {
-      if (!isCurrent()) return;
-            const tab = normalizeMediaType(btn.dataset.tab);
-            container.dataset.currentTab = tab;
-            container.querySelectorAll<HTMLButtonElement>('.je-tab').forEach(b => {
-              b.classList.toggle('active', b.dataset.tab === tab);
-            });
-            await renderBookmarkItems(itemsContainer, groupedByItem, tab);
-            if (isCurrent()) applySearch();
-          });
-        });
-      }
+    } catch (error) {
+      console.error('Cleanup failed:', error);
+      if (isCurrent()) JE.toast(JE.t('bookmark_cleanup_failed'), 3000, { failed: true });
+    } finally {
+      button.disabled = false;
+      label.textContent = words;
     }
   }
 
-  /**
-   * Format timestamp (seconds) to HH:MM:SS
-   */
-
-
-  function normalizeMediaType(mediaType: string | undefined): MediaTab {
-    const type = (mediaType || '').toLowerCase();
-    if (type === 'series' || type === 'episode' || type === 'tvshow' || type === 'tv') return 'tv';
-    if (type === 'movie' || type === 'film') return 'movie';
-    return 'other';
+  async function deleteAll() {
+    const isCurrent = lifetime.current();
+    if (!await ask(JE, { text: JE.t('bookmark_delete_all_confirm'), accept: JE.t('bookmarks_library_button_delete_all') }, lifetime.modal) || !isCurrent()) return;
+    // Rejects when it was not saved: that was said, and they are all back.
+    if (await ctx.own.bookmarks.deleteAll().catch(() => false) && isCurrent()) JE.toast(JE.t('bookmark_deleted_all'), 3000);
   }
 
-  // Parse HH:MM:SS or MM:SS or seconds into numeric seconds
   Object.assign(internal, {
     renderIfSectionExists,
+    redraw,
+    clear,
     hookViewEvents,
     renderBookmarksLibrary,
-    formatTimestamp,
-    parseTimestampInput,
   });
 
 }

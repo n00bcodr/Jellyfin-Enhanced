@@ -471,6 +471,8 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             ctrl.host.dataset.jeIndicatorGap = '1';
         else
             delete ctrl.host.dataset.jeIndicatorGap;
+        // (For the stylesheet: the look of a card with a status chip top centre.)
+        ctrl.host.toggleAttribute('data-je-status-top', conf.layout === 'corners' && !!ctrl.nodes.get('status')?.some(el => el.closest<HTMLElement>('.je-tag-slot')?.dataset.jeSlot === 'tc'));
     }
 
     function teardown(ctrl: CardController) {
@@ -493,6 +495,8 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         delete ctrl.host.dataset.jeLayout;
         delete ctrl.host.dataset.jeLegacy;
         delete ctrl.host.dataset.jeLocked;
+        ctrl.host.removeAttribute('data-je-status-top');
+        ctrl.host.removeAttribute('data-je-reveal-full');
         delete ctrl.host.dataset.jeIndicatorGap;
         delete ctrl.host.dataset.jeShape;
         delete ctrl.host.dataset.jeEdge;
@@ -518,6 +522,7 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             ctrl.shape = declaredShape;
         const conf = deps.resolveLayout(ctrl);
         const shaped = deps.shapesInUse();
+        ctrl.presentedUnder = deps.settingsNow();
         teardown(ctrl);
         ctrl.layout = conf.layout;
         ctrl.lookKey = conf.lookKey;
@@ -559,6 +564,7 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         deps.syncFlow(ctrl, conf);
         deps.scheduleFit(ctrl);
         deps.scheduleSnap(ctrl);
+        deps.revealDrawn(ctrl);
         // Poster preset: the card's colours follow its artwork (tags/tag-poster-colours.js).
         JE.tagPosterColours?.track(ctrl.host);
     }

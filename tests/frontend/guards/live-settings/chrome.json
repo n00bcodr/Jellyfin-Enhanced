@@ -1,0 +1,49 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the server reads it when maintenance starts": [
+        "MaintenanceScheduleAction",
+        "MaintenanceScheduleEnabled",
+        "MaintenanceScheduleEnd",
+        "MaintenanceScheduleMessage",
+        "MaintenanceScheduleNotificationMessage",
+        "MaintenanceScheduleStart"
+      ],
+      "read again by the plugin icons when an answer changed": [
+        "CustomPluginLinks"
+      ],
+      "read at every key press; an open settings panel is drawn anew at a change": [
+        "DisableAllShortcuts"
+      ],
+      "the loader puts the keys together again at every change (live-update.ts), and they are read at every key press": [
+        "Shortcuts"
+      ],
+      "read when the panel's timer starts": [
+        "HelpPanelAutocloseDelay"
+      ],
+      "read as the next page opens: a page that is open shows no splash screen any more": [
+        "SplashScreenImageUrl"
+      ],
+      "read at each use; what shows icons hears of a change as of other words (boot.ts updateWords)": [
+        "IconStyle",
+        "UseIcons"
+      ],
+      "the default of displayLanguage, which follows it": [
+        "DefaultLanguage"
+      ]
+    },
+    "todo": []
+  },
+  "settings": {
+    "atUse": {
+      "read when the settings panel is opened": [
+        "lastOpenedTab"
+      ],
+      "the loader fetches its words and tells the features so (boot.ts updateWords, language.ts)": [
+        "displayLanguage"
+      ]
+    },
+    "todo": []
+  }
+}

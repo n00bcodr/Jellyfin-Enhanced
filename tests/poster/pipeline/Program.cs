@@ -444,7 +444,7 @@ async Task FileSettleAsync()
         var sw = Stopwatch.StartNew();
         try
         {
-            await PosterTagImageFilter.WaitForSettledFileAsync(path, token);
+            await Jellyfin.Plugin.JellyfinEnhanced.Shared.Media.SettledFile.WaitAsync(path, TimeProvider.System, token);
             return (sw.Elapsed, null);
         }
         catch (Exception ex)

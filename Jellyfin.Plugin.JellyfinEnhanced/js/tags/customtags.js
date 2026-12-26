@@ -17,7 +17,7 @@
 
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
-  var export4 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
+  var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
 
   // client/src/features/media-tags/types/custom/customtags.ts
   function createCustomTags(JE) {
@@ -116,7 +116,7 @@
       "directions_car"
     ];
     function pick(obj, key) {
-      if (!export4(obj)) return void 0;
+      if (!export52(obj)) return void 0;
       if (obj[key] !== void 0 && obj[key] !== null) return obj[key];
       const pascal = key.charAt(0).toUpperCase() + key.slice(1);
       return obj[pascal] ?? void 0;
@@ -171,6 +171,7 @@ ${source}`;
         const icon = document.createElement("span");
         icon.className = `${tagClass}-icon`;
         icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("translate", "no");
         icon.textContent = rule.icon;
         tag.appendChild(icon);
       }
@@ -191,7 +192,7 @@ ${source}`;
     }
     function getCachedEntry(ctx, itemId) {
       const entry = ctx.hot?.get(itemId) ?? ctx.getPersistent(itemId);
-      if (export4(entry) && entry.r === currentRules().key && Array.isArray(entry.ids)) return entry.ids.map(String);
+      if (export52(entry) && entry.r === currentRules().key && Array.isArray(entry.ids)) return entry.ids.map(String);
       if (entry !== void 0) ctx.deletePersistent(itemId);
       return null;
     }
@@ -213,7 +214,6 @@ ${source}`;
         key: "JellyfinEnhanced-customTagsCache",
         legacyPrefix: "customTagsCache",
         hotBucket: "custom",
-        pruneOnSave: true,
         saveOnUnload: false
       },
       buildCss() {
@@ -268,6 +268,9 @@ ${source}`;
                     -webkit-font-feature-settings: 'liga';
                     -webkit-font-smoothing: antialiased;
                 }
+                /* The font is there (layout/fonts-refit.ts): nothing to clip. */
+                html[data-je-glyphs~="outlined"] .je-tag-host .${tagClass}-icon,
+                html[data-je-glyphs~="outlined"] .je-tag-caption .${tagClass}-icon { overflow: visible; }
 
                 /* Card-width sizing, matching the age rating and status chips. */
                 @supports (container-type: inline-size) {
@@ -296,7 +299,6 @@ ${source}`;
       },
       pipeline: {
         needsFirstEpisode: false,
-        needsParentSeries: false,
         render(ctx, el, item) {
           if (ctx.shouldIgnore(el)) return;
           if (ctx.isTagged(el)) return;

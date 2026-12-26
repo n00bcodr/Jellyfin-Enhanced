@@ -19,6 +19,8 @@ export interface SessionDependencies {
     readIdentity(): Identity;
     createAbortController(): AbortController;
     announce(change: SessionChange): void;
+    /** At every sign-in (the silent first one too) and sign-out: what others than this user left in the tab goes. */
+    forgetOthers(userId: string | null): void;
     report(context: string, error: unknown): void;
 }
 export type ResetHandler = (change: SessionChange) => void;
@@ -30,6 +32,8 @@ export interface Session {
     userScopedKey(base: string): string;
     onUserChange(name: string, callback: ResetHandler): () => void;
     checkNow(reason: string): void;
+    /** The boot is done with whoever is signed in now, or with nobody: every sign-in from here on is a change to announce. */
+    booted(): void;
     createLease(): SessionLease;
 }
 
@@ -53,6 +57,8 @@ export function createSession(deps: SessionDependencies) {
         controller = deps.createAbortController();
         // Aborting can itself trigger a transition. Publish the new generation first.
         previousController.abort();
+        // After a reload the server is known before the user is: that is nobody signing out.
+        if (change.userId || change.previousUserId) deps.forgetOthers(change.userId);
         if (silent || epoch !== change.epoch) return;
         for (const [name, entry] of [...handlers]) {
             if (epoch !== change.epoch) break;
@@ -83,6 +89,10 @@ export function createSession(deps: SessionDependencies) {
             return () => { if (handlers.get(name) === entry) handlers.delete(name); };
         },
         checkNow,
+        booted() {
+            if (identity.userId === null) checkNow('boot');
+            adopted = true;
+        },
         createLease() {
             const capturedEpoch = epoch;
             let signal = controller.signal;

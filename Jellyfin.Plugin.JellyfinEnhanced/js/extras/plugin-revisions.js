@@ -22,7 +22,7 @@
 
   // client/src/features/chrome/plugin-revisions.ts
   function revisionVersion(label) {
-    return label?.match(/^\s*(\d+(?:\.\d+){1,3})(?=\s|—|$)/)?.[1] ?? null;
+    return label?.match(/^\s*(\d+(?:\.\d+){1,3})(?=\s|\u2014|$)/)?.[1] ?? null;
   }
   var HIDDEN_CLASS = "je-duplicate-plugin-revision";
   var ROUTE = /^#\/dashboard\/plugins\/[^/?]+/;
@@ -56,7 +56,7 @@
     function schedule() {
       if (!stopped && !frame && ROUTE.test(location.hash)) frame = requestAnimationFrame(update);
     }
-    lifecycle.track(JE2.core.dom.onBodyMutation("plugin-revisions", schedule));
+    lifecycle.track(JE2.core.dom.onBodyMutation("plugin-revisions", schedule, { outsideCards: true }));
     lifecycle.track(JE2.core.navigation.onNavigate(schedule));
     lifecycle.track(() => {
       stopped = true;

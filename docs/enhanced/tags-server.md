@@ -11,51 +11,44 @@ The server cache prepares tags for supported items in included libraries, so eac
 1. Leave **Server-side tag cache** on (Media Tags admin tab → **Server**). Choose library exclusions if needed.
 2. After changing exclusions, or after a plugin update that changes tag computation, click **Rebuild cache** there (or on the **Overview** tab).
 3. Confirm the full rebuild. The Overview shows **Rebuilding** until it is done, keeps showing it if you reload the page meanwhile, and says so when the rebuild finishes.
-4. Check server logs for progress and completion. The existing cache keeps serving while the new one builds in the background.
+4. Check server logs for progress and completion. The existing cache keeps serving while the new one builds in the background. An idle cache has nothing loaded to serve, so browsers that ask during that rebuild use the batch route until it finishes.
 
 ![Server tag cache duration and library exclusions](../images/admin/tag-cache.webp)
 *Browser fallback controls appear only with the server tag cache off.*
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Server-Side Tag Cache** | On | Loads, builds, and maintains the server cache; off uses per-page batch fallback |
+| **Server-Side Tag Cache** | On | Loads, builds, and maintains the server cache while anything reads it (see Idle below); off uses per-page batch fallback |
 | **Exclude libraries from the tag cache** | Off | Reveals library selection for omitting libraries from precomputation |
 | **Libraries to exclude** | Empty | Selects libraries to skip on the next full rebuild; an empty selection excludes nothing |
-| **Tags Cache Duration (days)** | 30 | Lifetime of browser fallback entries and People Tags facts, not the server cache's refresh schedule; range 1–365 |
+| **Tags Cache Duration (days)** | 30 | Lifetime of browser fallback entries and People Tags facts, not the server cache's refresh schedule; range 1–365. The languages of shows and seasons end after one day, as a new episode can bring one |
 | **Persist Tag Fallback Cache in Browser Storage** | Off in configuration | Visible only with **Server-Side Tag Cache** off; saving in that mode forces it on. See Browser storage and fallback below |
-| **Clear All Client Caches** | Action | Visible here only with **Server-Side Tag Cache** off; signals clients to invalidate JE caches on their next load. Does not rebuild the server snapshot or reset server-stored personal preferences |
+| **Clear All Client Caches** | Action | Visible here only with **Server-Side Tag Cache** off; has every client drop its JE tag caches: open pages at once, others when they are opened. Does not rebuild the server snapshot or reset server-stored personal preferences |
 
 ### Builds, refreshes, and exclusions
 
 The retained cache grows with the number of included items. Exclude large libraries or disable server mode if its memory cost is unsuitable.
 
-Jellyfin compresses the cache response with Brotli or gzip, so a browser downloads about a tenth of its JSON size. On a 3,882-entry test library a full download was 14.7 MB of JSON and 1.39 MB on the wire, about 3.8 KB and 360 bytes per entry; entries have since grown to about 4.6 KB (3,892 entries, November 2026). At that size 50,000 entries are roughly 230 MB of JSON and, compressed as before, about 22 MB to download. The browser reads a full download in pages of 2,000 entries, so no response or parse holds the whole library. Up to 20,000 entries it keeps them in memory and stores a copy afterwards. Past that it writes what it holds, and then each page as it arrives, straight into its stored copy and keeps none of them, so a load never holds more than 20,000 entries plus one page; once the copy is complete it reads entries from it as cards need them. A load that keeps seeing the cache change underneath starts over twice, after short pauses, then leaves the cards to batch lookups until the next navigation tries again; it never asks for the whole cache in one response. After a load it fetches only changed entries, and removed items arrive as a list of ids.
+A browser never downloads the cache. It asks for the tags of the posters on and near the screen, at most 100 items in one request, whether the library has forty films or eighty thousand items: about 32 KB compressed for 100 films on a test library (December 2026). The server answers from memory, after checking which of those items the signed-in user may see, and strips what Spoiler Guard covers. Scrolling asks for the next posters before they come into view, and a poster seen again within 20 seconds costs no request. Later than that its tags stay as they are and are checked in the background; only a poster whose tags really changed is drawn again. After you edit an item in Jellyfin's metadata editor, its tags are asked for as soon as the editor closes, and the server applies the edit before it answers. If you put Jellyfin behind a reverse proxy, let it pass `Accept-Encoding` through so compression stays on.
 
-`scripts/bench-tag-cache.mjs` measures this on a synthetic library whose entries carry the real ones' fields (about 4.2 KB of JSON each; the run prints the size). Memory is the heap still held after each page once garbage is collected, in Node; a browser's own peak (with IndexedDB's copies in flight) is somewhat higher. On a desktop with Node 26:
-
-| Synthetic library | One response | Pages of 2,000 | Memory kept |
-|---|---|---|---|
-| 50,000 entries, 203.3 MB of JSON | one 203.3 MB body, one 1.7 s parse | largest body 8.3 MB, longest parse 48 ms | at most 102.5 MB kept between pages while loading (pages streamed into the stored copy past 20,000); 254.0 MB when every page was held until the copy was written |
-| 100,000 entries, 407.2 MB of JSON | one 407.2 MB body, one 3.0 s parse | largest body 8.3 MB, longest parse 57 ms | at most 102.5 MB kept between pages; 508.7 MB when every page was held |
-
-On the server, every page of a full load reads one shared, sorted list of the cache's keys, made once and made again only when an item is added or removed, instead of sorting the rest of the library for each page. An opt-in benchmark in the backend tests (`PrivacyCachePagingBenchmark`, run with `JE_BENCH_TAG_CACHE=1`) pages through 200,000 entries in about 0.3 s for an account that sees everything (100 pages, four such loads at once in about the same time), where sorting the rest of the library for every page took about 4 s for the keys alone.
-
-Without a stored copy (private browsing, storage blocked or full), a library of up to 20,000 entries stays in memory and the next page load downloads it again; a larger one is not held at all: cards ask for their tags in batches of up to 200 for the rest of the session. Each browser profile downloads in full once, then again only after a full rebuild, more than 20,000 removals between rebuilds, a Spoiler Guard change, or an access change that makes an item visible the browser has not stored (a library or parental limit opened up). When the user can only see less (an item added where they cannot see it, library access removed, an item re-rated above their limit), the next update carries the list of ids they can still see, and the browser drops the rest and clears their tags from the cards on screen. Any update redraws the cards on screen whose items it changed; the other cards keep their tags. If you put Jellyfin behind a reverse proxy, let it pass `Accept-Encoding` through so compression stays on.
+The tags of the posters seen last (at most 120) also stay in the browser for a week, so the next visit shows them together with the posters and corrects them with the first answer. See [Browser storage and fallback](#browser-storage-and-fallback).
 
 ??? info "Cache lifecycle and excluded libraries"
     When poster review chips are enabled, visible review averages travel with the filtered cache data.
 
-    At startup, JE restores `tag-cache.json` from `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/`. If no usable cache is available, it queues **Refresh Tag Cache** to build one. Library item additions, updates, and removals keep entries current. A series edit that changes its scores, age rating or genres also updates the seasons and episodes that take them from it (re-reading their metadata, not their media), on the same update or reconcile; native posters built while the cache is off drop those children's remembered entries at once. The scheduled task normally reconciles changes rather than recomputing every item. Its default daily trigger is 03:00.
+    At startup, JE restores `tag-cache.json` from `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/` (unless the cache is idle, see below). If no usable cache is available, it queues **Refresh Tag Cache** to build one. The snapshot stores each season's list of episodes once, not again with every episode; a JE version from before that format finds no usable cache in it (after a downgrade) and builds a new one. Library item additions, updates, and removals keep entries current. A save adds only the entries that changed to `tag-cache-changes.jsonl` beside it, so an edited film writes a few kilobytes on any library; once that file would pass a quarter of the snapshot's size (at most 32 MB), or a quarter of the entries changed, the snapshot is written anew and the file starts over. A save cut off by a crash is left out, and the next reconcile finds its items by their save date. After a JE update that only added to the entries, the saved ones are shown while the new cache is built; when they could be wrong for someone, they are discarded. A series edit that changes its scores, age rating or genres also updates the seasons and episodes that take them from it (re-reading their metadata, not their media), on the same update or reconcile; native posters built while the cache is off drop those children's remembered entries at once. The scheduled task normally reconciles changes rather than recomputing every item. Its default daily trigger is 03:00.
 
     Excluded libraries do not lose access or forcibly lose their web tags. Cards without a server entry can use per-page batch fallback. Exclusions also bypass the normal cache-update audio-language synchronization path; the standalone language-sync task can still process those items.
 
     Builds load item data in small pages to reduce peak memory.
 
-    Audio languages that JE reads from Matroska track headers (for regional tags such as `pt-BR`) are kept in `matroska-languages.json` next to the tag cache, keyed by file path, size and modification time. Later rebuilds, reconciles and tag-data requests do not open an unchanged file again, which matters on network and cloud mounts where each open can download a large read-ahead.
+    Audio languages that JE reads from Matroska track headers (for regional tags such as `pt-BR`) are kept in `matroska-languages.json` next to the tag cache, keyed by file path, size and modification time. Later rebuilds, reconciles and tag-data requests do not open an unchanged file again, which matters on network and cloud mounts where each open can download a large read-ahead. When a changed file cannot be opened for a moment, the languages read from it before stay, and it is tried again after 10 seconds, 1 minute and 5 minutes, then by the next reconcile. Items whose media information Jellyfin could not read keep their tags and are tried again the same way.
 
-    Turning server mode off releases the in-memory cache and stops loading, building, monitoring, and scheduled refresh work. The saved snapshot remains on disk. Clients pick up the switch on their next load.
+    Turning server mode off releases the in-memory cache and stops loading, building, monitoring, and scheduled refresh work. The saved snapshot remains on disk. Open pages pick up the switch at once.
 
     Re-enabling from the dashboard restores the snapshot and catches up on missed changes in the background, without a restart.
+
+    **Idle.** With the switch on but nothing that reads the cache in use (no poster tag type on as an administrator default or in any user's own settings, Native Poster Tags and the audio language tag sync off), the cache stays idle: the server does not load, build or maintain it, the daily **Refresh Tag Cache** only checks whether something now reads it, and the Overview shows **Idle**. The route still answers (a `404` still means only that the switch is off). The cache comes back as soon as something could read it: an administrator or a user turning a tag type on, turning on Native Poster Tags or the audio language sync, a browser asking for tags, or **Rebuild cache**. It then restores the snapshot and catches up on what changed while idle, as re-enabling does; until that is done the browser gets its posters' tags from the per-page batch lookup. With a snapshot this takes about a second on a mid-size library. When much of the library was added or changed since the cache last caught up (a large import while it was idle, for example), the catch-up is a full build instead of updating those items one at a time, which is much faster on a large library. Without a usable snapshot (nothing has read the cache since JE was installed, or a JE update changed the cache's format) the catch-up is a full build, and browsers use the batch route until it finishes. Logo and scene lookups run after the catch-up and reach browsers the next time they ask for those items, as they do when those groups are turned on with the cache loaded. MDBList scores not yet fetched are fetched then too, as the nightly refresh would fetch them. When the last reader goes away, the cache stays loaded for ten more minutes, saves anything unsaved and goes idle.
 
     If you edit the configuration file by hand instead, restart Jellyfin and run **Refresh Tag Cache** to catch up.
 
@@ -66,17 +59,13 @@ Turn off **Server-side tag cache** to reveal **Keep a tag cache in each browser*
 ![Tag cache settings with the server-side cache turned off](../images/admin/tag-cache-legacy.webp)
 
 ??? info "Browser storage and fallback details"
-    The first web load downloads the server payload and saves an IndexedDB copy scoped to that server and user. Later loads restore that copy and request changes since the saved cursor. Tags wait for confirmation that the stored version and access/Spoiler Guard revision still match. A rebuild or changed filtering replaces the copy, including changes made from another device. Navigation also checks for updates, with requests spaced during rapid browsing.
+    With the server cache on, the browser keeps the tags of the last visit in `localStorage` (`JellyfinEnhanced-recentTags`, at most 120 items and seven days old) as one record that belongs to one user on one server. It is used only while that user is signed in, the entry format is the server's and the user's Spoiler Guard is as it was when the tags were made; otherwise it is deleted unread. Entries that Spoiler Guard covers are never kept: what they may show depends on what the user has watched since. The record is deleted on sign-out, on a Spoiler Guard change and when the server cache is switched off. The first answer of the server replaces what it says otherwise, so an item the user may no longer see loses its tags then.
 
-    A copy written before the entry format last changed (version 11 added the library) is not restored; the browser downloads the cache again.
-
-    The stored copy is invalidated when server mode is switched off, by **Clear All Client Caches**, or when another account signs in in the same browser. Each copy contains that user's filtered, spoiler-safe data.
-
-    Without usable IndexedDB, including some private modes or storage failures, the client downloads the payload again on each page load and uses memory only.
+    Without usable browser storage, including some private modes, tags come with the server's first answer.
 
     Saving with the server cache off forces **Persist Tag Fallback Cache in Browser Storage** on. The client enables localStorage fallback whenever server mode is off.
 
-    Batch fallback fetches the items needed for the current page and keeps frequently used entries in memory. Every group validates its fallback data against the server-issued `StripRevision` through the shared renderer base. Only authoritative `none` entries persist in localStorage using **Tags Cache Duration (days)**; guarded entries are page-only, and unknown or mismatched revisions require fresh data. This is separate from the full server-payload copy in IndexedDB. Browser storage failures leave tags able to fetch data again. Average-review lookups in fallback mode are batched separately.
+    Batch fallback fetches the items needed for the current page and keeps frequently used entries in memory. Every group validates its fallback data against the server-issued `StripRevision` through the shared renderer base. Only authoritative `none` entries persist in localStorage using **Tags Cache Duration (days)**; guarded entries are page-only, and unknown or mismatched revisions require fresh data. Browser storage failures leave tags able to fetch data again. Average-review lookups in fallback mode are batched separately.
 
     For [rules and locked items](tags-layouts.md#rules-and-locked-items), the batch lookup's type, series, library, genres and age rating of each item are remembered beside those entries (`JE_tagLookFacts`, at most 3,000 items, newest kept). Like the per-tag entries, they belong to the signed-in user and are dropped when another account signs in or by **Clear All Client Caches**.
 
@@ -95,7 +84,7 @@ With the server cache off, cards still waiting for a batch fetch are retried aft
 
     | Route | Access and behavior |
     |---|---|
-    | `GET /JellyfinEnhanced/tag-cache/{userId}` | Own account or administrator; filtered cache payload. Returns 404 when server mode is off. Optional `since` is a Unix-millisecond cursor; use the returned generation `timestamp`, not `servedAt` |
+    | `GET /JellyfinEnhanced/tag-cache/{userId}` | Own account or administrator. `ids=…` (at most 100) returns the entries of those items, as the web client asks for them; without it, the whole filtered cache. Returns 404 when server mode is off. For the whole cache, optional `since` is a Unix-millisecond cursor; use the returned generation `timestamp`, not `servedAt`. Optional `lean=true` leaves out stream facts the web client does not read (subtitle streams among them; see the API reference) |
     | `POST /JellyfinEnhanced/tag-data/{userId}` | Own account or administrator; per-page fallback for accessible items. Body is a nonempty array of at most 200 item-ID strings; optional `mediaSourceId` selects a media version; optional `latestEpisode=true` adds the newest episode's added date to series and seasons |
     | `GET /JellyfinEnhanced/status-tags/series?ids=…` | Signed-in caller; up to 50 accessible series IDs, returning TMDB status and last/next aired facts |
     | `GET /JellyfinEnhanced/status-tags/trending` | Any signed-in user; the shared trending list for Status Tags. Empty while the admin has Status Tags or the trending rank off |
@@ -160,7 +149,7 @@ If a custom web wrapper shows tags twice, add its name as shown under **Dashboar
 
 ??? info "Layout, Spoiler Guard, and image caching"
 
-    - **Static layout:** genre hover names and **Hide tags on hover** do not apply. Size follows the image width rather than the app's final display size; landscape episode images use an adjusted layout.
+    - **Static layout:** genre hover names and **Hide tags on hover** do not apply. Size follows the image rather than the app's final display size. Wide images (episode stills, Thumbs) are tagged for rows where they are as tall as posters, so their tags come out the same size as poster tags there; an app that shows wide cards smaller than that shows smaller tags.
     - **No page or row context:** **Disable Tags on Search Page** and the **Continue Watching row** / **Next Up row** switches of **Where to show** do not apply. Its item-type switches still apply. Tags can appear anywhere the app reuses that Primary image, including search and detail pages. If an episode card uses a series poster, its tags describe that image's owner.
     - **Spoiler-safe data:** native composition applies the user's Spoiler Guard stripping policy. Artwork follows the configured stock-card/blur policy, rather than always using blur. Spoiler-scoped responses use `no-store` so an old poster is not retained under a changed policy.
     - **Remote status:** cold or expired trending/schedule snapshots omit remote badges for that render and refresh in the background; image delivery never waits for TMDB. Queued series schedules refresh in batches of 16, up to four TMDB lookups at once within the shared rate limit, and each batch shows on the next poster request as soon as it finishes.
@@ -178,7 +167,7 @@ If a custom web wrapper shows tags twice, add its name as shown under **Dashboar
     On Unix, new keys use owner-only read/write permissions. There is no setting for this internal key.
 
 ??? info "Administrator preview route"
-    Administrators can diagnose composition with `GET /JellyfinEnhanced/native-poster-tags/preview/{itemId}`. It requires an accessible supported item, an existing target user, and a local Primary image.
+    Administrators can diagnose composition with `GET /JellyfinEnhanced/native-poster-tags/preview/{itemId}`. It requires an accessible supported item, an existing target user, and a local image of the requested type: `imageType=Primary` (default) or `Thumb`.
 
     Optional `userId` defaults to the caller. `width` defaults to 360, and width/optional height are clamped to 32–2048. Optional `topRightOffset` controls indicator clearance.
 
@@ -262,7 +251,7 @@ Quality, genre, status and awards tags also have a **Text** field under their **
 
 Below the colour editor, **Quality tag images** has one slot for every quality tag (4K, 1080p, HDR10, Dolby Vision, ATMOS, HEVC and the rest). **Upload** an image to a slot and every chip of that tag shows the image instead of its text, for every user, on web posters and on native posters. A slot without an image keeps the text chip; **Remove** brings the text back, and **Replace** swaps the image. Both offer Undo.
 
-The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio, Source, Special format, Edition), in the order their chips stack; click a group's name to fold or open it. At first each group shows only the common tags (such as 4K, 1080p, Dolby Vision, HDR10, HEVC, ATMOS, DTS-HD MA, REMUX and IMAX) and every tag that already has an image; **Show all tags** (the button counts them) lists the rest, and **Show only common tags** goes back. **Find a quality tag** always searches every tag, common or not, and opens the groups it finds them in.
+The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio, Source, Special format, Edition), in the order their chips stack. Each group is closed until you click its name; the line beside it says how many tags it has, how many of them have an image (when any do) and how many are listed. At first a group shows only the common tags (such as 4K, 1080p, Dolby Vision, HDR10, HEVC, ATMOS, DTS-HD MA, REMUX and IMAX) and every tag that already has an image; **Show all tags** (the button counts them) lists the rest and opens every group, and **Show only common tags** goes back. **Find a quality tag** always searches every tag, common or not, and opens the groups it finds them in.
 
 ![Quality tag images on web posters](../images/tags/quality-tag-images.webp)
 
@@ -270,7 +259,7 @@ The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio
 - An image takes the whole box a text chip of that tag would have (its padding and border included), so it is exactly as tall as the text chips beside it at every tag size, density, layout and screen width, on the web and on native posters. Its width follows its own aspect ratio, at most five times its height; a wider image is shrunk to fit. It has no chip background, border or shadow, and tag colours do not apply to it. Leave little or no empty margin around the badge in the file itself, or it looks smaller than the text chips. For best results, use a transparent PNG or WebP about 128 px tall.
 - An image replaces the chip in every density, layout and card shape. Position, order, limits and **Where to show** work as for text chips, and hidden tags stay hidden. A tag with both a **Text** and an image shows the image; the text is still what screen readers, tooltips, the Summary pill and the Minimal dots use.
 - Like the colours, an image covers every chip of its tag: an **ATMOS** image shows for *ATMOS 7.1* too. Runtime, aspect ratio, frame rate, bitrate and versions chips have no slot.
-- The images live in the plugin's configuration folder (`quality_tag_images`), so they survive plugin updates. Replacing or removing one gives every native poster a new address, so apps fetch the new poster; open web pages pick up a change on their next reload.
+- The images live in the plugin's configuration folder (`quality_tag_images`), so they survive plugin updates. Replacing or removing one gives every native poster a new address, so apps fetch the new poster; open web pages show the change at once.
 
 #### Hidden tags
 

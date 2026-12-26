@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models
 {
@@ -108,5 +109,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models
         [property: JsonPropertyName("executionError")] string? ExecutionError,
         [property: JsonPropertyName("deferred")] bool Deferred,
         [property: JsonPropertyName("scheduledAt")] string? ScheduledAt,
-        [property: JsonPropertyName("scheduleState")] string? ScheduleState);
+        [property: JsonPropertyName("scheduleState")] string? ScheduleState)
+    {
+        // What a review sent from Jellyfin adds to the note (ReclaimerrActions.ReviewRequestAsync).
+        private static readonly Regex Reviewer = new(@"^(?:Approved|Denied) by .+ in Jellyfin\z| \((?:Approved|Denied) by [^()]+ in Jellyfin\)\z", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The request as its requester reads it: the note written for them without the administrator who reviewed it, and that the
+        /// removal failed without the technical reason.
+        /// </summary>
+        /// <param name="reasonShown">Whether users are told technical reasons (Dev Mode).</param>
+        /// <returns>The request for somebody who is no administrator.</returns>
+        public LeavingSoonRequestDto ForRequester(bool reasonShown) => this with
+        {
+            AdminNotes = AdminNotes == null || Reviewer.Replace(AdminNotes.Trim(), string.Empty) is not { Length: > 0 } note ? null : note,
+            ExecutionError = reasonShown ? ExecutionError : null,
+            ScheduleState = string.IsNullOrWhiteSpace(ExecutionError) || ScheduleState is "blocked" or "canceled" or "completed" ? ScheduleState : "failed",
+        };
+    }
 }

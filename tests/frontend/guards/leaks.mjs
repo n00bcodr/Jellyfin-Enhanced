@@ -15,7 +15,7 @@
 //   L6-object-url       URL.createObjectURL in a file that never calls URL.revokeObjectURL.
 import {
   calleeName, findProperty, functionName, isFunctionLike, lastName, lineOf, receiverOf, references, resolve,
-  scopeName, snippet, ts, unwrap, walk,
+  scopeName, snippet, ts, unwrap, walk, nodesOf, callsNamed,
 } from './lib.mjs';
 
 const GLOBAL_TARGETS = new Set(['window', 'document', 'globalThis', 'self']);
@@ -31,11 +31,9 @@ const violation = (rule, node, detail = '') => ({
 });
 
 /** Names (last member names) passed to calls of `fnName` anywhere in the file, e.g. clearInterval(x.timer) → timer. */
-function argumentNames(sf, predicate) {
+function argumentNames(sf, fnName) {
   const names = new Set();
-  walk(sf, node => {
-    if (ts.isCallExpression(node) && predicate(node)) for (const a of node.arguments) { const n = lastName(a); if (n) names.add(n); }
-  });
+  for (const call of callsNamed(sf, fnName)) for (const a of call.arguments) { const n = lastName(a); if (n) names.add(n); }
   return names;
 }
 
@@ -98,12 +96,12 @@ function isIterationCallback(fn) {
 
 function scanUnboundedCaches(sf) {
   const out = [];
-  walk(sf, node => {
-    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+  for (const node of nodesOf(sf, ts.SyntaxKind.VariableDeclaration)) {
+    if (!ts.isIdentifier(node.name) || !node.initializer) continue;
     const kind = collectionKind(node.initializer);
-    if (!kind) return;
+    if (!kind) continue;
     const binding = resolve(node.name);
-    if (!binding || !longLived(binding.scope)) return;
+    if (!binding || !longLived(binding.scope)) continue;
     const declaringFn = ts.isSourceFile(binding.scope) ? null : (ts.isBlock(binding.scope) ? binding.scope.parent : binding.scope);
     let grows = false;
     let bounded = false;
@@ -134,7 +132,7 @@ function scanUnboundedCaches(sf) {
       }
     }
     if (grows && !bounded) out.push(violation('L1-unbounded-cache', node, node.name.text));
-  });
+  }
   return out;
 }
 
@@ -155,15 +153,11 @@ function eventType(arg) {
 }
 
 function scanListeners(sf) {
-  const removed = new Set();
-  walk(sf, node => {
-    if (ts.isCallExpression(node) && calleeName(node) === 'removeEventListener') removed.add(eventType(node.arguments[0]));
-  });
+  const removed = new Set(callsNamed(sf, 'removeEventListener').map(call => eventType(call.arguments[0])));
   const out = [];
-  walk(sf, node => {
-    if (!ts.isCallExpression(node) || calleeName(node) !== 'addEventListener') return;
+  for (const node of callsNamed(sf, 'addEventListener')) {
     const target = receiverOf(node);
-    if (!target || !isGlobalTarget(target)) return;
+    if (!target || !isGlobalTarget(target)) continue;
     let options = node.arguments[2] && unwrap(node.arguments[2]);
     if (options && ts.isIdentifier(options)) {
       // `const listening = { signal }` … addEventListener(type, fn, listening)
@@ -171,14 +165,14 @@ function scanListeners(sf) {
       options = binding && ts.isVariableDeclaration(binding.decl) && binding.decl.initializer ? unwrap(binding.decl.initializer) : options;
     }
     if (options && ts.isObjectLiteralExpression(options)) {
-      if (findProperty(options, 'signal')) return;
+      if (findProperty(options, 'signal')) continue;
       const once = findProperty(options, 'once');
-      if (once && ts.isPropertyAssignment(once) && once.initializer.kind === ts.SyntaxKind.TrueKeyword) return;
+      if (once && ts.isPropertyAssignment(once) && once.initializer.kind === ts.SyntaxKind.TrueKeyword) continue;
     }
     const type = eventType(node.arguments[0]);
-    if (removed.has(type) || removed.has('<dynamic>')) return;
+    if (removed.has(type) || removed.has('<dynamic>')) continue;
     out.push(violation('L2-global-listener', node, type));
-  });
+  }
   return out;
 }
 
@@ -192,22 +186,20 @@ function callbackDisconnects(callback) {
 
 function scanObservers(sf) {
   const disconnected = new Set();
-  walk(sf, node => {
-    if (ts.isCallExpression(node) && calleeName(node) === 'disconnect') {
-      const r = receiverOf(node);
-      const n = r && lastName(r);
-      if (n) disconnected.add(n);
-    }
-  });
-  const tracked = argumentNames(sf, isTrackCall);
+  for (const call of callsNamed(sf, 'disconnect')) {
+    const r = receiverOf(call);
+    const n = r && lastName(r);
+    if (n) disconnected.add(n);
+  }
+  const tracked = argumentNames(sf, 'track');
   const out = [];
-  walk(sf, node => {
-    if (!ts.isNewExpression(node) || !OBSERVERS.has(lastName(node.expression) ?? '')) return;
-    if (trackedDirectly(node) || callbackDisconnects(node.arguments?.[0])) return;
+  for (const node of nodesOf(sf, ts.SyntaxKind.NewExpression)) {
+    if (!OBSERVERS.has(lastName(node.expression) ?? '')) continue;
+    if (trackedDirectly(node) || callbackDisconnects(node.arguments?.[0])) continue;
     const holder = holderName(node);
-    if (holder && (disconnected.has(holder) || tracked.has(holder))) return;
+    if (holder && (disconnected.has(holder) || tracked.has(holder))) continue;
     out.push(violation('L3-observer', node));
-  });
+  }
   return out;
 }
 
@@ -218,56 +210,57 @@ function isRawTimer(call, name) {
 }
 
 function scanIntervals(sf) {
-  const cleared = argumentNames(sf, n => calleeName(n) === 'clearInterval');
-  const tracked = argumentNames(sf, isTrackCall);
+  const cleared = argumentNames(sf, 'clearInterval');
+  const tracked = argumentNames(sf, 'track');
   const out = [];
-  walk(sf, node => {
-    if (!ts.isCallExpression(node) || !isRawTimer(node, 'setInterval') || trackedDirectly(node)) return;
+  for (const node of callsNamed(sf, 'setInterval')) {
+    if (!isRawTimer(node, 'setInterval') || trackedDirectly(node)) continue;
     const holder = holderName(node);
-    if (holder && (cleared.has(holder) || tracked.has(holder))) return;
+    if (holder && (cleared.has(holder) || tracked.has(holder))) continue;
     out.push(violation('L4-interval', node));
-  });
+  }
   return out;
 }
 
+/** Does a timer call run the function called `name` again: `setTimeout(name, …)` or `setTimeout(() => … name() …)`? */
+function runsAgain(call, name) {
+  const cb = call.arguments[0] && unwrap(call.arguments[0]);
+  if (!cb) return false;
+  if (ts.isIdentifier(cb)) return cb.text === name;
+  if (!ts.isArrowFunction(cb) && !ts.isFunctionExpression(cb)) return false;
+  let self = false;
+  walk(cb, m => { if (ts.isCallExpression(m) && ts.isIdentifier(unwrap(m.expression)) && unwrap(m.expression).text === name) self = true; });
+  return self;
+}
+
 function scanRetries(sf) {
+  const timers = [...callsNamed(sf, 'setTimeout').filter(call => isRawTimer(call, 'setTimeout')), ...callsNamed(sf, 'requestAnimationFrame')]
+    .sort((a, b) => a.pos - b.pos || b.end - a.end);
+  // Each named function around a timer that runs it again, with the first such timer in its body.
+  const rescheduled = new Map();
+  for (const timer of timers) {
+    for (let child = timer, fn = timer.parent; fn; child = fn, fn = fn.parent) {
+      if (!isFunctionLike(fn) || fn.body !== child || rescheduled.has(fn)) continue;
+      const name = functionName(fn);
+      if (name && runsAgain(timer, name)) rescheduled.set(fn, timer);
+    }
+  }
   const out = [];
-  walk(sf, node => {
-    if (!isFunctionLike(node) || !node.body) return;
-    const name = functionName(node);
-    if (!name) return;
-    let reschedules = null;
+  for (const [fn, timer] of [...rescheduled].sort(([a], [b]) => a.pos - b.pos || b.end - a.end)) {
     let bounded = false;
-    walk(node.body, n => {
-      if (ts.isCallExpression(n) && (isRawTimer(n, 'setTimeout') || calleeName(n) === 'requestAnimationFrame')) {
-        const cb = n.arguments[0] && unwrap(n.arguments[0]);
-        const callsSelf = cb && ((ts.isIdentifier(cb) && cb.text === name)
-          || ((ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && (() => {
-            let self = false;
-            walk(cb, m => { if (ts.isCallExpression(m) && ts.isIdentifier(unwrap(m.expression)) && unwrap(m.expression).text === name) self = true; });
-            return self;
-          })()));
-        if (callsSelf) reschedules ??= n;
-      }
+    walk(fn.body, n => {
       if (ts.isBinaryExpression(n) && [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken,
         ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken].includes(n.operatorToken.kind)) bounded = true;
       if (ts.isCallExpression(n) && calleeName(n) === 'now') bounded = true;
-      return undefined;
-    }, { ownOnly: false });
-    if (reschedules && !bounded) out.push(violation('L5-retry-uncapped', reschedules));
-  });
+      return bounded ? false : undefined;
+    });
+    if (!bounded) out.push(violation('L5-retry-uncapped', timer));
+  }
   return out;
 }
 
 function scanObjectUrls(sf) {
-  let revokes = false;
-  const creates = [];
-  walk(sf, node => {
-    if (!ts.isCallExpression(node)) return;
-    if (calleeName(node) === 'revokeObjectURL') revokes = true;
-    if (calleeName(node) === 'createObjectURL') creates.push(node);
-  });
-  return revokes ? [] : creates.map(n => violation('L6-object-url', n));
+  return callsNamed(sf, 'revokeObjectURL').length ? [] : callsNamed(sf, 'createObjectURL').map(n => violation('L6-object-url', n));
 }
 
 export function scanLeaks(project) {

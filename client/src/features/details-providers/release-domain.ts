@@ -1,5 +1,6 @@
 /** Pure release/air-date selection from TMDB responses (via the plugin proxy). */
 import { field, int, list, str } from './wire';
+import { shortDate } from '../shared/date-locale';
 
 export type ReleaseType = 'cinema' | 'digital' | 'physical' | 'episode';
 export interface ReleaseInfo { date: string; icon: string; titleKey: string; type: ReleaseType }
@@ -28,7 +29,7 @@ export function formatReleaseDate(dateStr: string): string {
         d = new Date(dateStr);
     }
     if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    return shortDate(d);
 }
 
 // TMDB release_dates `type` values bucketed into the three moments shown;

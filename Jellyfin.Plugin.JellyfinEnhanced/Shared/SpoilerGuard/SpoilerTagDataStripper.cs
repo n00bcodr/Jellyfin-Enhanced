@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
 using MediaBrowser.Controller.Entities;
@@ -81,12 +80,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private readonly ILibraryManager _libraryManager;
         private readonly IUserDataManager _userDataManager;
         private readonly SpoilerUserResolver _spoilerResolver;
+        private readonly SpoilerNextUnwatchedService _progress;
 
-        public SpoilerTagDataStripper(ILibraryManager libraryManager, IUserDataManager userDataManager, SpoilerUserResolver spoilerResolver)
+        public SpoilerTagDataStripper(ILibraryManager libraryManager, IUserDataManager userDataManager, SpoilerUserResolver spoilerResolver, SpoilerNextUnwatchedService progress)
         {
             _libraryManager = libraryManager;
             _userDataManager = userDataManager;
             _spoilerResolver = spoilerResolver;
+            _progress = progress;
         }
 
         /// <summary>
@@ -100,15 +101,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         /// <summary>
         /// The effective policy for a user, or null when nothing is stripped: Spoiler Guard off, no strip
-        /// toggle, no spoiler state or an empty one (all three of Series/Movies/Collections), or the user
+        /// toggle, no spoiler state or one that guards nothing (<see cref="SpoilerUserResolver.GuardsNothing"/>), or the user
         /// opted out of every category the admin enabled.
         /// </summary>
         public static SpoilerTagStripPolicy? CreatePolicy(PluginConfiguration? cfg, UserSpoilerBlur? state)
         {
             if (!IsConfigured(cfg)) return null;
-            // Empty lists = nothing to strip; check all three dicts, not just
-            // Series.Count, so a movies-only user isn't short-circuited.
-            if (state == null || (state.Series.Count == 0 && state.Movies.Count == 0 && state.Collections.Count == 0))
+            if (state == null || SpoilerUserResolver.GuardsNothing(state))
             {
                 return null;
             }
@@ -141,31 +140,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 .Concat(policy.State.Movies.Keys.Select(k => "m:" + k.ToLowerInvariant()))
                 .Concat(policy.State.Collections.Keys.Select(k => "c:" + k.ToLowerInvariant()))
                 .Order(StringComparer.Ordinal);
+            // New titles count as guarded before they are in the lists, and some turn out not to be.
+            if (policy.State.Arriving?.Stamp is { } arriving) keys = keys.Append("a:" + arriving).Order(StringComparer.Ordinal);
+            else if (policy.State.Series.Count == 0 && policy.State.Movies.Count == 0 && policy.State.Collections.Count == 0) return NoTagStrip;
             var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(($"g{(policy.StripGenres ? 1 : 0)}r{(policy.StripRatings ? 1 : 0)}t{(policy.SanitizeTitleStreams ? 1 : 0)}|" + string.Join(",", keys))));
             return "g2:" + Convert.ToHexString(digest, 0, 12).ToLowerInvariant();
         }
 
         /// <summary>
         /// Which guarded kind (Episode/Season/Movie/Series) a tag-cache entry is under this user's Spoiler
-        /// Guard, or null when it isn't guarded. <paramref name="key"/> is the item id in N format.
+        /// Guard, or null when it isn't guarded. <paramref name="key"/> is the item id in N format. Reads only the
+        /// key, Type and SeriesId, which no per-user projection changes, so a paged full load asks it of the
+        /// stored entries (<see cref="TagCacheFingerprint"/>) and gets the answer a projected entry would.
+        /// A caller checking many entries in one request passes one <paramref name="movieScope"/> for all of them.
         /// </summary>
-        public string? GetGuardedKind(UserSpoilerBlur state, string key, TagCacheEntry? e)
+        public string? GetGuardedKind(UserSpoilerBlur state, string key, TagCacheEntry? e, MovieScopeBatch? movieScope = null)
         {
             if (e == null) return null;
             switch (e.Type)
             {
                 case "Movie":
                     // In scope if directly in Movies dict OR a child of an opted-in collection.
-                    return Guid.TryParse(key, out var mGuid) && _spoilerResolver.IsMovieInSpoilerScope(state, mGuid) ? "Movie" : null;
+                    return Guid.TryParse(key, out var mGuid) && _spoilerResolver.IsMovieInSpoilerScope(state, mGuid, movieScope) ? "Movie" : null;
                 case "Series":
                     // Series-level entry: strip only when Spoiler Guard is on for
                     // THIS series (key == series ID). Covers home-rail cards bound
                     // to seriesId when "Use episode images in Next Up/Continue Watching"
                     // is OFF, so cards use series posters and ask for series-level tag data.
-                    return state.Series.ContainsKey(key) ? "Series" : null;
+                    return SpoilerUserResolver.GuardsSeries(state, key) ? "Series" : null;
                 case "Episode":
                 case "Season":
-                    return !string.IsNullOrEmpty(e.SeriesId) && state.Series.ContainsKey(e.SeriesId) ? e.Type : null;
+                    // Read before Jellyfin knew its series: the library says which it is.
+                    if (string.IsNullOrEmpty(e.SeriesId)) return Guid.TryParse(key, out var unplaced) && _spoilerResolver.GuardsSeriesOf(state, unplaced) ? e.Type : null;
+                    return SpoilerUserResolver.GuardsSeries(state, e.SeriesId) ? e.Type : null;
                 default:
                     return null;
             }
@@ -176,98 +183,107 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// user's Spoiler Guard: the <see cref="GetGuardedKind"/> rule on a probe entry, regardless of played
         /// state, season exemptions or strip toggles (native poster tags: token minting and image caching).
         /// </summary>
-        public bool IsGuarded(UserSpoilerBlur state, Guid ownerId, string ownerType, string? ownerSeriesIdN)
+        public bool IsGuarded(UserSpoilerBlur state, Guid ownerId, string ownerType, string? ownerSeriesIdN, MovieScopeBatch? movieScope = null)
         {
-            if (state.Series.Count == 0 && state.Movies.Count == 0 && state.Collections.Count == 0) return false;
+            if (SpoilerUserResolver.GuardsNothing(state)) return false;
             var probe = new TagCacheEntry { Type = ownerType, SeriesId = ownerSeriesIdN };
-            return GetGuardedKind(state, ownerId.ToString("N"), probe) != null;
+            return GetGuardedKind(state, ownerId.ToString("N"), probe, movieScope) != null;
+        }
+
+        /// <summary>
+        /// The GET /tag-cache strip fingerprint (part of filterRevision and filterBase): the effective strip flags
+        /// and the ordinally sorted keys of the user's guarded entries (<see cref="GetGuardedKind"/> not null).
+        /// <see cref="StripTagCache"/> returns it for the entries it walked; a paged full load computes it from
+        /// the keys alone, so every page, a one-shot full load and a delta carry the same value.
+        /// </summary>
+        /// <param name="policy">The user's policy.</param>
+        /// <param name="guardedKeys">The guarded keys (item ids in N format), in any order, each once.</param>
+        /// <returns>The fingerprint.</returns>
+        public static string TagCacheFingerprint(SpoilerTagStripPolicy policy, IEnumerable<string> guardedKeys)
+        {
+            var revisionKeys = new List<string>(guardedKeys);
+            revisionKeys.Sort(StringComparer.Ordinal);
+            // "c1": the tag strip covers Custom tag matches too, so copies stored before it are replaced.
+            return $"naming2|c1|g{(policy.StripGenres ? 1 : 0)}r{(policy.StripRatings ? 1 : 0)}t{(policy.SanitizeTitleStreams ? 1 : 0)}|{string.Join(',', revisionKeys)}";
         }
 
         /// <summary>
         /// GET /tag-cache strip: replaces every guarded, not-exempt entry of <paramref name="items"/> with a
-        /// stripped clone. Played state is looked up in ONE bounded query instead of a UserData read per entry.
+        /// stripped clone. What was played and which seasons show is read once for all entries.
         /// Returns a fingerprint of the effective strip flags and the set of guarded entries (the client replaces
-        /// its stored copy, rather than applying a delta, when it changes).
+        /// its stored copy, rather than applying a delta, when it changes). <paramref name="movieScope"/> is the
+        /// request's collection-scope batch (a new one when null), so movies resolve their collections once.
         /// </summary>
-        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items)
+        /// <param name="policy">The user's policy.</param>
+        /// <param name="user">The user whose played state exempts entries.</param>
+        /// <param name="items">The entries to strip, replaced in place by stripped clones.</param>
+        /// <param name="knownGuarded">Keys this request already counted as guarded in the fingerprint it sends (a
+        /// paged full load's guarded keys), or null. A movie among them is guarded without asking its collection
+        /// scope again, so a lookup failing now cannot leave a movie the response's revision names unstripped.</param>
+        /// <param name="movieScope">The request's collection-scope batch (a new one when null), so movies resolve their collections once.</param>
+        /// <returns>The fingerprint of the guarded entries of <paramref name="items"/>.</returns>
+        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items, IReadOnlySet<string>? knownGuarded = null, MovieScopeBatch? movieScope = null)
+            => StripTagCache(policy, user, items, (List<string>?)null, knownGuarded, movieScope);
+
+        /// <summary>
+        /// As <see cref="StripTagCache(SpoilerTagStripPolicy, JUser, Dictionary{string, TagCacheEntry}, IReadOnlySet{string}, MovieScopeBatch)"/>, also
+        /// adding the guarded keys of <paramref name="items"/> (the set the fingerprint names, ordinally sorted) to
+        /// <paramref name="guardedKeys"/> when given (the delta's rider digest, see TagCacheResponseBody).
+        /// </summary>
+        public string StripTagCache(SpoilerTagStripPolicy policy, JUser user, Dictionary<string, TagCacheEntry> items, List<string>? guardedKeys, IReadOnlySet<string>? knownGuarded = null, MovieScopeBatch? movieScope = null)
         {
             var spState = policy.State;
-            var stripRatingsEnabled = policy.StripRatings;
+            movieScope ??= new MovieScopeBatch(spState);
             // Series age rating per guarded series, looked up once per request.
             var ageSeriesRatingMemo = new Dictionary<Guid, string?>();
 
-            // Played state is looked up in ONE bounded query instead of a
-            // UserData read per entry (with whole libraries guarded that
-            // was thousands of reads and seconds per cache load): collect
-            // the guarded episodes/movies, plus the episodes of guarded
-            // later seasons (S2+, same membership rules as the image and
-            // field filters via Season.GetEpisodes), then ask which of
-            // them this user has played.
+            // Played state and shown seasons are asked for all entries together (with whole libraries guarded a read
+            // per entry was thousands of them): collect the guarded films and episodes and the series of the seasons.
             var playedCandidates = new List<Guid>();
-            var laterSeasons = new List<Season>();
+            var seasonSeries = new HashSet<Guid>();
+            var filmVersions = new Dictionary<Guid, IReadOnlyList<Guid>>();
             // Kind per guarded key, reused by the strip pass so both
             // passes see the same answer.
             var guardedKinds = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var kvp in items)
             {
-                var kind = GetGuardedKind(spState, kvp.Key, kvp.Value);
+                // Only a movie's answer comes from a lookup that can fail (its collection scope); every other kind
+                // is read from the entry and the guard lists.
+                var kind = kvp.Value?.Type == "Movie" && knownGuarded?.Contains(kvp.Key) == true
+                    ? "Movie"
+                    : GetGuardedKind(spState, kvp.Key, kvp.Value, movieScope);
                 if (kind == null) continue;
                 guardedKinds[kvp.Key] = kind;
                 if (!Guid.TryParse(kvp.Key, out var cGuid)) continue;
                 if (kind is "Episode" or "Movie")
                 {
                     playedCandidates.Add(cGuid);
+                    // A film is watched in any of its versions.
+                    if (kind == "Movie" && _spoilerResolver.VersionsSharingWatchedMark(cGuid) is { Count: > 0 } versions)
+                    {
+                        filmVersions[cGuid] = versions;
+                        playedCandidates.AddRange(versions);
+                    }
                 }
-                else if (kind == "Season"
-                    && _libraryManager.GetItemById<BaseItem>(cGuid) is Season laterSeason
-                    && laterSeason.IndexNumber.GetValueOrDefault(int.MaxValue) > 1)
+                else if (kind == "Season" && Guid.TryParse(kvp.Value!.SeriesId, out var ofSeries))
                 {
-                    laterSeasons.Add(laterSeason);
+                    seasonSeries.Add(ofSeries);
+                    playedCandidates.AddRange(ReadFrom(kvp.Value));
                 }
             }
 
-            // Season.GetEpisodes is a query per season. A full load can
-            // carry hundreds of guarded later seasons, so first find which
-            // shows the user has played anything of (by series id and by
-            // series presentation key, which GetEpisodes matches on) and
-            // skip seasons of untouched shows: they can't contain a
-            // watched episode.
-            var playedSeries = laterSeasons.Count > 16 ? LoadPlayedSeriesForTagStrip(user) : null;
-            var laterSeasonEpisodes = new Dictionary<Guid, List<Guid>?>();
-            foreach (var laterSeason in laterSeasons)
+            // On a failure nothing counts as played or started, so every guarded entry is stripped.
+            var playedIds = Known("played titles", playedCandidates, ids => _progress.Reader.ReadPlayed(user, ids));
+            var shownSeasons = Known("shown seasons", seasonSeries, ids => _progress.ShownSeasonsOf(user, ids));
+
+            var fingerprint = TagCacheFingerprint(policy, guardedKinds.Keys);
+            if (guardedKeys != null)
             {
-                if (playedSeries != null
-                    && !playedSeries.Value.Ids.Contains(laterSeason.SeriesId)
-                    && (string.IsNullOrEmpty(laterSeason.SeriesPresentationUniqueKey) || !playedSeries.Value.Keys.Contains(laterSeason.SeriesPresentationUniqueKey))
-                    && (laterSeason.Series?.PresentationUniqueKey is not { Length: > 0 } currentKey || !playedSeries.Value.Keys.Contains(currentKey)))
-                {
-                    laterSeasonEpisodes[laterSeason.Id] = null;
-                    continue;
-                }
-                List<Guid>? episodeIds = null;
-                try
-                {
-                    episodeIds = laterSeason.GetEpisodes(user, new MediaBrowser.Controller.Dto.DtoOptions(false), shouldIncludeMissingEpisodes: false)
-                        .Where(ep => ep != null)
-                        .Select(ep => ep.Id)
-                        .ToList();
-                    playedCandidates.AddRange(episodeIds);
-                }
-                catch (Exception ex)
-                {
-                    _spoilerResolver.WarnRateLimited(
-                        "tagcache-season-probe:" + ex.GetType().FullName,
-                        $"Spoiler Guard tag-cache strip: season any-watched probe failed for {laterSeason.Id}: {ex.Message}");
-                    // Fail-CLOSED: null = treated as not watched, stripped.
-                }
-                laterSeasonEpisodes[laterSeason.Id] = episodeIds;
+                // The set the fingerprint names, ordinally sorted (the delta's rider digest).
+                var sortedKeys = guardedKinds.Keys.ToList();
+                sortedKeys.Sort(StringComparer.Ordinal);
+                guardedKeys.AddRange(sortedKeys);
             }
-            var playedIds = LoadPlayedIdsForTagStrip(user, playedCandidates);
-
-            var revisionKeys = guardedKinds.Keys.ToList();
-            revisionKeys.Sort(StringComparer.Ordinal);
-            // "c1": the tag strip covers Custom tag matches too, so copies stored before it are replaced.
-            var fingerprint = $"naming2|c1|g{(policy.StripGenres ? 1 : 0)}r{(policy.StripRatings ? 1 : 0)}t{(policy.SanitizeTitleStreams ? 1 : 0)}|{string.Join(',', revisionKeys)}";
 
             foreach (var kvp in items.ToList())
             {
@@ -277,33 +293,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 var isSeason = kind == "Season";
                 var isMovie = kind == "Movie";
 
-                // Episodes/movies: played skips the strip. Seasons: IndexNumber<=1
-                // OR any-episode-watched skips (mirrors SpoilerBlurImageFilter and
+                // Episodes/movies: played skips the strip. Seasons: one that shows
+                // keeps its tags (mirrors SpoilerBlurImageFilter and
                 // SpoilerFieldStripFilter Season blur logic).
                 if (Guid.TryParse(kvp.Key, out var entryGuid))
                 {
                     if (isEpisode || isMovie)
                     {
                         if (playedIds.Contains(entryGuid)) continue;
+                        if (filmVersions.TryGetValue(entryGuid, out var versions) && versions.Any(playedIds.Contains)) continue;
                     }
-                    else if (isSeason
-                        && _libraryManager.GetItemById<BaseItem>(entryGuid) is Season seasonItem)
+                    else if (isSeason && shownSeasons.Contains(entryGuid))
                     {
-                        var sNum = seasonItem.IndexNumber.GetValueOrDefault(int.MaxValue);
-                        // S0/S1 posters always pass (their existence isn't a
-                        // spoiler), as do seasons with any watched episode — "exempt".
-                        bool seasonExempt = sNum <= 1
-                            || (laterSeasonEpisodes.TryGetValue(seasonItem.Id, out var seasonEpisodeIds)
-                                && seasonEpisodeIds != null
-                                && seasonEpisodeIds.Exists(playedIds.Contains));
-                        if (seasonExempt)
-                        {
-                            if (StripExemptSeasonRating(entry, stripRatingsEnabled) is { } seasonStripped)
-                            {
-                                items[kvp.Key] = seasonStripped;
-                            }
-                            continue;
-                        }
+                        items[kvp.Key] = StripShownSeason(entry, policy, ReadFrom(entry).Any(playedIds.Contains));
+                        continue;
                     }
                 }
                 else
@@ -336,30 +339,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (kind is "Episode" or "Movie")
             {
                 // Same rule as the bulk IsPlayed query: played passes.
-                bool played;
-                try
-                {
-                    played = _userDataManager.GetUserData(user, item)?.Played == true;
-                }
-                catch (Exception ex)
-                {
-                    _spoilerResolver.WarnRateLimited(
-                        "postertags-played-probe:" + ex.GetType().FullName,
-                        $"Spoiler Guard tag strip (native poster tags): played-state lookup failed for {item.Id}: {ex.Message}");
-                    played = false; // fail-closed: strip
-                }
-
-                if (played) return entry;
+                if (_spoilerResolver.KnownWatched("tag strip (native poster tags)", item.Id, () => _spoilerResolver.HasPlayed(_userDataManager, user, item))) return entry;
             }
             else if (kind == "Season" && _libraryManager.GetItemById<BaseItem>(item.Id) is Season season)
             {
-                var sNum = season.IndexNumber.GetValueOrDefault(int.MaxValue);
-                if (sNum <= 1 || HasWatchedAnyEpisode(season, user, "postertags-season-probe:"))
+                if (SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber) || HasWatchedAnyEpisode(season, user, "tag strip (native poster tags)"))
                 {
-                    var seasonStripped = StripExemptSeasonRating(entry, policy.StripRatings);
-                    if (seasonStripped == null) return entry;
-                    stripped = true;
-                    return seasonStripped;
+                    var readFromPlayed = ReadFrom(entry).Any(id => _spoilerResolver.KnownWatched("tag strip (native poster tags)", id, () =>
+                        _libraryManager.GetItemById<BaseItem>(id) is { } episode && _spoilerResolver.HasPlayed(_userDataManager, user, episode)));
+                    var shown = StripShownSeason(entry, policy, readFromPlayed);
+                    stripped = !ReferenceEquals(shown, entry);
+                    return shown;
                 }
             }
 
@@ -369,73 +359,56 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         /// <summary>
         /// POST /tag-data: which Spoiler Guard stub (if any) replaces this item's regular projection.
+        /// A batch passes one <paramref name="movieScope"/> for all of its items.
         /// </summary>
-        public SpoilerTagDataStub GetTagDataStub(SpoilerTagStripPolicy policy, JUser user, BaseItem item)
+        public SpoilerTagDataStub GetTagDataStub(SpoilerTagStripPolicy policy, JUser user, BaseItem item, MovieScopeBatch? movieScope = null)
         {
-            var spoilerState = policy.State;
-
-            // Unwatched Episode of a guarded series.
-            if (item is Episode spEp
-                && spEp.SeriesId != Guid.Empty
-                && spoilerState.Series.ContainsKey(spEp.SeriesId.ToString("N")))
-            {
-                var spUd = _userDataManager.GetUserData(user, spEp);
-                return spUd?.Played != true ? SpoilerTagDataStub.Episode : SpoilerTagDataStub.None;
-            }
-
-            // A Series the user has Spoiler Guard on. Covers home-rail cards bound
-            // to seriesId — e.g. NextUp / Continue Watching with "Use episode
-            // images" OFF, where cards show the series poster.
-            if (item is Series spSeries
-                && spoilerState.Series.ContainsKey(spSeries.Id.ToString("N")))
-            {
-                return SpoilerTagDataStub.Series;
-            }
-
-            // Unwatched Movie in the user's spoiler scope.
-            if (item is Movie spMovie
-                && _spoilerResolver.IsMovieInSpoilerScope(spoilerState, spMovie.Id))
-            {
-                var spMovieUd = _userDataManager.GetUserData(user, spMovie);
-                return spMovieUd?.Played != true ? SpoilerTagDataStub.Movie : SpoilerTagDataStub.None;
-            }
-
             // BoxSet (Collection) DTOs pass through unstripped: the collection's own
             // art is the entry point the user just clicked (like Series), so blurring
             // it would spoil their own navigation. Movies inside opted-in collections
-            // are already handled by the Movie stub via IsMovieInSpoilerScope.
-
-            // Season of a guarded series with no watched episode and not S0/S1.
-            // Mirrors the field-strip filter's Season strip + the image filter's
-            // HasWatchedAnyEpisodeInSeason gate.
-            if (item is Season spSeason
-                && spSeason.SeriesId != Guid.Empty
-                && spoilerState.Series.ContainsKey(spSeason.SeriesId.ToString("N")))
+            // are guarded themselves.
+            // A further file of a split title, or an extra, is guarded and watched as its title.
+            var extra = StackedParts.IsExtra(item);
+            item = StackedParts.TitleOf(_libraryManager, item);
+            if (!_spoilerResolver.IsGuarded(policy.State, item, movieScope)) return SpoilerTagDataStub.None;
+            return item switch
             {
-                var sNum = spSeason.IndexNumber.GetValueOrDefault(int.MaxValue);
-                if (sNum > 1 && !HasWatchedAnyEpisode(spSeason, user, "tagdata-season-probe:"))
-                {
-                    return SpoilerTagDataStub.Season;
-                }
+                // Watched state or not: covers home-rail cards bound to seriesId, e.g. NextUp / Continue Watching
+                // with "Use episode images" OFF, where cards show the series poster.
+                Series => SpoilerTagDataStub.Series,
+                Season season => !extra && (SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber) || HasWatchedAnyEpisode(season, user, "tag-data", movieScope?.Series))
+                    ? SpoilerTagDataStub.None
+                    : SpoilerTagDataStub.Season,
+                _ when _spoilerResolver.HasPlayed(_userDataManager, user, item) => SpoilerTagDataStub.None,
+                Movie => SpoilerTagDataStub.Movie,
+                _ => SpoilerTagDataStub.Episode,
+            };
+        }
+
+        // A season that shows keeps its poster and its tags. Its rating is only the series' (hidden on the guarded
+        // series everywhere else), and its file and track facts are those of one episode, whose names go unless that
+        // episode was watched. The entry itself when there is nothing to strip.
+        private static TagCacheEntry StripShownSeason(TagCacheEntry entry, SpoilerTagStripPolicy policy, bool readFromPlayed)
+        {
+            var ratings = policy.StripRatings && (entry.CommunityRating != null || entry.CriticRating != null || entry.Ratings != null || entry.Awards != null);
+            var titles = policy.SanitizeTitleStreams && !readFromPlayed && entry.StreamData != null;
+            if (!ratings && !titles) return entry;
+            var shown = entry.Clone();
+            if (ratings)
+            {
+                shown.CommunityRating = null;
+                shown.CriticRating = null;
+                shown.Ratings = null;
+                shown.Awards = null;
             }
 
-            return SpoilerTagDataStub.None;
+            if (titles) shown.StreamData = WithoutTitles(entry.StreamData!, keepLabels: true);
+            return shown;
         }
 
-        // Exempt seasons keep their poster + non-rating tags, but a season
-        // carries only the series-FALLBACK rating (hidden on the guarded series
-        // everywhere else). Strip just the rating so it can't surface via the
-        // server tag cache. Null when there is nothing to strip.
-        private static TagCacheEntry? StripExemptSeasonRating(TagCacheEntry entry, bool stripRatingsEnabled)
-        {
-            if (!stripRatingsEnabled || (entry.CommunityRating == null && entry.CriticRating == null && entry.Ratings == null && entry.Awards == null)) return null;
-            var seasonStripped = entry.Clone();
-            seasonStripped.CommunityRating = null;
-            seasonStripped.CriticRating = null;
-            seasonStripped.Ratings = null;
-            seasonStripped.Awards = null;
-            return seasonStripped;
-        }
+        // The versions of the one episode a season's file and track facts were read from.
+        private static IEnumerable<Guid> ReadFrom(TagCacheEntry season)
+            => (season.StreamData?.Sources ?? []).Select(source => Guid.TryParse(source.Id, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty);
 
         // TagCacheService stores ONE shared TagCacheEntry per item across
         // ALL users. Mutating in place would leak this user's strip into
@@ -474,26 +447,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             // Latest policy reads its naming facts from the summary rather than StreamData.
             // Replace the shared summary before filtering; keep technical categories unchanged.
-            if (sanitizeTitleStreams && stripped.QualitySummary is { } summary)
-            {
-                stripped.QualitySummary = new TagQualitySummary
-                {
-                    NextPremiere = summary.NextPremiere,
-                    EpisodeCount = summary.EpisodeCount,
-                    // Naming facts (the summarised source) go with the titles; technical categories stay.
-                    Categories = summary.Categories.ContainsKey(QualityTagRules.Source)
-                        ? summary.Categories.Where(pair => pair.Key != QualityTagRules.Source).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
-                        : summary.Categories,
-                    AudioByLanguage = summary.AudioByLanguage,
-                    AudioRegionFallback = summary.AudioRegionFallback,
-                    // Settings saved before layouts read their sound from these: they are no title facts.
-                    LegacyAudio = summary.LegacyAudio,
-                    LegacyAudioByLanguage = summary.LegacyAudioByLanguage,
-                    LegacyAudioRegionFallback = summary.LegacyAudioRegionFallback,
-                    LatestExtras = summary.LatestExtras.Where(label => QualityTagRules.CategoryOf(label)
-                        is not (QualityTagRules.Source or QualityTagRules.Edition)).ToArray(),
-                };
-            }
+            if (sanitizeTitleStreams && stripped.QualitySummary is { } summary) stripped.QualitySummary = WithoutNames(summary);
             if (stripRatingsEnabled)
             {
                 stripped.CommunityRating = null;
@@ -521,49 +475,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // VideoRangeType, so dropping DisplayTitle/ItemName/paths is acceptable.
             if (sanitizeTitleStreams && stripped.StreamData != null && !stripGenresEnabled)
             {
-                var sd = stripped.StreamData;
-                var clonedSd = new TagStreamData
-                {
-                    RunTimeTicks = sd.RunTimeTicks,
-                    ItemName = null,
-                    ItemPath = null,
-                    Streams = sd.Streams?.Select(st => new TagMediaStream
-                    {
-                        Type = st.Type,
-                        SourceId = st.SourceId,
-                        Language = st.Language,
-                        Codec = st.Codec,
-                        CodecTag = st.CodecTag,
-                        Profile = st.Profile,
-                        Height = st.Height,
-                        Width = st.Width,
-                        AspectRatio = st.AspectRatio,
-                        RealFrameRate = st.RealFrameRate,
-                        AverageFrameRate = st.AverageFrameRate,
-                        IsInterlaced = st.IsInterlaced,
-                        IsHearingImpaired = st.IsHearingImpaired,
-                        Channels = st.Channels,
-                        ChannelLayout = st.ChannelLayout,
-                        VideoRangeType = st.VideoRangeType,
-                        VideoRange = st.VideoRange,
-                        DisplayTitle = null,
-                        // The role the titles named (commentary, description) is no spoiler and decides
-                        // the main audio, so it outlives them.
-                        Role = st.Role ?? (st.Type == "Audio" && Shared.Media.TrackRoles.IsSecondaryAudio(st.Title, st.DisplayTitle) ? Shared.Media.TrackRoles.SecondaryRole : null),
-                    }).ToList(),
-                    Sources = sd.Sources?.Select(source => new TagMediaSource
-                    {
-                        Id = source.Id,
-                        RunTimeTicks = source.RunTimeTicks,
-                        Path = null,
-                        Name = null,
-                        Is3D = source.Is3D,
-                        Bitrate = source.Bitrate,
-                        // Opaque, title-free: keyed direct-play answers stay valid across the strip.
-                        Revision = source.Revision,
-                    }).ToList(),
-                };
-                stripped.StreamData = clonedSd;
+                stripped.StreamData = WithoutTitles(stripped.StreamData);
             }
             // Status Tags: an unwatched episode's or season's air dates and
             // numbers are what Season Premiere / Season Finale / Series Finale
@@ -581,97 +493,107 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             return stripped;
         }
 
-        // Fail-CLOSED: a failed probe counts as "nothing watched", so the
-        // season stays stripped.
-        private bool HasWatchedAnyEpisode(Season season, JUser user, string warnKeyPrefix)
-        {
-            try
+        /// <summary>A quality summary without its naming facts (the summarised source), which go with the titles; technical categories stay.</summary>
+        public static TagQualitySummary WithoutNames(TagQualitySummary summary)
+            => new()
             {
-                foreach (var ep in season.GetEpisodes(user, new MediaBrowser.Controller.Dto.DtoOptions(false), shouldIncludeMissingEpisodes: false))
-                {
-                    if (ep == null) continue;
-                    var ud = _userDataManager.GetUserData(user, ep);
-                    if (ud?.Played == true) return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                var label = warnKeyPrefix.StartsWith("tagdata", StringComparison.Ordinal)
-                    ? "Spoiler Guard tag-data"
-                    : "Spoiler Guard tag strip (native poster tags)";
-                _spoilerResolver.WarnRateLimited(
-                    warnKeyPrefix + ex.GetType().FullName,
-                    $"{label}: season any-watched probe failed for {season.Id}: {ex.Message}");
-            }
+                NextPremiere = summary.NextPremiere,
+                EpisodeCount = summary.EpisodeCount,
+                Categories = summary.Categories.ContainsKey(QualityTagRules.Source)
+                    ? summary.Categories.Where(pair => pair.Key != QualityTagRules.Source).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+                    : summary.Categories,
+                AudioByLanguage = summary.AudioByLanguage,
+                AudioRegionFallback = summary.AudioRegionFallback,
+                // Settings saved before layouts read their sound from these: they are no title facts.
+                LegacyAudio = summary.LegacyAudio,
+                LegacyAudioByLanguage = summary.LegacyAudioByLanguage,
+                LegacyAudioRegionFallback = summary.LegacyAudioRegionFallback,
+                LatestExtras = summary.LatestExtras.Where(label => QualityTagRules.CategoryOf(label)
+                    is not (QualityTagRules.Source or QualityTagRules.Edition)).ToArray(),
+            };
 
-            return false;
+        // The file and track facts the tags are drawn from, without the names that carry a title. The labels read from
+        // those names (IMAX, BluRay) stay where the title's other tags do.
+        private static TagStreamData WithoutTitles(TagStreamData sd, bool keepLabels = false)
+            => new()
+            {
+                DistinctQualities = keepLabels ? sd.DistinctQualities : null,
+                RunTimeTicks = sd.RunTimeTicks,
+                ItemName = null,
+                ItemPath = null,
+                Streams = sd.Streams?.Select(st => new TagMediaStream
+                {
+                    Type = st.Type,
+                    SourceId = st.SourceId,
+                    Language = st.Language,
+                    Codec = st.Codec,
+                    CodecTag = st.CodecTag,
+                    Profile = st.Profile,
+                    Height = st.Height,
+                    Width = st.Width,
+                    AspectRatio = st.AspectRatio,
+                    RealFrameRate = st.RealFrameRate,
+                    AverageFrameRate = st.AverageFrameRate,
+                    IsInterlaced = st.IsInterlaced,
+                    IsHearingImpaired = st.IsHearingImpaired,
+                    Channels = st.Channels,
+                    ChannelLayout = st.ChannelLayout,
+                    VideoRangeType = st.VideoRangeType,
+                    VideoRange = st.VideoRange,
+                    DisplayTitle = keepLabels ? DisplayTitleWithoutName(st) : null,
+                    // The role the titles named (commentary, description) is no spoiler and decides
+                    // the main audio, so it outlives them.
+                    Role = st.Role ?? (st.Type == "Audio" && Shared.Media.TrackRoles.IsSecondaryAudio(st.Title, st.DisplayTitle) ? Shared.Media.TrackRoles.SecondaryRole : null),
+                }).ToList(),
+                Sources = sd.Sources?.Select(source => new TagMediaSource
+                {
+                    Id = source.Id,
+                    RunTimeTicks = source.RunTimeTicks,
+                    Path = null,
+                    Name = null,
+                    Source = keepLabels ? source.Source : null,
+                    Edition = keepLabels ? source.Edition : null,
+                    Is3D = source.Is3D,
+                    Bitrate = source.Bitrate,
+                    // Opaque, title-free: keyed direct-play answers stay valid across the strip.
+                    Revision = source.Revision,
+                }).ToList(),
+            };
+
+        // Jellyfin puts a track's own name in front of what it says about the track ("The end - English - Dolby Atmos").
+        private static string? DisplayTitleWithoutName(TagMediaStream track)
+            => track is { Title: { Length: > 0 } name, DisplayTitle: { } shown }
+                ? shown.StartsWith(name, StringComparison.Ordinal) ? shown[name.Length..].TrimStart(' ', '-') : null
+                : track.DisplayTitle;
+
+        /// <summary>Names the guarded series whose seasons a batch asks <see cref="GetTagDataStub"/> about, which then reads them together.</summary>
+        /// <param name="policy">The user's policy.</param>
+        /// <param name="items">The items of the batch.</param>
+        /// <param name="movieScope">The batch the items are asked about with.</param>
+        public static void NameSeries(SpoilerTagStripPolicy policy, IEnumerable<BaseItem> items, MovieScopeBatch movieScope)
+        {
+            foreach (var season in items.OfType<Season>())
+            {
+                if (SpoilerUserResolver.GuardsSeries(policy.State, season.SeriesId)) movieScope.Series.Add(season.SeriesId);
+            }
         }
 
-        /// <summary>
-        /// Which of <paramref name="candidateIds"/> <paramref name="user"/> has
-        /// played, from one id-only query (tag-cache Spoiler Guard strip).
-        /// Fail-closed: on error nothing counts as played, so every guarded
-        /// entry is stripped.
-        /// </summary>
-        private HashSet<Guid> LoadPlayedIdsForTagStrip(JUser user, List<Guid> candidateIds)
-        {
-            var played = new HashSet<Guid>();
-            if (candidateIds.Count == 0) return played;
-            try
-            {
-                foreach (var id in _libraryManager.GetItemIds(new InternalItemsQuery(user)
-                {
-                    ItemIds = candidateIds.Distinct().ToArray(),
-                    IsPlayed = true,
-                    GroupByPresentationUniqueKey = false,
-                }))
-                {
-                    played.Add(id);
-                }
-            }
-            catch (Exception ex)
-            {
-                _spoilerResolver.WarnRateLimited(
-                    "tagcache-played-probe:" + ex.GetType().FullName,
-                    $"Spoiler Guard tag-cache strip: played-state query failed for {user.Id}: {ex.Message}");
-                played.Clear();
-            }
-            return played;
-        }
+        private bool HasWatchedAnyEpisode(Season season, JUser user, string surface, SeriesPage? batch = null)
+            => _spoilerResolver.KnownWatched(surface, season.Id, () => (batch ?? new SeriesPage()).IsStarted(season.SeriesId, season.Id, series => _progress.StartedSeasonsOf(user, series)));
 
-        /// <summary>
-        /// Series ids and series presentation keys of every show
-        /// <paramref name="user"/> has played at least one episode of
-        /// (tag-cache Spoiler Guard strip: gates the per-season watched probe).
-        /// On error returns null, so every season is probed as before.
-        /// </summary>
-        private (HashSet<Guid> Ids, HashSet<string> Keys)? LoadPlayedSeriesForTagStrip(JUser user)
+        private IReadOnlySet<Guid> Known(string what, IReadOnlyCollection<Guid> ids, Func<IReadOnlyCollection<Guid>, IReadOnlySet<Guid>> read)
         {
+            if (ids.Count == 0) return new HashSet<Guid>();
             try
             {
-                var ids = new HashSet<Guid>();
-                var keys = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var item in _libraryManager.GetItemList(new InternalItemsQuery(user)
-                {
-                    IncludeItemTypes = new[] { BaseItemKind.Episode },
-                    IsPlayed = true,
-                    Recursive = true,
-                    GroupByPresentationUniqueKey = false,
-                    DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false),
-                }))
-                {
-                    if (item is not Episode ep) continue;
-                    if (ep.SeriesId != Guid.Empty) ids.Add(ep.SeriesId);
-                    if (!string.IsNullOrEmpty(ep.SeriesPresentationUniqueKey)) keys.Add(ep.SeriesPresentationUniqueKey);
-                }
-                return (ids, keys);
+                return read(ids);
             }
             catch (Exception ex)
             {
                 _spoilerResolver.WarnRateLimited(
-                    "tagcache-played-series-probe:" + ex.GetType().FullName,
-                    $"Spoiler Guard tag-cache strip: played-series query failed for {user.Id}: {ex.Message}");
-                return null;
+                    "tagcache-" + what + ":" + ex.GetType().FullName,
+                    $"Spoiler Guard tag-cache strip: could not read the {what} among {ids.Count}, so all of them are stripped: {ex.Message}");
+                return new HashSet<Guid>();
             }
         }
     }

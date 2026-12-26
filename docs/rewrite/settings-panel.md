@@ -18,7 +18,7 @@ under `client/src/features/settings-panel/`. Output paths, file names and the se
 | `…/ui-panel-template.js` | `ui-panel-template.ts` |
 | `…/ui-panel-shortcut-editor.js` | `ui-panel-shortcut-editor.ts` |
 | `…/ui-panel-settings.js` | `ui-panel-settings.ts` |
-| `…/ui-panel-tag-editor.js` | `ui-panel-tag-editor.ts`, `quality-cats.ts` (its quality categories) |
+| `…/ui-panel-tag-editor.js` | `ui-panel-tag-editor.ts`, `quality-cats.ts` (its quality categories), `priority-languages.ts` (the languages its priority list offers) |
 | `…/ui-panel-hidden-content.js` | `ui-panel-hidden-content.ts` |
 | `…/ui-panel-language.js` | `ui-panel-language.ts` |
 | `…/ui-panel-tag-looks.js` | `ui-panel-tag-looks.ts` |
@@ -41,7 +41,8 @@ under `client/src/features/settings-panel/`. Output paths, file names and the se
   `tags/tag-item-editor.js` and `configPage.html` read. Every member they use is kept:
   `createTagPreview`, `bindTagPreviewInteraction`, `tagPreviewData`, `tagGroupEditorData`,
   `tagPortable` (dialogs, preview list, file and clipboard helpers), `mediaTagsHub`, etc.
-- `context.ts` is the dialog contract (`ctx`): focus/inert boundary, `onClose` teardowns,
+- `context.ts` is the dialog contract (`ctx`): the boundary to the page behind (a clear sheet, `aria-hidden` and focus
+  guards; not `inert`, which restyles the whole page), `onClose` teardowns,
   `registerSearch`, `openPane`, theme colours. Sections still call optional members through `?.`
   so partial mounts (admin page, tests) keep working.
 - Pure, DOM-free rules: `panel-size.ts` (stored size parsing, clamping), `release-markdown.ts`
@@ -114,21 +115,36 @@ and browser tests were run against the generated bundles.
 ## Review remediation
 
 The opening refresh also coordinates with the shared writer's per-document pending count and
-mutation version (`getSettingsSaveState`). It keeps the loaded object during queued or in-flight
-saves, and rejects adoption if the object, its contents or save generation changed during the
-GET. This preserves inheritance metadata and prevents a later panel save from erasing a
-successful queued edit. Revisions remain opaque; no timestamp ordering is inferred.
+mutation version (`getSettingsSaveState`). Nothing is asked for while a save is queued or in flight.
+Saves requested during the GET wait for it (`holdSettingsSaves`, at most five seconds). When the
+answer is a newer document, the settings changed meanwhile stay as they are here, the others are
+taken over into the same loaded object with their inheritance state (`JE.adoptSettings`,
+`client/src/features/settings/newer.ts`), and the waiting save is sent on the new revision.
+Revisions remain opaque; no timestamp ordering is inferred.
+
+A save that is refused because another tab or device saved since (409) reads the newer document,
+puts it in place the same way, tells the features what is different (`JE.live.changed`) and sends the
+change made here on top of it, a few times at most. The user hears of a failed save only when that
+does not help either.
 
 Opening subscribes to navigation before the GET. Navigation, page hide or a second toggle
 cancels that opening and releases its subscription immediately, even if the request remains
 pending. Identity checks include client instance, server root, account, token and session epoch.
 
-Language choices render as soon as bundled locales arrive. Culture names and GitHub discovery
-enrich them independently, preserving the selected value and ignoring disposed or stale-account
+Language choices render as soon as bundled locales arrive. Culture names enrich them
+independently, preserving the selected value and ignoring disposed or stale-account
 responses. A language save requests explicit failure propagation and rolls back on rejection.
 An acknowledged write may reconcile its same-account preference after the panel closes; only
-a still-visible originating panel may show the success toast or reload. Account changes discard
-old completions. Optional GitHub work and reload timers are disposed with the panel.
+a still-visible originating panel may show the success toast. Account changes discard old completions.
+
+No page is loaded again for a language. `bootstrap/loader/language.ts` takes the choice over into this
+browser on each of the user's devices (a later choice in Jellyfin's own settings stays until JE's changes),
+`host/language-host.ts` has Jellyfin read it again, and each feature with `words: true` says its part anew.
+What Jellyfin itself has drawn stays in the language of before until its next page, as after its own picker.
+
+An open panel is a live feature as well: another device's or the administrator's change draws it anew in
+place, with its section, scroll position, focus and search, and waits while it is being used (a control
+held or a list open, typed text, a key being recorded, a save under way).
 
 Permanent adversarial checks are in `tests/frontend/features/settings-panel/settings-panel-boundaries.test.mjs`.
 Root remediation evidence, before-source controls, fixture differences, and validation limits are

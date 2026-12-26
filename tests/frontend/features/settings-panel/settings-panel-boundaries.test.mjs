@@ -48,11 +48,12 @@ for (const startBeforeOpening of [true, false]) test(`refresh preserves queued s
   loaded.autoResumeEnabled=true;
   const second=h.JE.saveUserSettings('settings.json',loaded,{throwOnError:true});
   get.resolve(h.snapshot('r2',{AutoPauseEnabled:true,AutoResumeEnabled:false}));await pendingOpening;
-  firstPost.resolve({Revision:'r2'});await Promise.all([first,second]);
+  // A save asked for before the opening makes the r2 that was read; one asked for during it waits, and is sent on top of r2.
+  firstPost.resolve({Revision:startBeforeOpening?'r2':'r3'});await Promise.all([first,second]);
   assert.equal(h.JE.currentSettings,loaded);assert.equal(loaded.autoResumeEnabled,true);
   loaded.autoPauseEnabled=false;await h.JE.saveUserSettings('settings.json',loaded,{throwOnError:true});
   assert.equal(h.posts().at(-1).Settings.autoResumeEnabled,true,'next edit retains acknowledged queued value');
-  assert.equal(h.posts().at(-1).Revision,'r3');
+  assert.deepEqual(h.posts().map(post=>post.Revision),startBeforeOpening?['loaded-r1','r2','r3']:['r2','r3'],'every save is on the revision before it');
 });
 test('a local unsaved edit during refresh keeps the loaded object',async t=>{
  const response=deferred();const h=panelHarness(t,{ajax:()=>response.promise});const loaded=h.JE.currentSettings;
@@ -74,9 +75,9 @@ for(const cancel of ['navigation','second toggle'])test(`pending panel opening i
  assert.equal(callbacks.size,0,'cancel releases subscription even while GET is pending');
  response.resolve(null);await opening;assert.equal(h.panel(),null);assert.equal(h.document.querySelector('[inert]'),null);
 });
-function languageHarness(t,{post=async()=>({Revision:'r2'}),github=async()=>({ok:false}),locales=async()=>['fr','de']}={}){
+function languageHarness(t,{post=async()=>({Revision:'r2'}),github=async()=>({ok:false}),locales=async()=>['fr','de'],saved='fr'}={}){
  let user='user-a',epoch=0;const closes=[],toasts=[],timers=[],posts=[];
- const h=createHarness({html:'<select id="displayLanguageSelect"><option value="">Auto</option></select>',JE:{pluginConfig:{},userConfig:{settings:{displayLanguage:'fr'},settingsRevision:'r1',shortcuts:{Shortcuts:[]}},t:k=>k,toast:m=>toasts.push(m),session:{getEpoch:()=>epoch}},apiClient:{getCurrentUserId:()=>user,ajax:async req=>{if(req.type==='POST'){posts.push(req);return post(req);}return req.url.endsWith('/locales')?locales():[];}},fetch:github});
+ const h=createHarness({html:'<select id="displayLanguageSelect"><option value="">Auto</option></select><button id="clearTranslationCacheButton"></button>',JE:{pluginConfig:{},userConfig:{settings:{displayLanguage:saved},settingsRevision:'r1',shortcuts:{Shortcuts:[]}},t:k=>k,toast:m=>toasts.push(m),session:{getEpoch:()=>epoch}},apiClient:{getCurrentUserId:()=>user,ajax:async req=>{if(req.type==='POST'){posts.push(req);return post(req);}return req.url.endsWith('/locales')?locales():[];}},fetch:github});
  t.after(()=>h.close());h.load('enhanced/config.js');h.JE.currentSettings=h.JE.loadSettings();
  h.window.setTimeout=(fn,ms)=>{timers.push({fn,ms});return timers.length;};h.window.clearTimeout=()=>{};
  h.load('enhanced/settingspanel/ui-panel-language.js');h.JE.internals.enhancedUi.wireLanguageControls({resetAutoCloseTimer(){},onClose:fn=>closes.push(fn)});
@@ -89,15 +90,47 @@ test('bundled locale choices render with no GitHub request and keep the chosen l
  h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
  assert.equal(h.select.value,'de');assert.equal([...h.select.options].filter(o=>o.value==='de').length,1);assert.deepEqual(fetched,[]);
 });
+test('a saved region is shown as the bundled locale it means, and a choice is kept for the current user only',async t=>{
+ const h=languageHarness(t,{saved:'zh-hk',locales:async()=>['en-US','zh-HK','de','pr']});h.window.localStorage.setItem('user-b-language','pr');await tick();
+ assert.equal(h.select.value,'zh-HK');assert.equal([...h.select.options].filter(o=>o.textContent==='Chinese (Hong Kong)').length,1);
+ h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
+ assert.deepEqual(h.posts.map(post=>[/user-settings\/(.*)$/.exec(post.url)[1],JSON.parse(post.data).Settings.displayLanguage]),[['user-a/settings-document','de']]);
+ assert.deepEqual(['user-a','user-b'].map(user=>h.window.localStorage.getItem(user+'-language')),['de','pr']);
+});
+test('automatic language clears the choice, and clearing translations keeps every other key',async t=>{
+ const h=languageHarness(t);await tick();const store=h.window.localStorage;
+ h.select.value='';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
+ for(const [key,value] of [['JE_translation_de','{}'],['JE_translation_ts_de','123'],['bookmarks','keep']])store.setItem(key,value);
+ h.document.querySelector('#clearTranslationCacheButton').click();await tick();
+ assert.deepEqual(['user-a-language','JE_translation_de','JE_translation_ts_de','bookmarks'].map(key=>store.getItem(key)),['',null,null,'keep']);
+});
+test('a chosen language is told to the open page and said once its words are there; nothing loads the page again',async t=>{
+ const h=languageHarness(t);await tick();const words=deferred(),told=[];h.JE.live={savedSettings:()=>false,changed:names=>{told.push([...names]);return words.promise;}};
+ h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
+ assert.deepEqual(told,[['displayLanguage']]);assert.equal(h.window.localStorage.getItem('user-a-language'),'de','before the words are asked for');assert.deepEqual(h.toasts,[]);
+ h.select.remove(); // The panel is built anew in the language.
+ words.resolve();await tick();await tick();assert.deepEqual(h.toasts,['toast_language_switched']);
+ h.document.querySelector('#clearTranslationCacheButton').click();await tick();
+ assert.deepEqual([told.length,h.toasts.at(-1)],[2,'toast_translation_cache_emptied']);assert.deepEqual(h.timers,[],'no reload is on its way');
+});
+test('the translation cache emptied by somebody who has left is not told to the next person',async t=>{
+ const h=languageHarness(t);await tick();const words=deferred();h.JE.live={savedSettings:()=>false,changed:()=>words.promise};
+ h.document.querySelector('#clearTranslationCacheButton').click();h.switchUser();
+ words.resolve();await tick();await tick();assert.deepEqual(h.toasts,[]);
+});
+test('without a list of locales the automatic language stays usable',async t=>{
+ const h=languageHarness(t,{saved:'',locales:async()=>{throw Error('unavailable');}});await tick();await tick();
+ assert.deepEqual([...h.select.options].map(o=>o.value),['']);assert.equal(h.select.value,'');assert.equal(h.select.disabled,false);
+});
 test('rejected language write rolls back and reports no success or reload',async t=>{
  const h=languageHarness(t,{post:async()=>{throw Error('409 conflict');}});await tick();h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
- assert.equal(h.window.localStorage.getItem('user-a-language'),null);assert.equal(h.toasts.includes('toast_language_changed'),false);assert.equal(h.timers.some(x=>x.ms===1500),false);
+ assert.equal(h.window.localStorage.getItem('user-a-language'),null);assert.equal(h.toasts.includes('toast_language_switched'),false);assert.equal(h.timers.some(x=>x.ms===1500),false);
  assert.equal(h.JE.currentSettings.displayLanguage,'fr');assert.equal(h.select.value,'fr');assert.equal(h.select.disabled,false);
 });
 for(const reason of ['closed','account changed'])test(`language acknowledgement after ${reason} reconciles only its own document without UI side effects`,async t=>{
  const receipt=deferred();const h=languageHarness(t,{post:()=>receipt.promise});await tick();h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();assert.equal(h.posts.length,1);
  if(reason==='closed')h.close();else h.switchUser();receipt.resolve({Revision:'r2'});await tick();await tick();
- assert.equal(h.window.localStorage.getItem('user-a-language'),reason==='closed'?'de':null);assert.equal(h.window.localStorage.getItem('user-b-language'),null);assert.equal(h.toasts.includes('toast_language_changed'),false);assert.equal(h.timers.some(x=>x.ms===1500),false);
+ assert.equal(h.window.localStorage.getItem('user-a-language'),reason==='closed'?'de':null);assert.equal(h.window.localStorage.getItem('user-b-language'),null);assert.equal(h.toasts.includes('toast_language_switched'),false);assert.equal(h.timers.some(x=>x.ms===1500),false);
 });
 test('closed language panel ignores a late locale list',async t=>{
  const late=deferred();const h=languageHarness(t,{locales:()=>late.promise});await tick();h.close();
@@ -106,7 +139,7 @@ test('closed language panel ignores a late locale list',async t=>{
 
 test('rejected language write after close still restores its document',async t=>{
  const receipt=deferred();const h=languageHarness(t,{post:()=>receipt.promise});await tick();h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();h.close();receipt.reject(Error('write failed'));await tick();await tick();
- assert.equal(h.JE.currentSettings.displayLanguage,'fr');assert.equal(h.window.localStorage.getItem('user-a-language'),null);assert.equal(h.toasts.includes('toast_language_changed'),false);
+ assert.equal(h.JE.currentSettings.displayLanguage,'fr');assert.equal(h.window.localStorage.getItem('user-a-language'),null);assert.equal(h.toasts.includes('toast_language_switched'),false);
 });
 
 

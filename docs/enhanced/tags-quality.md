@@ -191,7 +191,7 @@ Genre Tags show up to three genres (the genre limit of your [layout](tags-layout
 ??? info "Genre sources and hover behavior"
     Genres come from Jellyfin metadata. Unfamiliar names use a generic icon.
 
-    With **Server-Side Tag Cache** on, series and season cards keep their own genres when present and use episode or parent-series genres only when their own are missing. Batch fallback does the same: a season card shows its own genres, else its parent series'. Series cards without genres use the first episode.
+    A season card shows its own genres, else its series', and those of its first episode only when the series has none either. A series card without genres uses its first episode's. It makes no difference whether **Server-Side Tag Cache** is on.
 
     The names stay inside the card and clear of the other tags. Each one sits beside its icon, toward the middle of the card, and ends a few pixels before the next chip on its line or the card's edge: a long name is shortened with an ellipsis while at least 60% of it fits, and a name with less room is left out (its icon still names it in its tooltip). Icons side by side (a top or bottom centre row, a band) list their names one per line under the row, or above it when the row is in the lower half of the card. The same applies to the live previews' **Hover** view, and to the "More tags: …" note a card with a `+N` chip shows on hover: it takes the first band across the card, from the top down, that no chip or name touches, or is left out when there is none (the card link still describes the hidden tags).
 
@@ -250,7 +250,7 @@ Administrators can set the shared fallback under **Priority Languages**. Existin
 
 ### Grouping, regions, and partial dubs
 
-With **Server-Side Tag Cache** enabled, series and season cards show audio languages across their episodes. A dub missing from some episodes has a dimmed flag or code with a dashed outline and “not on all episodes” in its title/alt text.
+Series and season cards show audio languages across their episodes; collection cards show those of their members, with **Server-Side Tag Cache** enabled. A dub missing from some episodes has a dimmed flag or code with a dashed outline and “not on all episodes” in its title/alt text.
 
 ![Language priorities and series coverage indicators](../images/tags/language-coverage.webp)
 
@@ -263,15 +263,13 @@ With **Server-Side Tag Cache** enabled, series and season cards show audio langu
 
     Server-list matching uses the flag's language code, its base code, or its displayed language names, and compares codes the way the audio-language filter does across every language the chip represents: `ja` matches `jpn`, `en` matches `en-US`, and `te` finds the India flag Hindi claimed first. Personal ISO priorities match every represented language canonically.
 
-    Cached audio and subtitle languages use the union across episodes. Subtitle tracks use the same access and Spoiler Guard stripping paths as audio. With the server cache off, container cards use their representative episode instead of the full union. Forced-only subtitle tracks are left out entirely; an SDH track shares its language's chip with the ordinary track, and a grouped subtitle chip carries SDH if any represented track is SDH. The tooltip reads, for example, **Subtitles (SDH): English**. Flags, Codes, the Summary pill and native posters preserve the marker. It appears only while Subtitles is enabled.
+    Cached audio and subtitle languages use the union across episodes. Subtitle tracks use the same access and Spoiler Guard stripping paths as audio. With the server cache off, collection cards have no language flags. Forced-only subtitle tracks are left out entirely; an SDH track shares its language's chip with the ordinary track, and a grouped subtitle chip carries SDH if any represented track is SDH. The tooltip reads, for example, **Subtitles (SDH): English**. Flags, Codes, the Summary pill and native posters preserve the marker. It appears only while Subtitles is enabled.
 
     The cached audio flags use the union of audio languages across episodes. Full-coverage flags normally come first, but administrator priorities can put a partial flag ahead of them. A grouped flag is partial only when all its represented languages are partial.
 
     Specials do not count against a series' full-coverage languages. Tracks with no usable language tag are ignored: none, `und` (undetermined), `mul` (several languages), `mis` (uncoded) and the local-use codes `qaa`–`qtz` (broadcast "original version" tracks are `qaa`). Equivalent tags such as `eng`/`en` or `fre`/`fr-FR` can count as the same dub. Regional variants that coexist in one episode, such as `es-419` and `es-ES`, are assessed separately.
 
-    In batch fallback mode, series/season poster flags reflect a representative episode and do not show partial coverage.
-
-    Cached collection flags combine languages from linked movie and series members. A collection containing an English movie and a Japanese movie can therefore show both flags; it does not mean every member has both languages. The flags follow the members: when a member file gains or loses an audio or subtitle track, or a member is deleted, the collection changes with it.
+    Cached collection flags combine languages from the collection's movies and series, linked or in its folder. A collection containing an English movie and a Japanese movie can therefore show both flags; it does not mean every member has both languages. The flags follow the members: when a member file gains or loses an audio or subtitle track, or a member is deleted, the collection changes with it.
 
     Regional flags require explicit regional metadata. For example, `pt-BR` shows Brazil, `pt`/`pt-PT` show Portugal, `es-419`/`es-MX` show Mexico, and `zh-Hant` shows Taiwan. A base language such as `pt`, `es`, or `zh` keeps its default flag; JE does not guess a region.
 
@@ -285,7 +283,7 @@ The detail-page audio-language row shows language names and flags. You can also 
 **How to use:**
 
 1. Keep **Show Audio Languages** on in **UI Settings** to display the row.
-2. As an administrator, open [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and turn on **Enable Audio Language Tags Sync** and **Link audio languages to their tag page**. Click **Save Settings**.
+2. As an administrator, open [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and turn on **Enable Audio Language Tags Sync** and **Link audio languages to their tag page**.
 3. Run **Sync Audio Language Tags to Jellyfin** under **Dashboard** → **Scheduled Tasks** → **Jellyfin Enhanced** to tag existing movies and series.
 
 ![Clickable audio-language tags on a detail page and the resulting library list](../images/tags/audio-language-links.webp)

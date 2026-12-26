@@ -72,11 +72,11 @@ installSection((A) => {
         tab: 'server',
         order: 10,
         title: 'Server tag cache',
-        hint: 'Tag data for every item, worked out on the server. Browsers download it once, in pages, keep a copy and then fetch only what changed.',
+        hint: 'Tag data for every item, worked out on the server. Browsers ask only for the posters they show.',
         writes: ['ClearLocalStorageTimestamp', 'TagCacheExcludedLibraryIds'],
         fields: [
-            { id: 'tagCacheServerMode', key: 'TagCacheServerMode', type: 'switch', label: 'Server-side tag cache', desc: 'Tags load at once, without per-page requests. Off uses the older per-page mode and releases the cache; turning it on again restores the last copy and catches up in the background.', read: (v) => v !== false, onChange: (on) => (on ? {} : { EnableTagsLocalStorageFallback: true }), master: true },
-            { id: 'tagCacheExcludeLibraries', key: 'TagCacheExcludeLibraries', type: 'switch', label: 'Exclude libraries from the tag cache', desc: 'For very large libraries that use a lot of memory to scan. Takes effect on the next rebuild.', when: (c) => c.TagCacheServerMode !== false },
+            { id: 'tagCacheServerMode', key: 'TagCacheServerMode', type: 'switch', label: 'Server-side tag cache', desc: 'Tags appear with the posters, straight from memory. Off reads each item from the library when its poster is shown, which is slower, and releases the cache; turning it on again restores the last copy and catches up in the background.', read: (v) => v !== false, onChange: (on) => (on ? {} : { EnableTagsLocalStorageFallback: true }), master: true },
+            { id: 'tagCacheExcludeLibraries', key: 'TagCacheExcludeLibraries', type: 'switch', label: 'Exclude libraries from the tag cache', desc: 'For very large libraries that use a lot of memory to scan. Applied in the background once you save.', when: (c) => c.TagCacheServerMode !== false },
             // Without the server cache the browser fallback cache is always used (as on the old page).
             { id: 'enableTagsLocalStorageFallback', key: 'EnableTagsLocalStorageFallback', type: 'switch', label: 'Keep a tag cache in each browser', desc: 'Without the server cache, browsers keep tag data in local storage for faster repeat visits.', visible: (c) => c.TagCacheServerMode === false, when: () => false, read: () => true },
             { id: 'tagsCacheTtlDays', key: 'TagsCacheTtlDays', type: 'number', min: 1, max: 365, fallback: 30, unit: 'days', label: 'Browser tag cache lifetime', desc: 'How long browsers keep tag data fetched without the server cache, and People Tags facts (1-365). The server cache keeps itself current.', read: (v) => Number(v) || 30 },
@@ -90,11 +90,11 @@ installSection((A) => {
                 <p class="je-ta-hint" data-cache-help></p>`;
             body.querySelector('#rebuildTagCacheBtn')?.addEventListener('click', () => { void A.rebuildCache?.(ctx); });
             body.querySelector('#clearTagsCacheBtn')?.addEventListener('click', async () => {
-                const ok = await ctx.confirm(A.fmt('Every browser clears its quality and genre tag data on its next page load.'), A.fmt('Clear all browser caches'));
+                const ok = await ctx.confirm(A.fmt('Every browser clears its quality and genre tag data: open pages at once, others when they are opened.'), A.fmt('Clear all browser caches'));
                 if (!ok) return;
                 ctx.set('ClearLocalStorageTimestamp', Date.now());
                 const saved = await ctx.flush();
-                if (ctx.isCurrent()) ctx.snack(A.fmt(saved ? 'Clear signal sent. Browsers clear their caches on their next load.' : 'The clear signal could not be saved. Check the server log.'));
+                if (ctx.isCurrent()) ctx.snack(A.fmt(saved ? 'Clear signal sent. Open pages clear their caches at once, others when they are opened.' : 'The clear signal could not be saved. Check the server log.'));
             });
             const libs = find(body, '[data-libs]');
             if (!libs) return;

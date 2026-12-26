@@ -10,9 +10,9 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareCounts, listSources, readSource, repoRoot, sortedMap, ts, withoutComments } from '../architecture/scan.mjs';
+import { compareCounts, listing, listSources, nodesOf, parse, repoRoot, sortedMap, ts, withoutComments } from '../architecture/scan.mjs';
 
-export { compareCounts, repoRoot, sortedMap, ts, withoutComments };
+export { compareCounts, nodesOf, repoRoot, sortedMap, ts, withoutComments };
 export const here = fileURLToPath(new URL('./', import.meta.url));
 
 // ---------------------------------------------------------------------------------------------------------
@@ -23,13 +23,9 @@ export const here = fileURLToPath(new URL('./', import.meta.url));
  * @returns {{ files: ts.SourceFile[], byFile: Map<string, ts.SourceFile>, read(path: string): string|null }}
  */
 export function createProject(sources = null) {
-  const entries = sources
-    ? Object.entries(sources)
-    : listSources(['.ts']).filter(f => !f.endsWith('.d.ts')).map(f => [f, readSource(f)]);
-  const byFile = new Map();
-  for (const [file, text] of entries) {
-    byFile.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS));
-  }
+  const byFile = new Map(sources
+    ? Object.entries(sources).map(([file, text]) => [file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)])
+    : listSources(['.ts']).filter(f => !f.endsWith('.d.ts')).map(file => [file, parse(file)]));
   const project = {
     files: [...byFile.values()],
     byFile,
@@ -50,7 +46,7 @@ export const clientProject = () => (realProject ??= createProject());
 
 const fileOf = node => node.getSourceFile().fileName;
 
-function resolveModule(project, from, specifier) {
+export function resolveModule(project, from, specifier) {
   if (!specifier.startsWith('.')) return null;
   const base = posix.normalize(posix.join(posix.dirname(from), specifier));
   const candidates = [base, `${base}.ts`, `${base}/index.ts`, base.replace(/\.m?js$/, '.ts')];
@@ -142,13 +138,35 @@ export function findProperty(object, name) {
   return object.properties.find(p => propertyName(p) === name) ?? null;
 }
 
+/** Where a node is in its file's list: by its place in the text, which the list follows (the search is for the rare node that does not). */
+function positionOf({ nodes }, node) {
+  let low = 0, high = nodes.length;
+  while (low < high) { const middle = (low + high) >> 1; if (nodes[middle].pos < node.pos) low = middle + 1; else high = middle; }
+  for (let i = low; i < nodes.length && nodes[i].pos === node.pos; i++) if (nodes[i] === node) return i;
+  return nodes.indexOf(node);
+}
+
+/** The calls in a file by the name of what is called (calleeName), each list in the order of a walk. */
+export function callsNamed(sf, name) {
+  const list = listing(sf);
+  if (!list.calls) {
+    list.calls = new Map();
+    for (const call of nodesOf(sf, ts.SyntaxKind.CallExpression)) {
+      const callee = calleeName(call);
+      if (list.calls.has(callee)) list.calls.get(callee).push(call); else list.calls.set(callee, [call]);
+    }
+  }
+  return list.calls.get(name) ?? [];
+}
+
 /** Visit every node below `root`; `visit` returns false to skip a subtree. Nested functions are entered unless `ownOnly`. */
 export function walk(root, visit, { ownOnly = false } = {}) {
-  (function go(node) {
-    if (ownOnly && node !== root && isFunctionLike(node)) return;
-    if (visit(node) === false) return;
-    ts.forEachChild(node, go);
-  })(root);
+  const list = listing(root.getSourceFile()), { nodes, ends } = list;
+  const start = root.parent ? positionOf(list, root) : 0;
+  for (let i = start, end = ends[start]; i < end;) {
+    const node = nodes[i];
+    i = (ownOnly && i !== start && isFunctionLike(node)) || visit(node) === false ? ends[i] : i + 1;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -207,12 +225,17 @@ function scopeOfDeclaration(decl) {
     const blockScoped = list.flags & ts.NodeFlags.BlockScoped;
     const holder = list.parent;
     if (ts.isForStatement(holder) || ts.isForOfStatement(holder) || ts.isForInStatement(holder)) return blockScoped ? holder : enclosingFunction(holder);
-    return blockScoped ? holder.parent : enclosingFunction(holder);
+    return blockScoped || ts.isModuleBlock(holder.parent) ? holder.parent : enclosingFunction(holder);
   }
   if (ts.isFunctionExpression(decl) || ts.isClassExpression(decl)) return decl;
   if (ts.isImportSpecifier(decl) || ts.isImportClause(decl) || ts.isNamespaceImport(decl)) return decl.getSourceFile();
   return decl.parent;   // function, class and enum declarations
 }
+
+/** The kinds of node that can bind a name. */
+const DECLARING = [ts.SyntaxKind.VariableDeclaration, ts.SyntaxKind.Parameter, ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.FunctionExpression,
+  ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression, ts.SyntaxKind.EnumDeclaration, ts.SyntaxKind.ImportSpecifier,
+  ts.SyntaxKind.NamespaceImport, ts.SyntaxKind.ImportClause];
 
 /** Per file: name → [{ decl, nameNode, scope }] and name → every Identifier with that text. */
 function fileIndex(sf) {
@@ -237,18 +260,17 @@ function fileIndex(sf) {
       } else addPattern(el.name, decl);
     }
   };
-  (function visit(node) {
-    if (ts.isIdentifier(node)) {
-      if (!index.identifiers.has(node.text)) index.identifiers.set(node.text, []);
-      index.identifiers.get(node.text).push(node);
-    }
+  for (const node of nodesOf(sf, ts.SyntaxKind.Identifier)) {
+    const same = index.identifiers.get(node.text);
+    if (same) same.push(node); else index.identifiers.set(node.text, [node]);
+  }
+  for (const node of nodesOf(sf, ...DECLARING)) {
     if (ts.isVariableDeclaration(node) || ts.isParameter(node)) addPattern(node.name, node);
     else if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassDeclaration(node)
       || ts.isClassExpression(node) || ts.isEnumDeclaration(node)) && node.name) add(node.name, node);
     else if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) add(node.name, node);
     else if (ts.isImportClause(node) && node.name) add(node.name, node);
-    ts.forEachChild(node, visit);
-  })(sf);
+  }
   indexes.set(sf, index);
   return index;
 }

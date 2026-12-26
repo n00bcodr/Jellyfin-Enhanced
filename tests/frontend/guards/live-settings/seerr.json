@@ -1,0 +1,51 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "the server reads it when somebody asks for a title": [
+        "AddRequestedMediaToWatchlist"
+      ],
+      "the server reads it when somebody plays or finishes something": [
+        "AutoMovieRequestCheckReleaseDate",
+        "AutoMovieRequestCustomProfileId",
+        "AutoMovieRequestCustomRootFolder",
+        "AutoMovieRequestCustomServerId",
+        "AutoMovieRequestEnabled",
+        "AutoMovieRequestFallbackOn4k",
+        "AutoMovieRequestMinutesWatched",
+        "AutoMovieRequestQualityMode",
+        "AutoMovieRequestTriggerType",
+        "AutoRequestRemovalEnabled",
+        "AutoSeasonRequestEnabled",
+        "AutoSeasonRequestRequireAllWatched",
+        "AutoSeasonRequestThresholdValue"
+      ],
+      "the server reads it for each request it sends or answers": [
+        "JellyseerrDisableCache",
+        "JellyseerrResponseCacheTtlMinutes",
+        "JellyseerrUserIdCacheTtlMinutes"
+      ],
+      "the server reads it when something is added to the library": [
+        "SeerrScanDebounceSeconds",
+        "TriggerSeerrScanOnItemAdded"
+      ],
+      "read as a request dialog opens or a request is sent; an open dialog keeps what was chosen in it": [
+        "JellyseerrShowAdvanced",
+        "JellyseerrSingleSeasonRequestOnly"
+      ],
+      "only the server reads it, for each question it asks Seerr; what shows the answers declares answers": [
+        "JellyseerrApiKey",
+        "JellyseerrUrls"
+      ],
+      "the sync and import tasks and the library monitor read it on every run and event; a task whose feature is switched on gets its schedule back as the settings are saved (FeatureTaskTriggers)": [
+        "JellyseerrImportBlockedUsers",
+        "PreventWatchlistReAddition",
+        "SyncJellyfinWatchlistToSeerr",
+        "SyncJellyseerrWatchlist",
+        "WatchlistMemoryRetentionDays",
+        "WatchlistRemovalSync"
+      ]
+    },
+    "todo": []
+  }
+}

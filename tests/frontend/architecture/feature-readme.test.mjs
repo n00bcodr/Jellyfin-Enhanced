@@ -5,6 +5,7 @@
 // `import type` from it without copying runtime code or module state into its own bundle (§2.2).
 // The feature list and each README's "Backend counterpart" come from docs/feature-map.json (PLAN.md step 12);
 // feature-map.test.mjs holds that list equal to the folders under client/src/features.
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

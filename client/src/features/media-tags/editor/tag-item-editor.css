@@ -173,3 +173,5 @@
     .je-tie-jump-thumb { width: 22px; height: 33px; border-radius: 3px; background: #2b303a center / cover no-repeat; }
     .je-tie-foot button, .je-tie-gopen, .je-tie select, .je-tie-view .je-tie-pill { min-height: 44px; }
 }
+/* The window while its item is being read: as tall as it will be, so that it does not jump. */
+.je-tie-waiting { min-height: 60vh; }

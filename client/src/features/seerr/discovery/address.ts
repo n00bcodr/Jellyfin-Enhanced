@@ -27,7 +27,8 @@ const RANGE_PARAMS: ReadonlyArray<readonly [RangeId, string]> = [['year', 'jeRel
 /**
  * A list is its ids, by commas: [filter, pair, an id's shape, whether an entry carries its name]. Where the id alone
  * can't give the name back (a genre, a service, a keyword) an entry is `id:name`; a role and a language are named here,
- * and a content rating is its own name.
+ * and a content rating is its own name, as its country writes it ("M/12", "Från 7 år"; the server keeps the same shape in
+ * DiscoverFilters.cs).
  */
 const LIST_PARAMS: ReadonlyArray<readonly [ListId, string, RegExp, boolean]> = [
     ['role', 'jeRole', /^(?:cast|[A-Z][A-Za-z]{0,20}(?:[ &-]{1,3}[A-Za-z]{1,20}){0,3})$/, false],
@@ -35,7 +36,7 @@ const LIST_PARAMS: ReadonlyArray<readonly [ListId, string, RegExp, boolean]> = [
     ['withoutGenres', 'jeWithoutGenres', /^(?:\d{1,9}\/\d{0,9}|\/\d{1,9})$/, true],
     ['language', 'jeLanguage', /^[a-z]{2}$/, false],
     ['withoutLanguage', 'jeWithoutLanguage', /^[a-z]{2}$/, false],
-    ['rating', 'jeRating', /^(?:movie|tv):[A-Z]{2}:[A-Za-z0-9+\- ]{1,12}$/, false],
+    ['rating', 'jeRating', /^(?:movie|tv):[A-Z]{2}:[^|:,<>\p{C}]{1,40}$/u, false],
     ['services', 'jeServices', /^\d{1,9}$/, true],
     ['keywords', 'jeKeywords', /^\d{1,9}$/, true],
     ['without', 'jeWithout', /^\d{1,9}$/, true]
@@ -93,9 +94,9 @@ const valueOf = (pairs: readonly string[], name: string): string | null => {
 /** An id or a bound as the address writes it: encoded, its slash and colons left readable. */
 const readable = (text: string): string => encodeURIComponent(text).replace(/%2F/gi, '/').replace(/%3A/gi, ':');
 /** Whether an address is Home's (where the Recommendations tab is). */
-export const isHomeHash = (hash: string): boolean => HOME_HASH.test(String(hash ?? ''));
+const isHomeHash = (hash: string): boolean => HOME_HASH.test(String(hash ?? ''));
 /** Whether an address is one the Recommendations page shows on: Home (its tab) or its own page. */
-export const isRecommendationsHash = (hash: string): boolean => isHomeHash(hash) || PAGE_HASH.test(String(hash ?? ''));
+const isRecommendationsHash = (hash: string): boolean => isHomeHash(hash) || PAGE_HASH.test(String(hash ?? ''));
 
 export function createDiscoveryAddress(JE: SeerrDiscoveryHost) {
     /** A translated string, in English where the key has no translation. */

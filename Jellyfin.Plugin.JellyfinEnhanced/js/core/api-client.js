@@ -2,6 +2,13 @@
 "use strict";
 (() => {
   // client/src/core/api/cache.ts
+  function matchesKey(key, pattern) {
+    const number = /\d$/.test(pattern);
+    for (let at = key.indexOf(pattern); at >= 0; at = key.indexOf(pattern, at + 1)) {
+      if (!number || !/\d/.test(key.charAt(at + pattern.length))) return true;
+    }
+    return false;
+  }
   function createCache(config, now) {
     const entries = /* @__PURE__ */ new Map();
     const clears = /* @__PURE__ */ new Map();
@@ -17,7 +24,7 @@
     function set(key, data, requestedAt) {
       if (requestedAt !== void 0) {
         if (requestedAt < floor) return;
-        for (const [pattern, at] of clears) if (at > requestedAt && key.includes(pattern)) return;
+        for (const [pattern, at] of clears) if (at > requestedAt && matchesKey(key, pattern)) return;
       }
       entries.delete(key);
       while (entries.size >= Math.max(1, config.maxEntries)) {
@@ -42,7 +49,7 @@
           floor = oldest.value[1];
         }
       }
-      for (const key of entries.keys()) if (key.includes(pattern)) entries.delete(key);
+      for (const key of entries.keys()) if (matchesKey(key, pattern)) entries.delete(key);
     }
     return { get, set, clear, clearMatching, stamp: () => clock };
   }
@@ -55,6 +62,25 @@
   }
   function isAbort(error) {
     return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+  }
+  var TimeoutError = class extends Error {
+    constructor(ms) {
+      super(`No answer within ${ms} ms`);
+      this.name = "TimeoutError";
+    }
+  };
+  var timeouts = /* @__PURE__ */ new WeakMap();
+  function abortFor(controller, timeout) {
+    timeouts.set(controller.signal, timeout);
+    controller.abort(timeout);
+  }
+  function abortLike(controller, aborted) {
+    const timeout = timeouts.get(aborted);
+    if (timeout) timeouts.set(controller.signal, timeout);
+    controller.abort(aborted.reason);
+  }
+  function abortCause(signal) {
+    return timeouts.get(signal) ?? (signal.reason instanceof TimeoutError ? signal.reason : abortError());
   }
   var HttpError = class extends Error {
     constructor(status) {
@@ -83,13 +109,15 @@
     const controller = deps.controller();
     const inputs = [controller.signal];
     for (const signal2 of signals) if (signal2) inputs.push(signal2);
-    const signal = deps.combineSignals(inputs);
-    const timer = timeoutMs && timeoutMs > 0 ? deps.setTimer(() => controller.abort(), timeoutMs) : void 0;
+    const { signal, detach } = deps.combineSignals(inputs);
+    const timer = timeoutMs && timeoutMs > 0 ? deps.setTimer(() => abortFor(controller, new TimeoutError(timeoutMs)), timeoutMs) : void 0;
     return {
       controller,
       signal,
+      /** The operation is over, its answer read to the end: no deadline and no upstream signal reaches it any more. */
       dispose() {
         if (timer !== void 0) deps.clearTimer(timer);
+        detach();
       }
     };
   }
@@ -98,14 +126,14 @@
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         signal.removeEventListener("abort", onAbort);
-        reject(abortError());
+        reject(abortCause(signal));
       };
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
       promise.then(
         (value) => {
           signal.removeEventListener("abort", onAbort);
-          if (signal.aborted) reject(abortError());
+          if (signal.aborted) reject(abortCause(signal));
           else resolve(value);
         },
         (error) => {
@@ -154,7 +182,78 @@
     return {
       run,
       forget(pattern = "") {
-        for (const key of entries.keys()) if (key.includes(pattern)) entries.delete(key);
+        for (const key of entries.keys()) if (matchesKey(key, pattern)) entries.delete(key);
+      }
+    };
+  }
+
+  // client/src/core/api/give-way.ts
+  var LOOK_MS = 50;
+  var PATIENCE_MS = 150;
+  var APPROACH_MS = 1e3;
+  var QUIET_MS = 1e3;
+  var LONGEST_MS = 1e4;
+  function createGiveWay(deps) {
+    const running = /* @__PURE__ */ new Set();
+    const awaited = /* @__PURE__ */ new Set();
+    let held = [];
+    let page = null;
+    let openedAt = 0, busyAt = 0;
+    function breakOffOldest() {
+      for (const oldest of running) {
+        running.delete(oldest);
+        oldest.abort();
+        return;
+      }
+    }
+    function look() {
+      const now = deps.now(), state = page?.() ?? "left";
+      for (const wait of awaited) {
+        if (wait.helped || now - wait.since < PATIENCE_MS || wait.since < openedAt - APPROACH_MS) continue;
+        wait.helped = true;
+        breakOffOldest();
+      }
+      if (awaited.size || state === "loading") busyAt = now;
+      if (state !== "left" && now - busyAt < QUIET_MS && now - openedAt < LONGEST_MS) {
+        deps.setTimer(look, LOOK_MS);
+        return;
+      }
+      page = null;
+      const ready = held;
+      held = [];
+      for (const go of ready) go();
+    }
+    return {
+      /** Somebody waits for something that has just been asked for. Returns what to call when it is there. */
+      awaits() {
+        const wait = { since: deps.now(), helped: false };
+        awaited.add(wait);
+        return () => {
+          awaited.delete(wait);
+        };
+      },
+      pageOpens(opened) {
+        if (!page) deps.setTimer(look, LOOK_MS);
+        page = opened;
+        openedAt = busyAt = deps.now();
+      },
+      /** Sends a read that gives way: at once, or when no page is being opened, and again if it was broken off for one. */
+      async run(send, signal) {
+        for (; ; ) {
+          if (page) await abortable(new Promise((go) => {
+            held.push(go);
+          }), signal);
+          const own = cancellation(deps, [signal]);
+          running.add(own.controller);
+          try {
+            return await send(own.signal);
+          } catch (error) {
+            if (signal.aborted || !own.controller.signal.aborted) throw error;
+          } finally {
+            running.delete(own.controller);
+            own.dispose();
+          }
+        }
       }
     };
   }
@@ -206,6 +305,13 @@
     };
   }
 
+  // client/src/core/api/outside.ts
+  var OUTSIDE = /\/JellyfinEnhanced\/(?:(jellyseerr|arr\/(?:requests|issues)(?![^/?]))|(arr|tmdb|watch-providers|mdblist-ratings|ddd|anilist|translate|maintainerr|reclaimerr|studio|genre|boxset|person|people)\/)/;
+  function serviceOf(url) {
+    const [, seerr, other] = OUTSIDE.exec(url) ?? [];
+    return seerr ? "seerr" : other;
+  }
+
   // client/src/core/api/retry.ts
   function backoff(attempt, config, random) {
     const delay = Math.min(config.baseDelayMs * 2 ** (attempt - 1), config.maxDelayMs);
@@ -214,12 +320,12 @@
   function sleep(deps, ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
-        reject(abortError());
+        reject(abortCause(signal));
         return;
       }
       const abort = () => {
         deps.clearTimer(timer);
-        reject(abortError());
+        reject(abortCause(signal));
       };
       const timer = deps.setTimer(() => {
         signal.removeEventListener("abort", abort);
@@ -228,9 +334,31 @@
       signal.addEventListener("abort", abort, { once: true });
     });
   }
+  function isReplaySafe(method = "GET", retrySafe = false) {
+    return retrySafe || ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+  }
+  var wasRepeated = (body) => typeof body === "object" && body !== null && "repeated" in body && body.repeated === true;
+  var BODY_READERS = ["text", "json", "blob", "arrayBuffer", "formData", "bytes"];
+  function untilRead(response, cancel, safe) {
+    for (const name of BODY_READERS) {
+      const read = Reflect.get(response, name);
+      if (typeof read !== "function") continue;
+      Object.defineProperty(response, name, { configurable: true, value: async () => {
+        const signal = cancel.signal.aborted ? null : cancel.signal;
+        try {
+          return await abortable(Promise.resolve(Reflect.apply(read, response, [])), signal);
+        } catch (error) {
+          throw safe || isAbort(error) || error instanceof SyntaxError ? error : new MutationUncertainError(error);
+        } finally {
+          cancel.dispose();
+        }
+      } });
+    }
+    return response;
+  }
   async function retryFetch(deps, url, options, config, lease, record, retrySafe = false) {
     const started = deps.now();
-    const safe = retrySafe || ["GET", "HEAD", "OPTIONS"].includes((options.method || "GET").toUpperCase());
+    const safe = isReplaySafe(options.method, retrySafe);
     const attempts = safe ? Math.max(1, config.maxAttempts) : 1;
     const cancel = cancellation(deps, [lease.signal, options.signal], config.timeoutBudgetMs);
     const init = { ...options, signal: cancel.signal };
@@ -238,14 +366,14 @@
     try {
       for (let attempt = 1; attempt <= attempts; attempt++) {
         lease.throwIfStale();
-        if (cancel.signal.aborted) throw abortError();
-        if (deps.now() - started > config.timeoutBudgetMs) throw new Error(`Time budget exceeded (${config.timeoutBudgetMs}ms)`);
+        if (cancel.signal.aborted) throw abortCause(cancel.signal);
+        if (deps.now() - started > config.timeoutBudgetMs) throw new TimeoutError(config.timeoutBudgetMs);
         try {
           const response = await abortable(deps.fetch(url, init), cancel.signal);
           lease.throwIfStale();
           if (response.ok) {
             record({ url, attempt, status: response.status, duration: deps.now() - started });
-            return response;
+            return untilRead(response, cancel, safe);
           }
           const error = new HttpError(response.status);
           try {
@@ -260,47 +388,60 @@
               }
             }
           } catch (readError) {
-            if (isAbort(readError)) throw readError;
+            if (isAbort(readError) || cancel.signal.aborted) throw readError;
             deps.debug("Failed to read error body:", readError);
           }
-          lease.throwIfStale();
-          lastError = error;
-          if (!config.retryableStatuses.includes(response.status) || !safe) throw error;
+          throw error;
         } catch (error) {
           lease.throwIfStale();
-          if (isAbort(error)) throw error;
-          if (error instanceof HttpError && (!config.retryableStatuses.includes(error.status) || !safe)) throw error;
+          const ended = cancel.signal.aborted ? abortCause(cancel.signal) : error;
+          if (isAbort(ended)) throw ended;
+          if (ended instanceof TimeoutError) throw safe ? ended : new MutationUncertainError(ended);
+          if (error instanceof HttpError && !(safe && config.retryableStatuses.includes(error.status) && !wasRepeated(error.responseJSON))) throw error;
           if (!safe) throw new MutationUncertainError(error);
           lastError = error;
         }
         if (attempt < attempts) await sleep(deps, backoff(attempt, config, deps.random()), cancel.signal);
       }
       throw lastError;
-    } finally {
+    } catch (error) {
       cancel.dispose();
+      throw error;
     }
   }
 
   // client/src/core/api/scheduler.ts
   function createScheduler(config, now, recordWait) {
-    let active = 0, activeLow = 0;
+    let activeLow = 0;
+    const active = [];
     const normal = [], low = [], stale = [];
     const queues = [normal, low, stale];
-    const cap = () => normal.length === 0 && active === activeLow ? Math.max(config.maxLowConcurrent, config.maxConcurrent - 1) : config.maxLowConcurrent;
+    const room = (service) => {
+      const beside = active.filter(Boolean);
+      return active.length < config.maxConcurrent || (service ? beside.length === config.maxConcurrent && beside.every((other) => other === beside[0] && other !== service) : beside.length === active.length);
+    };
+    const next = (queue) => {
+      const index = queue.findIndex((entry) => room(entry.options.outside));
+      return index < 0 ? void 0 : queue.splice(index, 1)[0];
+    };
+    const occupy = (lane, options) => {
+      active.push(options.outside);
+      if (lane === "low") activeLow++;
+    };
+    const cap = () => normal.length === 0 && active.length === activeLow ? Math.max(config.maxLowConcurrent, config.maxConcurrent - 1) : config.maxLowConcurrent;
     function drain() {
-      while (active < config.maxConcurrent) {
+      for (; ; ) {
         let lane = "normal";
-        let next = normal.shift();
-        if (!next) {
+        let entry = next(normal);
+        if (!entry) {
           if (activeLow >= cap()) break;
-          next = low.shift() || stale.shift();
+          entry = next(low) || next(stale);
           lane = "low";
         }
-        if (!next) break;
-        active++;
-        if (lane === "low") activeLow++;
-        recordWait(lane, now() - next.enqueuedAt);
-        next.start(lane);
+        if (!entry) break;
+        occupy(lane, entry.options);
+        recordWait(lane, now() - entry.enqueuedAt);
+        entry.start(lane);
       }
     }
     function enqueue(options) {
@@ -346,15 +487,17 @@
     async function run(fn, options = {}) {
       if (options.signal?.aborted) throw abortError();
       let lane = options.priority === "low" ? "low" : "normal";
-      if (active < config.maxConcurrent && normal.length === 0 && (lane === "normal" || low.length === 0 && activeLow < cap())) {
-        active++;
-        if (lane === "low") activeLow++;
-      } else lane = await enqueue(options);
+      if (active.length < config.maxConcurrent && normal.length === 0 && (lane === "normal" || low.length === 0 && activeLow < cap())) occupy(lane, options);
+      else {
+        const turn = enqueue(options);
+        drain();
+        lane = await turn;
+      }
       try {
         if (options.signal?.aborted) throw abortError();
         return await fn();
       } finally {
-        active--;
+        active.splice(active.indexOf(options.outside), 1);
         if (lane === "low") activeLow--;
         drain();
       }
@@ -384,6 +527,7 @@
   }
 
   // client/src/core/api/api.ts
+  var ASIDE_TIMEOUT_MS = 12e4;
   function createApi(deps) {
     const CONFIG = {
       retry: {
@@ -402,11 +546,13 @@
     const scheduler = createScheduler(CONFIG.concurrency, deps.now, (priority, waitMs) => {
       if (metrics.enabled) metrics.queueWaits.push({ priority, waitMs });
     });
+    const giveWay = createGiveWay(deps);
     const cache = createCache(CONFIG.cache, deps.wallNow);
     const dedup = createDedup(deps.controller, scheduler.promote);
     const controllers = /* @__PURE__ */ new Map();
     const legacy = /* @__PURE__ */ new Map();
     const scheduledOptions = /* @__PURE__ */ new WeakMap();
+    let prepared = null;
     const record = (metric) => {
       if (metrics.enabled) metrics.requests.push(metric);
     };
@@ -525,6 +671,10 @@
         deps.acquireLease().throwIfStale();
         return cache.stamp();
       },
+      /** Names who may already hold, or be fetching, the answer to a GET (an item page asked for as a whole). */
+      usePrepared(source) {
+        prepared = source;
+      },
       ...measurements,
       CONFIG
     };
@@ -536,13 +686,24 @@
       const subscriber = cancellation(deps, [lease.signal, options.signal], options.timeoutMs);
       const requestedAt = cache.stamp();
       try {
-        if (subscriber.signal.aborted) throw abortError();
+        if (subscriber.signal.aborted) throw abortCause(subscriber.signal);
         if (isGet && options.cacheKey && !options.skipCache) {
           const cached = cache.get(options.cacheKey);
           if (cached !== null) return cached;
         }
-        const start = async (signal, limit) => {
+        const ahead = isGet && !options.skipCache ? prepared?.(url) : null;
+        if (ahead) {
+          const answer = await abortable(ahead, subscriber.signal);
+          lease.throwIfStale();
+          if (answer !== void 0) {
+            if (options.cacheKey) cache.set(options.cacheKey, answer, requestedAt);
+            return answer;
+          }
+        }
+        const send = async (signal, limit) => {
           const transport = cancellation(deps, [signal, lease.signal]);
+          limit.outside = serviceOf(url);
+          const answered = options.givesWay || limit.priority === "low" ? null : giveWay.awaits();
           try {
             return await scheduler.run(async () => {
               lease.throwIfStale();
@@ -564,15 +725,13 @@
                   if (!Object.keys(headers).some((key) => key.toLowerCase() === "content-type")) headers["Content-Type"] = "application/json";
                 }
               }
-              const response = await retryFetch(
-                deps,
-                url,
-                init,
-                options.skipRetry ? { ...CONFIG.retry, maxAttempts: 1 } : CONFIG.retry,
-                lease,
-                record,
-                options.retrySafe
-              );
+              const retry = {
+                ...CONFIG.retry,
+                ...options.skipRetry ? { maxAttempts: 1 } : {},
+                // A caller that waits longer than the default budget (a slow indexer search) gets the time it asked for.
+                timeoutBudgetMs: Math.max(CONFIG.retry.timeoutBudgetMs, options.timeoutMs ?? 0)
+              };
+              const response = await retryFetch(deps, url, init, retry, lease, record, options.retrySafe);
               const text2 = await abortable(response.text(), transport.signal);
               lease.throwIfStale();
               const data = text2 ? JSON.parse(text2) : {};
@@ -580,19 +739,25 @@
               return data;
             }, limit);
           } finally {
+            answered?.();
             transport.dispose();
           }
         };
+        const start = options.givesWay && isGet ? (signal, limit) => giveWay.run((own) => send(own, limit), signal) : send;
         let result;
-        if (isGet && options.cacheKey) {
+        const joins = isGet && !options.skipCache;
+        if (joins && options.cacheKey) {
           result = await dedup.run(options.cacheKey, start, subscriber.signal, priority);
-        } else if (isGet && options.auth !== false && Object.keys(options.headers || {}).length === 0) {
+        } else if (joins && options.auth !== false && Object.keys(options.headers || {}).length === 0) {
           result = deps.clone(await dedup.run(`GET ${url}`, start, subscriber.signal, priority));
         } else {
           result = await abortable(start(subscriber.signal, { priority, signal: subscriber.signal }), subscriber.signal);
         }
         lease.throwIfStale();
         return result;
+      } catch (error) {
+        if (error instanceof TimeoutError && !isReplaySafe(method, options.retrySafe)) throw new MutationUncertainError(error);
+        throw error;
       } finally {
         subscriber.dispose();
       }
@@ -610,6 +775,22 @@
       return guarded(lease.resolve(path), options, lease);
     }
     const plugin = (path, options) => jf(`/JellyfinEnhanced${path}`, options);
+    async function aside(url) {
+      const lease = deps.acquireLease();
+      return giveWay.run(async (signal) => {
+        const response = await retryFetch(
+          deps,
+          url,
+          { headers: lease.headers, signal },
+          { ...CONFIG.retry, maxAttempts: 1, timeoutBudgetMs: ASIDE_TIMEOUT_MS },
+          lease,
+          record
+        );
+        const answer = await response.json();
+        lease.throwIfStale();
+        return answer;
+      }, lease.signal);
+    }
     async function decoded(pending, decode, lease) {
       const value = await pending;
       lease.throwIfStale();
@@ -627,6 +808,11 @@
       jf,
       plugin,
       manager,
+      aside,
+      /** One of JE's pages is being opened: reads that can wait give it their connections (give-way.ts). */
+      pageOpens: giveWay.pageOpens,
+      /** Its code has been asked for; returns what to call when that is there. */
+      pageAwaits: giveWay.awaits,
       authHeaders: () => ({ ...deps.acquireLease().headers }),
       fetchDecoded: (url, decode, options) => {
         const lease = deps.acquireLease();
@@ -646,19 +832,24 @@
   // client/src/host/api-host.ts
   var text = (value) => typeof value === "string" ? value : "";
   function anySignal(signals) {
-    if (typeof AbortSignal.any === "function") return AbortSignal.any(signals);
+    if (typeof AbortSignal.any === "function") return { signal: AbortSignal.any(signals), detach() {
+    } };
     const controller = new AbortController();
+    const detach = () => {
+      for (const signal of signals) signal.removeEventListener("abort", onAbort);
+    };
     const aborted = signals.find((signal) => signal.aborted);
     if (aborted) {
-      controller.abort(aborted.reason);
-      return controller.signal;
+      abortLike(controller, aborted);
+      return { signal: controller.signal, detach };
     }
     function onAbort(event) {
-      for (const signal of signals) signal.removeEventListener("abort", onAbort);
-      controller.abort(event.target instanceof AbortSignal ? event.target.reason : void 0);
+      detach();
+      if (event.target instanceof AbortSignal) abortLike(controller, event.target);
+      else controller.abort();
     }
     for (const signal of signals) signal.addEventListener("abort", onAbort);
-    return controller.signal;
+    return { signal: controller.signal, detach };
   }
   function installApi() {
     const host = window;
@@ -736,7 +927,11 @@
           callback();
         });
       },
-      fetch: (url, options) => window.fetch(url, options),
+      fetch: async (url, options) => {
+        const response = await window.fetch(url, options);
+        je.live?.seen(response.headers.get("X-JE-Live"));
+        return response;
+      },
       controller: () => new AbortController(),
       combineSignals: anySignal,
       now: () => performance.now(),

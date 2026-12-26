@@ -6,7 +6,7 @@
 //
 // Per profile it boots the modules the way plugin.js does (JE.loadSettings,
 // then the Stage 6 initializers in plugin.js order), then renders each entry
-// exactly like the pipeline's server-cache path (tag-pipeline.js processChunk:
+// exactly like the pipeline's server-cache path (tag-pipeline.js renderCard:
 // every enabled renderer's renderFromServerCache into one tag host, in
 // registration order), waits for the async user-review chips, and reads the
 // resulting groups from the layout controller in arrival order (their corner

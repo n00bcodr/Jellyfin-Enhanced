@@ -1,12 +1,8 @@
-import type { PageModules } from './modules';
 import { DEFAULT_SHORTCUTS, shortcutClash, shortcutCombo } from '../domain/shortcuts';
 import { needHtml } from './dom';
 import type { ShortcutEntry } from './types';
 
-/** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type ShortcutsDeps = Pick<PageModules, 'context'>;
-
-export function createShortcuts(m: ShortcutsDeps) {
+export function createShortcuts() {
             const shortcutGrid = needHtml(document.getElementById('shortcut-grid'));
 
             const shortcutErrorComment = needHtml(document.getElementById('shortcut-error-comment'));
@@ -36,6 +32,13 @@ export function createShortcuts(m: ShortcutsDeps) {
             }, 4000);
         }
 
+        /** Assign the key, unless something else has it. */
+        function assignShortcut(def: ShortcutEntry, key: string, chip: HTMLElement) : void {
+            const clash = shortcutClash(def, key, defaultShortcuts, effectiveShortcutKey);
+            if (clash) showValidationError(chip, clash);
+            else setShortcutOverride(def, key);
+        }
+
         function renderOverrides() : void {
             shortcutGrid.innerHTML = '';
             ['Global', 'Player'].forEach(category => {
@@ -57,6 +60,7 @@ export function createShortcuts(m: ShortcutsDeps) {
                     const chip = document.createElement('span');
                     chip.className = 'je-sc-key';
                     chip.textContent = isDisabled ? 'Disabled' : key;
+                    const restoreDefault = (): void => { if (def.Key) assignShortcut(def, def.Key, chip); else setShortcutOverride(def, ''); };
                     {
                         chip.tabIndex = 0;
                         chip.setAttribute('data-je-key-recorder', '1');
@@ -66,18 +70,12 @@ export function createShortcuts(m: ShortcutsDeps) {
                         chip.addEventListener('keydown', (e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (e.key === 'Backspace') { setShortcutOverride(def, def.Key); return; }
+                            if (e.key === 'Backspace') { restoreDefault(); return; }
                             if (e.key === 'Delete') { setShortcutOverride(def, ''); return; }
                             if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-                            if (e.key === 'Tab') { chip.blur(); return; }
+                            if (e.key === 'Tab' || e.key === 'Escape') { chip.blur(); return; }
 
-                            const combo = shortcutCombo(e);
-                            const clash = shortcutClash(def, combo, defaultShortcuts, effectiveShortcutKey);
-                            if (clash) {
-                                showValidationError(chip, clash);
-                                return;
-                            }
-                            setShortcutOverride(def, combo);
+                            assignShortcut(def, shortcutCombo(e), chip);
                         });
                     }
                     left.appendChild(chip);
@@ -87,8 +85,8 @@ export function createShortcuts(m: ShortcutsDeps) {
                         toggle.type = 'button';
                         toggle.className = 'je-sc-btn';
                         toggle.title = isDisabled ? 'Enable (restore default key)' : 'Disable for every user';
-                        toggle.innerHTML = '<span class="material-icons"' + (isDisabled ? ' style="color: #ff6b6b;"' : '') + '>block</span>';
-                        toggle.addEventListener('click', () => setShortcutOverride(def, isDisabled ? def.Key : ''));
+                        toggle.innerHTML = '<span class="material-icons" aria-hidden="true"' + (isDisabled ? ' style="color: var(--je-bad-text);"' : '') + '>block</span>';
+                        toggle.addEventListener('click', () => { if (isDisabled) restoreDefault(); else setShortcutOverride(def, ''); });
                         left.appendChild(toggle);
                     }
 
@@ -110,13 +108,7 @@ export function createShortcuts(m: ShortcutsDeps) {
             });
         }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         defaultShortcuts,
         renderOverrides,
         get shortcutOverrides() { return shortcutOverrides; },

@@ -18,8 +18,17 @@ namespace JE.Tests.Architecture;
 public class RouteAuthSnapshotTests(ITestOutputHelper output)
 {
     public const string SnapshotFile = "route-auth.snapshot.json";
-    public const int ExpectedRoutes = 237;
+    public const int ExpectedRoutes = 256;
     public const int ExpectedAnonymous = 15;
+    public const int ExpectedElevated = 83;
+    private const string Elevated = "policy=RequiresElevation,roles=,schemes=";
+
+    // Addresses that are an administrator's by their name; RouteRulesTests finds the others by what their code asks.
+    private static bool IsForAdministrators(string route)
+        => route.StartsWith("JellyfinEnhanced/arr/search/", StringComparison.Ordinal)
+            || route == "JellyfinEnhanced/arr/progress"
+            || route.StartsWith("JellyfinEnhanced/arr/progress/", StringComparison.Ordinal)
+            || route.Split('/').Contains("admin");
 
     public sealed record RouteEntry(string Verb, string Route, bool RequiresAuth, string Auth, string Action, bool ApiBehavior, string[] Parameters);
 
@@ -27,9 +36,7 @@ public class RouteAuthSnapshotTests(ITestOutputHelper output)
 
     internal static List<RouteEntry> Collect()
     {
-        using var fixture = new CoreFixture();
-        using var server = JE.Tests.ApiRoutingTests.Server(fixture);
-        var endpoints = server.Services.GetRequiredService<EndpointDataSource>().Endpoints;
+        var endpoints = JE.Tests.ApiRoutingTests.Host.Services.GetRequiredService<EndpointDataSource>().Endpoints;
         var entries = new List<RouteEntry>();
         foreach (var endpoint in endpoints.OfType<RouteEndpoint>())
         {
@@ -90,15 +97,18 @@ public class RouteAuthSnapshotTests(ITestOutputHelper output)
         Arch.VerifySnapshot(SnapshotFile, Render(entries));
     }
 
-    // The snapshot itself must keep the step-1 shape (PLAN.md Definition of done; 203 routes since the upstream sync added POST jellyseerr/watchlist, 206 since it added the three GET jellyseerr/filters/* routes), 12 anonymous, no
-    // policies or roles, [ApiController] everywhere, and no duplicate (verb, template).
+    // The snapshot itself must keep the step-1 shape (PLAN.md Definition of done; 203 routes since the upstream sync added POST jellyseerr/watchlist, 206 since it added the three GET jellyseerr/filters/* routes), 15 anonymous, no
+    // policy but the administrator's and no roles, [ApiController] everywhere, and no duplicate (verb, template).
     [Fact]
     public void SnapshotHasTheStepOneShape()
     {
         var entries = LoadSnapshot();
         Assert.Equal(ExpectedRoutes, entries.Count);
         Assert.Equal(ExpectedAnonymous, entries.Count(e => !e.RequiresAuth));
-        Assert.All(entries, e => Assert.Equal("", e.Auth));
+        // The administrator's policy is the only one there is, and what is for administrators has to be behind it.
+        Assert.All(entries, e => Assert.True(e.Auth is "" or Elevated, $"{e.Route}: {e.Auth}"));
+        Assert.All(entries.Where(e => IsForAdministrators(e.Route)), e => Assert.Equal(Elevated, e.Auth));
+        Assert.Equal(ExpectedElevated, entries.Count(e => e.Auth == Elevated));
         Assert.All(entries, e => Assert.True(e.ApiBehavior, e.Route));
         Assert.Empty(entries.GroupBy(e => (e.Verb, e.Route)).Where(g => g.Count() > 1).Select(g => g.Key));
     }

@@ -33,23 +33,31 @@ function layoutTab(tab: HTMLElement, repackRequested: boolean): void {
         unpack(tab);
         return;
     }
-    let repack = repackRequested;
     const columns = Math.max(1, Math.floor((tab.clientWidth + GAP) / (MIN_COL + GAP)));
-    if (tabColumns.get(tab) !== columns) { repack = true; tabColumns.set(tab, columns); }
+    // One column needs no packing: the cards follow each other, and the browser may leave those below the screen out.
+    if (columns === 1) {
+        unpack(tab);
+        tabColumns.set(tab, columns);
+        return;
+    }
+    const repack = repackRequested || tabColumns.get(tab) !== columns;
+    tabColumns.set(tab, columns);
     if (!tab.classList.contains('jea-masonry')) tab.classList.add('jea-masonry');
     tab.style.setProperty('--jea-cols', String(columns));
-    const items = htmlChildren(tab).filter(element => getComputedStyle(element).display !== 'none');
+    const cards = htmlChildren(tab).filter(element => getComputedStyle(element).display !== 'none').map(element => ({ element, wide: isWide(element) }));
     if (repack) {
-        items.forEach(element => {
-            element.style.gridColumn = isWide(element) ? '1 / -1' : '1';
+        cards.forEach(({ element, wide }) => {
+            element.style.gridColumn = wide ? '1 / -1' : '1';
             element.style.gridRow = 'auto';
             delete placementOf(element).column;
         });
     }
+    // Every height is read before the first card is placed: read in between, each one laid the whole tab out again.
+    const heights = cards.map(({ element }) => Math.ceil(heightOf(element)));
     const ends = new Array<number>(columns).fill(0);
-    items.forEach(element => {
-        const height = Math.ceil(heightOf(element));
-        if (isWide(element)) {
+    cards.forEach(({ element, wide }, index) => {
+        const height = heights[index] ?? 0;
+        if (wide) {
             const start = Math.max(...ends);
             element.style.gridColumn = '1 / -1';
             element.style.gridRow = (start + 1) + ' / span ' + (height + GAP);
@@ -96,8 +104,8 @@ export function initMasonry(lifecycle: MountLifecycle): void {
             const now = tab.className.replace(/jea-masonry/g, '').trim();
             if (now !== signature) { signature = now; layoutTab(tab, true); }
         })).observe(tab, { attributes: true, attributeFilter: ['class'] });
-        // Late additions (dependency banners, dashboards) join the flow.
-        lifecycle.track(new MutationObserver(() => { watch(tab); schedule(false); })).observe(tab, { childList: true });
+        // Late additions (its cards, dependency banners, dashboards) join the flow. A tab that is not shown is packed when it is.
+        lifecycle.track(new MutationObserver(() => { watch(tab); if (tab.classList.contains('active')) schedule(false); })).observe(tab, { childList: true });
     });
     lifecycle.track(new MutationObserver(() => activeTabs().forEach(tab => layoutTab(tab, true)))).observe(form, { attributes: true, attributeFilter: ['class'] });
     let timer: number | undefined;
@@ -105,5 +113,6 @@ export function initMasonry(lifecycle: MountLifecycle): void {
         window.clearTimeout(timer);
         timer = lifecycle.timeout(() => schedule(true), 120);
     }, { signal: lifecycle.signal });
-    activeTabs().forEach(tab => layoutTab(tab, true));
+    // In the frame that shows it first, once everything of that first picture is there: read earlier, it is laid out twice.
+    schedule(true);
 }

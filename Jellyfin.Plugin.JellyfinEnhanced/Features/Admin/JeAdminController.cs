@@ -1,16 +1,21 @@
 using Jellyfin.Data;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 
@@ -27,6 +32,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         private readonly Jellyfin.Plugin.JellyfinEnhanced.Shared.Host.HostCompatibilityService _hostCompatibility;
         private readonly IServerConfigurationManager _serverConfigurationManager;
         private readonly INetworkManager _networkManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
 
         public JeAdminController(
             IHttpClientFactory httpClientFactory,
@@ -38,7 +44,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             WhatsNewService whatsNewService,
             Jellyfin.Plugin.JellyfinEnhanced.Shared.Host.HostCompatibilityService hostCompatibility,
             IServerConfigurationManager serverConfigurationManager,
-            INetworkManager networkManager)
+            INetworkManager networkManager,
+            IDbContextFactory<JellyfinDbContext> dbContextFactory)
             : base(userManager, logger, userConfigurationManager)
         {
             _httpClientFactory = httpClientFactory;
@@ -48,6 +55,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             _hostCompatibility = hostCompatibility;
             _serverConfigurationManager = serverConfigurationManager;
             _networkManager = networkManager;
+            _dbContextFactory = dbContextFactory;
         }
 
         /// <summary>
@@ -122,7 +130,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         /// Exposes build/host compatibility for administrator diagnostics.
         /// </summary>
         [HttpGet("host-compat")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public ActionResult GetHostCompatibility()
         {
             if (!IsAdminUser())
@@ -150,7 +158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         // Either may be null if not configured/detectable; the frontend falls back
         // to an editable guess in that case.
         [HttpGet("jellyfin-urls")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public ActionResult GetJellyfinNetworkUrls()
         {
             if (!IsAdminUser())
@@ -177,7 +185,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         /// it is read, before the action runs (Jellyfin's exception middleware answers 500).
         /// </returns>
         [HttpPost("admin/configuration")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)]
         [Produces("application/json")]
         public IActionResult PatchConfiguration([FromBody] ConfigurationPatchRequest? request)
@@ -193,8 +201,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             return Ok(new { values = result.Values });
         }
 
+        /// <summary>
+        /// Saves a few settings on top of the configuration the server holds now: the configuration page saves each
+        /// change as it is made. Like <c>admin/configuration</c> (same lock, conflict check and side effects), but for
+        /// every setting the page owns (<see cref="Shared.Settings.ConfigurationPageFields"/>). Admin only.
+        /// </summary>
+        /// <param name="request">The changed fields and, per field, the value read before the edit.</param>
+        /// <returns>
+        /// 200 with the stored values, 400 for a refused field or value, 409 with the conflicts. Keys, tokens and
+        /// instance lists are named in both answers without their values.
+        /// </returns>
+        [HttpPost("admin/settings")]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
+        [RequestSizeLimit(PluginConfigurationPatch.MaxRequestBytes)]
+        [Produces("application/json")]
+        public IActionResult PatchSettings([FromBody] ConfigurationPatchRequest? request)
+        {
+            if (!IsAdminUser()) return Forbid();
+            var plugin = JellyfinEnhanced.Instance;
+            if (plugin == null) return StatusCode(503);
+            if (request?.Changes == null || request.Changes.Count == 0) return BadRequest(new { error = "No changes." });
+
+            var result = PluginConfigurationPatch.ApplyPageSettings(plugin, request.Changes, request.Expected);
+            if (result.Error != null) return BadRequest(new { error = result.Error });
+            if (result.Conflicts.Count > 0) return Conflict(new { conflicts = result.Conflicts });
+            return Ok(new { values = result.Values });
+        }
+
         [HttpGet("whats-new")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult GetWhatsNew()
         {
@@ -215,7 +250,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         }
 
         [HttpPost("whats-new/dismiss")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult DismissWhatsNew()
         {
             if (!IsAdminUser()) return Forbid();
@@ -225,14 +260,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         }
 
         [HttpGet("arr/validate/sonarr")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> ValidateSonarr([FromQuery] string url, [FromHeader(Name = "X-Arr-ApiKey")] string apiKey)
         {
             return await ValidateArrService("Sonarr", url, apiKey);
         }
 
         [HttpGet("arr/validate/radarr")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public async Task<IActionResult> ValidateRadarr([FromQuery] string url, [FromHeader(Name = "X-Arr-ApiKey")] string apiKey)
         {
             return await ValidateArrService("Radarr", url, apiKey);
@@ -246,17 +281,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(apiKey))
                 return BadRequest(new { ok = false, message = $"Missing {serviceName} URL or API key" });
 
-            if (!ArrUrlGuard.IsAllowedUrl(url, _logger))
+            if (!await ArrUrlGuard.IsAllowedUrlAsync(url, _logger, CancellationToken.None))
                 return BadRequest(new { ok = false, message = "Invalid URL" });
-
-            var http = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-            http.DefaultRequestHeaders.Clear();
-            http.DefaultRequestHeaders.Add("X-Api-Key", apiKey);
-            http.Timeout = TimeSpan.FromSeconds(10);
 
             try
             {
-                using var resp = await http.GetAsync($"{url.TrimEnd('/')}/api/v3/system/status");
+                // As the instance's own requests go out, redirects included, so the test says what they will meet.
+                using var resp = await ConfiguredAddressHttp.SendAsync(
+                    _httpClientFactory,
+                    $"{url.TrimEnd('/')}/api/v3/system/status",
+                    target =>
+                    {
+                        var request = new HttpRequestMessage(HttpMethod.Get, target);
+                        request.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
+                        return Infrastructure.Http.SilentServiceHandler.Checks(request);
+                    },
+                    TimeSpan.FromSeconds(10),
+                    CancellationToken.None);
                 if (resp.IsSuccessStatusCode)
                     return Ok(new { ok = true });
 
@@ -270,6 +311,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             {
                 return StatusCode(504, new { ok = false, message = $"Connection to {serviceName} timed out. Check the URL is correct." });
             }
+            catch (RedirectedElsewhereException ex)
+            {
+                _logger.Warning($"{serviceName} validate failed for {url}: {ex.Message}");
+                return StatusCode(502, new { ok = false, message = $"{serviceName} {ConfiguredAddressHttp.RedirectedElsewhere}." });
+            }
             catch (Exception ex)
             {
                 _logger.Warning($"{serviceName} validate failed for {url}: {ex.Message}");
@@ -279,7 +325,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
 
         // ── Maintenance Mode ────────────────────────────────────────────────────
 
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [HttpGet("MaintenanceMode/Status")]
         public IActionResult GetMaintenanceStatus()
         {
@@ -303,8 +349,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             });
         }
 
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [HttpPost("MaintenanceMode/Enable")]
+        [RequestSizeLimit(BodyLimits.List)]
         public async Task<IActionResult> EnableMaintenanceMode([FromBody] MaintenanceModeRequest request)
         {
             if (!IsAdminUser()) return Forbid();
@@ -325,7 +372,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
         /// Default true ends whatever window is active. The config page passes false while the daily
         /// schedule is on, so saving with the manual toggle off leaves a scheduled window running.
         /// </param>
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [HttpPost("MaintenanceMode/Disable")]
         public async Task<IActionResult> DisableMaintenanceMode([FromQuery] bool includeScheduled = true)
         {
@@ -334,21 +381,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             return Ok(new { success = true });
         }
 
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [HttpGet("MaintenanceMode/Users")]
         public IActionResult GetMaintenanceModeUsers()
         {
             if (!IsAdminUser()) return Forbid();
-            var users = _userManager.GetUsers()
-                .Where(u => !u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator))
-                // HasImage lets the page skip avatar requests that can only 404.
-                .Select(u => new { Id = u.Id.ToString(), u.Username, HasImage = u.ProfileImage != null })
-                .OrderBy(u => u.Username)
+            // Asked of the database: IUserManager.GetUsers() reads every user with all their permissions and preferences,
+            // over two seconds for 200 users.
+            using var db = _dbContextFactory.CreateDbContext();
+            var users = db.Users
+                .Where(u => !u.Permissions.Any(p => p.Kind == PermissionKind.IsAdministrator && p.Value))
+                .Select(u => new { u.Id, u.Username, HasImage = u.ProfileImage != null })
                 .ToList();
-            return Ok(users);
+            // HasImage lets the page skip avatar requests that can only 404.
+            return Ok(users.Select(u => new { Id = u.Id.ToString(), u.Username, u.HasImage }).OrderBy(u => u.Username).ToList());
         }
 
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [HttpPost("MaintenanceMode/Broadcast")]
         public async Task<IActionResult> BroadcastMaintenanceMessage([FromBody] MaintenanceBroadcastRequest request)
         {
@@ -359,7 +408,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             var controllingSessionId = string.Empty;
             try
             {
-                var adminSession = _sessionManager.Sessions.FirstOrDefault(s => s.UserId == GetCurrentUserId());
+                // An API key has the empty id: no session is its own, not even one that belongs to nobody.
+                var adminId = UserHelper.GetCurrentUserId(User);
+                var adminSession = adminId is { } own && own != Guid.Empty ? _sessionManager.Sessions.FirstOrDefault(s => s.UserId == own) : null;
                 controllingSessionId = adminSession?.Id ?? string.Empty;
             }
             catch { /* non-fatal */ }

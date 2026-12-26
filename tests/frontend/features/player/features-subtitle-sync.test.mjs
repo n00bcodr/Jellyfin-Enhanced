@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
+import { playbackManager } from '../../helpers/watch-group.mjs';
 
 // Subtitle sync (#1061, upstream 9d1d5e8f): client/src/features/player/subtitle-sync/ driven through its real
 // entry points (the OSD button, JE.toggleSubtitleSync, the shortcut in events.js) with the real
@@ -109,6 +110,8 @@ function setup(t, {
       ajax: async (req) => {
         ajaxCalls.push({ type: req.type || 'GET', url: String(req.url) });
         if (String(req.url).includes('/Sessions?')) {
+          // (No open socket: the server names this device's session, but not among those somebody may control.)
+          if (!String(req.url).includes('DeviceId=device-1')) return [];
           return [{ ...served, LastPlaybackCheckIn: `2026-11-15T01:00:${checkIns}Z` }];
         }
         if (req.type === 'POST') return {};
@@ -321,6 +324,15 @@ test('the jump button seeks to where the line shows with the current offset', as
   assert.deepEqual(h.offsets, []);
   assert.equal(h.overlay(), null);
   assert.equal(h.isPaused(), false);
+});
+
+test('in a SyncPlay group the dialog does not pause, and a jump takes everybody along', async t => {
+  const h = setup(t, { slider: '2' }), { asked } = playbackManager(h);
+  h.JE.toggleSubtitleSync();
+  await flush();
+  assert.equal(h.isPaused(), false, 'the group plays on, and nobody falls behind it');
+  h.row('Aah!').querySelector('.je-subsync-jump').click();
+  assert.deepEqual([asked, h.video.currentTime, h.overlay()], [['seek 108.3'], 64.98, null]);
 });
 
 // A progressive transcode started at 60 s and has produced 80 s of it so far (element 0–80 s).
@@ -1001,6 +1013,21 @@ test('the shortcut closes the dialog from a line', async t => {
   line.focus();
   line.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'S', shiftKey: true, bubbles: true }));
   assert.equal(h.overlay(), null);
+});
+
+test('on a keyboard with other letters the same key opens and closes the dialog', async t => {
+  const h = setup(t);
+  h.load('enhanced/events.js');
+  h.document.addEventListener('keydown', h.JE.keyListener, true);
+  // What a browser reports for Shift and the key S with a Russian layout.
+  const press = target => target.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: '\u042b', code: 'KeyS', shiftKey: true, bubbles: true, cancelable: true }));
+  press(h.document.body);
+  await flush();
+  const line = h.overlay()?.querySelector('.je-subsync-line');
+  assert.ok(line, 'it opens');
+  line.focus();
+  press(line);
+  assert.equal(h.overlay(), null, 'it closes');
 });
 
 test('a dialog opened on paused playback leaves it paused', async t => {

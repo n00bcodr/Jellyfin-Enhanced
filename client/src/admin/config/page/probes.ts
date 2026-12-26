@@ -1,6 +1,6 @@
 import type { PageModules } from './modules';
 import { asObject } from '../domain/config';
-import { requestFailure, requestFailureWithBody } from '../domain/http';
+import { requestFailureWithBody } from '../domain/http';
 import { asHtml, closestTo, needControl, needHtml } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -55,12 +55,12 @@ export function createProbes(m: ProbesDeps) {
 
             if (validated) {
                 jellyseerrStatusIndicator.textContent = 'check_circle';
-                jellyseerrStatusIndicator.style.color = '#52b54b';
+                jellyseerrStatusIndicator.style.color = 'var(--je-good-text)';
                 try { m.connections.setConnectionTestResult('seerr', 'ok', 'Connected', _testToken); } catch (e) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to Seerr!' });
             } else {
                 jellyseerrStatusIndicator.textContent = 'error';
-                jellyseerrStatusIndicator.style.color = '#dc3545';
+                jellyseerrStatusIndicator.style.color = 'var(--je-bad-text)';
                 try { m.connections.setConnectionTestResult('seerr', 'error', (lastError && lastError.length < 80) ? lastError : 'Connection failed', _testToken); } catch (e) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Connection Failed', message: lastError || 'Could not connect to any provided URL.' });
             }
@@ -93,16 +93,24 @@ export function createProbes(m: ProbesDeps) {
                 await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/tmdb/validate'), headers: { 'X-Arr-ApiKey': apiKey } });
 
                 statusIndicator.textContent = 'check_circle';
-                statusIndicator.style.color = '#52b54b';
+                statusIndicator.style.color = 'var(--je-good-text)';
                 try { m.connections.setConnectionTestResult('tmdb', 'ok', 'API key valid', _testToken); } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to TMDB!' });
 
             } catch (e) {
                 console.error('TMDB validation failed:', e);
-                const status = requestFailure(e).status;
+                const failure = await requestFailureWithBody(e);
+                const status = failure.status;
+                // The server says when something else answered in TMDB's place: the key may be fine.
+                const answered = failure.body?.code === 'NotTmdb' && typeof failure.body.message === 'string' ? failure.body.message : '';
+                const troubled = failure.body?.code === 'TmdbError';
                 var errorMessage: string;
                 if (status === 401) {
                     errorMessage = 'The API key is invalid. Check that you copied it correctly.';
+                } else if (answered) {
+                    errorMessage = answered + ' Check the proxy or network of the server; the key was not tested.';
+                } else if (troubled) {
+                    errorMessage = 'TMDB, or something in front of it, answered with error ' + status + '. Try again later; the key was not tested.';
                 } else if (status === 500 || status === 0 || !status) {
                     errorMessage = 'Could not reach TMDB servers. Check your network connection.';
                 } else {
@@ -110,9 +118,11 @@ export function createProbes(m: ProbesDeps) {
                 }
 
                 statusIndicator.textContent = 'error';
-                statusIndicator.style.color = '#dc3545';
+                statusIndicator.style.color = 'var(--je-bad-text)';
                 try {
                     var shortDetail = status === 401 ? 'API key rejected'
+                        : answered ? 'Something else answered'
+                        : troubled ? 'TMDB error ' + status
                         : (status === 500 || status === 0 || !status) ? 'Unreachable'
                         : 'Error ' + status;
                     m.connections.setConnectionTestResult('tmdb', 'error', shortDetail, _testToken);
@@ -132,13 +142,7 @@ export function createProbes(m: ProbesDeps) {
         m.gatedHelp.updateAllDependencies();
     }
 
-    /** Runs this module's start-up work, in the page's original order. */
-    function wire(): void {
-
-    }
-
     return {
-        wire,
         testJellyseerrBtn,
         testJellyseerrConnection,
         testTmdbConnection,

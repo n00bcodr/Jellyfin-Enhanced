@@ -1,19 +1,41 @@
+import { liveFeature } from '../shared/live-feature';
 import { spoilerHost } from './host';
+import './page-follow';
 const { JE, internal, ctx } = spoilerHost();
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
-    let installed = false;
 
-    function init() {
-        if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return;
-        internal.setIdentityCookie();
-        if (!installed) {
-            installed = true;
+    /**
+     * Privacy: what gets stricter counts before anything is drawn (`first`). Jellyfin's cards and lists follow by
+     * themselves (docs/rewrite/live.md, What Jellyfin keeps); page-follow.ts does the rest of the page.
+     */
+    const init = liveFeature(JE, {
+        name: 'spoiler-guard', first: true, documents: ['spoilerGuard'], answers: true,
+        config: ['SpoilerBlurEnabled', 'SpoilerBlurMode', 'SpoilerBlurIntensity', 'SpoilerBlurArtwork', 'SpoilerBlurTrickplay', 'SpoilerKeep*', 'SpoilerStrip*',
+            'SpoilerReplaceTitle', 'SpoilerOverviewPlaceholder', 'SpoilerAdvancedMode', 'SpoilerCurrentSeason*', 'SpoilerNextEpisode*'],
+        enabled: () => JE.pluginConfig?.SpoilerBlurEnabled === true,
+        start(undo) {
+            const open = JE.initialized === true;
+            internal.setIdentityCookie();
             internal.injectStyles();
+            undo(() => {
+                document.getElementById('je-spoiler-guard-styles')?.remove();
+                document.querySelectorAll('.je-spoiler-blur-btn, .je-spoiler-pending-btn').forEach(button => { button.remove(); });
+            });
+            // Nothing is guarded any more, and every reader is told so.
+            undo(internal.endState);
+            try { undo(internal.installWatchedRefresh()); }
+            catch (e) { console.warn(`${logPrefix} watched-state integration failed:`, e); }
+            const read = internal.startState(open);
+            if (open) void read.then(internal.showOnOpenPage);
+            return change => {
+                if (change.user) internal.installWatchedRefresh();
+                const listed = change.documents.has('spoilerGuard') || change.user;
+                if (listed) internal.takeState(change.stored.spoilerGuard);
+                // A list that was saved counts as an answer that may be different, too.
+                if (change.config.size || (change.answers && !listed)) internal.rulesChanged();
+            };
         }
-        try { internal.installWatchedRefresh(); }
-        catch (e) { console.warn(`${logPrefix} watched-state integration failed:`, e); }
-        void internal.loadState();
-    }
+    });
 
     ctx.own.spoilerBlur = {
         init,
@@ -47,5 +69,5 @@ const { JE, internal, ctx } = spoilerHost();
 
     // pluginConfig is already available when component scripts execute. Starting
     // here makes the state request race alongside later component evaluation;
-    // plugin.js calls init again after setup, which is intentionally idempotent.
+    // plugin.js calls init again after setup, which then does nothing.
     init();

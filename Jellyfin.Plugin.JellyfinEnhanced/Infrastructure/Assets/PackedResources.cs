@@ -18,6 +18,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets
     internal static class PackedResources
     {
         internal const string PackedSuffix = ".jez";
+        /// <summary>The original length in front of the brotli stream.</summary>
+        private const int HeaderLength = 4;
 
         /// <summary>
         /// The resource's content as a read-only, seekable stream (so a file result still sends its length), or null
@@ -31,6 +33,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets
             return packed == null ? null : new MemoryStream(Unpack(packed, name), writable: false);
         }
 
+        /// <summary>
+        /// A packed resource as the brotli stream it is embedded as, to be sent with <c>Content-Encoding: br</c> as it
+        /// is; null when the assembly has no packed resource of that name.
+        /// </summary>
+        internal static Stream? OpenBrotli(Assembly assembly, string name)
+        {
+            using var packed = assembly.GetManifestResourceStream(name + PackedSuffix);
+            if (packed == null) return null;
+            packed.Position = HeaderLength;
+            var body = new byte[packed.Length - HeaderLength];
+            packed.ReadExactly(body);
+            return new MemoryStream(body, writable: false);
+        }
+
         /// <summary>Whether the assembly has the resource, packed or not.</summary>
         internal static bool Exists(Assembly assembly, string name)
             => assembly.GetManifestResourceInfo(name) != null || assembly.GetManifestResourceInfo(name + PackedSuffix) != null;
@@ -41,7 +57,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets
 
         private static byte[] Unpack(Stream packed, string name)
         {
-            Span<byte> header = stackalloc byte[4];
+            Span<byte> header = stackalloc byte[HeaderLength];
             packed.ReadExactly(header);
             var content = new byte[BinaryPrimitives.ReadUInt32LittleEndian(header)];
             using var brotli = new BrotliStream(packed, CompressionMode.Decompress);

@@ -26,7 +26,7 @@ namespace JE.Tests.Features.MediaTags;
 [Collection("Plugin singleton")]
 public class LogoTagTests
 {
-    private sealed class Clock : TimeProvider
+    internal sealed class Clock : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 10, 30, 12, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => _now;
@@ -58,14 +58,14 @@ public class LogoTagTests
         return image.Encode(SKEncodedImageFormat.Png, 100).ToArray();
     }
 
-    private static (TagLogoService Service, IntegrationTransport Transport, Clock Clock, string Dir) Service(Func<HttpRequestMessage, HttpResponseMessage> answer, Func<bool>? slow = null)
+    internal static (TagLogoService Service, IntegrationTransport Transport, Clock Clock, string Dir) Service(Func<HttpRequestMessage, HttpResponseMessage> answer, Func<string, Task>? answered = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "je-logos-" + Guid.NewGuid().ToString("N"));
         var clock = new Clock();
-        // A slow answer makes lookups queue for the four upstream slots, as on a real network.
+        // Answers held back make lookups queue for the four upstream slots, as on a real network.
         var transport = new IntegrationTransport(async (request, _) =>
         {
-            if (slow?.Invoke() == true) await Task.Delay(20);
+            if (answered != null) await answered(request.RequestUri!.AbsolutePath);
             return answer(request);
         });
         var cache = new TmdbResponseCache(transport, clock);
@@ -73,7 +73,7 @@ public class LogoTagTests
         return (service, transport, clock, dir);
     }
 
-    private static void Cleanup(TagLogoService service, string dir)
+    internal static void Cleanup(TagLogoService service, string dir)
     {
         service.Dispose();
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
@@ -146,10 +146,45 @@ public class LogoTagTests
     }
 
     [Fact]
+    public async Task ALogoThatIsRedirectedIsNotFetchedFromTheOtherHost()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "je-logos-" + Guid.NewGuid().ToString("N"));
+        using var clients = new PluginClients(url => url.Host switch
+        {
+            "image.tmdb.org" => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://attacker.example/wb.png") } },
+            "attacker.example" => Image(Png),
+            _ => IntegrationTransport.Response(MovieDetails),
+        });
+        var clock = new Clock();
+        var service = new TagLogoService(clients, new TmdbResponseCache(clients, clock), clock, Path.Combine(dir, "tag-logos.json"), Path.Combine(dir, "logos"), null, 4, 1000, TimeSpan.FromSeconds(10));
+        try
+        {
+            await service.WarmAsync("key", [("movie", "603", TagLogoService.LookupKind.Details)], "US", CancellationToken.None);
+            Assert.Null(await service.GetImageAsync("w92", "wb.png", CancellationToken.None));
+            Assert.Contains("https://image.tmdb.org/t/p/w92/wb.png", clients.Asked);
+            Assert.DoesNotContain(clients.Asked, url => url.Contains("attacker", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Cleanup(service, dir);
+        }
+    }
+
+    [Fact]
     public async Task FailuresKeepEarlierDataRetryAfterAnHourAndStopEarlyWhenOffline()
     {
         var fail = false;
-        var (service, transport, clock, dir) = Service(_ => fail ? IntegrationTransport.Response("{}", 503) : IntegrationTransport.Response(Providers), () => fail);
+        var hold = false;
+        var held = System.Threading.Channels.Channel.CreateUnbounded<(string Path, TaskCompletionSource Answer)>();
+        Task Answered(string path)
+        {
+            if (!hold) return Task.CompletedTask;
+            var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Assert.True(held.Writer.TryWrite((path, answer)));
+            return answer.Task;
+        }
+
+        var (service, transport, clock, dir) = Service(_ => fail ? IntegrationTransport.Response("{}", 503) : IntegrationTransport.Response(Providers), Answered);
         try
         {
             await service.WarmAsync("key", [("movie", "603", TagLogoService.LookupKind.Providers)], "US", CancellationToken.None);
@@ -166,7 +201,19 @@ public class LogoTagTests
             // Offline: after the first failures the rest of a large warm is left for the next run.
             var calls = transport.Calls;
             var many = Enumerable.Range(1000, 200).Select(id => ("movie", id.ToString(System.Globalization.CultureInfo.InvariantCulture), TagLogoService.LookupKind.Providers));
-            await service.WarmAsync("key", many, "US", CancellationToken.None);
+            hold = true;
+            // Comes back once all two hundred lookups are sent or queue; only then does the first one fail.
+            var warm = service.WarmAsync("key", many, "US", CancellationToken.None);
+            Assert.Equal(TagLogoService.MaxInFlight, transport.Calls - calls);
+            // One failure at a time, each counted (it is stored after that) before the next.
+            while (await Task.WhenAny(warm, held.Reader.WaitToReadAsync().AsTask()) != warm)
+            {
+                var (path, answer) = await held.Reader.ReadAsync();
+                answer.SetResult();
+                await Until.True(() => !service.IsDue("movie", path.Split('/')[3], TagLogoService.LookupKind.Providers, "US"), path + " is stored as failed");
+            }
+
+            await warm;
             Assert.InRange(transport.Calls - calls, TagLogoService.FailFastAfter, TagLogoService.FailFastAfter + TagLogoService.MaxInFlight);
         }
         finally
@@ -448,9 +495,10 @@ public class LogoTagTests
             : request.RequestUri.AbsolutePath == "/3/movie/603/watch/providers" ? IntegrationTransport.Response(Providers) : IntegrationTransport.Response("{}", 404));
         var library = new Mock<ILibraryManager>();
         using var cache = new TagCacheService(library.Object, fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), fixture.Core.Logger,
-            new MatroskaLanguageCache(fixture.Core.Paths.Object, fixture.Core.Logger), logoService: logos) { LogoWarmDelay = TimeSpan.FromSeconds(1) };
+            new MatroskaLanguageCache(fixture.Core.Paths.Object, fixture.Core.Logger), logoService: logos) { LogoWarmDelay = TimeSpan.Zero };
+        var queue = BackgroundQueue.Hold(cache, "_logoRefreshQueue");
         var resolver = new SpoilerUserResolver(fixture.Core.Manager, library.Object, fixture.Core.Logger, null!);
-        using var provider = new PosterTagDataProvider(cache, library.Object, new SpoilerTagDataStripper(library.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
+        using var provider = new PosterTagDataProvider(cache, library.Object, SeriesProgressFake.Stripper(library.Object, Mock.Of<IUserDataManager>(), resolver), resolver,
             new PosterTagReviewRatings(fixture.Core.Manager, new PosterTagUserCache(Mock.Of<IUserManager>()), fixture.Core.Logger), fixture.Core.Logger);
         var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
         var movie = new Movie { Id = Guid.NewGuid(), Studios = ["Warner Bros Pictures"], ProviderIds = new(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = "603" } };
@@ -467,7 +515,8 @@ public class LogoTagTests
             Assert.Equal(0, transport.Calls);
 
             // The background warm: the provider lookup and its logo image, once.
-            await cache.LogoWorkQueue.WaitAsync(TimeSpan.FromSeconds(10));
+            queue.SetResult();
+            await cache.LogoWorkQueue.WaitAsync(Until.Hang);
             Assert.Equal(0, cache.PendingLogoWarms);
             Assert.Equal(2, transport.Calls);
             Assert.True(logos.IsCached("w92", "pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg"));

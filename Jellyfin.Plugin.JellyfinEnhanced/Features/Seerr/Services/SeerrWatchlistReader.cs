@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -19,7 +20,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
         /// <summary>
         /// All items on the user's Seerr watchlist as "movie:603" style keys, or null when any
-        /// page could not be read, so an unreadable list is never mistaken for an empty one.
+        /// page or any row of it could not be read, so an unreadable list is never mistaken for an empty one.
         /// </summary>
         public static async Task<HashSet<string>?> ReadKeysAsync(
             HttpClient httpClient, string seerrUrl, string seerrUserId, string apiKey,
@@ -51,9 +52,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     foreach (var item in results.EnumerateArray())
                     {
                         count++;
-                        var tmdbId = item.TryGetProperty("tmdbId", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt32() : 0;
-                        var mediaType = item.TryGetProperty("mediaType", out var m) ? m.GetString() ?? string.Empty : string.Empty;
-                        if (tmdbId > 0 && mediaType.Length > 0) keys.Add($"{mediaType}:{tmdbId}");
+                        if (KeyOf(item) is not { } key)
+                        {
+                            // It may be any title, so none can be said to be missing from the list.
+                            log?.Invoke("Seerr watchlist has a row without a usable type or TMDB id");
+                            return null;
+                        }
+
+                        keys.Add(key);
                     }
 
                     if (json.TryGetProperty("totalPages", out var total) && total.ValueKind == JsonValueKind.Number)
@@ -74,6 +80,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 log?.Invoke($"Error fetching Seerr watchlist: {ex.Message}");
                 return null;
             }
+        }
+
+        // Null when the row does not say which title it is. The id may be a number or the same number as text.
+        private static string? KeyOf(JsonElement item)
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("mediaType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() is not ("movie" or "tv")
+                || !item.TryGetProperty("tmdbId", out var id) || id.ValueKind is not (JsonValueKind.Number or JsonValueKind.String)
+                || !int.TryParse(id.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var tmdbId) || tmdbId <= 0)
+            {
+                return null;
+            }
+
+            return WatchlistSyncPlanner.Key(type.GetString()!, tmdbId);
         }
     }
 }

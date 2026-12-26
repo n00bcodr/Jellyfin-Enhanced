@@ -181,7 +181,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
 
         public PosterTagPlan Plan(int imageWidth, int imageHeight, PosterTagLayout layout)
         {
-            var css = new PosterTagCss(layout.Landscape ? PosterTagCss.LandscapeCardWidth : PosterTagCss.PortraitCardWidth, layout.TagScale, layout.TagGap);
+            var cardWidth = layout.Landscape
+                ? imageWidth * PosterTagCss.LandscapeCardHeight / imageHeight
+                : PosterTagCss.PortraitCardWidth;
+            var css = new PosterTagCss(cardWidth, layout.TagScale, layout.TagGap, PosterTagCss.PortraitCardWidth);
             float scale = imageWidth / css.CardWidth;
             float cardHeight = imageHeight / scale;
             var groups = new List<PlannedGroup>();
@@ -460,7 +463,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             var text = ClampText(tag.Text, false);
             float fontSize = css.ChipFontSize;
             var layout = _text.Layout(text, fontSize, smallCaps: false, letterSpacing: 0.01f * fontSize);
-            float width = PosterTagCss.LuCeil(layout.Width) + 2 * PosterTagCss.Lu(Math.Clamp(css.CardWidth * 0.05f, 5, 10) * css.Scale) + 2;
+            float width = PosterTagCss.LuCeil(layout.Width) + 2 * PosterTagCss.Lu(Math.Clamp(css.SizingWidth * 0.05f, 5, 10) * css.Scale) + 2;
             float height = PosterTagCss.Lu(fontSize * 1.15f) + 2 * PosterTagCss.Lu(css.ChipPaddingV) + 2;
             var colors = styles.Resolve(TagStyleKeys.Status, tag.StyleKey);
             // Identity includes the status family as well as all effective colours and text.

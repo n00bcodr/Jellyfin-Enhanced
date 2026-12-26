@@ -174,7 +174,7 @@ async function guardedBatch(t, { stored, guarded = false } = {}) {
   const flush = async () => {
     for (let n = 0; n < 5; n++) {
       while (idle.length) idle.shift()({ timeRemaining: () => 50 });
-      for (const [id, timer] of [...timers]) if (timer.ms === 150) { timers.delete(id); timer.fn(); }
+      for (const [id, timer] of [...timers]) if (timer.ms === 50) { timers.delete(id); timer.fn(); }
       await new Promise(resolve => setImmediate(resolve));
     }
   };

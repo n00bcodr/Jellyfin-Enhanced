@@ -1,5 +1,5 @@
 import * as layoutRules from './layout-rules';
-import { pick, hasOwn } from './layout-rules';
+import { pick } from './layout-rules';
 import type { Layout, Slots, Caps, ShapeOverrides, LayoutDocument } from './layout-rules';
 export interface Condition {
     field: string;
@@ -72,6 +72,7 @@ export interface LookHost {
         throwOnError: true;
         isCurrent(): boolean;
         onError(): void;
+        notifyOnError(): boolean;
     }) => unknown) | undefined;
     api: ItemLookApi;
 }
@@ -98,7 +99,6 @@ export function createTagLook(host: LookHost) {
     const MAX_CONDITIONS = 5;
     const MAX_LOCKS = 500;
     const MAX_ITEM_OVERRIDES = 500;
-    const PLUGIN_ID = 'f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b';
     const SCALES = ['smaller', 'default', 'larger', 'largest'];
     const GAPS = ['tight', 'default', 'roomy'];
     const EDGES = ['default', 'tight', 'flush'];
@@ -375,7 +375,8 @@ export function createTagLook(host: LookHost) {
     }
     const represent = host.represent;
     const captureSession = host.captureSession;
-    function persist(key: 'tagLookRules' | 'tagLayoutLocks', value: unknown) {
+    /** Shown at once; false when it was not saved and is taken back: the caller says so in its own words. */
+    function persist(key: 'tagLookRules' | 'tagLayoutLocks', value: unknown): Promise<boolean> {
         const isCurrent = captureSession();
         const settings = host.settings();
         const previous = settings[key];
@@ -396,7 +397,7 @@ export function createTagLook(host: LookHost) {
             rollback();
             return Promise.resolve(false);
         }
-        return new Promise((resolve) => resolve(save('settings.json', settings, { throwOnError: true, isCurrent, onError: rollback })))
+        return new Promise<unknown>((resolve) => resolve(save('settings.json', settings, { throwOnError: true, isCurrent, onError: rollback, notifyOnError: () => false })))
             .then(() => isCurrent(), (err) => {
             if (!isCurrent())
                 return false;
@@ -539,11 +540,56 @@ export function createTagLook(host: LookHost) {
         }
         return { Set: itemOverridesToWire(sets) || [], Remove: remove, Expected: expected };
     }
-    async function saveItemOverride(itemId: string, look: unknown, options: SaveOptions = {}) {
-        const isCurrent = captureSession();
+    /** The looks for everyone on their way to the server: one is sent after the other, and an answer leaves the later ones alone. */
+    const sending = new Map<symbol, readonly string[]>();
+    let lastSent: Promise<unknown> = Promise.resolve();
+    /**
+     * Give an item's look to everyone, or take it back (null). This page shows it before the server has it.
+     * @returns False when it was not saved; this page then shows what it showed before.
+     */
+    function saveItemOverride(itemId: string, look: unknown, options: SaveOptions = {}): Promise<boolean> {
         const id = normalizeId(itemId);
         if (!id)
-            return false;
+            return Promise.resolve(false);
+        const turn = Symbol(id), ids = [id, ...(options.remove || [])], isCurrent = captureSession();
+        const takeBack = options.restoreOnly ? () => undefined : showItemOverride(id, look, options.remove || []);
+        sending.set(turn, ids);
+        const sent = lastSent.then(() => sendItemOverride(id, look, options, isCurrent, () => { sending.delete(turn); }))
+            .finally(() => { sending.delete(turn); })
+            .then((saved) => { if (!saved) takeBack(); return saved; });
+        lastSent = sent.catch(() => undefined);
+        return sent;
+    }
+    /** Put a look for everyone into the configuration this page has. @returns Takes it out again, unless it has changed since. */
+    function showItemOverride(id: string, look: unknown, remove: readonly string[]): () => void {
+        const config = host.config();
+        const before = normalizeItemOverrides(config.TagLookItemOverrides);
+        let next: unknown = config.TagLookItemOverrides ?? null;
+        for (const child of remove)
+            next = itemOverridesWith(next, child, null);
+        next = itemOverridesWith(next, id, look);
+        if (next === undefined)
+            return () => undefined;
+        config.TagLookItemOverrides = next;
+        represent();
+        const shown = normalizeItemOverrides(next);
+        return () => {
+            if (host.config() !== config)
+                return;
+            const now = normalizeItemOverrides(config.TagLookItemOverrides);
+            for (const each of [id, ...remove]) {
+                if (now.get(each)?.lockedAt !== shown.get(each)?.lockedAt)
+                    continue;
+                const had = before.get(each);
+                now.delete(each);
+                if (had)
+                    now.set(each, had);
+            }
+            config.TagLookItemOverrides = itemOverridesToWire(now);
+            represent();
+        };
+    }
+    async function sendItemOverride(id: string, look: unknown, options: SaveOptions, isCurrent: () => boolean, answered: () => void): Promise<boolean> {
         const api = options.api || host.api;
         for (let attempt = 0; attempt < 2; attempt++) {
             try {
@@ -572,8 +618,9 @@ export function createTagLook(host: LookHost) {
                 if (!isCurrent())
                     return false;
                 const stored = result?.values?.TagLookItemOverrides ?? result?.Values?.TagLookItemOverrides ?? (result ? next : before);
+                answered();
                 const configView = host.config();
-                configView.TagLookItemOverrides = visibleItemLooks(stored, configView.TagLookItemOverrides, id);
+                configView.TagLookItemOverrides = withLater(visibleItemLooks(stored, configView.TagLookItemOverrides, id), configView.TagLookItemOverrides);
                 represent();
                 return true;
             }
@@ -587,6 +634,20 @@ export function createTagLook(host: LookHost) {
             }
         }
         return false;
+    }
+    /** The server's answer, but the looks still on their way as this page shows them. */
+    function withLater(stored: unknown, shown: unknown): unknown {
+        const later = new Set([...sending.values()].flat());
+        if (!later.size)
+            return stored;
+        const looks = normalizeItemOverrides(stored), here = normalizeItemOverrides(shown);
+        for (const id of later) {
+            const look = here.get(id);
+            looks.delete(id);
+            if (look)
+                looks.set(id, look);
+        }
+        return itemOverridesToWire(looks);
     }
     function visibleItemLooks(stored: unknown, previous: unknown, id: string) {
         if (!Array.isArray(stored))

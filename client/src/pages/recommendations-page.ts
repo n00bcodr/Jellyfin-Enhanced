@@ -3,6 +3,7 @@ import { mountPluginPage } from './page-mount';
 
 mountPluginPage<RecommendationsPageFacade>({
     name: 'Recommendations',
+    flag: 'RecommendationsPageEnabled',
     pageSelector: '.je-recommendations-page',
     containerSelector: '#je-recommendations-container',
     createContainer: () => Object.assign(document.createElement('div'), { id: 'je-recommendations-container' }),

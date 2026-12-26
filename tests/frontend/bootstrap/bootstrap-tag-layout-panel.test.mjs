@@ -84,3 +84,32 @@ test('the tag toggles re-evaluate the caption reservation: the last caption grou
   await toggle('ratingTagsToggle', false);
   assert.equal(strips(), 0);
 });
+
+test('a tag switch is drawn before the cards follow, and several switched in one frame redraw them once, as they stand by then', async t => {
+  const h = setup(t, { ...OFF, languageTagsEnabled: true, tagLayoutSettingsVersion: 1, tagLayout: 'caption' }, card('a'.repeat(32)));
+  await h.JE.reinitializeTagLayout();
+  const afterPaint = [], started = [];
+  h.JE.core.dom = { ...h.JE.core.dom, afterNextPaint: callback => { afterPaint.push(callback); } };
+  for (const name of ['Rating', 'Status', 'Language']) h.JE[`initialize${name}Tags`] = () => started.push(name);
+  const strips = () => h.document.querySelectorAll('.je-tag-caption').length;
+  const flip = (id, checked) => {
+    const el = h.document.getElementById(id);
+    el.checked = checked;
+    el.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  };
+  h.reinit.length = 0;
+  flip('languageTagsToggle', false);
+  flip('statusTagsToggle', true);
+  flip('ratingTagsToggle', true);
+  flip('ratingTagsToggle', false);
+  assert.deepEqual([strips(), started, h.reinit, afterPaint.length], [1, [], [], 1], 'the press only shows its switch');
+  assert.equal(h.JE.currentSettings.languageTagsEnabled, false, 'and saves it');
+  afterPaint.shift()();
+  await h.settle();
+  assert.deepEqual([strips(), started, h.reinit.length], [0, ['Status'], 1]);
+  flip('ratingTagsToggle', true);
+  assert.equal(afterPaint.length, 1, 'the next one asks again');
+  afterPaint.shift()();
+  await h.settle();
+  assert.deepEqual([strips(), started, h.reinit.length], [1, ['Status', 'Rating'], 2]);
+});

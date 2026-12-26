@@ -1,0 +1,28 @@
+<Project>
+  <!-- Imported by tests/backend/fast.py's build only (-p:CustomAfterMicrosoftCommonTargets), into the plugin and the test
+       project: records the exact compiler command line next to the compiled assembly. fast.py checks with it that it
+       hashes every file the compiler read, and repeats the command when only the contents of those files change. -->
+  <!-- Nullable flow analysis only finds warnings, which gate B reports; without it a compile takes a sixth less time and
+       its output is the same, byte for byte. -->
+  <PropertyGroup>
+    <Features>$(Features);run-nullable-analysis=never</Features>
+  </PropertyGroup>
+
+  <!-- The ahead-of-time compiler of this SDK's runtime, for fast_build.py's precompiled copies. Not in the lock file:
+       it is a tool, and no output of the project depends on it. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'JE.Tests'">
+    <_JeCrossgen>Microsoft.NETCore.App.Crossgen2.$(NETCoreSdkPortableRuntimeIdentifier)</_JeCrossgen>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_JeCrossgen)' != ''">
+    <PackageDownload Include="$(_JeCrossgen)" Version="[$(BundledNETCoreAppPackageVersion)]" />
+  </ItemGroup>
+
+  <Target Name="JeRecordCompile" AfterTargets="CoreCompile" Condition="'@(CscCommandLineArgs)' != ''">
+    <PropertyGroup>
+      <_JeRecord>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'je-compile'))</_JeRecord>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_JeRecord).rsp" Lines="@(CscCommandLineArgs)" Overwrite="true" />
+    <WriteLinesToFile File="$(_JeRecord).tool" Lines="$(RoslynTargetsPath)/bincore/csc.dll" Overwrite="true" />
+    <WriteLinesToFile Condition="'$(_JeCrossgen)' != ''" File="$(_JeRecord).crossgen" Lines="$(NuGetPackageRoot)/$(_JeCrossgen.ToLowerInvariant())/$(BundledNETCoreAppPackageVersion)/tools" Overwrite="true" />
+  </Target>
+</Project>

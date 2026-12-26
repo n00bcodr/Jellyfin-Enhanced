@@ -8,8 +8,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
     /// <summary>
     /// Extracts the content-rating certification from a Seerr movie/TV detail
     /// payload (<c>/api/v1/movie/{id}</c> or <c>/api/v1/tv/{id}</c>) or from TMDB's
-    /// dedicated <c>/movie/{id}/release_dates</c> and <c>/tv/{id}/content_ratings</c>
-    /// responses, picked the way Jellyfin's TMDB providers fill an item's rating:
+    /// own title with <c>release_dates</c> (movie) or <c>content_ratings</c> (series)
+    /// appended, picked the way Jellyfin's TMDB providers fill an item's rating:
     /// the requested country's certification, else the US one, and for a series
     /// else the first listed. A title with none stays unrated, so the user's
     /// block-unrated policy applies as it does in the library.
@@ -41,11 +41,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 : ExtractTv(detail, normalizedRegion);
         }
 
-        // For movies: releases.results[].release_dates[].certification; the country's,
+        // For movies: releases.results[] (TMDB: release_dates.results[]).release_dates[].certification; the country's,
         // else the US one, skipping entries without one (Jellyfin's TmdbMovieProvider).
         private static CertificationResult ExtractMovie(JsonElement detail, string region)
         {
-            if (!TryGetResultsArray(detail, "releases", out var results))
+            if (!TryGetResultsArray(detail, "releases", "release_dates", out var results))
             {
                 return default;
             }
@@ -107,13 +107,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 : new CertificationResult(cert, ReadString(regionRelease, "iso_3166_1"));
         }
 
-        // For TV: contentRatings.results[].rating, from the country's first entry, else
+        // For TV: contentRatings.results[].rating (TMDB: content_ratings.results[]), from the country's first entry, else
         // the first US entry, else the first entry listed (Jellyfin's TmdbSeriesProvider).
         // The entry picked decides: an empty rating there leaves the title unrated, as
         // Jellyfin stores it as a bare country prefix that no rating table knows.
         private static CertificationResult ExtractTv(JsonElement detail, string region)
         {
-            if (!TryGetResultsArray(detail, "contentRatings", out var results))
+            if (!TryGetResultsArray(detail, "contentRatings", "content_ratings", out var results))
             {
                 return default;
             }
@@ -152,21 +152,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             }
         }
 
-        private static bool TryGetResultsArray(JsonElement detail, string container, out JsonElement results)
+        // Seerr's detail body carries the data as `releases`/`contentRatings`, TMDB's as `release_dates`/`content_ratings`.
+        private static bool TryGetResultsArray(JsonElement detail, string seerrName, string tmdbName, out JsonElement results)
         {
-            // Seerr's detail body wraps the data under `releases`/`contentRatings`;
-            // TMDB's dedicated `/movie/{id}/release_dates` and `/tv/{id}/content_ratings`
-            // endpoints return `{ results: [...] }` directly. Accept both.
             results = default;
-            if (detail.TryGetProperty(container, out var containerEl)
-                && containerEl.ValueKind == JsonValueKind.Object
-                && containerEl.TryGetProperty("results", out results)
-                && results.ValueKind == JsonValueKind.Array)
-            {
-                return true;
-            }
-
-            return detail.TryGetProperty("results", out results)
+            return (detail.TryGetProperty(seerrName, out var container) || detail.TryGetProperty(tmdbName, out container))
+                && container.ValueKind == JsonValueKind.Object
+                && container.TryGetProperty("results", out results)
                 && results.ValueKind == JsonValueKind.Array;
         }
 

@@ -2,13 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bootConfigPage } from '../../helpers/config-page.mjs';
+import { shareConfigPage } from '../../helpers/config-page.mjs';
+import { advance } from '../../helpers/runtime/clock.mjs';
 
 const defaults = JSON.parse(readFileSync(new URL('../../fixtures/plugin-configuration.json', import.meta.url), 'utf8'));
 
+const configPage = shareConfigPage();
 async function banner(t, answer) {
-    const { window, document } = await bootConfigPage(t, defaults, { respond: (url) => (url.includes('host-compat') ? Promise.resolve(answer) : undefined) });
-    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    const { document } = await configPage(t, defaults, { respond: (url) => (url.includes('host-compat') ? Promise.resolve(answer) : undefined) });
+    await advance(100);
     const element = (id) => document.getElementById(id);
     return {
         shown: element('je-host-mismatch-warning').style.display !== 'none',

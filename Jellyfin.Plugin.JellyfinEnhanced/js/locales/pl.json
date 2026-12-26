@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Wysyłanie prośby…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} Poproszono o {count} sezon(ów) \"{title}\"",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Nie udało się wysłać prośby o sezony",
+    "jellyseerr_not_requested": "Nie wysłano prośby o \"{title}\".",
     "jellyseerr_modal_title_movie": "Poproś o film",
     "jellyseerr_modal_requested_by": "Zażądano przez",
     "jellyseerr_modal_overview": "Opis",
@@ -1814,5 +1815,7 @@
     "tv_clip_next": "Następny zwiastun",
     "tv_clip_auto_next": "Automatycznie dalej",
     "tv_clip_pause": "Pauza",
-    "tv_clip_other": "Wybierz inny zwiastun"
+    "tv_clip_other": "Wybierz inny zwiastun",
+    "requests_pending_badge_label": "{count} oczekujących próśb",
+    "requests_pending_badge_label_one": "{count} oczekująca prośba"
 }

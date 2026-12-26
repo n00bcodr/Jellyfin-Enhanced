@@ -20,15 +20,10 @@ export type LanguageInput = string | {
     name?: string;
     Name?: string;
 } | null | undefined;
-export interface PriorityChoice {
-    code: string;
-    name: string;
-    aliases: string[];
-}
 export interface LanguageHost {
     translate(key: string): string;
     flagSvg(code: string): string;
-    localeCandidates(): unknown[];
+    localeCandidates(): unknown[]; dateLanguage?(): unknown;
     settings(): LanguageSettings;
     config(): LanguageConfig;
 }
@@ -64,6 +59,10 @@ export const baseLanguageFlags: Readonly<Record<string, string>> = {
     Azerbaijani: 'az', aze: 'az', az: 'az', Belarusian: 'by', bel: 'by', be: 'by',
     Amharic: 'et', amh: 'et', am: 'et', Zulu: 'za', zul: 'za', zu: 'za', Afrikaans: 'za', afr: 'za', af: 'za',
     Hausa: 'ng', hau: 'ng', ha: 'ng', Yoruba: 'ng', yor: 'ng', yo: 'ng', Igbo: 'ng', ibo: 'ng', ig: 'ng',
+    Wolof: 'sn', wol: 'sn', wo: 'sn', Bambara: 'ml', bam: 'ml', bm: 'ml', Xhosa: 'za', xho: 'za', xh: 'za',
+    Somali: 'so', som: 'so', so: 'so', Kinyarwanda: 'rw', kin: 'rw', rw: 'rw', Malagasy: 'mg', mlg: 'mg', mg: 'mg',
+    Lingala: 'cd', lin: 'cd', ln: 'cd', Shona: 'zw', sna: 'zw', sn: 'zw', Akan: 'gh', aka: 'gh', ak: 'gh',
+    Twi: 'gh', twi: 'gh', tw: 'gh',
     Brazilian: 'br', bra: 'br',
     Catalan: 'es-ct', cat: 'es-ct', ca: 'es-ct', Galician: 'es-ga', glg: 'es-ga', gl: 'es-ga',
     Basque: 'es-pv', eus: 'es-pv', baq: 'es-pv', eu: 'es-pv',
@@ -84,22 +83,22 @@ export const specialFlags: Readonly<Record<string, string>> = {
         '<path d="M140 380L500 100" stroke="#e5484d" stroke-width="52" stroke-linecap="round"/>' +
         '</svg>')
 };
-export const aliasTags: Readonly<Record<string, {
+const aliasTags: Readonly<Record<string, {
     base: string;
     region: string;
 }>> = {
     pob: { base: 'pt', region: 'br' },
     pb: { base: 'pt', region: 'br' }
 };
-export const regionAliases: Readonly<Record<string, string>> = { uk: 'gb' };
-export const regionOverridesByBase: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+const regionAliases: Readonly<Record<string, string>> = { uk: 'gb' };
+const regionOverridesByBase: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     es: { la: 'mx', '419': 'mx' },
     spa: { la: 'mx', '419': 'mx' },
     pt: { la: 'br', '419': 'br' },
     por: { la: 'br', '419': 'br' }
 };
 export const chineseScriptFlags: Readonly<Record<string, string>> = { hant: 'tw', hans: 'cn' };
-export const scriptFlagsByBase: Readonly<Record<string, Readonly<Record<string, string>>>> = { zh: chineseScriptFlags, zho: chineseScriptFlags, chi: chineseScriptFlags };
+const scriptFlagsByBase: Readonly<Record<string, Readonly<Record<string, string>>>> = { zh: chineseScriptFlags, zho: chineseScriptFlags, chi: chineseScriptFlags };
 export const validRegions = new Set(('ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz ' +
     'ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr ' +
     'ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ' +
@@ -196,7 +195,7 @@ export function resolveFlag(lang: LanguageInput, mergeRegions = false) {
     // legacy cache entries whose code was already stripped.
     return lookup(baseLanguageFlags, name) || lookup(baseLanguageFlags, code) || null;
 }
-export const iso6392To6391: Readonly<Record<string, string>> = {
+const iso6392To6391: Readonly<Record<string, string>> = {
     aar: 'aa', abk: 'ab', afr: 'af', aka: 'ak', alb: 'sq', amh: 'am', ara: 'ar', arg: 'an',
     arm: 'hy', asm: 'as', ava: 'av', ave: 'ae', aym: 'ay', aze: 'az', bak: 'ba', bam: 'bm',
     baq: 'eu', bel: 'be', ben: 'bn', bis: 'bi', bod: 'bo', bos: 'bs', bre: 'br', bul: 'bg',
@@ -228,7 +227,7 @@ export function displayCode(code: string) {
     const base = parseLanguageTag(code)?.base;
     return base ? (lookup(iso6392To6391, base) || base).toUpperCase() : '';
 }
-export const canonicalBaseCache = new Map<string, string>();
+const canonicalBaseCache = new Map<string, string>();
 export function canonicalBase(base: string) {
     // Audio equivalence is broader than ISO display identity.
     if (['tl', 'tgl'].includes(base))
@@ -269,496 +268,9 @@ export function matchesLanguage(streamLanguage: unknown, preferred: unknown, opt
         return streamRegion === wantedRegion;
     return !streamRegion || streamRegion === wantedRegion;
 }
-export const priorityIsoCodes = new Set(("aa aar ab abk ace ach ada ady ae af afa afh afr ain ak aka akk alb ale alg alt am amh an ang anp apa ar ara arc arg arm arn arp art arw as asm ast ath aus av ava ave awa ay aym az aze ba bad bai bak bal bam ban baq bas bat be bej bel bem ben ber bg bho bi bih bik bin bis bla bm bn bnt bo bod bos br bra bre bs btk bua bug bul bur byn ca cad cai car cat cau ce ceb cel ces ch cha chb che chg chi chk chm chn cho chp chr chu chv chy cmc cnr co cop cor cos cpe cpf cpp cr cre crh crp cs csb cu cus cv cy cym cze da dak dan dar day de del den deu dgr din div doi dra dsb dua dum dut dv dyu dz dzo ee efi egy eka el ell elx en eng enm eo epo es est et eu eus ewe ewo fa fan fao fas fat ff fi fij fil fin fiu fj fo fon fr fra fre frm fro frr frs fry ful fur fy ga gaa gay gba gd gem geo ger gez gil gl gla gle glg glv gmh gn goh gon gor got grb grc gre grn gsw gu guj gv gwi ha hai hat hau haw he heb her hi hil him hin hit hmn hmo ho hr hrv hsb ht hu hun hup hy hye hz ia iba ibo ice id ido ie ig ii iii ijo ik iku ile ilo ina inc ind ine inh io ipk ira iro is isl it ita iu ja jav jbo jpn jpr jrb jv ka kaa kab kac kal kam kan kar kas kat kau kaw kaz kbd kg kha khi khm kho ki kik kin kir kj kk kl km kmb kn ko kok kom kon kor kos kpe kr krc krl kro kru ks ku kua kum kur kut kv kw ky la lad lah lam lao lat lav lb lez lg li lim lin lit ln lo lol loz lt ltz lu lua lub lug lui lun luo lus lv mac mad mag mah mai mak mal man mao map mar mas may mdf mdr men mg mga mh mi mic min mis mk mkd mkh ml mlg mlt mn mnc mni mno moh mon mos mr mri ms msa mt mul mun mus mwl mwr my mya myn myv na nah nai nap nau nav nb nbl nd nde ndo nds ne nep new ng nia nic niu nl nld nn nno no nob nog non nor nqo nr nso nub nv nwc ny nya nym nyn nyo nzi oc oci oj oji om or ori orm os osa oss ota oto pa paa pag pal pam pan pap pau peo per phi phn pi pl pli pol pon por pra pro ps pt pus qu que raj rap rar rm rn ro roa roh rom ron ru rum run rup rus rw sa sad sag sah sai sal sam san sas sat sc scn sco sd se sel sem sg sga sgn shn si sid sin sio sit sk sl sla slk slo slv sm sma sme smi smj smn smo sms sn sna snd snk so sog som son sot spa sq sqi sr srd srn srp srr ss ssa ssw st su suk sun sus sux sv sw swa swe syc syr ta tah tai tam tat te tel tem ter tet tg tgk tgl th tha ti tib tig tir tiv tk tkl tl tlh tli tmh tn to tog ton tpi tr ts tsi tsn tso tt tuk tum tup tur tut tvl tw twi ty tyv udm ug uga uig uk ukr umb und ur urd uz uzb vai ve ven vi vie vo vol vot wa wak wal war was wel wen wln wo wol xal xh xho yao yap yi yid yo yor ypk za zap zbl zen zgh zh zha zho znd zu zul zun zxx zza").split(' '));
-export const priorityIsoNames: Readonly<Record<string, string>> = {
-    "aar": "Afar",
-    "abk": "Abkhazian",
-    "ace": "Achinese",
-    "ach": "Acoli",
-    "ada": "Adangme",
-    "ady": "Adyghe; Adygei",
-    "afa": "Afro-Asiatic languages",
-    "afh": "Afrihili",
-    "afr": "Afrikaans",
-    "ain": "Ainu",
-    "aka": "Akan",
-    "akk": "Akkadian",
-    "ale": "Aleut",
-    "alg": "Algonquian languages",
-    "alt": "Southern Altai",
-    "amh": "Amharic",
-    "ang": "English, Old (ca. 450-1100)",
-    "anp": "Angika",
-    "apa": "Apache languages",
-    "ara": "Arabic",
-    "arc": "Official Aramaic (700-300 BCE); Imperial Aramaic (700-300 BCE)",
-    "arg": "Aragonese",
-    "arn": "Mapudungun; Mapuche",
-    "arp": "Arapaho",
-    "art": "Artificial languages",
-    "arw": "Arawak",
-    "asm": "Assamese",
-    "ast": "Asturian; Bable; Leonese; Asturleonese",
-    "ath": "Athapascan languages",
-    "aus": "Australian languages",
-    "ava": "Avaric",
-    "ave": "Avestan",
-    "awa": "Awadhi",
-    "aym": "Aymara",
-    "aze": "Azerbaijani",
-    "bad": "Banda languages",
-    "bai": "Bamileke languages",
-    "bak": "Bashkir",
-    "bal": "Baluchi",
-    "bam": "Bambara",
-    "ban": "Balinese",
-    "bas": "Basa",
-    "bat": "Baltic languages",
-    "bej": "Beja; Bedawiyet",
-    "bel": "Belarusian",
-    "bem": "Bemba",
-    "ben": "Bengali",
-    "ber": "Berber languages",
-    "bho": "Bhojpuri",
-    "bih": "Bihari languages",
-    "bik": "Bikol",
-    "bin": "Bini; Edo",
-    "bis": "Bislama",
-    "bla": "Siksika",
-    "bnt": "Bantu languages",
-    "bod": "Tibetan",
-    "bos": "Bosnian",
-    "bra": "Braj",
-    "bre": "Breton",
-    "btk": "Batak languages",
-    "bua": "Buriat",
-    "bug": "Buginese",
-    "bul": "Bulgarian",
-    "byn": "Blin; Bilin",
-    "cad": "Caddo",
-    "cai": "Central American Indian languages",
-    "car": "Galibi Carib",
-    "cat": "Catalan; Valencian",
-    "cau": "Caucasian languages",
-    "ceb": "Cebuano",
-    "cel": "Celtic languages",
-    "ces": "Czech",
-    "cha": "Chamorro",
-    "chb": "Chibcha",
-    "che": "Chechen",
-    "chg": "Chagatai",
-    "chk": "Chuukese",
-    "chm": "Mari",
-    "chn": "Chinook jargon",
-    "cho": "Choctaw",
-    "chp": "Chipewyan; Dene Suline",
-    "chr": "Cherokee",
-    "chu": "Church Slavic; Old Slavonic; Church Slavonic; Old Bulgarian; Old Church Slavonic",
-    "chv": "Chuvash",
-    "chy": "Cheyenne",
-    "cmc": "Chamic languages",
-    "cnr": "Montenegrin",
-    "cop": "Coptic",
-    "cor": "Cornish",
-    "cos": "Corsican",
-    "cpe": "Creoles and pidgins, English based",
-    "cpf": "Creoles and pidgins, French-based",
-    "cpp": "Creoles and pidgins, Portuguese-based",
-    "cre": "Cree",
-    "crh": "Crimean Tatar; Crimean Turkish",
-    "crp": "Creoles and pidgins",
-    "csb": "Kashubian",
-    "cus": "Cushitic languages",
-    "cym": "Welsh",
-    "dak": "Dakota",
-    "dan": "Danish",
-    "dar": "Dargwa",
-    "day": "Land Dayak languages",
-    "del": "Delaware",
-    "den": "Slave (Athapascan)",
-    "deu": "German",
-    "dgr": "Tlicho; Dogrib",
-    "din": "Dinka",
-    "div": "Divehi; Dhivehi; Maldivian",
-    "doi": "Dogri",
-    "dra": "Dravidian languages",
-    "dsb": "Lower Sorbian",
-    "dua": "Duala",
-    "dum": "Dutch, Middle (ca. 1050-1350)",
-    "dyu": "Dyula",
-    "dzo": "Dzongkha",
-    "efi": "Efik",
-    "egy": "Egyptian (Ancient)",
-    "eka": "Ekajuk",
-    "ell": "Greek, Modern (1453-)",
-    "elx": "Elamite",
-    "eng": "English",
-    "enm": "English, Middle (1100-1500)",
-    "epo": "Esperanto",
-    "est": "Estonian",
-    "eus": "Basque",
-    "ewe": "Ewe",
-    "ewo": "Ewondo",
-    "fan": "Fang",
-    "fao": "Faroese",
-    "fas": "Persian",
-    "fat": "Fanti",
-    "fij": "Fijian",
-    "fil": "Filipino; Pilipino",
-    "fin": "Finnish",
-    "fiu": "Finno-Ugrian languages",
-    "fon": "Fon",
-    "fra": "French",
-    "frm": "French, Middle (ca. 1400-1600)",
-    "fro": "French, Old (842-ca. 1400)",
-    "frr": "Northern Frisian",
-    "frs": "Eastern Frisian",
-    "fry": "Western Frisian",
-    "ful": "Fulah",
-    "fur": "Friulian",
-    "gaa": "Ga",
-    "gay": "Gayo",
-    "gba": "Gbaya",
-    "gem": "Germanic languages",
-    "gez": "Geez",
-    "gil": "Gilbertese",
-    "gla": "Gaelic; Scottish Gaelic",
-    "gle": "Irish",
-    "glg": "Galician",
-    "glv": "Manx",
-    "gmh": "German, Middle High (ca. 1050-1500)",
-    "goh": "German, Old High (ca. 750-1050)",
-    "gon": "Gondi",
-    "gor": "Gorontalo",
-    "got": "Gothic",
-    "grb": "Grebo",
-    "grc": "Greek, Ancient (to 1453)",
-    "grn": "Guarani",
-    "gsw": "Swiss German; Alemannic; Alsatian",
-    "guj": "Gujarati",
-    "gwi": "Gwich'in",
-    "hai": "Haida",
-    "hat": "Haitian; Haitian Creole",
-    "hau": "Hausa",
-    "haw": "Hawaiian",
-    "heb": "Hebrew",
-    "her": "Herero",
-    "hil": "Hiligaynon",
-    "him": "Himachali languages; Western Pahari languages",
-    "hin": "Hindi",
-    "hit": "Hittite",
-    "hmn": "Hmong; Mong",
-    "hmo": "Hiri Motu",
-    "hrv": "Croatian",
-    "hsb": "Upper Sorbian",
-    "hun": "Hungarian",
-    "hup": "Hupa",
-    "hye": "Armenian",
-    "iba": "Iban",
-    "ibo": "Igbo",
-    "ido": "Ido",
-    "iii": "Sichuan Yi; Nuosu",
-    "ijo": "Ijo languages",
-    "iku": "Inuktitut",
-    "ile": "Interlingue; Occidental",
-    "ilo": "Iloko",
-    "ina": "Interlingua (International Auxiliary Language Association)",
-    "inc": "Indic languages",
-    "ind": "Indonesian",
-    "ine": "Indo-European languages",
-    "inh": "Ingush",
-    "ipk": "Inupiaq",
-    "ira": "Iranian languages",
-    "iro": "Iroquoian languages",
-    "isl": "Icelandic",
-    "ita": "Italian",
-    "jav": "Javanese",
-    "jbo": "Lojban",
-    "jpn": "Japanese",
-    "jpr": "Judeo-Persian",
-    "jrb": "Judeo-Arabic",
-    "kaa": "Kara-Kalpak",
-    "kab": "Kabyle",
-    "kac": "Kachin; Jingpho",
-    "kal": "Kalaallisut; Greenlandic",
-    "kam": "Kamba",
-    "kan": "Kannada",
-    "kar": "Karen languages",
-    "kas": "Kashmiri",
-    "kat": "Georgian",
-    "kau": "Kanuri",
-    "kaw": "Kawi",
-    "kaz": "Kazakh",
-    "kbd": "Kabardian",
-    "kha": "Khasi",
-    "khi": "Khoisan languages",
-    "khm": "Central Khmer",
-    "kho": "Khotanese; Sakan",
-    "kik": "Kikuyu; Gikuyu",
-    "kin": "Kinyarwanda",
-    "kir": "Kirghiz; Kyrgyz",
-    "kmb": "Kimbundu",
-    "kok": "Konkani",
-    "kom": "Komi",
-    "kon": "Kongo",
-    "kor": "Korean",
-    "kos": "Kosraean",
-    "kpe": "Kpelle",
-    "krc": "Karachay-Balkar",
-    "krl": "Karelian",
-    "kro": "Kru languages",
-    "kru": "Kurukh",
-    "kua": "Kuanyama; Kwanyama",
-    "kum": "Kumyk",
-    "kur": "Kurdish",
-    "kut": "Kutenai",
-    "lad": "Ladino",
-    "lah": "Lahnda",
-    "lam": "Lamba",
-    "lao": "Lao",
-    "lat": "Latin",
-    "lav": "Latvian",
-    "lez": "Lezghian",
-    "lim": "Limburgan; Limburger; Limburgish",
-    "lin": "Lingala",
-    "lit": "Lithuanian",
-    "lol": "Mongo",
-    "loz": "Lozi",
-    "ltz": "Luxembourgish; Letzeburgesch",
-    "lua": "Luba-Lulua",
-    "lub": "Luba-Katanga",
-    "lug": "Ganda",
-    "lui": "Luiseno",
-    "lun": "Lunda",
-    "luo": "Luo (Kenya and Tanzania)",
-    "lus": "Lushai",
-    "mad": "Madurese",
-    "mag": "Magahi",
-    "mah": "Marshallese",
-    "mai": "Maithili",
-    "mak": "Makasar",
-    "mal": "Malayalam",
-    "man": "Mandingo",
-    "map": "Austronesian languages",
-    "mar": "Marathi",
-    "mas": "Masai",
-    "mdf": "Moksha",
-    "mdr": "Mandar",
-    "men": "Mende",
-    "mga": "Irish, Middle (900-1200)",
-    "mic": "Mi'kmaq; Micmac",
-    "min": "Minangkabau",
-    "mis": "Uncoded languages",
-    "mkd": "Macedonian",
-    "mkh": "Mon-Khmer languages",
-    "mlg": "Malagasy",
-    "mlt": "Maltese",
-    "mnc": "Manchu",
-    "mni": "Manipuri",
-    "mno": "Manobo languages",
-    "moh": "Mohawk",
-    "mon": "Mongolian",
-    "mos": "Mossi",
-    "mri": "Maori",
-    "msa": "Malay",
-    "mul": "Multiple languages",
-    "mun": "Munda languages",
-    "mus": "Creek",
-    "mwl": "Mirandese",
-    "mwr": "Marwari",
-    "mya": "Burmese",
-    "myn": "Mayan languages",
-    "myv": "Erzya",
-    "nah": "Nahuatl languages",
-    "nai": "North American Indian languages",
-    "nap": "Neapolitan",
-    "nau": "Nauru",
-    "nav": "Navajo; Navaho",
-    "nbl": "South Ndebele",
-    "nde": "North Ndebele",
-    "ndo": "Ndonga",
-    "nds": "Low German; Low Saxon; German, Low; Saxon, Low",
-    "nep": "Nepali",
-    "new": "Nepal Bhasa; Newar; Newari",
-    "nia": "Nias",
-    "nic": "Niger-Kordofanian languages",
-    "niu": "Niuean",
-    "nld": "Dutch; Flemish",
-    "nno": "Norwegian Nynorsk",
-    "nob": "Norwegian Bokmål",
-    "nog": "Nogai",
-    "non": "Norse, Old",
-    "nor": "Norwegian",
-    "nqo": "N'Ko",
-    "nso": "Pedi; Sepedi; Northern Sotho",
-    "nub": "Nubian languages",
-    "nwc": "Classical Newari; Old Newari; Classical Nepal Bhasa",
-    "nya": "Chichewa; Chewa; Nyanja",
-    "nym": "Nyamwezi",
-    "nyn": "Nyankole",
-    "nyo": "Nyoro",
-    "nzi": "Nzima",
-    "oci": "Occitan (post 1500)",
-    "oji": "Ojibwa",
-    "ori": "Oriya",
-    "orm": "Oromo",
-    "osa": "Osage",
-    "oss": "Ossetian; Ossetic",
-    "ota": "Turkish, Ottoman (1500-1928)",
-    "oto": "Otomian languages",
-    "paa": "Papuan languages",
-    "pag": "Pangasinan",
-    "pal": "Pahlavi",
-    "pam": "Pampanga; Kapampangan",
-    "pan": "Panjabi; Punjabi",
-    "pap": "Papiamento",
-    "pau": "Palauan",
-    "peo": "Persian, Old (ca. 600-400 B.C.)",
-    "phi": "Philippine languages",
-    "phn": "Phoenician",
-    "pli": "Pali",
-    "pol": "Polish",
-    "pon": "Pohnpeian",
-    "por": "Portuguese",
-    "pra": "Prakrit languages",
-    "pro": "Provençal, Old (to 1500); Occitan, Old (to 1500)",
-    "pus": "Pushto; Pashto",
-    "que": "Quechua",
-    "raj": "Rajasthani",
-    "rap": "Rapanui",
-    "rar": "Rarotongan; Cook Islands Maori",
-    "roa": "Romance languages",
-    "roh": "Romansh",
-    "rom": "Romany",
-    "ron": "Romanian; Moldavian; Moldovan",
-    "run": "Rundi",
-    "rup": "Aromanian; Arumanian; Macedo-Romanian",
-    "rus": "Russian",
-    "sad": "Sandawe",
-    "sag": "Sango",
-    "sah": "Yakut",
-    "sai": "South American Indian languages",
-    "sal": "Salishan languages",
-    "sam": "Samaritan Aramaic",
-    "san": "Sanskrit",
-    "sas": "Sasak",
-    "sat": "Santali",
-    "scn": "Sicilian",
-    "sco": "Scots",
-    "sel": "Selkup",
-    "sem": "Semitic languages",
-    "sga": "Irish, Old (to 900)",
-    "sgn": "Sign Languages",
-    "shn": "Shan",
-    "sid": "Sidamo",
-    "sin": "Sinhala; Sinhalese",
-    "sio": "Siouan languages",
-    "sit": "Sino-Tibetan languages",
-    "sla": "Slavic languages",
-    "slk": "Slovak",
-    "slv": "Slovenian",
-    "sma": "Southern Sami",
-    "sme": "Northern Sami",
-    "smi": "Sami languages",
-    "smj": "Lule Sami",
-    "smn": "Inari Sami",
-    "smo": "Samoan",
-    "sms": "Skolt Sami",
-    "sna": "Shona",
-    "snd": "Sindhi",
-    "snk": "Soninke",
-    "sog": "Sogdian",
-    "som": "Somali",
-    "son": "Songhai languages",
-    "sot": "Sotho, Southern",
-    "spa": "Spanish; Castilian",
-    "sqi": "Albanian",
-    "srd": "Sardinian",
-    "srn": "Sranan Tongo",
-    "srp": "Serbian",
-    "srr": "Serer",
-    "ssa": "Nilo-Saharan languages",
-    "ssw": "Swati",
-    "suk": "Sukuma",
-    "sun": "Sundanese",
-    "sus": "Susu",
-    "sux": "Sumerian",
-    "swa": "Swahili",
-    "swe": "Swedish",
-    "syc": "Classical Syriac",
-    "syr": "Syriac",
-    "tah": "Tahitian",
-    "tai": "Tai languages",
-    "tam": "Tamil",
-    "tat": "Tatar",
-    "tel": "Telugu",
-    "tem": "Timne",
-    "ter": "Tereno",
-    "tet": "Tetum",
-    "tgk": "Tajik",
-    "tgl": "Tagalog",
-    "tha": "Thai",
-    "tig": "Tigre",
-    "tir": "Tigrinya",
-    "tiv": "Tiv",
-    "tkl": "Tokelau",
-    "tlh": "Klingon; tlhIngan-Hol",
-    "tli": "Tlingit",
-    "tmh": "Tamashek",
-    "tog": "Tonga (Nyasa)",
-    "ton": "Tonga (Tonga Islands)",
-    "tpi": "Tok Pisin",
-    "tsi": "Tsimshian",
-    "tsn": "Tswana",
-    "tso": "Tsonga",
-    "tuk": "Turkmen",
-    "tum": "Tumbuka",
-    "tup": "Tupi languages",
-    "tur": "Turkish",
-    "tut": "Altaic languages",
-    "tvl": "Tuvalu",
-    "twi": "Twi",
-    "tyv": "Tuvinian",
-    "udm": "Udmurt",
-    "uga": "Ugaritic",
-    "uig": "Uighur; Uyghur",
-    "ukr": "Ukrainian",
-    "umb": "Umbundu",
-    "und": "Undetermined",
-    "urd": "Urdu",
-    "uzb": "Uzbek",
-    "vai": "Vai",
-    "ven": "Venda",
-    "vie": "Vietnamese",
-    "vol": "Volapük",
-    "vot": "Votic",
-    "wak": "Wakashan languages",
-    "wal": "Wolaitta; Wolaytta",
-    "war": "Waray",
-    "was": "Washo",
-    "wen": "Sorbian languages",
-    "wln": "Walloon",
-    "wol": "Wolof",
-    "xal": "Kalmyk; Oirat",
-    "xho": "Xhosa",
-    "yao": "Yao",
-    "yap": "Yapese",
-    "yid": "Yiddish",
-    "yor": "Yoruba",
-    "ypk": "Yupik languages",
-    "zap": "Zapotec",
-    "zbl": "Blissymbols; Blissymbolics; Bliss",
-    "zen": "Zenaga",
-    "zgh": "Standard Moroccan Tamazight",
-    "zha": "Zhuang; Chuang",
-    "zho": "Chinese",
-    "znd": "Zande languages",
-    "zul": "Zulu",
-    "zun": "Zuni",
-    "zxx": "No linguistic content; Not applicable",
-    "zza": "Zaza; Dimili; Dimli; Kirdki; Kirmanjki; Zazaki",
-};
-export const MAX_PRIORITY_LANGUAGES = 12;
+/** Every code a priority list takes. Their names: ../../settings/priority-languages.ts, with the panel that shows them. */
+const priorityIsoCodes: ReadonlySet<string> = new Set(("aa aar ab abk ace ach ada ady ae af afa afh afr ain ak aka akk alb ale alg alt am amh an ang anp apa ar ara arc arg arm arn arp art arw as asm ast ath aus av ava ave awa ay aym az aze ba bad bai bak bal bam ban baq bas bat be bej bel bem ben ber bg bho bi bih bik bin bis bla bm bn bnt bo bod bos br bra bre bs btk bua bug bul bur byn ca cad cai car cat cau ce ceb cel ces ch cha chb che chg chi chk chm chn cho chp chr chu chv chy cmc cnr co cop cor cos cpe cpf cpp cr cre crh crp cs csb cu cus cv cy cym cze da dak dan dar day de del den deu dgr din div doi dra dsb dua dum dut dv dyu dz dzo ee efi egy eka el ell elx en eng enm eo epo es est et eu eus ewe ewo fa fan fao fas fat ff fi fij fil fin fiu fj fo fon fr fra fre frm fro frr frs fry ful fur fy ga gaa gay gba gd gem geo ger gez gil gl gla gle glg glv gmh gn goh gon gor got grb grc gre grn gsw gu guj gv gwi ha hai hat hau haw he heb her hi hil him hin hit hmn hmo ho hr hrv hsb ht hu hun hup hy hye hz ia iba ibo ice id ido ie ig ii iii ijo ik iku ile ilo ina inc ind ine inh io ipk ira iro is isl it ita iu ja jav jbo jpn jpr jrb jv ka kaa kab kac kal kam kan kar kas kat kau kaw kaz kbd kg kha khi khm kho ki kik kin kir kj kk kl km kmb kn ko kok kom kon kor kos kpe kr krc krl kro kru ks ku kua kum kur kut kv kw ky la lad lah lam lao lat lav lb lez lg li lim lin lit ln lo lol loz lt ltz lu lua lub lug lui lun luo lus lv mac mad mag mah mai mak mal man mao map mar mas may mdf mdr men mg mga mh mi mic min mis mk mkd mkh ml mlg mlt mn mnc mni mno moh mon mos mr mri ms msa mt mul mun mus mwl mwr my mya myn myv na nah nai nap nau nav nb nbl nd nde ndo nds ne nep new ng nia nic niu nl nld nn nno no nob nog non nor nqo nr nso nub nv nwc ny nya nym nyn nyo nzi oc oci oj oji om or ori orm os osa oss ota oto pa paa pag pal pam pan pap pau peo per phi phn pi pl pli pol pon por pra pro ps pt pus qu que raj rap rar rm rn ro roa roh rom ron ru rum run rup rus rw sa sad sag sah sai sal sam san sas sat sc scn sco sd se sel sem sg sga sgn shn si sid sin sio sit sk sl sla slk slo slv sm sma sme smi smj smn smo sms sn sna snd snk so sog som son sot spa sq sqi sr srd srn srp srr ss ssa ssw st su suk sun sus sux sv sw swa swe syc syr ta tah tai tam tat te tel tem ter tet tg tgk tgl th tha ti tib tig tir tiv tk tkl tl tlh tli tmh tn to tog ton tpi tr ts tsi tsn tso tt tuk tum tup tur tut tvl tw twi ty tyv udm ug uga uig uk ukr umb und ur urd uz uzb vai ve ven vi vie vo vol vot wa wak wal war was wel wen wln wo wol xal xh xho yao yap yi yid yo yor ypk za zap zbl zen zgh zh zha zho znd zu zul zun zxx zza").split(' '));
+const MAX_PRIORITY_LANGUAGES = 12;
 export function priorityCode(value: unknown) {
     const code = typeof value === 'string' ? value.trim().toLowerCase() : '';
     return /^[a-z]{2,3}$/.test(code) && priorityIsoCodes.has(code) && !['und', 'mul'].includes(code)
@@ -782,14 +294,14 @@ export function isLanguageless(code: unknown) {
     const base = String(code || '').toLowerCase().split(/[-_]/)[0];
     return !base || ['und', 'root', 'mul', 'mis'].includes(base) || /^q[a-t][a-z]$/.test(base);
 }
+// Word stems in over 20 languages, matched inside longer words too ("Audiokommentar", "音声解説"). A string,
+// not a regular expression literal: the build can only escape a string's characters to ASCII (scripts/client-build.mjs).
+const SECONDARY_AUDIO = new RegExp('comment|kommentar|kommentár|kommentaar|comentari|comentári|komentar|komentář|kommentti|комментар|коментар|σχόλι|yorum|تعليق|פרשנות|解説|解说|解說|评论|評論|コメンタリー|코멘터리|해설|audio[ -]?descri|audio[ -]?deskri|description[ -]audio|described[ -]video|descriptive[ -](?:audio|video|track)|visually[ -]impaired|hörfilm|syntolk|synstolk|kuvailutulk|аудиоопис|аудіоопис|sesli betimleme|音声ガイド|口述影像|音频描述|音訊描述', 'i');
 export function isSecondaryAudio(stream: AudioRole | null | undefined) {
     if (stream?.Role === 'secondary')
         return true;
     const text = `${stream?.Title || ''} | ${stream?.DisplayTitle || ''}`;
-    // Word stems in English, French, Italian, Dutch, German, Nordic, Spanish, Portuguese, Polish,
-    // Czech, Hungarian, Estonian, Finnish, Russian, Ukrainian, Greek, Turkish, Arabic, Hebrew,
-    // Japanese, Chinese and Korean, matched inside longer words too ("Audiokommentar", "音声解説").
-    return /comment|kommentar|kommentár|kommentaar|comentari|comentári|komentar|komentář|kommentti|комментар|коментар|σχόλι|yorum|تعليق|פרשנות|解説|解说|解說|评论|評論|コメンタリー|코멘터리|해설|audio[ -]?descri|audio[ -]?deskri|description[ -]audio|described[ -]video|descriptive[ -](?:audio|video|track)|visually[ -]impaired|hörfilm|syntolk|synstolk|kuvailutulk|аудиоопис|аудіоопис|sesli betimleme|音声ガイド|口述影像|音频描述|音訊描述/i.test(text)
+    return SECONDARY_AUDIO.test(text)
         || /(?:^|[^A-Za-z0-9])AD(?![A-Za-z0-9])/.test(text); // no lookbehind: Safari before 16.4 cannot parse one (upstream 0e1be05e)
 }
 export function createMediaLanguage(host: LanguageHost) {
@@ -801,48 +313,19 @@ export function createMediaLanguage(host: LanguageHost) {
             return host.translate('audio_language_no_dialogue');
         return typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'language' }).of(code) : code.toUpperCase();
     }
-    let priorityChoicesCache: PriorityChoice[] | null = null;
-    function priorityChoices() {
-        if (priorityChoicesCache)
-            return priorityChoicesCache;
-        const choices = new Map<string, PriorityChoice>();
-        // Use the bundled ISO names, including every alias name, rather than
-        // hundreds of synchronous ICU display-name lookups each time a panel opens.
-        for (const raw of priorityIsoCodes) {
-            const code = priorityCode(raw);
-            if (!code)
-                continue;
-            if (!choices.has(code))
-                choices.set(code, { code, name: code.toUpperCase(), aliases: [] });
-            choices.get(code)?.aliases.push(raw);
-        }
-        for (const [raw, name] of Object.entries(priorityIsoNames)) {
-            const code = priorityCode(raw);
-            const choice = code ? choices.get(code) : undefined;
-            if (!choice || !code)
-                continue;
-            choice.aliases.push(name);
-            // Prefer the canonical language's name over an equivalent variant:
-            // Norwegian rather than Nynorsk, Filipino rather than Tagalog.
-            if (choice.name === code.toUpperCase() || displayCode(raw).toLowerCase() === code) {
-                choice.name = code === 'zxx' ? host.translate('audio_language_no_dialogue') : (name.split(';')[0] || name).trim();
-            }
-        }
-        priorityChoicesCache = Array.from(choices.values()).sort((a, b) => a.name.localeCompare(b.name));
-        return priorityChoicesCache;
+    /** Locale → whether this browser knows it: the answer never changes, and every rating and language name on a poster asks. */
+    const knownLocales = new Map<string, boolean>();
+    function isKnownLocale(locale: string): boolean {
+        let known = knownLocales.get(locale);
+        if (known !== undefined) return known;
+        try { known = Intl.NumberFormat.supportedLocalesOf(locale).length > 0; } catch { known = false; /* Not a locale at all. */ }
+        if (knownLocales.size >= 32) knownLocales.clear(); // A page asks about a handful.
+        knownLocales.set(locale, known);
+        return known;
     }
-    function uiLocale(): string | undefined {
-        for (const candidate of host.localeCandidates()) {
-            if (typeof candidate !== 'string' || !candidate)
-                continue;
-            try {
-                if (Intl.NumberFormat.supportedLocalesOf(candidate).length)
-                    return candidate;
-            }
-            catch { /* Try the next source. */ }
-        }
-        return undefined;
-    }
+    const uiLocale = (candidates = host.localeCandidates()) => candidates.find((candidate): candidate is string => typeof candidate === 'string' && !!candidate && isKnownLocale(candidate));
+    /** The language of dates, times and numbers: Jellyfin's display settings have one of their own for them. */
+    const dateLocale = () => uiLocale([host.dateLanguage?.(), ...host.localeCandidates()]);
     const numberFormats = new Map<string, {
         decimal: string;
         digits: string[];
@@ -878,9 +361,8 @@ export function createMediaLanguage(host: LanguageHost) {
         return name;
     }
     return {
-        isSecondaryAudio,
-        isLanguageless,
-        uiLocale,
+        isSecondaryAudio, isLanguageless,
+        uiLocale: () => uiLocale(), dateLocale,
         formatNumberText,
         localName,
         parseLanguageTag,
@@ -893,7 +375,7 @@ export function createMediaLanguage(host: LanguageHost) {
         priorityCode,
         priorityList,
         priorityPolicy: (settings = host.settings(), plugin = host.config()) => priorityPolicy(settings, plugin),
-        priorityChoices,
+        priorityIsoCodes,
         MAX_PRIORITY_LANGUAGES,
         baseLanguageFlags,
         specialFlags

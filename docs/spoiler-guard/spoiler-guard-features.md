@@ -28,7 +28,7 @@ Protect a series to cover its unwatched episodes and eligible later seasons.
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="Enabling Spoiler Guard and viewing protected episodes">
     <source src="../series-toggle.mp4" type="video/mp4">
   </video>
-  <figcaption>With <strong>Strict refresh mode (full page reload after toggle)</strong> enabled, the toggle reloads the page before you browse protected episodes.</figcaption>
+  <figcaption>The toggle, and then the protected episodes. The page no longer loads again after the toggle, as it does in this recording.</figcaption>
 </figure>
 
 | Setting | Default | What it does |
@@ -57,9 +57,13 @@ Server admins can turn off **Keep movie posters visible** to protect movie poste
 
     Movie Primary/poster and Thumb images remain visible by default. Turning off **Keep movie posters visible** applies image replacement to them. Chapter thumbnails, screenshots, and optionally backdrops follow their own protection rules.
 
+!!! note "Several versions or files of one title"
+
+    A guard covers every version of a movie (1080p, 4K, an extended cut), whichever version's page you turn it on or off from, and also on the Seerr pages that show the movie. It stays when one version is deleted, and lists and counts show the movie once. A movie counts as watched once you have watched any version. A guard also covers every file of a movie or episode split into parts. Playing a split title lifts the protection from all of its files.
+
 ### Per collection
 
-Protect a collection to cover its linked movies according to each movie's played state. The collection's own name, art, and description stay visible.
+Protect a collection to cover its movies according to each movie's played state. It makes no difference whether the collection links to them or is a folder in a library that holds them. The collection's own name, art, and description stay visible.
 
 ![Collection and member posters before protection](collection-before.webp)
 
@@ -88,7 +92,8 @@ You can register protection before a title arrives, even if another user request
 
 1. Open a movie or TV title's **More Info** modal in the [Seerr integration](../seerr/seerr-features.md).
 2. Click **Enable Spoiler Guard**. The button changes to **Spoiler Guard (pending)**. The toast says **Spoiler Guard will engage when this title arrives in your library.**
-3. To remove pending or matching direct protection, reopen the modal and click the enabled button again. The usual disable confirmation applies.
+3. When the title arrives, it is protected from the moment it appears in the library. Until Jellyfin has found out which title a new show or movie is, it could be the one you wait for, so you see it protected too; that ends as soon as Jellyfin knows it is another one.
+4. To remove pending or matching direct protection, reopen the modal and click the enabled button again. The usual disable confirmation applies.
 
 ![Spoiler Guard pre-armed for a non-library Seerr title, with the pending button and confirmation toast](pending.webp)
 
@@ -124,7 +129,7 @@ Manual pre-arming works independently of automatic enablement and its type/libra
 
 !!! warning "If the update fails"
 
-    A failed modal update shows **Couldn't update Spoiler Guard for this title. See console.** Reload and check the state before relying on protection.
+    A failed modal update shows **Couldn't update Spoiler Guard for this title. See console.** Try again, and check that the button says **Spoiler Guard: On** before relying on protection.
 
 ## What Spoiler Guard protects
 
@@ -144,24 +149,26 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
 | Season images | Season 0 (specials) and Season 1 stay visible. Later seasons use replacement until any episode in that season is played. |
 | Movie images | Unplayed, guarded movies follow image policy. Posters and thumbnails stay visible by default. |
 | Descriptions | Nonempty descriptions become your configured placeholder, initially `Spoiler Guard activated`. Series descriptions have a separate control. |
-| Episode and season titles | Numbered protected episodes become `Season X, Episode Y`; eligible numbered seasons become `Season N`. |
+| Episode and season titles | Numbered protected episodes become `Season X, Episode Y`; eligible numbered seasons become `Season N`, also where an episode names its season. One without those numbers (a daily show, an unsorted special) shows the Spoiler Guard placeholder instead. Further files of a split episode become `Part N`. |
 | Story tags and JE overlays | Story tags, genre, language, quality, logo and custom overlays follow **Hide tags**. Score overlays follow **Hide ratings**. |
 | Chapters | Protected names become `Chapter N`, keeping timestamps. Thumbnail images have separate rules. |
 | Trickplay previews | Protected preview sheets use image replacement while [**Hide trickplay seek previews**](spoiler-guard-settings.md#image-replacement-mode) is on. Saved progress can reveal whole sheets. You can opt out with [**Seek previews**](spoiler-guard-settings.md#per-user-overrides). |
 | Taglines, ratings, air date | Removes taglines, community/critic scores, and premiere dates. |
 | Cast | Hides guest stars or the entire cast, depending on your settings. |
-| Search hints | Protected episode hints use generic titles or the placeholder. |
+| Search hints | Protected episode and season hints use generic titles or the placeholder. |
+| Downloads | A protected episode downloads under a neutral file name, such as `Show S02E03.mkv`. The file itself is unchanged. |
 | JE Reviews panel | Hides reviews on guarded series, their season/episode pages, and guarded movies, including movies guarded through a collection. |
 | More Info and Seerr cards | Follow the same settings for protected titles, on every page that shows them. See below. |
 | Release date chips | Follow **Hide air date**. |
-| Calendar, Downloads and Active Streams | Episode titles follow **Replace episode titles**, until you play the episode. Calendar dates stay. |
+| Calendar, Downloads, Active Streams and Leaving Soon | Episode titles follow **Replace episode titles**, until you play the episode. Calendar dates stay. |
+| Hidden Content list | Episodes you removed from Continue Watching or Next Up are listed by a generic title until you play them. |
 | Requests page | Dates follow **Hide air date**. |
 | MDBList ratings row | Follows **Hide ratings**. |
 | Metadata editor | Shows the same hidden fields as every other page, so a protected title's ratings, tagline or tags look empty there and its description shows the Spoiler Guard placeholder. Saving keeps the stored value of every field you left as shown and saves the ones you change. Cast members and tags you couldn't see are kept, and a renamed cast member keeps their character name. This also holds if you opened the editor before watching the title and save it afterwards. Because of that, while a title is protected you can't clear a hidden field, remove a cast member or tag you couldn't see, or set a field to exactly what Spoiler Guard shows in its place (such as "Season 2, Episode 3") from the editor. Once you have watched it, the editor shows the real values and saves your changes as usual, unless one save removes or changes every value Spoiler Guard hides on unwatched titles that would show you had the real ones, which looks the same as an editor that was opened before watching. With advanced mode on, the fields an episode category is set to show (by default the next episode's title) don't count, and a character name cleared on an episode whose title is shown is put back. If a person has two credits of the same kind, both look the same in the editor, and deleting one removes the later credit. If Spoiler Guard, or one of its hide settings, is turned off for the title or the server while the editor is open, the blank fields are saved as blank, so reopen the editor first. If the check can't run, the save is refused rather than risk overwriting. To see and edit everything freely, turn Spoiler Guard off for the title first. |
 
 ??? note "Item eligibility and extra metadata"
 
-    Advanced mode can reveal the next episode's Primary/Thumb image. Those image types are also exempt by default for movies. Missing numbering can prevent episode or season title replacement.
+    Advanced mode can reveal the next episode's Primary/Thumb image. Those image types are also exempt by default for movies. An episode or season without its numbers is named by the placeholder text instead.
 
     **Hide tags** empties story tags and controls JE genre, language, logo, custom and stream-derived quality overlays. **Hide ratings** separately controls community/critic score overlays.
 
@@ -171,7 +178,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
 
     Played state does not exempt reviews.
 
-    More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with **Entire cast**. Trailers and character names go with title protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with **Hide air date** on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode. Episode stills are hidden unless **Keep episode thumbnails visible** is on.
+    More Info and Seerr cards apply your settings to the data Seerr and TMDB send, which Jellyfin's own filters never see. A title counts as protected on the same terms as above, and also while it is pending. An answer that can't be checked is not shown: the request fails instead. The description becomes your placeholder, and these follow their own settings: taglines, keywords, ratings, air dates (the year stays), and the cast, including a series' creators with **Entire cast**. Trailers and character names go with title protection, including the part a person played, which a person's "More with" section otherwise shows under each title. Top Rated and Most votes still sort protected titles by their hidden score and vote count. Later seasons lose their names, descriptions, and posters until you start them, as they do in your library, along with their dates, though the year stays. A season counts as started when your library holds its TMDB or TVDB ID, so one with neither stays hidden. Jellyfin usually stores a TVDB ID for episodes, not a TMDB one, so with **Hide air date** on, the series and season release chips stay hidden even for episodes you've played. An episode's own chip uses your library's date, so it appears once you've played that episode. Episode stills are hidden unless **Keep episode thumbnails visible** is on.
 
     Metadata scope varies by item type:
 
@@ -182,7 +189,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
     | Later season | Applicable fields are protected until any episode in that season is played. |
     | Unplayed episode | Protected when its parent series is guarded. Played episodes are exempt from normal item stripping. |
     | Unplayed movie | Protected by a direct entry or guarded collection membership. Movie title remains visible. |
-    | Extra carrying a guarded `SeriesId` | Can receive applicable stripping without an extra-specific played exemption. |
+    | Trailer, deleted scene or other extra | An extra of a series or season is protected while the series is guarded; one of a movie or episode until you play that title. With **Replace episode titles** it is listed by its kind, such as "Deleted Scene". Theme songs and theme videos are left alone. |
     | Collection | Its own metadata passes through; the toggle covers member movies. |
 
     **Hide episode descriptions** also controls eligible movie, later-season, and extra descriptions. Title replacement can additionally clear paths, links, stream/attachment text, surviving character roles, and chapter image-path metadata. These effects can persist even when you opt out of cast or chapter-name hiding; see [Auxiliary metadata](spoiler-guard-settings.md#auxiliary-metadata).
@@ -225,49 +232,38 @@ Protected images can use parent artwork or blur, depending on the server admin's
 
     Eligible protected images on supported responses are replaced on the server before delivery. **Blur images** uses Gaussian blur.
 
-    In stock-card mode, missing parent artwork or a direct movie entry falls back to blur. A direct movie entry uses this fallback even when a guarded collection also covers the movie. Recognized processing failures use dark fallback images.
+    In stock-card mode, missing parent artwork or a direct movie entry falls back to blur. A direct movie entry uses this fallback even when a guarded collection also covers the movie. Recognized processing failures, an image file that reads as empty or missing, and an image another plugin answers with a redirect use dark fallback images.
 
     Unsupported response shapes, unresolved identity, and configured exemptions can still return originals.
 
 ## After toggling — what happens on your screen
 
-Toggling protection on a detail page refreshes matching item images. Descriptions, titles, and ratings already on the page normally update when you next navigate.
-
-**How to use:** Navigate or reload to see updated text. Server admins can turn on **Strict refresh mode** to reload the page automatically.
-
-<figure class="je-video">
-  <video autoplay loop muted playsinline controls preload="metadata" aria-label="Artwork changes immediately while metadata refreshes after navigation">
-    <source src="../refresh-flow.mp4" type="video/mp4">
-  </video>
-  <figcaption>With <strong>Strict refresh mode (full page reload after toggle)</strong> off, images update after the toggle; descriptions and titles update after navigation.</figcaption>
-</figure>
+Toggling protection draws an open detail page of that title again, without loading the page: images, descriptions, titles, and ratings follow as soon as the change is saved. Pages open on your other devices follow too.
 
 ??? info "How it works"
 
-    A detail-page toggle refreshes matching Jellyfin item-image URLs in image sources, source sets, and inline backgrounds. It also invalidates JE tag data and can remove an existing Reviews panel. It does not refresh every image or trickplay URL.
+    A toggle asks for the matching Jellyfin item images again, in image sources, source sets, and inline backgrounds, and has the open detail page drawn again. It also invalidates JE tag data. It does not refresh every image or trickplay URL.
 
-    **Strict refresh mode (full page reload after toggle)** schedules a reload after 600 ms. Fetching and showing the updated content take further time.
-
-    Seerr-modal toggles and personal preference saves do not invoke this detail-page refresh/reload path. Navigate or reload to see their effects on existing content.
+    A toggle in the Seerr dialog, a personal preference and a change of the administrator's Spoiler Guard settings take the same path.
 
 ## When you mark an episode watched
 
 Played episodes regain their images in the injected JE web interface. Marking them unplayed makes them eligible for protection again.
 
-**How to use:** Mark the episode played or unplayed. Images update automatically; navigate or reload to update titles, descriptions, and ratings already on the page. Other clients need fresh metadata and image requests to show the change.
+**How to use:** Mark the episode played or unplayed, or watch it to its end. Images, titles, descriptions, and ratings on the open detail page follow by themselves, also when you mark it on another device. With Jellyfin open in several tabs of one browser, only one of them hears of that; the others follow when you open the page again. Other clients need fresh metadata and image requests to show the change.
 
 <figure class="je-video">
-  <video autoplay loop muted playsinline controls preload="metadata" aria-label="Marking an episode played reveals its image, and marking it unplayed restores blur; page reloads update the metadata">
+  <video autoplay loop muted playsinline controls preload="metadata" aria-label="Marking an episode played reveals its image, and marking it unplayed restores blur">
     <source src="../watched-flow.mp4" type="video/mp4">
   </video>
-  <figcaption>Images change after each played-state update; reloading reveals or protects the episode title and description.</figcaption>
+  <figcaption>Images change after each played-state update. The episode title and description follow too; this recording is from before they did so by themselves.</figcaption>
 </figure>
 
 ??? info "How it works"
 
-    Successful supported mark-played or mark-unplayed requests schedule an image refresh after about 200 ms. Fetching and showing the updated content add time.
+    Successful supported mark-played or mark-unplayed requests schedule an image refresh after about 200 ms, and an open detail page that names the title is drawn again. A page you left is drawn again when you go back to it. Fetching and showing the updated content add time.
 
-    The hook recognizes POST/DELETE requests to `/Users/<id>/PlayedItems/<id>` and `/UserPlayedItems/<id>`. It skips the refresh if loaded Spoiler Guard state is empty and always uses an image refresh, even with strict refresh enabled.
+    The hook recognizes POST/DELETE requests to `/Users/<id>/PlayedItems/<id>` and `/UserPlayedItems/<id>`. A title watched to its end, or marked on another device, is heard of through Jellyfin's own `UserDataChanged` message. When no such message follows the player's own report that it stopped (`Sessions/Playing/Stopped`) within 1.5 seconds, for example behind a proxy without WebSocket, the page of that title is drawn again anyway. Nothing is drawn again if loaded Spoiler Guard state is empty.
 
 ## Auto-enable options (optional, admin-controlled)
 
@@ -279,9 +275,9 @@ Every option and default is in [Spoiler Guard settings → Auto-enable options](
 
 ??? note "Scope and existing titles"
 
-    The **TV shows** and **Movies** scope applies to automatic modes, although first play only supports shows. Library scope applies to first play, library add, and apply-existing; it does not restrict Seerr pending intent or its promotion. Automatic writes can fail, so check refreshed state when needed. An already-loaded web session may need reload to see additions.
+    The **TV shows** and **Movies** scope applies to automatic modes, although first play only supports shows. Library scope applies to first play, library add, and apply-existing; it does not restrict Seerr pending intent or its promotion. Automatic writes can fail, so check refreshed state when needed. Open web pages take additions over by themselves.
 
-    For library additions, batch processing starts about ten seconds after the first addition.
+    A new title is protected from the moment it appears in the library. Its entry in each user's list follows about ten seconds after the first addition of a batch.
 
     Rescans do not arm existing titles. An admin can use **Apply to existing titles now…** or **Spoiler Guard: apply to existing titles** under scheduled tasks. See [automatic settings and existing-title protection](spoiler-guard-settings.md#auto-enable-options) for eligibility, saved scope, skips, preview, and cancellation.
 
@@ -301,7 +297,7 @@ Turning protection off normally asks you to confirm, helping you avoid an accide
 
 ??? note "Confirmation and refresh details"
 
-    Matching images refresh after a detail-toggle confirmation. Text already on the page updates on navigation unless **Strict refresh mode (full page reload after toggle)** is enabled. Collection inheritance can still protect a movie after its direct entry is removed.
+    Matching images and the text of an open detail page follow after the confirmation. Collection inheritance can still protect a movie after its direct entry is removed.
 
     The 15-minute snooze expires and applies to your account in that browser. It is stored separately for each user in browser local storage. If the Jellyfin dialog is unavailable, a native confirmation appears without the snooze checkbox.
 
@@ -315,7 +311,7 @@ You can reveal selected information for your account without changing anyone els
 2. Select **Spoiler Guard**.
 3. Under **Show me this even with Spoiler Guard on**, uncheck a category to reveal that information. Checked boxes inherit admin protection. Rows appear only for categories the admin enabled.
 
-The [per-user settings table](spoiler-guard-settings.md#per-user-overrides) covers every category and its default. Changes save immediately; navigate or reload to update existing page content.
+The [per-user settings table](spoiler-guard-settings.md#per-user-overrides) covers every category and its default. Changes save immediately, and open web pages follow.
 
 ??? note "Override limits"
 
@@ -351,11 +347,11 @@ Native apps and external players can benefit from server protection when they us
 
 ??? info "Supported responses and client limits"
 
-    The server filters supported image and item-metadata responses. It covers common item lists/details, episode and season lists, Next Up, upcoming/resume/latest items, search hints, suggestions/similar items, playlists, movie recommendations, Home Screen Sections rows, the session list (`GET /Sessions`: what each device is playing or viewing), the extra files of a multi-part episode, image information, playback information, item images, and trickplay images on recognized routes and response shapes.
+    The server filters supported image and item-metadata responses. It covers common item lists/details, episode and season lists, Next Up, upcoming/resume/latest items, search hints, suggestions/similar items, playlists, movie recommendations, Home Screen Sections rows, the session list (`GET /Sessions`: what each device is playing or viewing), the dashboard's activity list (the titles in who plays what), the extra files of a multi-part episode, trailers and special features, image information, playback information, item images, and trickplay images on recognized routes and response shapes.
 
     JE's toggle buttons, preferences, confirmation, automatic page-image refresh, and Reviews-panel suppression require the injected web interface. That interface suppresses its Reviews panel according to your preferences. Other clients using JE's Reviews API need their own suppression behavior: the API does not filter reviews according to the viewer's Spoiler Guard state.
 
-    Jellyfin also pushes the session list over its web socket (`Sessions` messages), which a plugin cannot filter: a client that shows what another device is playing from those messages, such as jellyfin-web's remote-control bar and the dashboard's device list, can show the real title and description of a protected episode playing there.
+    The session list Jellyfin pushes over its web socket (`Sessions` messages: jellyfin-web's remote-control bar and the dashboard's device list) is filtered like `GET /Sessions`.
 
     Spoiler Guard does not rewrite metadata embedded in media files or information obtained outside supported APIs. Raw-path consumers can be affected by metadata stripping. Client caching and unsupported responses can change what you see. This page does not establish a versioned test matrix for individual apps.
 
@@ -365,13 +361,13 @@ Series titles/images, collection metadata/art, and Season 0/1 season metadata/ar
 
 ??? note "Other visible information"
 
-    Ordinary item responses retain episode numbering, runtime, production year, counts, genres, and official age ratings. JE overlays can hide genres separately and retain the series age classification. Logo and Banner image types are outside image replacement. A missing season or episode number can leave an ordinary episode title unchanged; search hints have separate fallback logic, and description hiding can replace their names even with title replacement off.
+    Ordinary item responses retain episode numbering, runtime, production year, counts, genres, and official age ratings. JE overlays can hide genres separately and retain the series age classification. Logo and Banner image types are outside image replacement. An episode without a season or episode number is named by the placeholder text; search hints have separate fallback logic, and description hiding can replace their names even with title replacement off.
 
 ## Per-user isolation
 
 Your stored lists and preferences belong to your account. Spoiler Guard changes what you see; it is not an access-control boundary against someone deliberately seeking original content.
 
-**How to use:** Fetch fresh authenticated metadata after changing protection. Native clients need fresh metadata to receive changed image tags; another browser's loaded JE state stays cached until reload or user switch.
+**How to use:** Fetch fresh authenticated metadata after changing protection. Native clients need fresh metadata to receive changed image tags; other browsers with JE open follow by themselves.
 
 ??? info "How the server identifies your account"
 
@@ -385,7 +381,7 @@ Your stored lists and preferences belong to your account. Spoiler Guard changes 
     4. Session-validated browser cookie.
     5. Session users matching the request IP.
 
-    No candidates means no per-user protection. Ambiguous metadata identity passes through. For ambiguous images, the filter chooses the first candidate whose scope covers the item, then applies that user's played/progress state and exemptions. A **Seek previews** opt-out applies only when every candidate whose scope covers the item made it. Ambiguity does not guarantee replacement. Identity markers select presentation policy and are not credentials.
+    No candidates means no per-user protection. Ambiguous metadata identity passes through. For ambiguous images, the filter covers what any of the candidates guards. When several of them guard the item, the one who has seen the least of it decides: the picture stays covered until each of them has watched that far. Those who unchecked **Season posters** or **Seek previews** do not count for that kind of picture, so it is covered exactly when one of the candidates would see it covered. Ambiguity does not guarantee replacement. Identity markers select presentation policy and are not credentials.
 
 ## Troubleshooting
 
@@ -399,7 +395,7 @@ If protection does not look right, start with the checks that match what you see
 
 ### Images or text still look unchanged
 
-1. Reload item metadata and check the dotted icon's tooltip. Text already on the page normally waits for navigation after a detail toggle.
+1. Check the dotted icon's tooltip. In a native client, load the item's metadata again.
 2. Check played-state exemptions, **Keep movie posters visible**, artwork policy, seek-preview settings, advanced reveals, and collection inheritance.
 3. If old images remain in a native client, use its image-cache clearing function. In a browser, try a reload or ++ctrl+f5++ for a stale cache.
 
@@ -419,7 +415,7 @@ If protection does not look right, start with the checks that match what you see
 
 ### Preferences cannot be saved, or reviews disappear broadly
 
-Check server logs and [recorded health events](spoiler-guard-settings.md#health-spoiler-state-corruption-recovery). Repair or reconfigure the store if needed, then reload the web session.
+Check server logs and [recorded health events](spoiler-guard-settings.md#health-spoiler-state-corruption-recovery). Repair or reconfigure the store if needed. Open web pages ask for it again by themselves, at the latest after five minutes.
 
 ??? info "What happens when state loading fails"
 

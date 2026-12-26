@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Querying;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 {
     public class AutoSeasonRequestService
@@ -26,10 +27,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // In-memory cache of recently requested seasons to avoid duplicates (keyed by tmdbId_seasonNumber, global across all users)
         private readonly Dictionary<string, DateTime> _requestedSeasons = new();
         private readonly object _requestCacheLock = new();
-        private readonly Dictionary<string, (string JellyseerrUserId, DateTime CachedAt)> _jellyseerrUserIdCache = new();
-        private readonly object _userIdCacheLock = new();
-        private readonly Dictionary<string, (string Content, DateTime CachedAt)> _seriesDetailsCache = new();
-        private readonly object _seriesDetailsCacheLock = new();
+        private readonly AutoRequestSender _sender;
+        // Series details from Seerr, to count a season's episodes without asking again for every episode played:
+        // the expired ones leave on the next read or write, and past the budget the oldest do.
+        private const long MaxSeriesDetailsBytes = 8L * 1024 * 1024;
+        private readonly Shared.Seerr.SeerrResponseCache _seriesDetails = new(MaxSeriesDetailsBytes);
         private readonly ConcurrentDictionary<string, Task<string?>> _seriesDetailsInFlight = new();
 
         public AutoSeasonRequestService(
@@ -46,32 +48,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _userDataManager = userDataManager;
             _libraryManager = libraryManager;
             _parentalFilter = parentalFilter;
-        }
-
-        private static string[] GetConfiguredUrls(string? urls)
-        {
-            return (urls ?? string.Empty)
-                .Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(url => url.Trim().TrimEnd('/'))
-                .Where(url => !string.IsNullOrWhiteSpace(url))
-                .ToArray();
-        }
-
-        private static string NormalizeUserId(string userId)
-        {
-            return userId.Replace("-", string.Empty).ToLowerInvariant();
-        }
-
-        private static TimeSpan GetJellyseerrUserIdCacheTtl()
-        {
-            var minutes = JellyfinEnhanced.Instance?.Configuration?.JellyseerrUserIdCacheTtlMinutes ?? 30;
-            return TimeSpan.FromMinutes(Math.Max(1, minutes));
-        }
-
-        private static TimeSpan GetSeriesDetailsCacheTtl()
-        {
-            var minutes = JellyfinEnhanced.Instance?.Configuration?.JellyseerrResponseCacheTtlMinutes ?? 10;
-            return TimeSpan.FromMinutes(Math.Max(1, minutes));
+            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Season-Request]");
         }
 
         private async Task<string?> GetSeriesDetailsJsonAsync(string tmdbId)
@@ -82,57 +59,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 return null;
             }
 
-            var cacheKey = tmdbId;
-            var cacheTtl = GetSeriesDetailsCacheTtl();
+            var cacheKey = $"{Shared.Seerr.SeerrCaches.SourceOf(config.JellyseerrUrls, config.JellyseerrApiKey)}:{tmdbId}";
             var cacheEnabled = !config.JellyseerrDisableCache;
 
-            if (cacheEnabled)
+            if (cacheEnabled && _seriesDetails.TryGet(cacheKey, Shared.Seerr.SeerrCaches.GetResponseCacheTtl, out var cached))
             {
-                lock (_seriesDetailsCacheLock)
-                {
-                    if (_seriesDetailsCache.TryGetValue(cacheKey, out var cached) &&
-                        DateTime.UtcNow - cached.CachedAt < cacheTtl)
-                    {
-                        return cached.Content;
-                    }
-                }
-            }
-
-            async Task<string?> FetchAsync()
-            {
-                var urls = GetConfiguredUrls(config.JellyseerrUrls);
-                var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-                foreach (var url in urls)
-                {
-                    try
-                    {
-                        var requestUrl = $"{url}/api/v1/tv/{tmdbId}";
-                        using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                            HttpMethod.Get, requestUrl, config.JellyseerrApiKey);
-                        using var response = await httpClient.SendAsync(request);
-                        var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUrl);
-                        if (error != null)
-                        {
-                            _logger.Debug($"[Auto-Season-Request] Series details fetch for TMDB {tmdbId} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
-                            continue;
-                        }
-
-                        return content;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.Debug($"[Auto-Season-Request] Error checking Jellyseerr at {url}: {ex.Message}");
-                    }
-                }
-
-                return null;
+                return cached;
             }
 
             string? content;
             if (cacheEnabled)
             {
-                var task = _seriesDetailsInFlight.GetOrAdd(cacheKey, _ => FetchAsync());
+                var task = _seriesDetailsInFlight.GetOrAdd(cacheKey, _ => FetchSeriesDetailsAsync(config, tmdbId));
                 try
                 {
                     content = await task;
@@ -144,18 +82,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
                 if (!string.IsNullOrEmpty(content))
                 {
-                    lock (_seriesDetailsCacheLock)
-                    {
-                        _seriesDetailsCache[cacheKey] = (content, DateTime.UtcNow);
-                    }
+                    _seriesDetails.Set(cacheKey, content, Shared.Seerr.SeerrCaches.GetResponseCacheTtl);
                 }
             }
             else
             {
-                content = await FetchAsync();
+                content = await FetchSeriesDetailsAsync(config, tmdbId);
             }
 
             return content;
+        }
+
+        // The details of a show as Seerr gives them now, from the first address that has them. None when none does.
+        private async Task<string?> FetchSeriesDetailsAsync(Configuration.PluginConfiguration config, string tmdbId)
+        {
+            var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
+            var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+
+            foreach (var url in urls)
+            {
+                try
+                {
+                    var requestUrl = $"{url}/api/v1/tv/{tmdbId}";
+                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
+                        HttpMethod.Get, requestUrl, config.JellyseerrApiKey);
+                    using var response = await httpClient.SendAsync(request);
+                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(response, requestUrl, "id");
+                    if (error != null)
+                    {
+                        _logger.Debug($"[Auto-Season-Request] Series details fetch for TMDB {tmdbId} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
+                        continue;
+                    }
+
+                    return content;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"[Auto-Season-Request] Error checking Jellyseerr at {url}: {ex.Message}");
+                }
+            }
+
+            return null;
         }
 
         // Checks a completed episode to determine if next season should be requested.
@@ -174,6 +141,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 return;
             }
 
+            if (Shared.Seerr.SeerrUserLookup.IsJellyseerrImportBlocked(user.Id.ToString("N"), config))
+            {
+                _logger.Debug($"[Auto-Season-Request] {user.Username} is a blocked user; nothing is looked up or requested");
+                return;
+            }
+
             // Get the series this episode belongs to
             var episode = episodeItem as Episode;
             if (episode == null || episode.Series == null || !episode.ParentIndexNumber.HasValue || !episode.IndexNumber.HasValue)
@@ -184,6 +157,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             var series = episode.Series;
             var seasonNumber = episode.ParentIndexNumber.Value;
             var episodeNumber = episode.IndexNumber.Value;
+            // The specials are no season that another one follows.
+            if (seasonNumber <= 0) return;
 
             _logger.Info($"[Auto-Season-Request] Checking '{series.Name}' S{seasonNumber}E{episodeNumber}");
 
@@ -232,7 +207,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     AncestorIds = new[] { series.Id },
                     IncludeItemTypes = new[] { BaseItemKind.Episode },
                     Recursive = true,
-                    OrderBy = new[] { (ItemSortBy.ParentIndexNumber, JSortOrder.Ascending), (ItemSortBy.IndexNumber, JSortOrder.Ascending) }
+                    OrderBy = new[] { (ItemSortBy.ParentIndexNumber, JSortOrder.Ascending), (ItemSortBy.IndexNumber, JSortOrder.Ascending) },
+                    DtoOptions = LibraryReads.WithProviderIds,
                 };
 
                 allEpisodes = _libraryManager.GetItemsResult(episodesQuery).Items
@@ -263,9 +239,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             {
                 // Check that all episodes before the current one are marked as watched
                 var episodesBeforeCurrent = allEpisodes.Where(e => e.IndexNumber.HasValue && e.IndexNumber.Value < currentEpisodeNumber).ToList();
+                var states = _userDataManager.WatchStates(user, episodesBeforeCurrent);
                 var unwatchedBeforeCurrent = episodesBeforeCurrent.Where(e =>
                 {
-                    var userData = _userDataManager.GetUserData(user, e);
+                    var userData = states.GetValueOrDefault(e.Id);
                     return userData == null || !userData.Played;
                 }).ToList();
 
@@ -287,20 +264,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // Threshold met - prepare to request next season
-            var nextSeasonNumber = currentSeasonNumber + 1;
-
             // The watcher's parental limit refuses this request as it refuses their manual one (fails closed).
             if (int.TryParse(tmdbId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seriesTmdbId)
                 && await _parentalFilter.IsBlockedAsync("tv", seriesTmdbId, user.Id.ToString("N")).ConfigureAwait(false))
             {
-                _logger.Info($"[Auto-Season-Request] Not requesting '{series.Name}' S{nextSeasonNumber} for {user.Username}: outside their parental limit");
+                _logger.Info($"[Auto-Season-Request] Not requesting what follows '{series.Name}' S{currentSeasonNumber} for {user.Username}: outside their parental limit");
                 return;
             }
 
             // Check in-memory cache first (fast path to avoid redundant API calls)
             // Uses a sentinel pattern: write the entry before async work so concurrent
             // callers see it immediately, then remove on failure to allow retries.
-            var cacheKey = $"{tmdbId}_S{nextSeasonNumber}";
+            var cacheKey = $"{tmdbId}_after_S{currentSeasonNumber}";
             lock (_requestCacheLock)
             {
                 // Clean up expired entries
@@ -310,7 +285,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
                 if (_requestedSeasons.ContainsKey(cacheKey))
                 {
-                    _logger.Debug($"[Auto-Season-Request] Already requested S{nextSeasonNumber} for TMDB {tmdbId} (cached)");
+                    _logger.Debug($"[Auto-Season-Request] Already requested what follows S{currentSeasonNumber} for TMDB {tmdbId} (cached)");
                     return;
                 }
 
@@ -318,12 +293,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _requestedSeasons[cacheKey] = DateTime.Now;
             }
 
-            // Get episode count for next season to verify it has started
-            var nextSeasonEpisodeCount = await GetTotalEpisodesInSeasonFromTmdb(tmdbId, nextSeasonNumber);
+            // The next season there is: seasons can carry years, and a year can be left out.
+            var (nextSeasonNumber, nextSeasonEpisodeCount) = await GetNextSeasonFromTmdb(tmdbId, currentSeasonNumber);
 
-            if (nextSeasonEpisodeCount == null || nextSeasonEpisodeCount <= 0)
+            if (nextSeasonEpisodeCount <= 0)
             {
-                _logger.Info($"[Auto-Season-Request] Season {nextSeasonNumber} has not started yet (0 episodes) - not requesting");
+                _logger.Info($"[Auto-Season-Request] No season after {currentSeasonNumber} has started yet - not requesting");
                 // drop the sentinel so the next check actually
                 // re-evaluates instead of being stuck for an hour even after
                 // TMDB updates with the new season's data.
@@ -347,9 +322,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 return;
             }
 
-            if (jellyseerrStatus.IsAvailable)
+            if (jellyseerrStatus.IsKnown)
             {
-                _logger.Debug($"[Auto-Season-Request] Season {nextSeasonNumber} already available on Jellyfin for '{series.Name}'");
+                _logger.Debug($"[Auto-Season-Request] Seerr already has season {nextSeasonNumber} of '{series.Name}' (pending, processing, available or blocklisted)");
                 return;
             }
 
@@ -360,20 +335,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // Season exists, not available, not requested - proceed with request
-            var success = await RequestNextSeason(tmdbId, nextSeasonNumber, user.Id.ToString());
+            var result = await RequestNextSeason(tmdbId, nextSeasonNumber, user.Id.ToString());
 
-            if (success)
+            if (result == AutoRequestResult.Requested)
             {
                 _logger.Info($"[Auto-Season-Request] ✓ Requested '{series.Name}' S{nextSeasonNumber} (TMDB: {tmdbId}) for {user.Username}");
             }
+            else if (result == AutoRequestResult.NothingToRequest)
+            {
+                _logger.Info($"[Auto-Season-Request] Seerr had nothing to request for '{series.Name}' S{nextSeasonNumber} (TMDB: {tmdbId}); it is already there or requested");
+            }
             else
             {
-                // Remove sentinel so a future attempt can retry
+                // Remove sentinel so a future attempt can retry: it reads the season's status in Seerr first
                 lock (_requestCacheLock)
                 {
                     _requestedSeasons.Remove(cacheKey);
                 }
-                _logger.Warning($"[Auto-Season-Request] ✗ Failed to request '{series.Name}' S{nextSeasonNumber} for {user.Username}");
+                _logger.Warning(result == AutoRequestResult.Unknown
+                    ? $"[Auto-Season-Request] Seerr gave no clear answer to the request for '{series.Name}' S{nextSeasonNumber} for {user.Username}; it may have been made"
+                    : $"[Auto-Season-Request] ✗ Failed to request '{series.Name}' S{nextSeasonNumber} for {user.Username}");
             }
         }
 
@@ -431,10 +412,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             return null;
         }
 
+        // The first season after this one and its episodes; none of them when there is no such season, or nobody can say.
+        private async Task<(int Number, int Episodes)> GetNextSeasonFromTmdb(string tmdbId, int seasonNumber)
+        {
+            try
+            {
+                var content = await GetSeriesDetailsJsonAsync(tmdbId);
+                if (string.IsNullOrEmpty(content)) return default;
+                using var doc = JsonDocument.Parse(content);
+                return !doc.RootElement.TryGetProperty("seasons", out var seasons) ? default : seasons.EnumerateArray()
+                    .Where(season => season.TryGetProperty("seasonNumber", out var number) && number.GetInt32() > seasonNumber)
+                    .Select(season => (Number: season.GetProperty("seasonNumber").GetInt32(), Episodes: season.TryGetProperty("episodeCount", out var count) ? count.GetInt32() : 0))
+                    .OrderBy(season => season.Number).FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"[Auto-Season-Request] Error reading the seasons of TMDB {tmdbId}: {ex.Message}");
+                return default;
+            }
+        }
+
         // Jellyseerr season status
         private class SeasonStatus
         {
-            public bool IsAvailable { get; set; }
+            public bool IsKnown { get; set; } // pending, processing, partly or fully available, or blocklisted
             public bool IsRequested { get; set; }
         }
 
@@ -449,34 +450,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             try
             {
-                var urls = GetConfiguredUrls(config.JellyseerrUrls);
-                var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-                string? content = null;
-                foreach (var url in urls)
-                {
-                    try
-                    {
-                        var requestUrl = $"{url}/api/v1/tv/{tmdbId}";
-                        using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                            HttpMethod.Get, requestUrl, config.JellyseerrApiKey);
-                        using var response = await httpClient.SendAsync(request);
-                        var (body, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUrl);
-                        if (error != null)
-                        {
-                            _logger.Debug($"[Auto-Season-Request] Status check for TMDB {tmdbId} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
-                            continue;
-                        }
-
-                        content = body;
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.Debug($"[Auto-Season-Request] Error fetching season status from {url}: {ex.Message}");
-                    }
-                }
-
+                var content = await FetchSeriesDetailsAsync(config, tmdbId);
                 if (string.IsNullOrEmpty(content))
                 {
                     return null;
@@ -489,21 +463,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     if (root.TryGetProperty("numberOfSeasons", out var totalSeasonsProp))
                     {
                         var totalSeasons = totalSeasonsProp.GetInt32();
+                        // Says nothing about the numbers: a season can be called 2025. The list below knows which there are.
                         _logger.Info($"[Auto-Season-Request] Jellyseerr reports {totalSeasons} total seasons for TMDB ID {tmdbId}");
-                        if (seasonNumber > totalSeasons)
-                        {
-                            _logger.Info($"[Auto-Season-Request] Season {seasonNumber} does not exist on TMDB - show only has {totalSeasons} season(s)");
-                            return null;
-                        }
                     }
 
                     bool hasRequest = false;
                     if (root.TryGetProperty("mediaInfo", out var mediaInfoElement) &&
+                        mediaInfoElement.ValueKind == JsonValueKind.Object &&
                         mediaInfoElement.TryGetProperty("requests", out var requestsArray))
                     {
                         _logger.Info($"[Auto-Season-Request] Jellyseerr reports {requestsArray.GetArrayLength()} request(s) for TMDB ID {tmdbId}");
                         foreach (var request in requestsArray.EnumerateArray())
                         {
+                            // This service asks for the regular copy; a request for the 4K one is another request.
+                            if (request.TryGetProperty("is4k", out var is4k) && is4k.ValueKind == JsonValueKind.True)
+                            {
+                                continue;
+                            }
+
                             if (request.TryGetProperty("seasons", out var requestSeasons))
                             {
                                 foreach (var requestSeason in requestSeasons.EnumerateArray())
@@ -532,17 +509,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                             if (season.TryGetProperty("seasonNumber", out var seasonNumProp) &&
                                 seasonNumProp.GetInt32() == seasonNumber)
                             {
-                                var status = new SeasonStatus();
-                                if (season.TryGetProperty("status", out var statusProp))
-                                {
-                                    var statusValue = statusProp.GetInt32();
-                                    status.IsAvailable = statusValue == 5;
-                                    _logger.Info($"[Auto-Season-Request] Jellyseerr Season {seasonNumber} raw status code: {statusValue} (5 = available)");
-                                }
+                                var status = new SeasonStatus { IsKnown = IsSeasonKnown(mediaInfoElement, seasonNumber), IsRequested = hasRequest };
 
-                                status.IsRequested = hasRequest;
-
-                                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} final status from Jellyseerr: Available={status.IsAvailable}, Requested={status.IsRequested}");
+                                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} final status from Jellyseerr: Known={status.IsKnown}, Requested={status.IsRequested}");
                                 return status;
                             }
                         }
@@ -560,27 +529,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             return null;
         }
 
-        // Calculates remaining unwatched episodes
-        private int CalculateRemainingEpisodes(
-            List<BaseItem> episodes,
-            JUser user)
-        {
-            int remainingEpisodes = 0;
-
-            foreach (var episode in episodes)
-            {
-                var userData = _userDataManager.GetUserData(user, episode);
-
-                // If episode hasn't been watched (completed)
-                if (userData == null || !userData.Played)
-                {
-                    remainingEpisodes++;
-                }
-            }
-
-            return remainingEpisodes;
-        }
-
         // Gets TMDB ID from series metadata
         private string? GetTmdbId(Series series)
         {
@@ -591,139 +539,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             return null;
         }
 
-        // Requests the next season from Jellyseerr
-        private async Task<bool> RequestNextSeason(string tmdbId, int seasonNumber, string jellyfinUserId)
+        // Whether Seerr has the season in its regular quality. The seasons of the answer itself are TMDB's and say
+        // nothing about that; Seerr's own state is in mediaInfo, for the seasons it has dealt with.
+        private static bool IsSeasonKnown(JsonElement mediaInfo, int seasonNumber)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+            const int Unknown = 1;
+            const int Deleted = 7;
+            if (mediaInfo.ValueKind != JsonValueKind.Object
+                || !mediaInfo.TryGetProperty("seasons", out var seasons)
+                || seasons.ValueKind != JsonValueKind.Array)
             {
-                _logger.Warning("[Auto-Season-Request] Jellyseerr configuration is missing");
                 return false;
             }
 
-            // Get Jellyseerr user ID
-            var jellyseerrUserId = await GetJellyseerrUserId(jellyfinUserId);
-            if (string.IsNullOrEmpty(jellyseerrUserId))
+            foreach (var season in seasons.EnumerateArray())
             {
-                _logger.Warning($"[Auto-Season-Request] Could not find Jellyseerr user for Jellyfin user {jellyfinUserId}");
-                return false;
-            }
-
-            var urls = GetConfiguredUrls(config.JellyseerrUrls);
-            var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-            foreach (var url in urls)
-            {
-                try
+                if (season.TryGetProperty("seasonNumber", out var number) && number.GetInt32() == seasonNumber)
                 {
-                    var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/request";
-
-                    var requestBody = new
-                    {
-                        mediaType = "tv",
-                        mediaId = int.Parse(tmdbId),
-                        seasons = new[] { seasonNumber }
-                    };
-
-                    var jsonContent = JsonSerializer.Serialize(requestBody);
-
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Post, requestUri, config.JellyseerrApiKey, jellyseerrUserId, jsonContent);
-                    using var response = await httpClient.SendAsync(request);
-                    var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error == null)
-                    {
-                        return true;
-                    }
-                    _logger.Warning($"[Auto-Season-Request] Jellyseerr request failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                }
-                catch (Exception ex)
-                {
-                    _logger.Error($"[Auto-Season-Request] Exception requesting season from Jellyseerr at {url}: {ex.Message}");
+                    return season.TryGetProperty("status", out var status) && status.GetInt32() is not (Unknown or Deleted);
                 }
             }
 
             return false;
         }
 
-        // Gets the Jellyseerr user ID for a Jellyfin user
-        private async Task<string?> GetJellyseerrUserId(string jellyfinUserId)
+        // Requests the next season from Jellyseerr
+        private async Task<AutoRequestResult> RequestNextSeason(string tmdbId, int seasonNumber, string jellyfinUserId)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                return null;
+                _logger.Warning("[Auto-Season-Request] Jellyseerr configuration is missing");
+                return AutoRequestResult.NotSent;
             }
 
-            var normalizedJellyfinUserId = NormalizeUserId(jellyfinUserId);
-
-            lock (_userIdCacheLock)
+            if (!int.TryParse(tmdbId, out var mediaId))
             {
-                if (_jellyseerrUserIdCache.TryGetValue(normalizedJellyfinUserId, out var cached) &&
-                    DateTime.UtcNow - cached.CachedAt < GetJellyseerrUserIdCacheTtl())
-                {
-                    return cached.JellyseerrUserId;
-                }
+                _logger.Warning($"[Auto-Season-Request] '{tmdbId}' is not a TMDB ID");
+                return AutoRequestResult.NotSent;
             }
 
-            var urls = GetConfiguredUrls(config.JellyseerrUrls);
-            var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-
-            foreach (var url in urls)
-            {
-                try
-                {
-                    var requestUri = $"{url.Trim().TrimEnd('/')}/api/v1/user?take=1000";
-                    using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
-                        HttpMethod.Get, requestUri, config.JellyseerrApiKey);
-                    using var response = await httpClient.SendAsync(request);
-                    var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
-
-                    if (error == null && content != null)
-                    {
-                        var usersResponse = JsonSerializer.Deserialize<JsonElement>(content);
-
-                        if (usersResponse.TryGetProperty("results", out var usersArray))
-                        {
-                            foreach (var userElement in usersArray.EnumerateArray())
-                            {
-                                if (userElement.TryGetProperty("jellyfinUserId", out var jfUserId) &&
-                                    userElement.TryGetProperty("id", out var id))
-                                {
-                                    var jellyseerrJfUserId = jfUserId.GetString();
-                                    if (!string.IsNullOrEmpty(jellyseerrJfUserId))
-                                    {
-                                        // Normalize both IDs for comparison (remove dashes)
-                                        var normalizedJellyseerrId = jellyseerrJfUserId.Replace("-", "").ToLowerInvariant();
-
-                                        if (normalizedJellyseerrId == normalizedJellyfinUserId)
-                                        {
-                                            var jellyseerrUserId = id.GetInt32().ToString();
-                                            lock (_userIdCacheLock)
-                                            {
-                                                _jellyseerrUserIdCache[normalizedJellyfinUserId] = (jellyseerrUserId, DateTime.UtcNow);
-                                            }
-                                            return jellyseerrUserId;
-                                        }
-                                    }
-                                }
-                            }
-                            _logger.Warning($"[Auto-Season-Request] No Jellyseerr user found for Jellyfin user {jellyfinUserId}");
-                        }
-                    }
-                    else if (error != null)
-                    {
-                        _logger.Warning($"[Auto-Season-Request] Failed to fetch users from Jellyseerr: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.Error($"[Auto-Season-Request] Exception while trying to get Jellyseerr user ID from {url}: {ex.Message}");
-                }
-            }
-
-            return null;
+            return await _sender.SendAsync(jellyfinUserId, new { mediaType = "tv", mediaId, seasons = new[] { seasonNumber } }, config);
         }
     }
 }

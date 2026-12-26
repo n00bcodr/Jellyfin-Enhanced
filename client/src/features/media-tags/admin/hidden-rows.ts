@@ -5,6 +5,9 @@
 import { find } from './dom';
 import type { TextKit } from './fields';
 import { fmt } from './format';
+import type { AdminTagsBridge } from './host';
+import type { SaveStore, StoreEvent } from './save-store';
+import type { PageContext, SectionDef } from './types';
 import type { Config } from './values';
 
 /** The row's link to the group's tag list on the Colours tab (every group with tags there). */
@@ -27,7 +30,39 @@ export function syncHiddenRow(row: HTMLElement, summary: string, config: Config,
     const ages = groupId === 'ageRating' && Array.isArray(ageRatings) ? ageRatings.length : 0;
     const hidden = !count ? '' : ages ? fmt(' · {n} ratings hidden', { n: ages }) : fmt(' · {n} {n|tag|tags} hidden', { n: count });
     const sum = row.querySelector('.je-ta-grow-sum');
-    if (sum) sum.textContent = summary + hidden;
+    const text = summary + hidden;
+    if (sum && sum.textContent !== text) sum.textContent = text;
     const link = find(row, '[data-je-colours-group] .je-ta-link-text');
-    if (link) link.textContent = fmt(count ? 'Hidden {group} tags (Colours and text)' : 'Hide individual {group} tags (Colours and text)', { group: title });
+    const linkText = fmt(count ? 'Hidden {group} tags (Colours and text)' : 'Hide individual {group} tags (Colours and text)', { group: title });
+    if (link && link.textContent !== linkText) link.textContent = linkText;
+}
+
+/**
+ * Redraw the Age rating row once the public settings arrive with TagHiddenAgeRatings (computed by the
+ * server from the hidden boards, so a configuration read after an import or Undo does not carry it).
+ */
+export function watchAgeHiddenRow(JE: () => AdminTagsBridge, ctx: PageContext, groupSections: readonly SectionDef[], saves: Pick<SaveStore, 'protectedFields' | 'store'>): void {
+    const section = groupSections.find((s) => s.group?.id === 'ageRating');
+    if (!section?.group) return;
+    let unwatch: (() => void) | undefined;
+    const stop = (): void => { unwatch?.(); saves.store.views.delete(onStore); };
+    const redraw = (): void => {
+        if (!ctx.isCurrent() || saves.protectedFields().has('TagHiddenValues')) return;
+        const row = find(ctx.root, '.je-ta-grow[data-group="ageRating"]');
+        if (row) syncHiddenRow(row, section.group?.summary ? section.group.summary(ctx) : '', ctx.config, 'ageRating', fmt(section.title), JE().pluginConfig?.TagHiddenAgeRatings);
+    };
+    const onStore = (event: StoreEvent): void => {
+        if (!ctx.root.isConnected) { stop(); return; }
+        if (event.type === 'saved' && event.values && 'TagHiddenValues' in event.values) redraw();
+    };
+    unwatch = JE().live?.feature({
+        name: 'admin-tags-age-hidden',
+        config: ['TagHidden*'],
+        apply(change) {
+            if (!ctx.root.isConnected) { stop(); return; }
+            if (!change.user && change.config.has('TagHiddenAgeRatings')) redraw();
+        },
+    });
+    saves.store.views.add(onStore);
+    ctx.signal.addEventListener('abort', stop, { once: true });
 }

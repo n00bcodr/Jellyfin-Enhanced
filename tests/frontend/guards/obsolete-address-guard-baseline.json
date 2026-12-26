@@ -1,0 +1,3 @@
+{
+  "_comment": "O1: requests to addresses that Jellyfin marks as obsolete. Ratchet recorded by tests/frontend/guards/record.mjs: {file: {\"<rule> <scope>[ <detail>]\": count}}. Counts may only fall: run record.mjs after a fix to lower them. Never add a key or raise a count; fix the code instead. Triage: artifacts/restructure-plan/step-logs/canopy-k2-triage.md."
+}

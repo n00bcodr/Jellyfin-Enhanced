@@ -63,8 +63,16 @@ export function shortcutClash(
     all: readonly ShortcutEntry[],
     keyOf: (entry: ShortcutEntry) => string,
 ): string | null {
-    if (combo === shortcut.Key) return null;
+    // (Arabic and Persian keyboards have a question mark of their own, Japanese and Chinese input a wide one.)
+    if (/(^|\+)[?\u061f\uff1f]$/.test(combo)) return "The key '" + combo.slice(-1) + "' always opens the Enhanced panel.";
     if (shortcut.Category === 'Player' && PLAYER_KEYS_TAKEN.has(combo)) return "The key '" + combo + "' is already used by the Jellyfin player.";
-    const other = all.find(entry => entry.Name !== shortcut.Name && keyOf(entry) === combo);
+    const taken = (entry: ShortcutEntry): boolean => {
+        const key = keyOf(entry);
+        // The number keys are one shortcut, stored as "0-9".
+        if (entry.Name === 'JumpToPercentage' && key !== '' && /^[0-9]$/.test(combo)) return true;
+        // Two shortcuts may share the key both have by default (Play Random Item and Reset Playback Speed).
+        return key === combo && !(entry.Key === combo && shortcut.Key === combo);
+    };
+    const other = all.find(entry => entry.Name !== shortcut.Name && taken(entry));
     return other ? "The key '" + combo + "' is already used by '" + other.Label + "'." : null;
 }

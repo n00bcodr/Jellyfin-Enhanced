@@ -5,6 +5,7 @@ const CONTAINER_ID = 'je-calendar-container';
 
 mountPluginPage<CalendarPageFacade>({
     name: 'Calendar',
+    flag: 'CalendarPageEnabled',
     pageSelector: '.je-calendar-page',
     containerSelector: `#${CONTAINER_ID}`,
     createContainer: () => Object.assign(document.createElement('div'), { id: CONTAINER_ID }),

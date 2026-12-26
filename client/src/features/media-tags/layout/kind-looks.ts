@@ -1,4 +1,5 @@
 import { CATEGORIES, TAG_TO_CATEGORY } from '../types/quality/quality-data';
+import { CHIP_CLASSES } from './chips';
 import { DEFAULT_ORDER, type Group, hasOwn, pick } from './layout-rules';
 
 /**
@@ -26,7 +27,7 @@ export type KindLook = Partial<Record<KindLookField, number>>;
 export type KindLooks = Record<string, { opacity: number; scale: number }>;
 
 /** A whole percent in the field's range, or undefined for anything that is not a finite number. */
-export function readKindValue(value: unknown, field: KindLookField): number | undefined {
+function readKindValue(value: unknown, field: KindLookField): number | undefined {
     if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
     const { min, max } = KIND_LOOK_LIMITS[field];
     return Math.min(max, Math.max(min, Math.round(value)));
@@ -56,7 +57,7 @@ export function readKindLooks(raw: unknown): Record<string, KindLook> {
  * The effective looks: per kind and per value the user's own, else the administrator's, else 100. Only kinds that
  * differ from today's look are listed, so an empty object draws every card exactly as before.
  */
-export function effectiveKindLooks(own: Record<string, KindLook>, admin: Record<string, KindLook>): KindLooks {
+function effectiveKindLooks(own: Record<string, KindLook>, admin: Record<string, KindLook>): KindLooks {
     const out: KindLooks = {};
     for (const { id } of TAG_KINDS) {
         const opacity = own[id]?.opacity ?? admin[id]?.opacity ?? KIND_LOOK_LIMITS.opacity.fallback;
@@ -137,8 +138,8 @@ export function kindLooksCss(looks: KindLooks, id: number | string): string {
         const scale = readKindValue(look.scale, 'scale') ?? KIND_LOOK_LIMITS.scale.fallback;
         const body = [opacity !== 100 ? `filter: opacity(${opacity / 100});` : '', scale !== 100 ? `--je-tag-scale: calc(var(--je-tag-base-scale, 1) * ${scale / 100});` : ''].filter(Boolean).join(' ');
         if (!body) continue;
-        const chip = group === 'quality' ? `[data-je-group="quality"] > [data-je-tag-kind="${kind}"]` : `[data-je-group="${group}"] > *`;
-        rules.push(`${hosts.map(host => `${host} > ${chip}`).join(', ')} { ${body} }`);
+        const chips = group === 'quality' ? [`[data-je-group="quality"] > [data-je-tag-kind="${kind}"]`] : CHIP_CLASSES.map(chip => `[data-je-group="${group}"] > ${chip}`);
+        rules.push(`${hosts.flatMap(host => chips.map(chip => `${host} > ${chip}`)).join(', ')} { ${body} }`);
     }
     if (!rules.length) return '';
     // The card's own size, read where it is set (inline on the host and the caption strip), before a chip changes it.

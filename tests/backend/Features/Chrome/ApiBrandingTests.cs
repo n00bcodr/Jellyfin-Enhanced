@@ -18,6 +18,9 @@ namespace JE.Tests.Features.Chrome;
 public class ApiBrandingTests
 {
     private static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+    // An icon file with one picture.
+    private static readonly byte[] Icon = [0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 32, 0, 48, 0, 0, 0, 22, 0, 0, 0];
+
     private static JeChromeController Controller(ApiPluginFixture f, bool admin = true)
     {
         var c = (JeChromeController)ApiAssetTests.Controller(typeof(JeChromeController), f.Core);
@@ -57,6 +60,25 @@ public class ApiBrandingTests
         Assert.IsType<NotFoundResult>(c.GetBrandingImage(requestedName));
     }
 
+    [Theory]
+    [InlineData("banner-light.png", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")]
+    [InlineData("favicon.ico", "\uFEFF\n <?xml version=\"1.0\"?><svg/>")]
+    [InlineData("icon-transparent.png", "<!DOCTYPE html><title>A page</title>")]
+    public async Task ADrawingOrAPageIsRefusedWhereOnlyAPictureCanShow(string slot, string text)
+    {
+        using var f = new ApiPluginFixture();
+        var c = Controller(f);
+        Form(c, slot, bytes: System.Text.Encoding.UTF8.GetBytes(text));
+        Assert.Contains("PNG or JPEG", Assert.IsType<BadRequestObjectResult>(await c.UploadBrandingImage()).Value?.ToString());
+        // A packed SVG is none by its first bytes, but its type says so.
+        Form(c, slot, "image/svg+xml", bytes: [0x1F, 0x8B, 8, 0, 1, 2, 3, 4]);
+        Assert.IsType<BadRequestObjectResult>(await c.UploadBrandingImage());
+        Assert.False(File.Exists(Path.Combine(Plugin.BrandingDirectory, slot)));
+        // Whatever else a browser draws goes in as before.
+        Form(c, slot, "image/jpeg", bytes: [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
+    }
+
     [Fact]
     public void ElsewhereIconRouteNeedsNoLoginBecauseImgTagsSendNoAuthHeader()
     {
@@ -74,6 +96,7 @@ public class ApiBrandingTests
         var c = Controller(f);
         var platform = ApiAssetTests.Controller(f.Core, f.Core.Manager,
             new MaintenanceModeService(Mock.Of<IUserManager>(), Mock.Of<ISessionManager>(), f.Core.Paths.Object, f.Core.Logger));
+        platform.HttpContext.User = SpoilerGuard.PrivacyPolicyTests.Principal(Guid.NewGuid(), admin: false);
         string Version() => JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(platform.GetPublicConfig()).Value)
             .GetProperty("ElsewhereCustomBrandingIconVersion").GetString()!;
 
@@ -169,11 +192,90 @@ public class ApiBrandingTests
         using var f = new ApiPluginFixture();
         var c = Controller(f);
         // The Elsewhere slot's narrower rules do not reach the stock slots: a favicon may be an icon file.
-        Form(c, "favicon.ico", "image/x-icon");
+        Form(c, "favicon.ico", "image/x-icon", bytes: Icon);
         Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
         var preview = Assert.IsType<PhysicalFileResult>(c.GetBrandingImage("favicon.ico"));
         Assert.Equal("image/x-icon", preview.ContentType);
-        Assert.False(c.Response.Headers.ContainsKey("Content-Security-Policy"));
+        Assert.Contains("sandbox", c.Response.Headers["Content-Security-Policy"].ToString());
+        Assert.Equal("nosniff", c.Response.Headers["X-Content-Type-Options"].ToString());
+    }
+
+    /// <summary>Every slot is a file everybody's browser gets from Jellyfin's address: what is no picture is not stored, whatever it says it is.</summary>
+    [Theory]
+    [InlineData("icon-transparent.png")]
+    [InlineData("banner-light.png")]
+    [InlineData("banner-dark.png")]
+    [InlineData("favicon.ico")]
+    [InlineData("apple-touch-icon.png")]
+    [InlineData("elsewhere-icon.png")]
+    public async Task ASlotTakesOnlyAPicture(string slot)
+    {
+        using var f = new ApiPluginFixture();
+        var c = Controller(f);
+        foreach (var body in new[] { "<!DOCTYPE html><title>A page</title>", "a text", string.Empty })
+        {
+            Form(c, slot, bytes: System.Text.Encoding.UTF8.GetBytes(body));
+            Assert.IsType<BadRequestObjectResult>(await c.UploadBrandingImage());
+        }
+
+        Assert.False(Directory.Exists(Plugin.BrandingDirectory) && Directory.GetFiles(Plugin.BrandingDirectory).Length > 0);
+    }
+
+    public static readonly TheoryData<string, byte[]> Pictures = new()
+    {
+        { "image/png", Png },
+        { "image/x-icon", Icon },
+        { "image/jpeg", [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 74, 70, 73, 70, 0, 1, 1] },
+        { "image/gif", [71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 0, 0, 0] },
+        { "image/webp", [82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80] },
+        { "image/avif", [0, 0, 0, 32, 102, 116, 121, 112, 97, 118, 105, 102] },
+        { "image/bmp", [66, 77, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0] },
+    };
+
+    [Theory]
+    [MemberData(nameof(Pictures))]
+    public async Task ASlotTakesEveryPictureABrowserShows(string mime, byte[] picture)
+    {
+        using var f = new ApiPluginFixture();
+        var c = Controller(f);
+        Form(c, "banner-light.png", mime, bytes: picture);
+        Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
+        Assert.Equal(picture, File.ReadAllBytes(Path.Combine(Plugin.BrandingDirectory, "banner-light.png")));
+    }
+
+    /// <summary>An upload whose bytes stop arriving at the disk half way. The look at what kind of file it is comes before, and succeeds.</summary>
+    private sealed class BreaksHalfWay(byte[] bytes) : MemoryStream(bytes)
+    {
+        public bool Broke { get; private set; }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) => ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position > 0)
+            {
+                Broke = true;
+                throw new IOException("No space left on device");
+            }
+
+            return base.ReadAsync(buffer[..1], token);
+        }
+    }
+
+    [Fact]
+    public async Task AnUploadThatCannotBeWrittenLeavesTheImageThatWasThere()
+    {
+        using var f = new ApiPluginFixture();
+        var c = Controller(f);
+        Form(c, "icon-transparent.png");
+        Assert.IsType<OkObjectResult>(await c.UploadBrandingImage());
+
+        var upload = new BreaksHalfWay(Png);
+        c.Request.Form = new FormCollection(new Dictionary<string, StringValues> { ["fileName"] = "icon-transparent.png" },
+            new FormFileCollection { new FormFile(upload, 0, Png.Length, "file", "client-name.png") { Headers = new HeaderDictionary(), ContentType = "image/png" } });
+        Assert.Equal(500, Assert.IsType<ObjectResult>(await c.UploadBrandingImage()).StatusCode);
+        Assert.True(upload.Broke, "it broke while it was written");
+
+        // Nothing half-written stays either: the old image is the folder's only file.
+        Assert.Equal(Png, File.ReadAllBytes(Assert.Single(Directory.GetFiles(Plugin.BrandingDirectory))));
     }
 
     /// <summary>The new route, by name, so this file compiles against the tree before the port and fails there.</summary>

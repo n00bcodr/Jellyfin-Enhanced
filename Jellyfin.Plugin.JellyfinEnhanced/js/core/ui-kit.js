@@ -1,6 +1,47 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/message-line.ts
+  function messageLine(document2, quiet = false) {
+    let line = document2.getElementById("je-messages");
+    if (!line) {
+      line = document2.createElement("div");
+      line.id = "je-messages";
+      line.setAttribute("aria-live", "polite");
+      document2.body.append(line);
+    }
+    if (!quiet) for (const box of document2.querySelectorAll("#je-messages>*,.jellyfin-enhanced-toast,.je-tie-toast")) {
+      const layer = +box.style.zIndex || 99999;
+      if (layer < 1e5) box.style.zIndex = `${layer - 1}`;
+    }
+    return line;
+  }
+
   // client/src/core/ui/tap-tracker.ts
   function createTapTracker(element, onTap, host) {
     const TAP_MOVE_THRESHOLD_PX = 10;
@@ -53,21 +94,16 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 10009 || code === 461;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
   }
 
   // client/src/core/ui/runtime.ts
+  var SCROLL_REST_MS = 250;
   function createUi(host) {
     const document2 = host.document;
-    function escapeHtml(str) {
-      const s = typeof str === "string" ? str : String(str ?? "");
-      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-    }
+    if (document2.body) messageLine(document2);
     function injectCss(id, css) {
-      const existing = document2.getElementById(id);
-      if (existing) {
-        existing.remove();
-      }
+      document2.getElementById(id)?.remove();
       const style = document2.createElement("style");
       style.id = id;
       style.textContent = css;
@@ -75,29 +111,27 @@
     }
     function removeCss(id) {
       const existing = document2.getElementById(id);
-      if (existing) {
-        existing.remove();
-        host.log(`Removed CSS: ${id}`);
-        return true;
-      }
-      return false;
+      existing?.remove();
+      return !!existing;
     }
+    let lastToast = null;
     function toast(html, duration, options) {
       const configured = host.toastDuration();
-      if (configured === 0) return null;
+      if (configured === 0 && !options?.unseen) return null;
       const action = options?.action;
       const ms = Math.max(duration ?? configured ?? 1500, action ? 6e3 : 0);
       const themeVars = host.themeVariables();
       const toastBg = themeVars.secondaryBg || "linear-gradient(135deg, rgba(0,0,0,0.9), rgba(40,40,40,0.9))";
       const toastBorder = `1px solid ${themeVars.primaryAccent || "rgba(255,255,255,0.1)"}`;
       const blurValue = themeVars.blur || "30px";
+      const until = host.monotonicNow() + ms, covered = !action && !options?.unseen && lastToast?.isOpen() && lastToast.until <= until ? lastToast : null;
       const t = document2.createElement("div");
       t.className = "jellyfin-enhanced-toast";
       Object.assign(t.style, {
         position: "fixed",
         bottom: "20px",
         right: "20px",
-        transform: "translateX(100%)",
+        transform: covered ? "translateX(0)" : "translateX(100%)",
         background: toastBg,
         color: "#fff",
         padding: "10px 14px",
@@ -112,6 +146,9 @@
         transition: "transform 0.3s ease-out",
         maxWidth: "clamp(280px, 80vw, 350px)"
       });
+      if (options?.failed) t.setAttribute("role", "alert");
+      (options?.failed ? document2.body : messageLine(document2, options?.unseen)).appendChild(t);
+      if (options?.unseen) t.style.clipPath = "inset(50%)";
       t.innerHTML = html;
       let closed = false;
       const close = () => {
@@ -121,9 +158,7 @@
         host.setTimeout(() => t.remove(), 300);
       };
       if (action) {
-        t.style.display = "flex";
-        t.style.alignItems = "center";
-        t.style.gap = "12px";
+        Object.assign(t.style, { display: "flex", alignItems: "center", gap: "12px" });
         const button = document2.createElement("button");
         button.type = "button";
         button.className = "jellyfin-enhanced-toast-action";
@@ -141,25 +176,27 @@
         });
         button.addEventListener("click", () => {
           close();
-          try {
-            action.onClick();
-          } catch (err) {
-            console.warn("🪼 Jellyfin Enhanced: toast action failed", err);
-          }
+          action.onClick();
         });
         t.appendChild(button);
       }
-      document2.body.appendChild(t);
-      host.setTimeout(() => t.style.transform = "translateX(0)", 10);
+      covered?.element.remove();
+      if (!options?.unseen) lastToast = action ? null : { element: t, until, isOpen: () => !closed && t.isConnected };
+      if (!covered) host.setTimeout(() => t.style.transform = "translateX(0)", 10);
       host.setTimeout(close, ms);
       return t;
     }
     let lastScrollTs = 0;
     let lastScrollTarget = null;
+    let scrollingUntil = 0;
     document2.addEventListener("scroll", (event) => {
       lastScrollTs = host.now();
       lastScrollTarget = event.target;
+      scrollingUntil = host.monotonicNow() + SCROLL_REST_MS;
     }, { capture: true, passive: true });
+    function isScrolling() {
+      return host.monotonicNow() < scrollingUntil;
+    }
     const tapHost = {
       contains: host.contains,
       scrolledRecentlyWithin: (element, quietWindow) => host.now() - lastScrollTs < quietWindow && host.contains(lastScrollTarget, element)
@@ -207,10 +244,17 @@
     function rememberFocus(fallback) {
       const opener = document2.activeElement;
       return () => {
-        if (!isTvLayout() || !opener || opener === document2.body) return;
+        if (!opener || opener === document2.body) return;
         const disabled = "disabled" in opener && opener.disabled === true;
         const target = disabled ? fallback?.(opener) : opener;
-        if (target instanceof HTMLElement) target.focus();
+        if (!(target instanceof HTMLElement)) return;
+        if (isTvLayout()) {
+          pressOnce();
+          target.focus();
+        } else if (!target.matches("input, textarea")) {
+          pressOnce();
+          target.focus({ preventScroll: true });
+        }
       };
     }
     host.onKeydownCapture((event) => {
@@ -232,7 +276,7 @@
             .je-skeleton-cards > .card { flex: 0 0 auto; }
             .je-skeleton-card { border-radius: 8px; }
             .je-skeleton-text { height: 1.2em; width: 70%; margin: 0.4em auto 0; border-radius: 4px; }
-            .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(var(--je-skeleton-min, 340px), 1fr)); }
+            .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(min(var(--je-skeleton-min, 340px), 100%), 1fr)); }
             .je-skeleton-block { height: var(--je-skeleton-height, 7em); border-radius: 6px; }
             .je-skeleton-bar, .je-skeleton-card, .je-skeleton-text, .je-skeleton-block {
                 background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.06) 75%);
@@ -263,6 +307,11 @@
       const { minWidth = "340px", height = "7em", label = "" } = opts;
       return `<div class="je-skeleton-grid" role="status" aria-label="${escapeHtml(label)}" style="--je-skeleton-min:${minWidth};--je-skeleton-height:${height}">` + '<div class="je-skeleton-block"></div>'.repeat(count) + "</div>";
     }
+    function skeletonGrid(...options) {
+      const el = document2.createElement("div");
+      el.innerHTML = skeletonGridHtml(...options);
+      return el;
+    }
     return {
       escapeHtml,
       toast,
@@ -270,6 +319,8 @@
       removeCss,
       createSkeletonRows,
       skeletonGridHtml,
+      skeletonGrid,
+      isScrolling,
       addTouchTapListener,
       addDelegatedTouchTapListener,
       isTvLayout,
@@ -330,8 +381,7 @@
       toastDuration: () => bridge2.CONFIG?.TOAST_DURATION,
       themeVariables: () => bridge2.themer?.getThemeVariables() ?? {},
       contains: (parent, child) => parent instanceof Node && child instanceof Node && parent.contains(child),
-      isElement: (target) => target instanceof Element,
-      log: (message) => console.log(`🪼 Jellyfin Enhanced: ${message}`)
+      isElement: (target) => target instanceof Element
     };
   }
 

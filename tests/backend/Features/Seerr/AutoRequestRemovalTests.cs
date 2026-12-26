@@ -107,7 +107,7 @@ public class RequestRemovalPlannerTests
 [Collection("Plugin singleton")]
 public class AutoRequestRemovalTaskTests
 {
-    private sealed record Run(List<string> Deleted, List<string> Queries, List<string> DetailReads, bool SentApiUser);
+    private sealed record Run(List<string> Deleted, List<string> Queries, List<string> DetailReads, bool SentApiUser, string Log, string? Failed);
 
     private sealed record Req(int Id, string Type, int TmdbId, Guid Requester, int Status = 2, int MediaStatus = 5, int[]? Seasons = null);
 
@@ -158,7 +158,9 @@ public class AutoRequestRemovalTaskTests
         int deleteStatus = 204,
         string blocked = "",
         Episode[]? episodes = null,
-        int detailStatus = 200)
+        int detailStatus = 200,
+        string? deleteAnswer = null,
+        bool watchedUnknown = false)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -173,19 +175,17 @@ public class AutoRequestRemovalTaskTests
         episodes ??= [];
 
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.Episode))))
-            .Returns(episodes.Cast<BaseItem>().ToList());
-        library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => !q.IncludeItemTypes.Contains(BaseItemKind.Episode))))
-            .Returns(new List<BaseItem> { movie, series });
+        library.Holds([movie, series, .. episodes]);
 
         var users = new Mock<IUserManager>();
         SetupUsers(users, requester.Id == watchedBy.Id ? [requester] : [requester, watchedBy]);
 
         var dataManager = new Mock<IUserDataManager>();
         dataManager.Setup(m => m.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>()))
-            .Returns((User u, BaseItem _) => u.Id == watchedBy.Id
+            .Returns((User u, BaseItem _) => watchedUnknown ? throw new IOException("database is locked") : u.Id == watchedBy.Id
                 ? new UserItemData { Key = "k", Played = true, LastPlayedDate = DateTime.UtcNow }
                 : new UserItemData { Key = "k" });
+        dataManager.AnswersBatches();
 
         var deleted = new List<string>();
         var queries = new List<string>();
@@ -197,7 +197,9 @@ public class AutoRequestRemovalTaskTests
             {
                 deleted.Add(request.RequestUri!.AbsolutePath);
                 sentApiUser |= request.Headers.Contains("X-Api-User");
-                return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)deleteStatus));
+                var answer = new HttpResponseMessage((System.Net.HttpStatusCode)deleteStatus);
+                if (deleteAnswer != null) answer.Content = new StringContent(deleteAnswer == "text/html" ? "<html>Sign in</html>" : "{\"message\":\"Login required\"}", System.Text.Encoding.UTF8, deleteAnswer);
+                return Task.FromResult(answer);
             }
 
             if (request.RequestUri!.AbsolutePath != "/api/v1/request")
@@ -217,8 +219,9 @@ public class AutoRequestRemovalTaskTests
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results = page })));
         });
 
-        await new AutoRequestRemovalTask(library.Object, users.Object, dataManager.Object, transport, f.Core.Logger).ExecuteAsync(null!, default);
-        return new Run(deleted, queries, detailReads, sentApiUser);
+        var task = new AutoRequestRemovalTask(library.Object, users.Object, dataManager.Object, transport, f.Core.Logger);
+        var failed = await Record.ExceptionAsync(() => task.ExecuteAsync(null!, default));
+        return new Run(deleted, queries, detailReads, sentApiUser, File.ReadAllText(f.Core.Logger.CurrentLogFilePath), failed?.Message);
     }
 
     private static User NewUser(string name) => new(name, "default", "default") { Id = Guid.NewGuid() };
@@ -227,9 +230,23 @@ public class AutoRequestRemovalTaskTests
     public async Task AMovieWatchedByItsRequesterIsRemovedWithTheApiKeyOnly()
     {
         var alice = NewUser("alice");
+        KeptSeerrAnswers.Keep();
         var run = await Execute([new Req(11, "movie", 603, alice.Id)], alice, alice);
         Assert.Equal(["/api/v1/request/11"], run.Deleted);
         Assert.False(run.SentApiUser);
+        // Nobody is shown the film as requested any more.
+        Assert.Equal(KeptSeerrAnswers.OfTheFilm, KeptSeerrAnswers.Gone());
+    }
+
+    [Theory]
+    [InlineData(502, true)] // it may be gone
+    [InlineData(403, false)]
+    public async Task ARemovalWithoutAClearAnswerForgetsTheTitleAndARefusedOneDoesNot(int status, bool forgets)
+    {
+        var alice = NewUser("alice");
+        KeptSeerrAnswers.Keep();
+        await Execute([new Req(11, "movie", 603, alice.Id)], alice, alice, deleteStatus: status);
+        Assert.Equal(forgets ? KeptSeerrAnswers.OfTheFilm : [], KeptSeerrAnswers.Gone());
     }
 
     [Fact]
@@ -273,6 +290,8 @@ public class AutoRequestRemovalTaskTests
         var requests = Enumerable.Range(1, 150).Select(i => new Req(i, "movie", 603, alice.Id)).ToArray();
         var run = await Execute(requests, alice, alice, failSecondPage: true);
         Assert.Empty(run.Deleted);
+        // Shown as failed in Scheduled Tasks, not as a run that found nothing to remove.
+        Assert.Contains("nothing was removed", run.Failed);
     }
 
     [Fact]
@@ -291,6 +310,31 @@ public class AutoRequestRemovalTaskTests
         var alice = NewUser("alice");
         var run = await Execute([new Req(11, "movie", 603, alice.Id), new Req(12, "movie", 603, alice.Id)], alice, alice, deleteStatus: 404);
         Assert.Equal(["/api/v1/request/11", "/api/v1/request/12"], run.Deleted);
+    }
+
+    // A proxy in front of Seerr answers with its own page, or with a message in JSON: nothing was removed.
+    [Theory]
+    [InlineData(204, null, 1)]
+    [InlineData(200, "application/json", 0)]
+    [InlineData(200, "text/html", 0)]
+    public async Task OnlySeerrsOwnAnswerCountsAsRemoved(int status, string? answer, int removed)
+    {
+        var alice = NewUser("alice");
+        var run = await Execute([new Req(11, "movie", 603, alice.Id)], alice, alice, deleteStatus: status, deleteAnswer: answer);
+        Assert.Equal(["/api/v1/request/11"], run.Deleted);
+        Assert.Contains($"Removed {removed} of 1 requests", run.Log);
+        Assert.Equal(removed == 0, run.Failed != null);
+    }
+
+    // A run that left something undone does not show as "Completed" in Scheduled Tasks.
+    [Theory]
+    [InlineData(500, false)]
+    [InlineData(204, true)]
+    public async Task ARequestThatCouldNotBeCheckedOrRemovedIsAFailedRun(int deleteStatus, bool watchedUnknown)
+    {
+        var alice = NewUser("alice");
+        var run = await Execute([new Req(11, "movie", 603, alice.Id)], alice, alice, deleteStatus: deleteStatus, watchedUnknown: watchedUnknown);
+        Assert.StartsWith("1 request(s) could not be checked, or their removal was not confirmed.", run.Failed);
     }
 
     private static Episode Ep(int season, int episode) => new() { Id = Guid.NewGuid(), ParentIndexNumber = season, IndexNumber = episode };
@@ -334,5 +378,6 @@ public class AutoRequestRemovalTaskTests
         var run = await Execute([new Req(21, "tv", 1399, alice.Id, Seasons: [1]), new Req(11, "movie", 603, alice.Id)], alice, alice,
             episodes: [Ep(1, 1)], detailStatus: 500);
         Assert.Equal(["/api/v1/request/11"], run.Deleted);
+        Assert.Contains("1 watched request(s) could not be read", run.Failed);
     }
 }

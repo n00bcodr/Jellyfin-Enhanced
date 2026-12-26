@@ -79,6 +79,26 @@
     return (node instanceof HTMLButtonElement || node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement || node instanceof HTMLFieldSetElement || node instanceof HTMLOptionElement) && node.disabled;
   }
 
+  // client/src/features/shared/settings-values.ts
+  function indexKey(value) {
+    if (typeof value === "number") return Number.isInteger(value) && value >= 0 ? value : void 0;
+    if (typeof value === "string" && value !== "" && String(Number(value)) === value) {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 ? n : void 0;
+    }
+    return void 0;
+  }
+  function entryAt(list, value, fallback) {
+    const key = indexKey(value ?? fallback);
+    return key === void 0 ? void 0 : list[key];
+  }
+  function isSafeCssColor(value) {
+    if (typeof value !== "string") return false;
+    const v = value.trim();
+    if (!/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(v)) return false;
+    return typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+  }
+
   // client/src/features/settings-panel/language-options.ts
   var text = (record, key) => {
     const value = Reflect.get(record, key);
@@ -98,46 +118,29 @@
     return cultures.map((c) => ({ code: c.twoLetter || c.threeLetter, name: c.displayName || c.name })).filter((o) => o.code && o.name && !seen.has(o.code) && seen.add(o.code)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  // client/src/features/shared/settings-values.ts
-  function indexKey(value) {
-    if (typeof value === "number") return Number.isInteger(value) && value >= 0 ? value : void 0;
-    if (typeof value === "string" && value !== "" && String(Number(value)) === value) {
-      const n = Number(value);
-      return Number.isInteger(n) && n >= 0 ? n : void 0;
-    }
-    return void 0;
+  // client/src/features/settings-panel/setting-toggles.ts
+  var isSafeTranslationKey = (key) => /^\w+$/.test(key);
+  function saveAndSay(JE, message) {
+    const epoch = JE.session?.getEpoch();
+    JE.saveUserSettings("settings.json", JE.currentSettings, { throwOnError: true }).then(() => {
+      if (epoch === JE.session?.getEpoch()) JE.toast(message);
+    }, (error) => console.error("🪼 Jellyfin Enhanced: Failed to save settings.json:", error));
   }
-  function entryAt(list, value, fallback) {
-    const key = indexKey(value ?? fallback);
-    return key === void 0 ? void 0 : list[key];
-  }
-
-  // client/src/features/settings-panel/subtitle-format.ts
-  var NON_TEXT_CODECS = /* @__PURE__ */ new Set(["ass", "ssa", "pgssub", "pgs", "dvdsub", "dvbsub", "vobsub"]);
-  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
-  function activeSubtitleIsBitmap(sessions) {
-    if (!Array.isArray(sessions)) return false;
-    const session = sessions.find((s) => !!field(s, "NowPlayingItem"));
-    const streams = field(field(session, "NowPlayingItem"), "MediaStreams");
-    const activeIndex = field(field(session, "PlayState"), "SubtitleStreamIndex");
-    if (activeIndex == null || !Array.isArray(streams)) return false;
-    const active = streams.find((s) => field(s, "Type") === "Subtitle" && field(s, "Index") === activeIndex);
-    const codec = field(active, "Codec");
-    return !!active && NON_TEXT_CODECS.has((typeof codec === "string" ? codec : "").toLowerCase());
-  }
-  function colorWithAlpha(swatch, alpha) {
-    return swatch + parseInt(alpha).toString(16).padStart(2, "0").toUpperCase();
-  }
-  function clampPauseDelay(raw) {
-    return Math.max(1, Math.min(60, parseInt(raw, 10) || 5));
-  }
-  function clampPosition(pct) {
-    return Math.max(2, Math.min(98, pct));
+  function bindSettingToggle(JE, ctx, { id, setting, feature, apply }) {
+    requireId(id).addEventListener("change", (e) => {
+      const checked = controlChecked(e.target);
+      JE.currentSettings[setting] = checked;
+      JE.core?.tagLayout?.invalidateSettings();
+      saveAndSay(JE, JE.t("toast_feature_status", {
+        feature: JE.t(isSafeTranslationKey(feature) ? feature : ""),
+        status: JE.t(checked === true ? "status_enabled" : "status_disabled")
+      }));
+      apply?.(checked === true);
+      ctx.resetAutoCloseTimer();
+    });
   }
 
-  // client/src/features/settings-panel/ui-panel-settings.ts
-  var TAG_GROUP_TOGGLES = ["qualityTagsToggle", "genreTagsToggle", "languageTagsToggle", "ratingTagsToggle", "ageRatingTagsToggle", "statusTagsToggle", "awardsTagsToggle", "logoTagsToggle", "customTagsToggle"];
-  var DETAIL_CHIP_TOGGLES = { showWatchProgressToggle: "watchProgress", showFileSizesToggle: "fileSize", showItemBitrateToggle: "bitrate", showAudioLanguagesToggle: "audioLanguage" };
+  // client/src/features/settings-panel/media-tags-settings.ts
   var anyEntryHasLogos = (entries) => {
     for (const entry of entries) {
       const logos = entry !== null && typeof entry === "object" ? Reflect.get(entry, "Logos") : void 0;
@@ -145,32 +148,7 @@
     }
     return false;
   };
-  var sourceItems = (response) => {
-    const items = response !== null && typeof response === "object" ? Reflect.get(response, "Items") : void 0;
-    if (!Array.isArray(items)) return [];
-    return items.filter((item) => item !== null && typeof item === "object").map((item) => {
-      const id = Reflect.get(item, "Id");
-      const name = Reflect.get(item, "Name");
-      return { id: typeof id === "string" ? id : String(id), name: typeof name === "string" ? name : "", type: Reflect.get(item, "Type") };
-    });
-  };
-  function installUiPanelSettings(JE, featureCtx = settingsPanelContext(JE)) {
-    const internal = registry(JE);
-    const { showReleaseNotesNotification } = internal;
-    const fontSizeAt = (value) => entryAt(JE.fontSizePresets, value, 2) || JE.fontSizePresets[2];
-    const fontFamilyAt = (value) => entryAt(JE.fontFamilyPresets, value, 0) || JE.fontFamilyPresets[0];
-    const requirePreset = (preset, what) => {
-      if (preset === void 0) throw new TypeError(`Missing subtitle ${what} preset`);
-      return preset;
-    };
-    const updatePositionPreviewFont = (fontSizePreset, fontFamilyPreset) => {
-      const posPreviewEl = document.getElementById("subtitlePositionPreview");
-      const normal = JE.fontSizePresets[2];
-      if (!posPreviewEl || !fontSizePreset || !fontFamilyPreset || !normal) return;
-      const px = Math.max(8, Math.min(22, 13 * (fontSizePreset.size / normal.size)));
-      posPreviewEl.style.fontSize = `${px}px`;
-      posPreviewEl.style.fontFamily = fontFamilyPreset.family;
-    };
+  function installMediaTagsSettings(JE, internal, featureCtx) {
     const restackTagCorners = () => {
       const restack = JE.core?.tagRenderer?.applyCornerStacking;
       if (typeof restack !== "function") return;
@@ -185,7 +163,6 @@
       document.querySelectorAll(`.${containerClass}`).forEach((el) => el.remove());
       restackTagCorners();
     };
-    internal.removeTagGroup = removeTagGroup;
     const redrawLogosWhenServerHasThem = () => {
       const pipeline = featureCtx.peer("tagPipeline");
       if (!pipeline?.waitForServerCache || anyEntryHasLogos(pipeline.serverEntries?.() || [])) return;
@@ -194,59 +171,77 @@
       }).catch(() => {
       });
     };
-    const TAG_TOGGLE_ACTIONS = {
-      qualityTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeQualityTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("quality", "quality-overlay-container") },
-      genreTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeGenreTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("genre", "genre-overlay-container") },
-      languageTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeLanguageTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("language", "language-overlay-container") },
-      ratingTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeRatingTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("rating", "rating-overlay-container") },
-      ageRatingTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeAgeRatingTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("ageRating", "age-rating-overlay-container") },
-      logoTagsToggle: {
+    const start = (name) => {
+      const initialize = featureCtx.peer(name);
+      if (typeof initialize === "function") initialize();
+    };
+    const tagGroup = (id, setting, feature, initializer, group, containerClass) => ({ id, setting, feature, on: () => start(initializer), off: () => removeTagGroup(group, containerClass), placed: true });
+    const logos = tagGroup("logoTagsToggle", "logoTagsEnabled", "feature_logo_tags", "initializeLogoTags", "logos", "logo-overlay-container");
+    const TAG_TOGGLES = [
+      tagGroup("qualityTagsToggle", "qualityTagsEnabled", "feature_quality_tags", "initializeQualityTags", "quality", "quality-overlay-container"),
+      tagGroup("genreTagsToggle", "genreTagsEnabled", "feature_genre_tags", "initializeGenreTags", "genre", "genre-overlay-container"),
+      tagGroup("languageTagsToggle", "languageTagsEnabled", "feature_language_tags", "initializeLanguageTags", "language", "language-overlay-container"),
+      tagGroup("ratingTagsToggle", "ratingTagsEnabled", "feature_rating_tags", "initializeRatingTags", "rating", "rating-overlay-container"),
+      tagGroup("ageRatingTagsToggle", "ageRatingTagsEnabled", "feature_age_rating_tags", "initializeAgeRatingTags", "ageRating", "age-rating-overlay-container"),
+      tagGroup("statusTagsToggle", "statusTagsEnabled", "feature_status_tags", "initializeStatusTags", "status", "status-overlay-container"),
+      tagGroup("awardsTagsToggle", "awardsTagsEnabled", "feature_awards_tags", "initializeAwardsTags", "awards", "awards-overlay-container"),
+      {
+        ...logos,
         on: () => {
-          const peerFn = featureCtx.peer("initializeLogoTags");
-          if (typeof peerFn === "function") peerFn();
+          logos.on();
           redrawLogosWhenServerHasThem();
         },
         off: () => {
           featureCtx.peer("tagPipeline")?.stopWaitingForServerCache?.();
-          removeTagGroup("logos", "logo-overlay-container");
+          logos.off();
         }
       },
-      statusTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeStatusTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("status", "status-overlay-container") },
-      awardsTagsToggle: { on: () => featureCtx.peer("initializeAwardsTags")?.(), off: () => removeTagGroup("awards", "awards-overlay-container") },
-      customTagsToggle: { on: () => {
-        const peerFn = featureCtx.peer("initializeCustomTags");
-        if (typeof peerFn === "function") peerFn();
-      }, off: () => removeTagGroup("custom", "custom-overlay-container") },
-      peopleTagsToggle: {
-        on: () => {
-          const peerFn = featureCtx.peer("initializePeopleTags");
-          if (typeof peerFn === "function") peerFn();
-        },
+      tagGroup("customTagsToggle", "customTagsEnabled", "feature_custom_tags", "initializeCustomTags", "custom", "custom-overlay-container"),
+      {
+        id: "peopleTagsToggle",
+        setting: "peopleTagsEnabled",
+        feature: "feature_people_tags",
+        placed: false,
+        on: () => start("initializePeopleTags"),
         off: () => {
           document.querySelectorAll(".je-people-place-banner").forEach((el) => el.remove());
           document.querySelectorAll(".je-people-age-container").forEach((el) => el.remove());
           document.querySelectorAll(".je-deceased-poster").forEach((el) => el.classList.remove("je-deceased-poster"));
         }
       }
+    ];
+    internal.switchTagType = (setting, on) => {
+      const type = TAG_TOGGLES.find((toggle) => toggle.setting === setting);
+      if (on) type?.on();
+      else type?.off();
     };
+    const waiting = /* @__PURE__ */ new Map();
+    let placeAgain = false;
+    const drawWaiting = () => {
+      const draws = [...waiting.values()], place = placeAgain;
+      waiting.clear();
+      placeAgain = false;
+      for (const draw of draws) {
+        try {
+          draw();
+        } catch (error) {
+          console.error("🪼 Jellyfin Enhanced: A tag type could not be drawn again:", error);
+        }
+      }
+      return place ? featureCtx.peer("reinitializeTagLayout")?.() : null;
+    };
+    internal.drawWaitingTags = drawWaiting;
+    const cardsFollow = internal.cardsFollow = (type, draw, placed = false) => {
+      const first = waiting.size === 0;
+      waiting.set(type, draw);
+      placeAgain || (placeAgain = placed);
+      if (typeof JE.core?.dom?.afterNextPaint !== "function") drawWaiting();
+      else if (first) JE.core.dom.afterNextPaint(drawWaiting);
+    };
+    const REDRAWS = { quality: "reinitializeQualityTags", rating: "reinitializeRatingTags", status: "reinitializeStatusTags" };
+    const redraw = (type, placed = false) => cardsFollow(type, () => {
+      if (JE.currentSettings[`${type}TagsEnabled`]) featureCtx.peer(REDRAWS[type])?.();
+    }, placed);
     function refreshQualityCatArrowStates(group) {
       const rows = queryElements(group, ".je-quality-cat-row");
       rows.forEach((row, idx) => {
@@ -289,73 +284,8 @@
       }
       return group;
     };
-    internal.wireSettingsListeners = function(ctx) {
-      const { createToast, resetAutoCloseTimer } = ctx;
-      const unregisterAudioSearch = ctx.registerSearch?.({
-        pane: "ui",
-        /** Find the moved detail-page preference by its visible label. */
-        search(query) {
-          const control = ctx.help?.querySelector('[data-pane="ui"] #showAudioLanguagesToggle');
-          const label = JE.t("panel_settings_ui_audio_languages");
-          return control instanceof HTMLElement && label.toLowerCase().includes(query) ? [{
-            label,
-            path: JE.t("panel_settings_ui"),
-            run() {
-              control.scrollIntoView?.({ block: "center" });
-              control.focus({ preventScroll: true });
-            }
-          }] : [];
-        }
-      });
-      if (unregisterAudioSearch) ctx.onClose?.(unregisterAudioSearch);
-      const addSettingToggleListener = (id, settingKey, featureKey, requiresRefresh = false) => {
-        requireId(id).addEventListener("change", (e) => {
-          const checked = controlChecked(e.target);
-          JE.currentSettings[settingKey] = checked;
-          JE.core?.tagLayout?.invalidateSettings();
-          JE.saveUserSettings("settings.json", JE.currentSettings);
-          let toastMessage = createToast(featureKey, checked === true);
-          const tagAction = Object.prototype.hasOwnProperty.call(TAG_TOGGLE_ACTIONS, id) ? TAG_TOGGLE_ACTIONS[id] : void 0;
-          if (tagAction) {
-            if (checked) tagAction.on();
-            else tagAction.off();
-            requiresRefresh = false;
-          }
-          if (TAG_GROUP_TOGGLES.includes(id)) featureCtx.peer("reinitializeTagLayout")?.();
-          if (requiresRefresh) {
-            toastMessage += ".<br> Refresh page to apply.";
-          }
-          JE.toast(toastMessage);
-          if (id === "randomButtonToggle") JE.addRandomButton();
-          else if (id === "subtitleSyncButtonEnabled") featureCtx.peer("addSubtitleSyncButton")?.();
-          else if (id === "pipButtonEnabled" || id === "jumpBackButtonEnabled") featureCtx.peer("addPlayerButtons")?.();
-          if (!checked && DETAIL_CHIP_TOGGLES[id]) document.querySelectorAll(`.mediaInfoItem-${DETAIL_CHIP_TOGGLES[id]}`).forEach((el) => el.remove());
-          resetAutoCloseTimer();
-        });
-      };
-      const addSelectListener = (id, settingKey) => {
-        const select = document.getElementById(id);
-        if (!select) return;
-        select.addEventListener("change", (e) => {
-          JE.currentSettings[settingKey] = controlValue(e.target);
-          JE.saveUserSettings("settings.json", JE.currentSettings);
-          resetAutoCloseTimer();
-        });
-      };
-      addSettingToggleListener("autoPauseToggle", "autoPauseEnabled", "feature_auto_pause");
-      addSettingToggleListener("autoResumeToggle", "autoResumeEnabled", "feature_auto_resume");
-      addSettingToggleListener("autoPipToggle", "autoPipEnabled", "feature_auto_pip");
-      for (const [type, feature] of [["Intro", "feature_auto_skip_intro"], ["Outro", "feature_auto_skip_outro"], ["Recap", "panel_settings_auto_skip_recap"], ["Preview", "panel_settings_auto_skip_preview"], ["Commercial", "panel_settings_auto_skip_commercial"]]) addSettingToggleListener(`autoSkip${type}Toggle`, `autoSkip${type}`, feature);
-      addSettingToggleListener("randomButtonToggle", "randomButtonEnabled", "feature_random_button");
-      addSettingToggleListener("randomUnwatchedOnly", "randomUnwatchedOnly", "feature_unwatched_only");
-      addSettingToggleListener("randomScopeCurrentContainer", "randomScopeCurrentContainer", "feature_random_scope_current");
-      addSettingToggleListener("showWatchProgressToggle", "showWatchProgress", "feature_watch_progress_display");
-      addSelectListener("watchProgressModeSelect", "watchProgressMode");
-      addSelectListener("watchProgressTimeFormatSelect", "watchProgressTimeFormat");
-      addSettingToggleListener("showFileSizesToggle", "showFileSizes", "feature_file_size_display");
-      addSettingToggleListener("showItemBitrateToggle", "showItemBitrate", "feature_bitrate_display");
-      addSettingToggleListener("showAudioLanguagesToggle", "showAudioLanguages", "feature_audio_language_display");
-      addSettingToggleListener("removeContinueWatchingToggle", "removeContinueWatchingEnabled", "feature_remove_continue_watching");
+    internal.wireMediaTagsSettings = function(ctx) {
+      const { resetAutoCloseTimer } = ctx;
       document.getElementById("nativePosterTagsToggle")?.addEventListener("change", (event) => {
         if (JE.pluginConfig?.NativePosterTagsEnabled !== true) return;
         const enabled = controlChecked(event.target);
@@ -363,11 +293,19 @@
         JE.userConfig.settings = JE.userConfig.settings || {};
         JE.userConfig.settings.useNativePosterTags = enabled;
         JE.currentSettings.useNativePosterTags = enabled;
-        JE.saveUserSettings("settings.json", JE.currentSettings);
-        JE.toast(JE.t("toast_native_poster_tags_saved"));
+        saveAndSay(JE, JE.t("toast_native_poster_tags_saved"));
         resetAutoCloseTimer();
       });
-      addSettingToggleListener("qualityTagsToggle", "qualityTagsEnabled", "feature_quality_tags", true);
+      for (const toggle of TAG_TOGGLES) {
+        const { id, setting, feature, placed } = toggle;
+        const draw = () => {
+          if (JE.currentSettings[setting] === true) toggle.on();
+          else toggle.off();
+        };
+        if (id === "awardsTagsToggle" && !document.getElementById(id)) continue;
+        bindSettingToggle(JE, ctx, { id, setting, feature, apply: () => cardsFollow(setting, draw, placed) });
+      }
+      bindSettingToggle(JE, ctx, { id: "tagsHideOnHoverToggle", setting: "tagsHideOnHover", feature: "feature_tags_hide_on_hover" });
       const qualitySubGroup = wireNestedList("qualityTagsToggle", "qualityTagsSubWrap", "qualityTagsSubToggles", "qualityTagsSubToggleExpander");
       if (qualitySubGroup) {
         qualitySubGroup.addEventListener("change", (e) => {
@@ -380,10 +318,7 @@
           JE.setSettingInherited?.(JE.currentSettings, settingKey, false);
           JE.currentSettings[settingKey] = target.checked;
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          const reinitQuality = featureCtx.peer("reinitializeQualityTags");
-          if (typeof reinitQuality === "function" && JE.currentSettings.qualityTagsEnabled) {
-            reinitQuality();
-          }
+          redraw("quality");
           resetAutoCloseTimer();
         });
         qualitySubGroup.addEventListener("click", (e) => {
@@ -409,10 +344,7 @@
           });
           JE.saveUserSettings("settings.json", JE.currentSettings);
           refreshQualityCatArrowStates(qualitySubGroup);
-          const reinitQuality = featureCtx.peer("reinitializeQualityTags");
-          if (typeof reinitQuality === "function" && JE.currentSettings.qualityTagsEnabled) {
-            reinitQuality();
-          }
+          redraw("quality");
           resetAutoCloseTimer();
         });
       }
@@ -427,8 +359,7 @@
             JE.currentSettings[key] = key === "qualityHideSdr" ? value === "true" : value;
           }
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          featureCtx.peer("reinitializeQualityTags")?.();
-          featureCtx.peer("reinitializeTagLayout")?.();
+          redraw("quality", true);
           resetAutoCloseTimer();
         });
       });
@@ -437,7 +368,7 @@
         JE.setSettingInherited?.(JE.currentSettings, "showLowQualitySourceTag", false);
         JE.currentSettings.showLowQualitySourceTag = lowSourceToggle.checked;
         JE.saveUserSettings("settings.json", JE.currentSettings);
-        if (JE.currentSettings.qualityTagsEnabled) featureCtx.peer("reinitializeQualityTags")?.();
+        redraw("quality");
         resetAutoCloseTimer();
       });
       const aggregationSelect = selectById("seriesQualityAggregationSelect");
@@ -453,7 +384,7 @@
             JE.currentSettings.seriesQualityAggregation = chosen;
           }
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          featureCtx.peer("reinitializeQualityTags")?.();
+          redraw("quality");
           resetAutoCloseTimer();
         });
       }
@@ -480,8 +411,7 @@
           rows.sort((a, b) => orderOf(a) - orderOf(b) || Number(a.dataset.defaultOrder) - Number(b.dataset.defaultOrder)).forEach((r) => qualitySubGroup.appendChild(r));
           refreshQualityCatArrowStates(qualitySubGroup);
         }
-        if (JE.currentSettings.qualityTagsEnabled) featureCtx.peer("reinitializeQualityTags")?.();
-        featureCtx.peer("reinitializeTagLayout")?.();
+        redraw("quality", true);
         JE.toast(JE.t("toast_quality_tags_follow_server"));
         resetAutoCloseTimer();
       });
@@ -497,6 +427,7 @@
           try {
             const client = apiClient();
             const cultures = decodeCultures(await client.ajax({ type: "GET", url: client.getUrl("/Localization/Cultures"), dataType: "json" }));
+            Array.from(audioLangSelect.options).filter((o) => !["", "auto", "none"].includes(o.value)).forEach((o) => o.remove());
             audioLanguageOptions(cultures).forEach(({ code, name }) => {
               const option = document.createElement("option");
               option.value = code;
@@ -507,12 +438,14 @@
             });
           } catch (err) {
             console.warn("🪼 Jellyfin Enhanced: Failed to load audio language options:", err);
+            ctx.incomplete?.();
           }
           const saved = savedLanguage();
           if (saved && !Array.from(audioLangSelect.options).some((o) => o.value === saved)) {
             const option = document.createElement("option");
             option.value = saved;
             option.textContent = saved;
+            option.setAttribute("data-je-unlisted", "");
             audioLangSelect.appendChild(option);
           }
           audioLangSelect.value = saved;
@@ -520,37 +453,10 @@
         audioLangSelect.addEventListener("change", () => {
           JE.currentSettings.qualityTagsPreferredAudioLanguage = audioLangSelect.value;
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          const reinitQuality = featureCtx.peer("reinitializeQualityTags");
-          if (typeof reinitQuality === "function" && JE.currentSettings.qualityTagsEnabled) {
-            reinitQuality();
-          }
+          redraw("quality");
           resetAutoCloseTimer();
         });
       }
-      addSettingToggleListener("genreTagsToggle", "genreTagsEnabled", "feature_genre_tags", true);
-      addSettingToggleListener("pauseScreenToggle", "pauseScreenEnabled", "feature_custom_pause_screen", true);
-      const pauseScreenDelayInput = document.getElementById("pauseScreenDelayInput");
-      if (pauseScreenDelayInput instanceof HTMLInputElement) {
-        pauseScreenDelayInput.addEventListener("keydown", (e) => e.stopPropagation());
-        pauseScreenDelayInput.addEventListener("change", () => {
-          const val = clampPauseDelay(pauseScreenDelayInput.value);
-          pauseScreenDelayInput.value = String(val);
-          JE.currentSettings.pauseScreenDelaySeconds = val;
-          JE.saveUserSettings("settings.json", JE.currentSettings);
-          if (JE.pauseScreenInstance) {
-            JE.pauseScreenInstance.pauseScreenDelayMs = val * 1e3;
-          }
-        });
-      }
-      addSettingToggleListener("languageTagsToggle", "languageTagsEnabled", "feature_language_tags", true);
-      addSettingToggleListener("ratingTagsToggle", "ratingTagsEnabled", "feature_rating_tags", true);
-      addSettingToggleListener("ageRatingTagsToggle", "ageRatingTagsEnabled", "feature_age_rating_tags", true);
-      addSettingToggleListener("statusTagsToggle", "statusTagsEnabled", "feature_status_tags", true);
-      if (document.getElementById("awardsTagsToggle")) addSettingToggleListener("awardsTagsToggle", "awardsTagsEnabled", "feature_awards_tags", true);
-      addSettingToggleListener("logoTagsToggle", "logoTagsEnabled", "feature_logo_tags", true);
-      addSettingToggleListener("customTagsToggle", "customTagsEnabled", "feature_custom_tags", true);
-      addSettingToggleListener("peopleTagsToggle", "peopleTagsEnabled", "feature_people_tags", true);
-      addSettingToggleListener("tagsHideOnHoverToggle", "tagsHideOnHover", "feature_tags_hide_on_hover", false);
       const saveTagLayoutSetting = (key, value) => {
         JE.core?.tagLayout?.promoteLegacySettings(JE.currentSettings);
         JE.currentSettings[key] = value;
@@ -580,7 +486,7 @@
           document.body.classList.toggle("je-tags-hide-on-hover", hideOnHoverCheckbox.checked);
         });
       }
-      const wireCatKeyToggles = (group, enabledKey, reinitialize) => {
+      const wireCatKeyToggles = (group, type) => {
         if (!group) return;
         group.addEventListener("change", (e) => {
           const target = e.target;
@@ -590,65 +496,188 @@
           if (!settingKey) return;
           JE.currentSettings[settingKey] = target.checked;
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          if (JE.currentSettings[enabledKey]) reinitialize();
+          redraw(type);
           resetAutoCloseTimer();
         });
       };
       wireCatKeyToggles(
         wireNestedList("ratingTagsToggle", "ratingTagsSubWrap", "ratingTagsSubToggles", "ratingTagsSubToggleExpander"),
-        "ratingTagsEnabled",
-        () => {
-          const peerFn = featureCtx.peer("reinitializeRatingTags");
-          if (typeof peerFn === "function") peerFn();
-        }
+        "rating"
       );
       wireCatKeyToggles(
         wireNestedList("statusTagsToggle", "statusTagsSubWrap", "statusTagsSubToggles", "statusTagsSubToggleExpander"),
-        "statusTagsEnabled",
-        () => {
-          const peerFn = featureCtx.peer("reinitializeStatusTags");
-          if (typeof peerFn === "function") peerFn();
-        }
+        "status"
       );
-      addSettingToggleListener("disableCustomSubtitleStyles", "disableCustomSubtitleStyles", "feature_disable_custom_subtitle_styles", true);
-      for (const [id, feature] of [["longPress2xEnabled", "feature_long_press_2x_speed"], ["subtitleSyncButtonEnabled", "feature_subtitle_sync_button"], ["pipButtonEnabled", "feature_pip_button"], ["jumpBackButtonEnabled", "feature_jump_back_button"]]) addSettingToggleListener(id, id, feature);
+    };
+  }
+
+  // client/src/features/settings-panel/subtitle-format.ts
+  var NON_TEXT_CODECS = /* @__PURE__ */ new Set(["ass", "ssa", "pgssub", "pgs", "dvdsub", "dvbsub", "vobsub"]);
+  var field = (value, key) => value !== null && typeof value === "object" ? Reflect.get(value, key) : void 0;
+  function activeSubtitleIsBitmap(sessions) {
+    if (!Array.isArray(sessions)) return false;
+    const session = sessions.find((s) => !!field(s, "NowPlayingItem"));
+    const streams = field(field(session, "NowPlayingItem"), "MediaStreams");
+    const activeIndex = field(field(session, "PlayState"), "SubtitleStreamIndex");
+    if (activeIndex == null || !Array.isArray(streams)) return false;
+    const active = streams.find((s) => field(s, "Type") === "Subtitle" && field(s, "Index") === activeIndex);
+    const codec = field(active, "Codec");
+    return !!active && NON_TEXT_CODECS.has((typeof codec === "string" ? codec : "").toLowerCase());
+  }
+  function colorWithAlpha(swatch, alpha) {
+    return swatch + parseInt(alpha).toString(16).padStart(2, "0").toUpperCase();
+  }
+  function clampPauseDelay(raw) {
+    return Math.max(1, Math.min(60, parseInt(raw, 10) || 5));
+  }
+  function clampPosition(pct) {
+    return Math.max(2, Math.min(98, pct));
+  }
+
+  // client/src/features/settings-panel/ui-panel-settings.ts
+  var sourceItems = (response) => {
+    const items = response !== null && typeof response === "object" ? Reflect.get(response, "Items") : void 0;
+    if (!Array.isArray(items)) return [];
+    return items.filter((item) => item !== null && typeof item === "object").map((item) => {
+      const id = Reflect.get(item, "Id");
+      const name = Reflect.get(item, "Name");
+      return { id: typeof id === "string" ? id : String(id), name: typeof name === "string" ? name : "", type: Reflect.get(item, "Type") };
+    });
+  };
+  function installUiPanelSettings(JE, featureCtx = settingsPanelContext(JE)) {
+    const internal = registry(JE);
+    installMediaTagsSettings(JE, internal, featureCtx);
+    const { showReleaseNotesNotification } = internal;
+    const fontSizeAt = (value) => entryAt(JE.fontSizePresets, value, 2) || JE.fontSizePresets[2];
+    const fontFamilyAt = (value) => entryAt(JE.fontFamilyPresets, value, 0) || JE.fontFamilyPresets[0];
+    const requirePreset = (preset, what) => {
+      if (preset === void 0) throw new TypeError(`Missing subtitle ${what} preset`);
+      return preset;
+    };
+    const updatePositionPreviewFont = (fontSizePreset, fontFamilyPreset) => {
+      const posPreviewEl = document.getElementById("subtitlePositionPreview");
+      const normal = JE.fontSizePresets[2];
+      if (!posPreviewEl || !fontSizePreset || !fontFamilyPreset || !normal) return;
+      const px = Math.max(8, Math.min(22, 13 * (fontSizePreset.size / normal.size)));
+      posPreviewEl.style.fontSize = `${px}px`;
+      posPreviewEl.style.fontFamily = fontFamilyPreset.family;
+    };
+    internal.wireSettingsListeners = function(ctx) {
+      const { resetAutoCloseTimer } = ctx;
+      const unregisterAudioSearch = ctx.registerSearch?.({
+        pane: "ui",
+        /** Find the moved detail-page preference by its visible label. */
+        search(query) {
+          const control = ctx.help?.querySelector('[data-pane="ui"] #showAudioLanguagesToggle');
+          const label = JE.t("panel_settings_ui_audio_languages");
+          return control instanceof HTMLElement && label.toLowerCase().includes(query) ? [{
+            label,
+            path: JE.t("panel_settings_ui"),
+            run() {
+              control.scrollIntoView?.({ block: "center" });
+              control.focus({ preventScroll: true });
+            }
+          }] : [];
+        }
+      });
+      if (unregisterAudioSearch) ctx.onClose?.(unregisterAudioSearch);
+      const addSettingToggleListener = (id, setting, feature, apply) => bindSettingToggle(JE, ctx, { id, setting, feature, ...apply && { apply } });
+      const addDetailChipToggle = (id, setting, feature, chip) => addSettingToggleListener(id, setting, feature, (checked) => {
+        if (!checked) document.querySelectorAll(`.mediaInfoItem-${chip}`).forEach((el) => el.remove());
+      });
+      const addSelectListener = (id, settingKey) => {
+        const select = document.getElementById(id);
+        if (!select) return;
+        select.addEventListener("change", (e) => {
+          JE.currentSettings[settingKey] = controlValue(e.target);
+          JE.saveUserSettings("settings.json", JE.currentSettings);
+          resetAutoCloseTimer();
+        });
+      };
+      addSettingToggleListener("autoPauseToggle", "autoPauseEnabled", "feature_auto_pause");
+      addSettingToggleListener("autoResumeToggle", "autoResumeEnabled", "feature_auto_resume");
+      addSettingToggleListener("autoPipToggle", "autoPipEnabled", "feature_auto_pip");
+      for (const [type, feature] of [["Intro", "feature_auto_skip_intro"], ["Outro", "feature_auto_skip_outro"], ["Recap", "panel_settings_auto_skip_recap"], ["Preview", "panel_settings_auto_skip_preview"], ["Commercial", "panel_settings_auto_skip_commercial"]]) addSettingToggleListener(`autoSkip${type}Toggle`, `autoSkip${type}`, feature);
+      addSettingToggleListener("randomButtonToggle", "randomButtonEnabled", "feature_random_button", () => JE.addRandomButton());
+      addSettingToggleListener("randomUnwatchedOnly", "randomUnwatchedOnly", "feature_unwatched_only");
+      addSettingToggleListener("randomScopeCurrentContainer", "randomScopeCurrentContainer", "feature_random_scope_current");
+      addDetailChipToggle("showWatchProgressToggle", "showWatchProgress", "feature_watch_progress_display", "watchProgress");
+      addSelectListener("watchProgressModeSelect", "watchProgressMode");
+      addSelectListener("watchProgressTimeFormatSelect", "watchProgressTimeFormat");
+      addDetailChipToggle("showFileSizesToggle", "showFileSizes", "feature_file_size_display", "fileSize");
+      addDetailChipToggle("showItemBitrateToggle", "showItemBitrate", "feature_bitrate_display", "bitrate");
+      if (document.getElementById("requestsStatusBadgeToggle")) {
+        addSettingToggleListener("requestsStatusBadgeToggle", "requestsStatusBadgeEnabled", "panel_settings_ui_request_updates", () => {
+          featureCtx.peer("requestsTabBadge")?.settingChanged?.();
+        });
+      }
+      addDetailChipToggle("showAudioLanguagesToggle", "showAudioLanguages", "feature_audio_language_display", "audioLanguage");
+      addSettingToggleListener("removeContinueWatchingToggle", "removeContinueWatchingEnabled", "feature_remove_continue_watching");
+      addSettingToggleListener("pauseScreenToggle", "pauseScreenEnabled", "feature_custom_pause_screen", () => featureCtx.peer("initializePauseScreen")?.());
+      const pauseScreenDelayInput = document.getElementById("pauseScreenDelayInput");
+      if (pauseScreenDelayInput instanceof HTMLInputElement) {
+        pauseScreenDelayInput.addEventListener("keydown", (e) => e.stopPropagation());
+        pauseScreenDelayInput.addEventListener("change", () => {
+          const val = clampPauseDelay(pauseScreenDelayInput.value);
+          pauseScreenDelayInput.value = String(val);
+          JE.currentSettings.pauseScreenDelaySeconds = val;
+          JE.saveUserSettings("settings.json", JE.currentSettings);
+          featureCtx.peer("initializePauseScreen")?.();
+        });
+      }
+      addSettingToggleListener("disableCustomSubtitleStyles", "disableCustomSubtitleStyles", "feature_disable_custom_subtitle_styles", () => JE.applySavedStylesWhenReady());
+      addSettingToggleListener("longPress2xEnabled", "longPress2xEnabled", "feature_long_press_2x_speed");
+      addSettingToggleListener("subtitleSyncButtonEnabled", "subtitleSyncButtonEnabled", "feature_subtitle_sync_button", () => featureCtx.peer("addSubtitleSyncButton")?.());
+      const redrawPlayerButtons = () => featureCtx.peer("addPlayerButtons")?.();
+      addSettingToggleListener("pipButtonEnabled", "pipButtonEnabled", "feature_pip_button", redrawPlayerButtons);
+      addSettingToggleListener("jumpBackButtonEnabled", "jumpBackButtonEnabled", "feature_jump_back_button", redrawPlayerButtons);
       (function wireSubtitleStylingWarnings() {
         const positionNote = document.getElementById("je-subtitle-position-note");
         const formatWarning = document.getElementById("je-subtitle-format-warning");
         if (!positionNote && !formatWarning) return;
         const disableStylesCheckbox = document.getElementById("disableCustomSubtitleStyles");
         const stylesEnabled = () => !JE.currentSettings.disableCustomSubtitleStyles;
+        const asked = (look) => {
+          if (ctx.whenWanted) ctx.whenWanted("subtitles", look);
+          else look();
+        };
         if (positionNote) {
           let isCustom = false;
-          try {
-            const userId = optionalApiClient()?.getCurrentUserId?.();
-            const raw = userId && localStorage.getItem(`${userId}-localplayersubtitleappearance3`);
-            const appearance = raw ? JSON.parse(raw) : null;
-            isCustom = appearance !== null && typeof appearance === "object" && Reflect.get(appearance, "subtitleStyling") === "Custom";
-          } catch {
-          }
+          const readAppearance = () => {
+            try {
+              const userId = optionalApiClient()?.getCurrentUserId?.();
+              const raw = userId && localStorage.getItem(`${userId}-localplayersubtitleappearance3`);
+              const appearance = raw ? JSON.parse(raw) : null;
+              isCustom = appearance !== null && typeof appearance === "object" && Reflect.get(appearance, "subtitleStyling") === "Custom";
+            } catch {
+              isCustom = false;
+            }
+          };
           const applyPositionNoteState = () => {
             positionNote.style.display = stylesEnabled() && !isCustom ? "flex" : "none";
           };
-          applyPositionNoteState();
+          asked(() => {
+            readAppearance();
+            applyPositionNoteState();
+          });
           if (disableStylesCheckbox) disableStylesCheckbox.addEventListener("change", applyPositionNoteState);
         }
         if (formatWarning) {
-          (async () => {
-            let isUnsupportedFormat = false;
+          let isUnsupportedFormat = false;
+          const applyFormatWarningState = () => {
+            formatWarning.style.display = stylesEnabled() && isUnsupportedFormat ? "flex" : "none";
+          };
+          if (disableStylesCheckbox) disableStylesCheckbox.addEventListener("change", applyFormatWarningState);
+          asked(async () => {
             try {
-              const client = apiClient();
-              const userId = client.getCurrentUserId?.();
-              const sessions = userId ? await client.getSessions({ ControllableByUserId: userId }) : [];
+              const client = apiClient(), device = client.deviceId?.();
+              const sessions = device ? await client.getSessions({ DeviceId: device }) : [];
               isUnsupportedFormat = activeSubtitleIsBitmap(sessions);
             } catch {
+              isUnsupportedFormat = false;
             }
-            const applyFormatWarningState = () => {
-              formatWarning.style.display = stylesEnabled() && isUnsupportedFormat ? "flex" : "none";
-            };
             applyFormatWarningState();
-            if (disableStylesCheckbox) disableStylesCheckbox.addEventListener("change", applyFormatWarningState);
-          })();
+          });
         }
       })();
       const syncPreviewTextShadow = (bgColor) => {
@@ -663,12 +692,14 @@
       const customTextAlpha = inputById("customSubtitleTextAlpha");
       const customBgColorPicker = inputById("customSubtitleBgColorPicker");
       const customBgAlpha = inputById("customSubtitleBgAlpha");
-      const updateCustomSubtitleColors = () => {
+      const updateCustomSubtitleColors = (moved) => {
         if (!customTextColorPicker || !customTextAlpha || !customBgColorPicker || !customBgAlpha) {
           throw new TypeError("The custom subtitle colour controls are incomplete");
         }
-        const textColor = colorWithAlpha(customTextColorPicker.value, customTextAlpha.value);
-        const bgColor = colorWithAlpha(customBgColorPicker.value, customBgAlpha.value);
+        const { customSubtitleTextColor: text2, customSubtitleBgColor: background } = JE.currentSettings;
+        const isText = moved === customTextColorPicker || moved === customTextAlpha;
+        const textColor = !isText && isSafeCssColor(text2) ? text2 : colorWithAlpha(customTextColorPicker.value, customTextAlpha.value);
+        const bgColor = isText && isSafeCssColor(background) ? background : colorWithAlpha(customBgColorPicker.value, customBgAlpha.value);
         JE.currentSettings.customSubtitleTextColor = textColor;
         JE.currentSettings.customSubtitleBgColor = bgColor;
         JE.currentSettings.usingCustomColors = true;
@@ -689,14 +720,19 @@
           posPreviewEl.style.backgroundColor = bgColor;
         }
         syncPreviewTextShadow(bgColor);
-        JE.saveUserSettings("settings.json", JE.currentSettings);
         JE.applySavedStylesWhenReady();
         resetAutoCloseTimer();
       };
-      if (customTextColorPicker) customTextColorPicker.addEventListener("input", updateCustomSubtitleColors);
-      if (customTextAlpha) customTextAlpha.addEventListener("input", updateCustomSubtitleColors);
-      if (customBgColorPicker) customBgColorPicker.addEventListener("input", updateCustomSubtitleColors);
-      if (customBgAlpha) customBgAlpha.addEventListener("input", updateCustomSubtitleColors);
+      for (const control of [customTextColorPicker, customTextAlpha, customBgColorPicker, customBgAlpha]) {
+        control?.addEventListener("input", () => {
+          updateCustomSubtitleColors(control);
+          ctx.saveLater?.();
+        });
+        control?.addEventListener("change", () => {
+          updateCustomSubtitleColors(control);
+          JE.saveUserSettings("settings.json", JE.currentSettings);
+        });
+      }
       const posGrid = document.getElementById("subtitlePositionGrid");
       const posPreview = document.getElementById("subtitlePositionPreview");
       const posResetBtn = document.getElementById("subtitlePositionReset");
@@ -758,6 +794,7 @@
         document.addEventListener("mouseup", endDrag);
         document.addEventListener("touchmove", onTouchMove, { passive: true });
         document.addEventListener("touchend", endDrag);
+        ctx.onHide?.(endDrag);
         ctx.onClose?.(() => {
           document.removeEventListener("mousemove", onMouseMove);
           document.removeEventListener("mouseup", endDrag);
@@ -780,6 +817,7 @@
           resetAutoCloseTimer();
         });
       }
+      if (!ctx.mediaTagsPending) internal.wireMediaTagsSettings?.(ctx);
     };
     internal.wireMiscSettingsControls = function(ctx) {
       const { primaryAccentColor, resetAutoCloseTimer } = ctx;
@@ -804,30 +842,37 @@
       wireItemType(includeShows, includeMovies, "randomIncludeShows", "Shows");
       const sourceSelect = selectById("randomSourceSelect");
       if (sourceSelect) {
-        const savedId = String(JE.currentSettings.randomSourceId || "");
-        const client = apiClient();
-        const userId = client.getCurrentUserId() ?? "";
-        client.ajax({ type: "GET", url: client.getUrl(`/Users/${userId}/Items?IncludeItemTypes=Playlist,BoxSet&Recursive=true&SortBy=SortName`), dataType: "json" }).then(async (response) => {
-          if (!sourceSelect.isConnected) return;
-          const groups = { Playlist: "panel_settings_random_button_source_playlists", BoxSet: "panel_settings_random_button_source_collections" };
-          const all = sourceItems(response);
-          for (const [type, labelKey] of Object.entries(groups)) {
-            const items = all.filter((item) => item.type === type);
-            if (items.length === 0) continue;
-            const group = document.createElement("optgroup");
-            group.label = JE.t(labelKey);
-            items.forEach((item) => group.appendChild(new Option(item.name, item.id, false, item.id === savedId)));
-            sourceSelect.appendChild(group);
-          }
-          if (savedId && sourceSelect.value !== savedId) {
-            const saved = await apiClient().getItem(userId, savedId).catch(() => null);
-            if (!sourceSelect.isConnected || JE.currentSettings.randomSourceId !== savedId) return;
-            const type = saved !== null && typeof saved === "object" ? Reflect.get(saved, "Type") : void 0;
-            const name = saved !== null && typeof saved === "object" ? Reflect.get(saved, "Name") : void 0;
-            const label = (type === "Playlist" || type === "BoxSet") && typeof name === "string" ? name : JE.t("panel_settings_random_button_source_missing");
-            sourceSelect.appendChild(new Option(label, savedId, false, true));
-          }
-        }).catch((err) => console.warn("🪼 Jellyfin Enhanced: Could not list playlists for the random source picker", err));
+        const listSources = () => {
+          const savedId = String(JE.currentSettings.randomSourceId || "");
+          const client = apiClient();
+          const userId = client.getCurrentUserId() ?? "";
+          if (savedId && sourceSelect.value !== savedId) sourceSelect.appendChild(new Option("…", savedId, false, true));
+          client.ajax({ type: "GET", url: client.getUrl("/Items", { userId, IncludeItemTypes: "Playlist,BoxSet", Recursive: true, SortBy: "SortName" }), dataType: "json" }).then(async (response) => {
+            if (!sourceSelect.isConnected) return;
+            const chosen = sourceSelect.value;
+            for (const listed of Array.from(sourceSelect.children).slice(1)) listed.remove();
+            const groups = { Playlist: "panel_settings_random_button_source_playlists", BoxSet: "panel_settings_random_button_source_collections" };
+            const all = sourceItems(response);
+            for (const [type, labelKey] of Object.entries(groups)) {
+              const items = all.filter((item) => item.type === type);
+              if (items.length === 0) continue;
+              const group = document.createElement("optgroup");
+              group.label = JE.t(labelKey);
+              items.forEach((item) => group.appendChild(new Option(item.name, item.id, false, item.id === chosen)));
+              sourceSelect.appendChild(group);
+            }
+            if (savedId && chosen === savedId && sourceSelect.value !== savedId) {
+              const saved = await apiClient().getItem(userId, savedId).catch(() => null);
+              if (!sourceSelect.isConnected || JE.currentSettings.randomSourceId !== savedId) return;
+              const type = saved !== null && typeof saved === "object" ? Reflect.get(saved, "Type") : void 0;
+              const name = saved !== null && typeof saved === "object" ? Reflect.get(saved, "Name") : void 0;
+              const label = (type === "Playlist" || type === "BoxSet") && typeof name === "string" ? name : JE.t("panel_settings_random_button_source_missing");
+              sourceSelect.appendChild(new Option(label, savedId, false, true));
+            }
+          }).catch((err) => console.warn("🪼 Jellyfin Enhanced: Could not list playlists for the random source picker", err));
+        };
+        if (ctx.whenWanted) ctx.whenWanted("random-button", listSources);
+        else listSources();
         sourceSelect.addEventListener("change", () => {
           JE.currentSettings.randomSourceId = sourceSelect.value;
           JE.saveUserSettings("settings.json", JE.currentSettings);

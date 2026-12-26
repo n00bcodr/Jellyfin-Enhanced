@@ -1,9 +1,13 @@
 import type { Dependencies } from "./types";
 
+import type { LiveChange, Undo } from '../../core/live';
 import { runtime } from './runtime';
-import { createCustomElement } from '../shared/dom';
+import { activeContainer } from './active-container';
+import { liveFeature } from '../shared/live-feature';
+import { opensAtAddress, restoreView, shownView, viewBehind } from '../shared/standalone-page';
+import { downloadsStandalone } from './standalone';
 export function install(deps: Dependencies) {
-  const {JE, P, host, ctx, getApi} = deps;
+  const {JE, P, host, ctx} = deps;
   const life = runtime(deps);
   if(life.installed.has('init'))return;
   life.installed.add('init');
@@ -17,15 +21,13 @@ export function install(deps: Dependencies) {
   const createPageContainer = P.createPageContainer;
   const renderPage = P.renderPage;
   const loadAllData = P.loadAllData;
-  const clearAvatarObjectUrlCache = P.clearAvatarObjectUrlCache;
 
   // Feature-scoped resource registry (poll interval, unsubscribe fns).
   const lifecycle = JE.core.lifecycle.register('arr-requests-page');
 
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector<HTMLElement>(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.DownloadsPage"]',
-  );
+  const page = downloadsStandalone(JE);
+  /** Other features' settings that change what the cards link to and whether there are requests at all. */
+  const LINKS_AND_SEERR = ['ArrLinksEnabled', 'JellyseerrEnabled', 'JellyseerrShowDetailPageLink', 'JellyseerrBaseUrl', 'JellyseerrUrlMappings'];
 
   const logPrefix = '🪼 Jellyfin Enhanced: Requests Page:';
 
@@ -33,14 +35,15 @@ export function install(deps: Dependencies) {
    * Show the downloads page with proper Jellyfin integration
    */
   function showPage() {
-    if (state.pageVisible) return;
+    if (state.pageVisible || !opensAtAddress(page)) return;
 
     state.pageVisible = true;
 
     startLocationWatcher();
+    injectStyles();
     // Ensure page exists first
-    const page = createPageContainer();
-    if (!page) {
+    const view = createPageContainer();
+    if (!view) {
       console.error(`${logPrefix} Failed to create page container`);
       state.pageVisible = false;
       return;
@@ -51,11 +54,9 @@ export function install(deps: Dependencies) {
     }
 
     // Hide other Jellyfin pages - but track which one was active so we can restore it
-    const activePage = document.querySelector(
-      ".mainAnimatedPage:not(.hide):not(#je-downloads-page)",
-    );
+    const activePage = shownView("je-downloads-page");
     if (activePage) {
-      state.previousPage = activePage;
+      state.previousPage = viewBehind(view, activePage);
       activePage.classList.add("hide");
       // Dispatch viewhide for the page we're leaving
       activePage.dispatchEvent(
@@ -67,10 +68,10 @@ export function install(deps: Dependencies) {
     }
 
     // Show our page
-    page.classList.remove("hide");
+    view.classList.remove("hide");
 
     // Dispatch viewshow event so Jellyfin's libraryMenu updates header/back button
-    page.dispatchEvent(
+    view.dispatchEvent(
       new CustomEvent("viewshow", {
         bubbles: true,
         detail: {
@@ -82,7 +83,7 @@ export function install(deps: Dependencies) {
     );
 
     // Also dispatch pageshow for other integrations
-    page.dispatchEvent(
+    view.dispatchEvent(
       new CustomEvent("pageshow", {
         bubbles: true,
         detail: {
@@ -94,6 +95,7 @@ export function install(deps: Dependencies) {
 
     // Only load data once (guard against showPage retries)
     if (!state.isLoading) {
+      P.beginVisit();
       loadAllData();
       startPolling();
     }
@@ -121,25 +123,12 @@ export function install(deps: Dependencies) {
     // Restore the previous page if Jellyfin's router hasn't already shown another page
     // This handles the case where user clicks browser back button
     // But NOT when clicking header tabs (Jellyfin handles those via viewshow events)
-    if (
-      state.previousPage &&
-      !document.querySelector(
-        ".mainAnimatedPage:not(.hide):not(#je-downloads-page)",
-      )
-    ) {
-      state.previousPage.classList.remove("hide");
-      // Dispatch viewshow so the page re-initializes properly
-      state.previousPage.dispatchEvent(
-        new CustomEvent("viewshow", {
-          bubbles: true,
-          detail: { type: "interior", isRestored: true },
-        }),
-      );
+    if (state.previousPage && !shownView("je-downloads-page")) {
+      restoreView(state.previousPage, page);
     }
 
     state.pageVisible = false;
     state.previousPage = null;
-    clearAvatarObjectUrlCache(true);
     stopPolling();
     // Keep route detection alive for returning through pushState.
   }
@@ -148,7 +137,7 @@ export function install(deps: Dependencies) {
    * Start polling for updates
    */
   function viewIsVisible() {
-    const container=state._customTabMode ? state._customTabContainer : document.getElementById('je-downloads-container');
+    const container=activeContainer(state);
     if(!container?.isConnected || container.closest('.hide, [hidden]'))return false;
     const tab=container.closest('.tabContent');
     if(tab && !tab.classList.contains('is-active'))return false;
@@ -208,78 +197,6 @@ export function install(deps: Dependencies) {
   }
 
   /**
-   * Inject navigation item into sidebar
-   */
-  function injectNavigation() {
-    const config = JE.pluginConfig || {};
-    if (!config.DownloadsPageEnabled) return;
-    if (pluginPagesExists && config.DownloadsUsePluginPages) return;
-    if (config.DownloadsUseCustomTabs) return; // Skip sidebar injection if using custom tabs
-    if (config.DownloadsUseNativeTab) return; // Skip sidebar injection if using the native tab
-
-    // Hide plugin page link if it exists
-    const pluginPageItem = sidebar?.querySelector<HTMLElement>(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.DownloadsPage"]'
-    );
-
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    // Check if already exists
-    if (document.querySelector(".je-nav-downloads-item")) {
-      return;
-    }
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-
-    if (jellyfinEnhancedSection) {
-      const navItem = createCustomElement('a', 'emby-linkbutton');
-      navItem.className =
-        "navMenuOption lnkMediaFolder emby-button je-nav-downloads-item";
-      navItem.href = "#";
-      const labelRequests = (JE.t && JE.t('requests_requests')) || 'Requests';
-      navItem.innerHTML = `
-        <span class="navMenuOptionIcon material-icons">download</span>
-        <span class="sectionName navMenuOptionText">${labelRequests}</span>
-      `;
-      navItem.addEventListener("click", (e) => {
-        e.preventDefault();
-        showPage();
-      });
-
-      jellyfinEnhancedSection.appendChild(navItem);
-      console.log(`${logPrefix} Navigation item injected`);
-    } else {
-      console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-    }
-  }
-
-  /**
-   * Setup navigation watcher - observes only when link is missing
-   */
-  function setupNavigationWatcher() {
-    const config = JE.pluginConfig || {};
-    if (!config.DownloadsPageEnabled) return;
-    if (pluginPagesExists && config.DownloadsUsePluginPages) return;
-    if (config.DownloadsUseCustomTabs) return; // Don't watch if using custom tabs
-    if (config.DownloadsUseNativeTab) return; // Don't watch if using the native tab
-
-    // Shared watcher (helpers.onSidebarRebuilt): runs only when the link is
-    // gone and the section exists, instead of a document-wide observer.
-    const unsubscribe=JE.helpers.onSidebarRebuilt('downloads', '.je-nav-downloads-item', () => {
-      // Re-check config each time to avoid injecting when settings change
-      const currentConfig = JE.pluginConfig || {};
-      if (currentConfig.DownloadsUseCustomTabs) return;
-      if (currentConfig.DownloadsUseNativeTab) return;
-      if (pluginPagesExists && currentConfig.DownloadsUsePluginPages) return;
-      console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-      injectNavigation();
-    });
-    if(typeof unsubscribe==='function')life.cleanup(()=>unsubscribe());
-  }
-
-  /**
    * Handle URL hash changes
    */
   function handleNavigation() {
@@ -289,57 +206,48 @@ export function install(deps: Dependencies) {
       console.log(`${logPrefix} handleNavigation matched downloads (hash=${hash} path=${path})`);
       // Show page to win races against Jellyfin's router rendering 404
       showPage();
-    } else if (state.pageVisible || state._pluginPageVisible) {
-      // Stop polling immediately when navigating away in any mode
+    } else if (state.pageVisible) {
+      // (On Plugin Pages the page's own script knows when it is left. Here a step back at the same address looked the same,
+      // which is how each of Jellyfin's dialogs closes.)
       console.log(`${logPrefix} handleNavigation hiding page (hash=${hash} path=${path})`);
       hidePage();
-      state._pluginPageVisible=false;
-      stopPolling();
     }
   }
 
   /**
-   * Initialize the downloads page module
+   * The page's modules follow its settings for as long as it is on (page-entry.ts has the link and the address).
    */
-  let initialized=false;
-  function initialize() {
-    console.log(`${logPrefix} Initializing downloads page module`);
+  const initialize = liveFeature(JE, {
+    name: 'requests-page', answers: true, words: true,
+    config: ['DownloadsPageEnabled', 'DownloadsPagePollingEnabled', 'DownloadsPollIntervalSeconds', 'DownloadsPageShowIssues', 'DownloadsShowHistory',
+      'DownloadsHistoryAdminOnly', 'DownloadsFilterByUserRequests', 'ShowDownloadsInRequests', ...LINKS_AND_SEERR],
+    enabled: page.enabled,
+    start
+  });
 
-    if(initialized)return;
-    const config = JE.pluginConfig || {};
-    if (!config.DownloadsPageEnabled) {
-      console.log(`${logPrefix} Downloads page is disabled`);
-      return;
-    }
+  function start(undo: Undo) {
+    const run = lifecycle.track(new AbortController());
+    undo(() => { lifecycle.untrack(run); run.abort(); });
+    const listen = (target: EventTarget, type: string, callback: EventListener, capture = false) => {
+      target.addEventListener(type, callback, { capture, signal: run.signal });
+    };
+    undo(stopLocationWatcher);
+    // What is under way for the page counts no more, and what it holds is read anew when it is on again.
+    undo(() => { stopPolling(); P.forget(); });
+    undo(hidePage);
 
-    initialized=true;
-    injectStyles();
-
-    const usingPluginPages = pluginPagesExists && config.DownloadsUsePluginPages;
-    if (usingPluginPages) {
-      console.log(`${logPrefix} Downloads page is injected via Plugin Pages`);
-      return;
-    }
-
+    injectStyles(false);
     // Page-specific setup for custom tabs or dedicated page mode
     createPageContainer();
 
-    // Inject navigation and set up one-time re-injection on sidebar rebuild
-    injectNavigation();
-    setupNavigationWatcher();
-
-    // Intercept router changes before Jellyfin handles them
-    life.listen(window,"hashchange", interceptNavigation, true);
-    life.listen(window,"popstate", interceptNavigation, true);
-
     // Listen for hash changes - handles browser back/forward and direct URL changes
-    life.listen(window,"hashchange", handleNavigation);
-    life.listen(window,"popstate", handleNavigation);
+    listen(window,"hashchange", handleNavigation);
+    listen(window,"popstate", handleNavigation);
 
     startLocationWatcher();
 
     // Listen for Jellyfin's viewshow events - hide our page when other pages show
-    life.listen(document,"viewshow", (e) => {
+    listen(document,"viewshow", (e) => {
       const targetPage = e.target;
       if (!(targetPage instanceof Element) || targetPage.id === "je-downloads-page") return;
       if (state.pageVisible) hidePage();
@@ -349,7 +257,7 @@ export function install(deps: Dependencies) {
 
     // Listen for clicks on header navigation buttons (Home, Favorites, etc.)
     // These buttons use Jellyfin's internal router and may not change the hash immediately
-    life.listen(document,
+    listen(document,
       "click",
       (e) => {
         if (!state.pageVisible || !(e.target instanceof Element)) return;
@@ -370,11 +278,12 @@ export function install(deps: Dependencies) {
         // Handle title clicks
         const titleLink = e.target.closest(".je-request-title-link");
         if (titleLink) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
+          if (titleLink.matches("a[href]") && e instanceof MouseEvent && (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
           const mediaId = titleLink.getAttribute("data-media-id");
           if (mediaId && host.Emby?.Page?.showItem) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
             host.Emby.Page.showItem(mediaId);
           }
           return;
@@ -405,21 +314,11 @@ export function install(deps: Dependencies) {
     handleNavigation();
 
     console.log(`${logPrefix} Downloads page module initialized`);
-  }
-
-  /**
-   * Intercept hash/popstate changes for our route before Jellyfin router
-   */
-  function interceptNavigation(e: Event) {
-    const url = e instanceof HashChangeEvent && e.newURL ? new URL(e.newURL) : window.location;
-    const hash = url.hash;
-    const path = url.pathname;
-    const matches = hash === "#/downloads" || path === "/downloads";
-    if (matches) {
-      if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-      if (e?.preventDefault) e.preventDefault();
-      showPage();
-    }
+    return (change: LiveChange) => {
+      const shown = viewIsVisible();
+      P.takeOver(change, shown);
+      if (shown && (change.config.has('DownloadsPagePollingEnabled') || change.config.has('DownloadsPollIntervalSeconds'))) startPolling();
+    };
   }
 
   // Use event-based navigation detection (pushState/hashchange/popstate via je:navigate)
@@ -449,11 +348,10 @@ export function install(deps: Dependencies) {
   }
 
   function stopLocationWatcher() {
-    if (state.locationUnsubscribe) {
-      lifecycle.untrack(state.locationUnsubscribe);
-      state.locationUnsubscribe();
-      state.locationUnsubscribe = null;
-    }
+    if (!state.locationUnsubscribe) return;
+    lifecycle.untrack(state.locationUnsubscribe);
+    state.locationUnsubscribe();
+    state.locationUnsubscribe = null;
   }
 
   /**
@@ -465,6 +363,7 @@ export function install(deps: Dependencies) {
     life.invalidate();
     state._customTabMode = true;
     injectStyles();
+    P.beginVisit();
     renderPage(targetContainer);
     loadAllData();
     startPolling();
@@ -473,6 +372,9 @@ export function install(deps: Dependencies) {
   // Export to JE namespace
   ctx.own.downloadsPage = {
     initialize,
+    // (The page that is on screen keeps its lists, however old: they are drawn, and the buttons on them work with them.)
+    prepare: () => { if (!viewIsVisible()) P.prepare(); },
+    beginVisit: P.beginVisit,
     showPage,
     hidePage,
     refresh: loadAllData,

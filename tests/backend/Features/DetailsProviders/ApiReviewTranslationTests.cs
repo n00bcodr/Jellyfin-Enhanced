@@ -19,7 +19,7 @@ public class ApiReviewTranslationTests
             if (retryAfter != null) response.Headers.Add("Retry-After", retryAfter);
             return Task.FromResult(response);
         });
-        var controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), f.Core, new ReviewTranslationService(transport, f.Core.Logger));
+        var controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), f.Core, new ReviewTranslationService(transport));
         var result = await controller.TranslateReview(new JeDetailsProvidersController.TranslateRequest { Text = "Hello", Target = "de" }, default);
         return (Assert.IsAssignableFrom<ObjectResult>(result), controller);
     }
@@ -73,7 +73,7 @@ public class ApiReviewTranslationTests
             var pieces = JsonDocument.Parse(await request.Content!.ReadAsStringAsync()).RootElement.GetProperty("q").GetArrayLength();
             return IntegrationTransport.Response(JsonSerializer.Serialize(new { translatedText = Enumerable.Repeat("Hallo", pieces) }));
         });
-        var service = new ReviewTranslationService(transport, f.Core.Logger);
+        var service = new ReviewTranslationService(transport);
         async Task<ObjectResult> Send(string address, int length, int n)
         {
             var controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), f.Core, service);
@@ -116,7 +116,7 @@ public class ApiReviewTranslationTests
             var pieces = JsonDocument.Parse(await request.Content!.ReadAsStringAsync()).RootElement.GetProperty("q").GetArrayLength();
             return IntegrationTransport.Response(JsonSerializer.Serialize(new { translatedText = Enumerable.Repeat("Hallo", pieces) }));
         });
-        var service = new ReviewTranslationService(transport, f.Core.Logger);
+        var service = new ReviewTranslationService(transport);
         var alice = Guid.NewGuid();
         var bob = Guid.NewGuid();
         async Task<int?> Send(Guid user, string address, int n)

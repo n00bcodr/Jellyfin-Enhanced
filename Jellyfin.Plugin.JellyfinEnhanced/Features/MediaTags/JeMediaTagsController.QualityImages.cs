@@ -2,7 +2,9 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,7 +21,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <summary>Every quality tag that can take an image, with its current image if it has one.</summary>
         /// <returns>The labels and limits.</returns>
         [HttpGet("quality-tag-images")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public IActionResult ListQualityTagImages()
         {
@@ -39,7 +41,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="slug">The tag's slug, from <see cref="ListQualityTagImages"/>.</param>
         /// <returns>The stored image, or why it was refused.</returns>
         [HttpPost("quality-tag-images/{slug}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [RequestSizeLimit(QualityTagImageStore.MaxFileBytes + (64 * 1024))]
         [RequestFormLimits(MultipartBodyLengthLimit = QualityTagImageStore.MaxFileBytes + (64 * 1024))]
         public async Task<IActionResult> UploadQualityTagImage([FromRoute] string slug)
@@ -74,6 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 var stored = QualityTagImageStore.Store(label, data, out var error);
                 if (stored is null) return BadRequest(new { Error = error ?? "The image was refused." });
                 _logger.Info($"Quality tag image for {label} stored ({stored.Width}x{stored.Height})");
+                LiveState.Current.EverybodyChanged();
                 return new JsonResult(DescribeQualityTagImage(label, stored.Slug, stored));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -87,7 +90,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="slug">The tag's slug.</param>
         /// <returns>204, or 404 for an unknown tag.</returns>
         [HttpDelete("quality-tag-images/{slug}")]
-        [Authorize]
+        [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         public IActionResult RemoveQualityTagImage([FromRoute] string slug)
         {
             if (!IsAdminUser()) return Forbid();
@@ -95,7 +98,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (label is null) return NotFound(new { Error = "Unknown quality tag." });
             try
             {
-                if (QualityTagImageStore.Remove(label)) _logger.Info($"Quality tag image for {label} removed");
+                if (QualityTagImageStore.Remove(label))
+                {
+                    _logger.Info($"Quality tag image for {label} removed");
+                    LiveState.Current.EverybodyChanged();
+                }
                 return NoContent();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

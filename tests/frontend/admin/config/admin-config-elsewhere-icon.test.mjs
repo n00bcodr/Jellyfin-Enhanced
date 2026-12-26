@@ -3,23 +3,20 @@
 // cannot be loaded by a browser. Driven through the generated page, as the dashboard runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bootGenerated, settle } from '../../helpers/admin-config-page.mjs';
+import { bootGenerated, settle, sharePage } from '../../helpers/admin-config-page.mjs';
+import { advance } from '../../helpers/runtime/clock.mjs';
 
 const ICON_TYPES = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml';
 const SLOTS = ['icon-transparent.png', 'banner-light.png', 'banner-dark.png', 'favicon.ico', 'apple-touch-icon.png', 'elsewhere-icon.png'];
-const debounce = () => new Promise(resolve => setTimeout(resolve, 600));
+const debounce = () => advance(600);
 
 /**
- * The page with its branding requests answered here. `stored` lists the slots that hold an image; `loads` decides
- * whether a browser could load an address (the URL check's Image). Every request and every image load is recorded.
+ * Answers a page's branding requests. `stored` lists the slots that hold an image; `loads` decides whether a browser
+ * could load an address (the URL check's Image). Every request and every image load is recorded.
  */
-async function boot(t, { saved = {}, stored = [], loads = () => false, upload } = {}) {
-  const h = bootGenerated({ engine: 'hold', saved });
-  t.after(() => h.close());
-  const requests = [];
-  const images = [];
-  const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => new h.window.Blob(['x']) });
-  h.window.fetch = async (url, init = {}) => {
+const answers = ({ stored = [], loads = () => false, upload, requests = [], images = [] } = {}) => window => {
+  const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => new window.Blob(['x']) });
+  window.fetch = async (url, init = {}) => {
     url = String(url);
     requests.push({ url, method: init.method || 'GET', body: init.body });
     if (url.includes('/JellyfinEnhanced/BrandingStatus')) return answer(200, JSON.stringify(Object.fromEntries(SLOTS.map(s => [s, stored.includes(s)]))));
@@ -30,22 +27,39 @@ async function boot(t, { saved = {}, stored = [], loads = () => false, upload } 
     if (url.includes('/JellyfinEnhanced/UploadBrandingImage')) return upload ? upload(init.body) : answer(200, '"File uploaded successfully"');
     return answer(200, '{}');
   };
-  h.window.URL.createObjectURL = () => 'blob:preview';
-  h.window.URL.revokeObjectURL = () => {};
-  h.window.Image = class {
+  window.URL.createObjectURL = () => 'blob:preview';
+  window.URL.revokeObjectURL = () => {};
+  window.Image = class {
     set src(value) {
       this._src = value;
       images.push(value);
-      h.window.setTimeout(() => (loads(value) ? this.onload : this.onerror)?.call(this), 0);
+      window.setTimeout(() => (loads(value) ? this.onload : this.onerror)?.call(this), 0);
     }
     get src() { return this._src; }
   };
-  // The engine is asked for once the page has read the asset cache key (#1150).
-  for (let i = 0; i < 40 && !h.held.release; i++) await settle(h.window, 1);
-  h.held.release();
-  await h.ready();
-  h.show();
-  await settle(h.window);
+};
+
+const atStart = [];
+/** The page with no image stored, which it asks when it starts. */
+const shown = sharePage({ prepare(window) { atStart.length = 0; answers({ requests: atStart })(window); } });
+/**
+ * The page, shown with the settings in `saved`. It has read which slots hold an image, and remembers what it uploads,
+ * so a test with images stored, or one that uploads the Elsewhere icon, gets a page of its own (`own`).
+ */
+async function boot(t, { saved = {}, own = false, ...options } = {}) {
+  const requests = [], images = [];
+  const prepare = answers({ ...options, requests, images });
+  let h;
+  if (own) {
+    h = bootGenerated({ saved, prepare });
+    t.after(() => h.close());
+    await h.ready();
+    h.show();
+    await settle(h.window);
+  } else {
+    h = await shown(t, { saved, prepare });
+    requests.unshift(...atStart);
+  }
   const $ = id => h.document.getElementById(id);
   return { h, requests, images, $, uploads: () => requests.filter(r => r.url.includes('/UploadBrandingImage')) };
 }
@@ -71,7 +85,7 @@ test('Elsewhere icon: the Custom Branding group has its own upload slot, read wi
 });
 
 test('Elsewhere icon: a picked icon is uploaded to the elsewhere-icon.png slot', async t => {
-  const { $, uploads, h } = await boot(t);
+  const { $, uploads, h } = await boot(t, { own: true });
   const input = $('elsewhereIconInput');
   Object.defineProperty(input, 'files', { value: [file(h, 'logo.svg', 'image/svg+xml')] });
   input.dispatchEvent(new h.window.Event('change', { bubbles: true }));
@@ -95,7 +109,7 @@ test('Elsewhere icon: a dropped file of a type the slot does not take is refused
 
 test('Branding uploads: a refused upload shows the server\'s reason without its JSON quoting, then what is stored', async t => {
   const reason = 'The Elsewhere icon file isn\'t a readable PNG, JPEG, GIF, WebP or SVG image';
-  const { $, requests, h } = await boot(t, { stored: ['favicon.ico'], upload: async () => ({ ok: false, status: 400, text: async () => JSON.stringify(reason) }) });
+  const { $, requests, h } = await boot(t, { own: true, stored: ['favicon.ico'], upload: async () => ({ ok: false, status: 400, text: async () => JSON.stringify(reason) }) });
   const before = requests.filter(r => r.url.includes('/BrandingImage')).length;
   drop(h, $('faviconDropZone'), file(h, 'favicon.png', 'image/png'));
   await settle(h.window);
@@ -129,7 +143,7 @@ test('Elsewhere icon URL: a path to Jellyfin\'s own routes is tested through Api
 
 test('Elsewhere icon URL: no check while an icon is uploaded, Elsewhere is off, or there is no message', async t => {
   for (const [what, options] of [
-    ['an uploaded icon', { stored: ['elsewhere-icon.png'], saved: { ...elsewhereOn, ElsewhereCustomBrandingImageUrl: '/config/logo.png' } }],
+    ['an uploaded icon', { own: true, stored: ['elsewhere-icon.png'], saved: { ...elsewhereOn, ElsewhereCustomBrandingImageUrl: '/config/logo.png' } }],
     ['Elsewhere off', { saved: { ...elsewhereOn, ElsewhereEnabled: false, ElsewhereCustomBrandingImageUrl: '/config/logo.png' } }],
     ['no message', { saved: { ...elsewhereOn, ElsewhereCustomBrandingText: '', ElsewhereCustomBrandingImageUrl: '/config/logo.png' } }],
   ]) {
@@ -138,4 +152,26 @@ test('Elsewhere icon URL: no check while an icon is uploaded, Elsewhere is off, 
     assert.equal($('je-elsewhere-icon-warning').style.display, 'none', what);
     assert.deepEqual(images.filter(src => src.includes('logo.png')), [], what + ': the URL is not loaded');
   }
+});
+
+test('the same file can be picked again after an upload failed', async t => {
+  let refuse = true;
+  const { h, $, uploads } = await boot(t, { upload: () => (refuse ? { ok: false, status: 500, text: async () => '"disk full"' } : { ok: true, status: 200, text: async () => '"ok"' }) });
+  const input = $('bannerDarkInput');
+  // As a browser does: "change" fires only when the picked file is not the one the input already holds.
+  let held = '';
+  Object.defineProperty(input, 'value', { configurable: true, get: () => held, set: value => { held = value; } });
+  const pick = async name => {
+    if (held === name) return;
+    held = name;
+    Object.defineProperty(input, 'files', { configurable: true, get: () => (held ? [file(h, name, 'image/png')] : []) });
+    input.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    await settle(h.window);
+  };
+  await pick('banner.png');
+  assert.match($('bannerDarkStatus').textContent, /disk full/);
+  refuse = false;
+  await pick('banner.png');
+  assert.equal(uploads().length, 2, 'the second pick uploads too');
+  assert.doesNotMatch($('bannerDarkStatus').textContent, /disk full/);
 });

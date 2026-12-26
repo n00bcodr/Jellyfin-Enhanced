@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {createHarness,deferred} from '../helpers/harness.mjs';
-function setup(t,{details=async id=>({id}),ratings=async()=>({}),withSession=false}={}){
+import {liveFixture} from '../helpers/live.mjs';
+function setup(t,{details=async id=>({id}),ratings=async()=>({}),withSession=false,live}={}){
   const timers=[];const actions=[],errors=[];const state={currentModal:null};
-  const internal={state,fetchMediaDetails:details,fetchRatings:ratings,showError:message=>errors.push(message),buildModalContent:()=>'<button class="modal-close"></button><button class="modal-refresh"></button><div data-mount="ratings"></div>',renderActions:data=>actions.push(data.id),enrichSeasonCardsWithJellyfinLinks:()=>{},backfillSeasonMetadata:()=>{},buildRatingLogos:value=>String(value.label||'')};
-  const h=createHarness({JE:{internals:{moreInfoModal:internal}}});t.after(()=>h.close());
+  const internal={state,fetchMediaDetails:details,fetchRatings:ratings,showError:message=>errors.push(message),buildModalContent:()=>'<button class="modal-close"></button><button class="modal-refresh"></button><div data-mount="ratings"></div>',renderActions:data=>actions.push(data.id),enrichSeasonCardsWithJellyfinLinks:()=>{},backfillSeasonMetadata:()=>{},placeRatings:(modal,data,_type,value)=>{data.ratings=value;modal.querySelector('[data-mount="ratings"]').textContent=value.label||'';}};
+  const h=createHarness({JE:{internals:{moreInfoModal:internal},...(live&&{live})}});t.after(()=>h.close());
   h.window.setTimeout=(fn,ms)=>{timers.push({fn,ms});return timers.length;};
   if(withSession){h.JE.core={navigation:{onNavigate:()=>{}}};h.load('core/session.js');}
   h.load('jellyseerr/moreinfo/more-info-modal-init.js');
@@ -14,6 +15,54 @@ function setup(t,{details=async id=>({id}),ratings=async()=>({}),withSession=fal
 test('more-info replacing a modal cannot let old close timeout remove its successor',async t=>{
   const h=setup(t);await h.P.open(1,'movie');await h.P.open(2,'movie');h.runClosing();
   assert.equal(h.document.querySelectorAll('.je-more-info-modal').length,1);assert.equal(h.state.currentModal?.dataset.tmdbId,'2');
+});
+test('Spoiler Guard switched in the open window: the same window, filled anew where it was, and no rating from before', async t => {
+  const {live, change} = liveFixture(), later = deferred(), answers = [{id:1, overview:'Plot'}, {id:1, overview:'Hidden', jeSpoilerGuard:true}], asked = [];
+  const h = setup(t, {live, details:async () => answers[Math.min(asked.push('details'), 2) - 1], ratings:async () => { asked.push('ratings'); return asked.length > 2 ? later.promise : {label:'9.1'}; }});
+  h.JE.pluginConfig = {JellyseerrEnabled:true};
+  h.internal.buildModalContent = data => `<div class="modal-container"><div class="modal-content">${data.overview}<div data-mount="ratings">${data.ratings?.label ?? ''}</div><button class="je-spoiler-pending-btn"></button></div></div>`;
+  await h.P.open(1, 'movie'); await nextTurn();
+  const modal = h.state.currentModal, box = modal.querySelector('.modal-container');
+  assert.match(modal.textContent, /Plot9\.1/);
+  box.scrollTop = 120; modal.querySelector('.je-spoiler-pending-btn').focus();
+  change({answers:true}); await nextTurn();
+  assert.equal(h.state.currentModal, modal); assert.equal(box.scrollTop, 120);
+  assert.equal(modal.textContent, 'Hidden', 'a guarded title keeps no rating until the server says it may');
+  assert.equal(h.document.activeElement, modal.querySelector('.je-spoiler-pending-btn'));
+  later.resolve({label:'after'}); await nextTurn();
+  assert.equal(modal.textContent, 'Hiddenafter'); assert.deepEqual(asked, ['details', 'ratings', 'details', 'ratings']);
+});
+test('Spoiler Guard switched off by the button of the window: its ratings are asked for again; ones from before a switch are not shown', async t => {
+  const {live, change} = liveFixture(), first = deferred(), asked = [], answers = [{id:1, overview:'Plot'}, {id:1, overview:'Hidden', jeSpoilerGuard:true}, {id:1, overview:'Plot'}];
+  const h = setup(t, {live, details:async () => answers.shift(), ratings:async () => asked.push(1) === 1 ? first.promise : {label:`r${asked.length}`}});
+  h.JE.pluginConfig = {JellyseerrEnabled:true};
+  h.internal.buildModalContent = data => `<div class="modal-container"><div class="modal-content">${data.overview}<div data-mount="ratings">${data.ratings?.label ?? ''}</div></div></div>`;
+  let data; h.internal.renderActions = shown => { data = shown; };
+  await h.P.open(1, 'movie'); await nextTurn();
+  const modal = h.state.currentModal;
+  change({answers:true}); await nextTurn(); await nextTurn();
+  first.resolve({label:'before the guard'}); await nextTurn();
+  assert.equal(modal.textContent, 'Hiddenr2');
+  data.jeSpoilerGuard = false; // seerr-toggle.ts, as soon as it is saved
+  change({answers:true}); await nextTurn(); await nextTurn();
+  assert.equal(modal.textContent, 'Plotr3');
+  assert.equal(h.state.currentModal, modal);
+});
+test('Spoiler Guard switched again before the ratings of the first switch are there: they fill their own place only, and the second one is drawn', async t => {
+  const {live, change} = liveFixture(), late = deferred(), again = deferred(), hidden = {id:1, overview:'Hidden', jeSpoilerGuard:true}; let asked = 0;
+  const answers = [Promise.resolve({...hidden}), Promise.resolve({id:1, overview:'Plot'}), again.promise];
+  const h = setup(t, {live, details:() => answers.shift(), ratings:() => ++asked === 2 ? late.promise : Promise.resolve({})});
+  h.JE.pluginConfig = {JellyseerrEnabled:true};
+  h.internal.buildModalContent = data => `<div class="modal-container"><div class="modal-content">${data.overview}<button class="other"></button><div data-mount="ratings">${data.ratings?.label ?? ''}</div></div></div>`;
+  await h.P.open(1, 'movie'); await nextTurn();
+  change({answers:true}); await nextTurn(); await nextTurn();
+  const modal = h.state.currentModal, other = modal.querySelector('.other'), drawn = h.actions.length; other.focus();
+  assert.equal(modal.textContent, 'Plot');
+  change({answers:true}); await nextTurn();
+  late.resolve({label:'open'}); await nextTurn();
+  assert.deepEqual([modal.querySelector('.other') === other, h.document.activeElement === other, h.actions.length], [true, true, drawn]);
+  again.resolve(hidden); await nextTurn(); await nextTurn();
+  assert.equal(modal.textContent, 'Hidden');
 });
 test('more-info late ratings do not replace ratings of a newer item',async t=>{
   const old=deferred();const h=setup(t,{ratings:id=>id===1?old.promise:Promise.resolve({label:'new'})});

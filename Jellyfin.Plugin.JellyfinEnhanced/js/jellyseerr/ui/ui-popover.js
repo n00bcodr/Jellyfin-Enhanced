@@ -49,44 +49,36 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export18 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "isNumber");
+  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
   var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "DISPLAY");
   var export1 = /* @__PURE__ */ sharedExport(shared2, "MEDIA");
-  var export11 = /* @__PURE__ */ sharedExport(shared2, "resolve4kDisplayStatus");
+  var export10 = /* @__PURE__ */ sharedExport(shared2, "resolve4kDisplayStatus");
 
   // client/src/features/seerr/core/display.ts
-  function formatEtaText(downloadStatus, now) {
-    if (!export19(downloadStatus)) return null;
+  function formatEtaText(downloadStatus, now, t, locale) {
+    if (!export21(downloadStatus)) return null;
     const rawEta = downloadStatus.estimatedCompletionTime;
-    if (!rawEta || !(export22(rawEta) || export18(rawEta))) return null;
-    const timeUntilMs = new Date(rawEta).getTime() - now;
-    if (Number.isNaN(timeUntilMs)) return null;
-    if (timeUntilMs <= 0) return "Estimated soon";
-    const minutes = Math.round(timeUntilMs / 6e4);
-    if (minutes >= 1440) {
-      const days = Math.round(minutes / 1440);
-      return `Estimated in ${days} day${days !== 1 ? "s" : ""}`;
-    }
-    if (minutes >= 60) {
-      const hours = Math.round(minutes / 60);
-      return `Estimated in ${hours} hour${hours !== 1 ? "s" : ""}`;
-    }
-    return `Estimated in ${minutes} min`;
+    if (!rawEta || !(export22(rawEta) || export20(rawEta))) return null;
+    const minutes = Math.round((new Date(rawEta).getTime() - now) / 6e4);
+    if (Number.isNaN(minutes)) return null;
+    if (minutes <= 0) return t("jellyseerr_eta_soon");
+    const [amount, unit] = minutes >= 1440 ? [minutes / 1440, "day"] : minutes >= 60 ? [minutes / 60, "hour"] : [minutes, "minute"];
+    return t("jellyseerr_eta", { time: new Intl.RelativeTimeFormat(locale).format(Math.round(amount), unit) });
   }
   function progressPercent(size, sizeLeft) {
-    if (!export18(size) || !export18(sizeLeft) || size <= 0) return null;
+    if (!export20(size) || !export20(sizeLeft) || size <= 0) return null;
     return Math.max(0, Math.min(100, Math.round(100 * (1 - sizeLeft / size))));
   }
   var capitalize = (value) => value.replace(/^./, (c) => c.toUpperCase());
   function analyzeSeasonStatuses(seasons, t) {
     if (!Array.isArray(seasons) || seasons.length === 0) return { overallStatus: export1.UNKNOWN, statusSummary: null, total: 0 };
-    const entries = seasons.filter(export19);
-    const regular = entries.filter((s) => export18(s.seasonNumber) && s.seasonNumber > 0);
+    const entries = seasons.filter(export21);
+    const regular = entries.filter((s) => export20(s.seasonNumber) && s.seasonNumber > 0);
     const total = regular.length;
     if (total === 0) return { overallStatus: export1.UNKNOWN, statusSummary: null, total: 0 };
     const count = (status) => regular.filter((s) => s.status === status).length;
@@ -122,7 +114,7 @@
     return (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 || (item.mediaInfo?.downloadStatus4k?.length ?? 0) > 0;
   }
   function formatNextReset(resetAt, now, t) {
-    if (!resetAt || !(export22(resetAt) || export18(resetAt))) return "";
+    if (!resetAt || !(export22(resetAt) || export20(resetAt))) return "";
     const ts = new Date(resetAt).getTime();
     if (!Number.isFinite(ts)) return "";
     const deltaMs = ts - now;
@@ -153,13 +145,44 @@
   // client/generated-shared/publish/js/jellyseerr/ui/ui-popover.js.ts
   publishSharedModules({ "features/seerr/core/display": display_exports });
 
+  // client/src/features/seerr/origin.ts
+  function text(read) {
+    try {
+      const value = read();
+      return typeof value === "string" && value ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  function captureOrigin(host) {
+    const session = host.JE.session;
+    const epoch = session?.getEpoch?.() ?? null;
+    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
+    const server = () => text(() => {
+      const client = host.apiClient();
+      const id = client?.serverId;
+      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
+    });
+    const startClient = host.apiClient();
+    const root = () => text(() => host.apiClient()?.getUrl("/"));
+    const token = () => text(() => host.apiClient()?.accessToken?.());
+    const startRoot = root();
+    const startToken = token();
+    const startUser = user();
+    const startServer = server();
+    return {
+      epoch,
+      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (epoch === null || session?.isCurrent?.(epoch) !== false) && user() === startUser && server() === startServer
+    };
+  }
+
   // client/src/features/seerr/host-core.ts
   var coreContexts = /* @__PURE__ */ new WeakMap();
   function seerrCoreContext(JE) {
     let ctx = coreContexts.get(JE);
     if (!ctx) {
       ctx = featureContext("seerr", JE, {
-        internalSlots: ["jellyseerrUi"],
+        internalSlots: ["jellyseerrUi", "seerrAsked"],
         internalsObject: () => JE.internals || (JE.internals = {})
       });
       coreContexts.set(JE, ctx);
@@ -186,43 +209,6 @@
     installed.add(name);
     return true;
   }
-  var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-  function escapeWith(JE) {
-    return (value) => {
-      const escape = JE.escapeHtml;
-      if (typeof escape === "function") return escape(value);
-      return String(value ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
-    };
-  }
-  function text(read) {
-    try {
-      const value = read();
-      return export22(value) && value ? value : null;
-    } catch {
-      return null;
-    }
-  }
-  function captureOrigin(host) {
-    const session = host.JE.session;
-    const epoch = session ? session.getEpoch() : null;
-    const user = () => text(() => host.apiClient()?.getCurrentUserId?.());
-    const server = () => text(() => {
-      const client = host.apiClient();
-      const id = client?.serverId;
-      return typeof id === "function" ? Reflect.apply(id, client, []) : id;
-    });
-    const startClient = host.apiClient();
-    const root = () => text(() => host.apiClient()?.getUrl("/"));
-    const token = () => text(() => host.apiClient()?.accessToken?.());
-    const startRoot = root();
-    const startToken = token();
-    const startUser = user();
-    const startServer = server();
-    return {
-      epoch,
-      current: () => host.apiClient() === startClient && root() === startRoot && token() === startToken && (!session || epoch === null || session.isCurrent(epoch)) && user() === startUser && server() === startServer
-    };
-  }
   function bindViewOrigin(host, element) {
     const internals = groupInternals(host.JE);
     const owners = internals.viewOrigins || (internals.viewOrigins = /* @__PURE__ */ new WeakMap());
@@ -240,6 +226,21 @@
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/ui/icon-markup");
   var export02 = /* @__PURE__ */ sharedExport(shared3, "ICONS");
 
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+
   // client/src/features/seerr/core/ui/popover.ts
   function installPopover(host) {
     const { JE, document: document2, window: window2 } = host;
@@ -247,7 +248,6 @@
     const ui = JE.jellyseerrUI || (JE.jellyseerrUI = {});
     const internals = groupInternals(JE);
     const state = internals.state;
-    const escapeHtml = escapeWith(JE);
     const icons = () => internals.icons ?? export02;
     function ensureHoverPopover() {
       if (!state.jellyseerrHoverPopover) {
@@ -258,9 +258,13 @@
       }
       return state.jellyseerrHoverPopover;
     }
+    const statusText = (status) => {
+      const key = `downloads_status_${status.toLowerCase()}`, text2 = JE.t(key);
+      return text2 && text2 !== key ? text2 : capitalize(status);
+    };
     const etaText = (downloadStatus) => {
       try {
-        return formatEtaText(downloadStatus, Date.now());
+        return formatEtaText(downloadStatus, Date.now(), (key, params) => JE.t(key, params), /^en\b/.test(JE.translationsLang ?? "") || JE.translationsFromEnglish?.has("jellyseerr_eta") ? "en" : dateLocale());
       } catch {
         return null;
       }
@@ -287,12 +291,12 @@
                         <div class="jellyseerr-hover-progress"><div class="bar" style="width:0%;"></div></div>
                         <div class="row">
                             <div>0%</div>
-                            <div class="status">Queued</div>
+                            <div class="status">${escapeHtml(statusText("queued"))}</div>
                         </div>
                     </div>`;
         } else {
           const shown = percent ?? 0;
-          const statusDisplay = isWarning ? "Warning" : capitalize(download.status || "Downloading");
+          const statusDisplay = statusText(isWarning ? "warning" : download.status || "downloading");
           const eta = etaText(download);
           html += `
                     <div class="jellyseerr-popover-item">
@@ -343,7 +347,7 @@
       container.className = "jellyseerr-inline-progress";
       container.innerHTML = `
             <div class="jellyseerr-inline-progress-bar"><div class="jellyseerr-inline-progress-fill" style="width: ${percent}%"></div></div>
-            <div class="jellyseerr-inline-progress-text">${percent}% • ${escapeHtml(capitalize(downloadStatus.status || "downloading"))}</div>`;
+            <div class="jellyseerr-inline-progress-text">${percent}% • ${escapeHtml(statusText(downloadStatus.status || "downloading"))}</div>`;
       return container;
     }
     function hide4KPopup() {
@@ -352,16 +356,22 @@
         state.active4KPopup = null;
       }
     }
+    JE.session?.onUserChange("jellyseerr-popover", () => {
+      hide4KPopup();
+      toggleHoverPopoverLock(false);
+      state.jellyseerrHoverPopover?.remove();
+      state.jellyseerrHoverPopover = null;
+    });
     function show4KPopup(buttonGroup, item) {
       if (!isViewCurrent(host, buttonGroup)) return;
       hide4KPopup();
       const popup = document2.createElement("div");
       bindViewOrigin(host, popup);
       popup.className = "jellyseerr-4k-popup";
-      (internals.fourKSources || (internals.fourKSources = /* @__PURE__ */ new WeakMap())).set(popup, { group: buttonGroup, card: buttonGroup.closest(".jellyseerr-card"), item });
+      (internals.fourKSources || (internals.fourKSources = /* @__PURE__ */ new WeakMap())).set(popup, { group: buttonGroup, card: buttonGroup.closest(".jellyseerr-card"), item, openedAt: Date.now() });
       const button = document2.createElement("button");
       button.className = "jellyseerr-4k-popup-item";
-      const display4k = export11(item.mediaInfo);
+      const display4k = export10(item.mediaInfo);
       if (display4k === export0.AVAILABLE) {
         button.innerHTML = `<span>${JE.t("jellyseerr_btn_available_4k")}</span>${icons().available}`;
         button.disabled = true;
@@ -384,12 +394,17 @@
       popup.appendChild(button);
       document2.body.appendChild(popup);
       state.active4KPopup = popup;
-      const rect = buttonGroup.getBoundingClientRect();
       popup.style.position = "fixed";
+      position4KPopup(popup);
+      window2.setTimeout(() => popup.classList.add("show"), 10);
+    }
+    function position4KPopup(popup) {
+      const group = internals.fourKSources?.get(popup)?.group;
+      if (!group?.isConnected || !(popup instanceof HTMLElement)) return;
+      const rect = group.getBoundingClientRect();
       popup.style.left = `${rect.left}px`;
       popup.style.top = `${rect.bottom + 4}px`;
       popup.style.width = `${rect.width}px`;
-      window2.setTimeout(() => popup.classList.add("show"), 10);
     }
     const hoverItems = /* @__PURE__ */ new WeakMap();
     const hoverBound = /* @__PURE__ */ new WeakSet();
@@ -438,13 +453,13 @@
     ui.hideHoverPopover = hideHoverPopover;
     ui.toggleHoverPopoverLock = toggleHoverPopoverLock;
     ui.formatEtaText = etaText;
-    internals.ensureHoverPopover = ensureHoverPopover;
     internals.formatEtaText = etaText;
     internals.fillHoverPopover = fillHoverPopover;
     internals.positionHoverPopover = positionHoverPopover;
     internals.createInlineProgress = createInlineProgress;
     internals.hide4KPopup = hide4KPopup;
     internals.show4KPopup = show4KPopup;
+    internals.position4KPopup = position4KPopup;
     internals.addDownloadProgressHover = addDownloadProgressHover;
     internals.clearDownloadProgressHover = clearDownloadProgressHover;
   }

@@ -23,7 +23,7 @@ Choose the starting preferences for accounts that haven't loaded JE yet. You can
 3. In [**Display**](../open-in-jellyfin.md?tab=display) and [**Playback**](../open-in-jellyfin.md?tab=playback), choose starting preferences.
 4. In [**Pages**](../open-in-jellyfin.md?tab=pages), enable the pages you want and choose how users reach them. [JE pages & tabs](pages-and-tabs.md) explains the options.
 5. If you use Seerr, Sonarr, Radarr, Bazarr, Shoko, or TMDB-based features, connect them now; see **Connect optional services** below.
-6. Click **Save Settings**, then refresh affected web clients.
+6. Refresh affected web clients. Changes save as you make them.
 
 Users can change any setting that only supplies a personal starting value.
 
@@ -51,7 +51,7 @@ Main media-tag preferences start off, including quality, genre, language, rating
     - **Sonarr, Radarr, Bazarr, or Shoko:** Configure them in [**\*arr**](../open-in-jellyfin.md?tab=arr). Use addresses reachable from the Jellyfin server. Configure public browser links separately with URL mappings when needed.
     - **TMDB:** Add **TMDB API Key** in **Seerr** or **Elsewhere & Reviews** if your chosen features need it. Both fields edit the same key. Basic poster tags don't require it.
 
-    Click **Save Settings** and refresh affected clients after configuring services. Test each optional service separately. Opening the personal panel confirms that JE's client interface loaded; it doesn't confirm that every integration is ready.
+    After configuring services, click **Apply** to save their addresses and keys, then refresh affected clients. Test each optional service separately. Opening the personal panel confirms that JE's client interface loaded; it doesn't confirm that every integration is ready.
 
 ## 3. Open your personal panel
 
@@ -75,7 +75,7 @@ Use the Enhanced panel to make JE feel right for your account. Your main prefere
 | Jellyfin's user settings menu, including on a phone | Select **Jellyfin Enhanced - User Settings**. |
 | Mobile or TV web player | Select the tune button titled **Jellyfin Enhanced** when the player controls are available; desktop layouts hide it. |
 
-Reload any other device to pick up your changes.
+Your other devices pick up your changes by themselves.
 
 See [settings overview](settings-overview.md#the-personal-enhanced-panel) for all sections and entry points.
 

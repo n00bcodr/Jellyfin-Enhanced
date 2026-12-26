@@ -27,6 +27,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Events
         public Task OnEvent(UserDeletedEventArgs eventArgs)
         {
             _tagCache.InvalidateUserAccess();
+            _tagCache.OnUserDeleted(eventArgs.Argument.Id);
             return Task.CompletedTask;
         }
     }

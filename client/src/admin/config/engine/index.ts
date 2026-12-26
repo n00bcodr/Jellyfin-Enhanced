@@ -1,13 +1,15 @@
 import type { AdminConfig, JsonValue } from '../domain/config';
 import { setHash } from './address';
-import type { AdminEngine, DashboardSource, EngineDashboard, MountOptions } from './api';
+import type { AdminEngine, DashboardSource, EngineDashboard } from './api';
 import { alertBox, confirmBox } from './dialogs';
+import { drawnSections, type DrawnSections } from './drawn';
 import { MountLifecycle } from './lifecycle';
 import { initMasonry } from './masonry';
 import { wireMirrors, syncMirrors } from './mirrors';
-import { allFields, boundFields, esc, fieldsOf, isPerUser, propOf, sectionHtml, type RenderState } from './render';
-import { MIRROR, type FieldSpec, type SectionSpec, type ShowIf, type UiValue } from './schema';
-import { mountShell, openCard, syncTree } from './shell';
+import { escapeHtml as esc } from '../../../core/ui/escape-html';
+import { isPerUser, listFields, propOf, sectionHtml, type FieldLists, type RenderState } from './render';
+import { MIRROR, conditionsOf, type FieldSpec, type SectionSpec, type UiValue } from './schema';
+import { mountShell, openCard, sectionTitle, syncTree } from './shell';
 
 type ChangedField = { props: string[]; labels: string[] };
 
@@ -36,17 +38,17 @@ function conditionHolds(controlId: string, equals: string | undefined): boolean 
     return element.type === 'checkbox' ? isChecked(element) : !!element.value;
 }
 
-/** Whether a showIf controller is itself hidden by another showIf (then it counts as off). */
-function controlHidden(controlId: string): boolean {
-    return !!controlOf(controlId)?.closest('.jea-dep-hidden');
+/**
+ * Whether a showIf condition is met. A controller that is itself hidden by another showIf counts as off, so a field
+ * depending on it hides with it (upstream da0ea773).
+ */
+function conditionMet(controlId: string, equals: string | undefined): boolean {
+    return conditionHolds(controlId, equals) && !controlOf(controlId)?.closest('.jea-dep-hidden');
 }
 
 /** A section whose main toggle is off hides its sub-settings (search mode and the main toggle itself keep them reachable). */
-function syncCollapse(): void {
-    document.querySelectorAll('.jea-section').forEach(section => {
-        const main = section.querySelector<HTMLInputElement>('.je-main-feature input');
-        section.classList.toggle('jea-off', !!main && !main.checked);
-    });
+function syncCollapse(drawn: DrawnSections): void {
+    drawn.sections.forEach(({ section, main }) => section.classList.toggle('jea-off', !!main && !main.checked));
 }
 
 /** Blank or not a number gives the default; anything else is held to the field's min and max. */
@@ -85,10 +87,10 @@ function checkNumber(input: HTMLInputElement, commit: boolean): void {
     if (hint) { hint.textContent = rangeText(input); hint.hidden = !invalid; }
 }
 
-function syncPos(): void {
-    document.querySelectorAll<HTMLElement>('.jea-pos').forEach(group => {
+function syncPos(drawn: DrawnSections): void {
+    drawn.positions.forEach(({ group, cells }) => {
         const select = controlOf(group.dataset.for ?? '');
-        group.querySelectorAll<HTMLElement>('.jea-pos-cell').forEach(cell => {
+        cells.forEach(cell => {
             const on = !!select && select.value === cell.dataset.pos;
             cell.classList.toggle('on', on);
             // (Only when it changes: a page observer would take a same-value write as a change and refresh again.)
@@ -97,7 +99,10 @@ function syncPos(): void {
     });
 }
 
-const conditionOf = (showIf: ShowIf): { id: string; equals?: string | number | boolean | undefined } => (typeof showIf === 'string' ? { id: showIf } : showIf);
+/** Whether a control announces one act of the administrator with both events, 'input' first. */
+function saysChangeToo(target: EventTarget | null): boolean {
+    return target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio'));
+}
 
 /** A text-like field's stored value: its own conversion, or the value as it stands. */
 function convert(field: Extract<FieldSpec, { type: 'text' | 'password' | 'textarea' | 'select' | 'position' }>, value: string | number, config: AdminConfig): JsonValue {
@@ -113,23 +118,30 @@ export function createEngine(): AdminEngine {
     const render: RenderState = { perUserProps, inits: [] };
     const changedByBanner = new WeakMap<Element, ChangedField>();
     let mounted: MountLifecycle | null = null;
+    let fields: FieldLists | null = null;
+    /** The fields of every section, listed once: only define() changes them. */
+    const lists = (): FieldLists => fields ??= listFields(sections);
+    let drawn: DrawnSections | null = null;
+    /** What the last mount drew, found by the first refresh after it. */
+    const onPage = (): DrawnSections => drawn ??= drawnSections();
     let loadSettle: number | undefined;
+    /** Set while the page fills in its values: load()'s last step refreshes once for all of them. */
+    let filling = false;
 
     /** Per-field showIf: hide the row and its description until the controlling toggle (or select value) matches. */
     function syncShowIf(): void {
-        document.querySelectorAll<HTMLElement>('[data-jea-showif]').forEach(wrapper => {
-            const id = wrapper.dataset.jeaShowif ?? '';
-            wrapper.classList.toggle('jea-dep-hidden', !conditionHolds(id, wrapper.dataset.jeaEquals) || controlHidden(id));
+        const { conditional, descriptions } = onPage();
+        conditional.forEach(wrapper => {
+            const ids = (wrapper.dataset.jeaShowif ?? '').split(' ');
+            wrapper.classList.toggle('jea-dep-hidden', !ids.some(id => conditionMet(id, wrapper.dataset.jeaEquals)));
         });
-        allFields(sections).forEach(field => {
+        lists().all.forEach(field => {
             if (!field.showIf) return;
-            const condition = conditionOf(field.showIf);
-            // A controller that is itself hidden counts as off, so a field depending on it hides with it (upstream da0ea773).
-            const on = conditionHolds(condition.id, condition.equals === undefined ? undefined : String(condition.equals)) && !controlHidden(condition.id);
+            const on = conditionsOf(field.showIf).some(({ id, equals }) => conditionMet(id, equals === undefined ? undefined : String(equals)));
             const control = document.getElementById(field.id);
             const row = control && control.closest('.jea-row');
             if (row) row.classList.toggle('jea-dep-hidden', !on);
-            const description = document.querySelector('.je-setting-description[data-desc-for="' + field.id + '"]');
+            const description = descriptions.get(field.id);
             if (description) description.classList.toggle('jea-dep-hidden', !on);
         });
     }
@@ -142,10 +154,9 @@ export function createEngine(): AdminEngine {
         const reported = analyticsProps;
         // A linked copy has a suffixed id and no prop of its own, so it is matched by its original's property
         // (upstream facd3bb1).
-        const fields = allFields(sections);
-        const byId = new Map(fields.map(field => [field.id, field]));
+        const { all, byId } = lists();
         const original = (field: FieldSpec): FieldSpec => (field.id?.endsWith(MIRROR) ? byId.get(field.id.slice(0, -MIRROR.length)) : undefined) ?? field;
-        fields.filter(field => field.id && reported.has(propOf(original(field)))).forEach(field => {
+        all.filter(field => field.id && reported.has(propOf(original(field)))).forEach(field => {
             const control = document.getElementById(field.id);
             const label = control && (control.closest('label') ?? document.querySelector('label[for="' + field.id + '"]'));
             if (label && !label.querySelector('.jea-analytics')) label.insertAdjacentHTML('beforeend', ANALYTICS_BADGE);
@@ -155,31 +166,45 @@ export function createEngine(): AdminEngine {
     /** Show the banner in each section with per-user fields that differ from the last loaded or applied values. */
     function refresh(): void {
         syncMirrors();
-        syncCollapse();
-        syncPos();
+        syncCollapse(onPage());
+        syncPos(onPage());
         syncShowIf();
         syncTree();
         applyAnalytics();
-        Object.values(sections).forEach(section => {
-            const fields = fieldsOf(section, sections);
+        lists().bySection.forEach(fields => {
             const first = fields[0] && document.getElementById(fields[0].id);
             const box = first && first.closest('fieldset');
             const banner = box && box.querySelector<HTMLElement>('.jea-apply');
             if (!banner) return;
             const changed = fields.filter(field => isPerUser(field, perUserProps) && base[field.id] !== undefined && read(field) !== base[field.id]);
-            banner.hidden = !changed.length;
+            if (banner.hidden !== !changed.length) banner.hidden = !changed.length;
             changedByBanner.set(banner, { props: changed.map(propOf), labels: changed.map(field => field.label ?? '') });
             const text = banner.querySelector('.jea-apply-text');
             if (text) {
-                text.innerHTML = '<strong>Save and apply the changes below to all users</strong>'
+                const html = '<strong>Save and apply the changes below to all users</strong>'
                     + '<ul>' + changed.map(field => '<li>' + esc(field.label) + '</li>').join('') + '</ul>'
                     + '<span class="jea-apply-hint">Users keep their own values until you apply this.</span>';
+                // Most refreshes come from a setting it does not name.
+                if (text.innerHTML !== html) text.innerHTML = html;
             }
         });
     }
 
+    /** Replace every <div data-je-section="key"> with its rendered fieldset. */
+    function drawSections(placeholders: Iterable<Element>): void {
+        for (const placeholder of placeholders) {
+            const key = placeholder.getAttribute('data-je-section') ?? '';
+            const section = sections[key];
+            if (section) placeholder.outerHTML = sectionHtml(section, sections, render);
+            else console.warn('[JE] No section definition for', key);
+        }
+        drawn = null;
+    }
+
+    /** What follows once every section is drawn. */
     function wireMount(lifecycle: MountLifecycle): void {
         const { signal } = lifecycle;
+        lifecycle.onDispose(() => { drawn = null; });
         document.addEventListener('click', event => {
             const cell = event.target instanceof Element ? event.target.closest<HTMLElement>('.jea-pos-cell') : null;
             if (!cell || !(cell.parentElement instanceof HTMLElement)) return;
@@ -187,7 +212,7 @@ export function createEngine(): AdminEngine {
             if (!select) return;
             select.value = cell.dataset.pos ?? '';
             select.dispatchEvent(new Event('change', { bubbles: true }));
-            syncPos();
+            syncPos(onPage());
         }, { signal });
         // Capture phase, so a value is corrected before the page's own change handlers read the form.
         const numberEvent = (commit: boolean) => (event: Event): void => {
@@ -196,12 +221,11 @@ export function createEngine(): AdminEngine {
         };
         document.addEventListener('input', numberEvent(false), { signal, capture: true });
         document.addEventListener('change', numberEvent(true), { signal, capture: true });
-        mountShell(lifecycle);
         wireMirrors(lifecycle);
-        initMasonry(lifecycle);
-        document.querySelectorAll<HTMLElement>('.jea-section').forEach(section => {
-            section.addEventListener('change', refresh, { signal });
-            section.addEventListener('input', refresh, { signal });
+        onPage().sections.forEach(({ section }) => {
+            section.addEventListener('change', () => { if (!filling) refresh(); }, { signal });
+            // A switch, a radio and a list say 'change' in the same step as 'input': once is enough.
+            section.addEventListener('input', event => { if (!filling && !saysChangeToo(event.target)) refresh(); }, { signal });
             // Reuses the Overview quick action, which saves first and asks for confirmation.
             section.querySelector('.jea-apply-btn')?.addEventListener('click', () => document.getElementById('resetAllUserSettingsBtn')?.click(), { signal });
             // Hands the changed settings to the page script, which saves and calls apply-user-settings.
@@ -219,19 +243,16 @@ export function createEngine(): AdminEngine {
     // A listener on document outlives its copy of the settings page (until jellyfin-web destroys that view), and
     // jellyfin-web may hold several copies. It acts only while the copy that added it is the live one, so one click is
     // never handled once per visit. The engine's own listeners need none of this: a mount disposes the one before it.
-    function onDocument(type: string, listener: (event: Event) => void, signal?: AbortSignal): void {
+    function onDocument(type: string, listener: (event: Event) => void, signal?: AbortSignal, capture = false): void {
         const copy = document.getElementById('JellyfinEnhancedPage') as PageCopy | null;
         // Without a signal the listener lasts as long as the document, as a plain one does.
         const until = signal ?? new AbortController().signal;
-        document.addEventListener(type, event => { if (!copy || (copy.isConnected && !copy.jeParked)) listener(event); }, { signal: until });
+        document.addEventListener(type, event => { if (!copy || (copy.isConnected && !copy.jeParked)) listener(event); }, { signal: until, capture });
     }
 
     const engine: AdminEngine = {
         onDocument,
         sections,
-        mountShell() {
-            mountShell(new MountLifecycle());
-        },
         alert: alertBox,
         confirm: confirmBox,
         dashboardShim(real?: DashboardSource): EngineDashboard {
@@ -250,25 +271,47 @@ export function createEngine(): AdminEngine {
         // Register section definitions (called by Configuration/admin/*.js).
         define(definitions) {
             Object.assign(sections, definitions);
+            fields = null;
         },
-        // Replace every <div data-je-section="key"> with its rendered fieldset. Run before the page script queries ids.
+        // Run before the page script queries ids.
         mount(root, options) {
-            (root ?? document).querySelectorAll('[data-je-section]').forEach(placeholder => {
-                const key = placeholder.getAttribute('data-je-section') ?? '';
-                const section = sections[key];
-                if (section) placeholder.outerHTML = sectionHtml(section, sections, render);
-                else console.warn('[JE] No section definition for', key);
-            });
+            if (options?.shell !== false) {
+                engine.mountInParts(options?.lifecycle ?? new MountLifecycle(), null, root).forEach(part => part());
+                return;
+            }
+            drawSections((root ?? document).querySelectorAll('[data-je-section]'));
             render.inits.splice(0).forEach(init => init(document));
-            if (options?.shell === false) return;
-            mounted?.dispose();
-            mounted = options?.lifecycle ?? new MountLifecycle();
-            wireMount(mounted);
         },
-        load(config: AdminConfig) {
-            boundFields(sections).forEach(field => {
+        mountInParts(lifecycle, first, root = document) {
+            const placeholdersOf = (tab: ParentNode): NodeListOf<Element> => tab.querySelectorAll('[data-je-section]');
+            const tabs = Array.from(root.querySelectorAll<HTMLElement>('.jellyfin-tab-content'));
+            /** Set by the first part. */
+            let addTree = (_tab: HTMLElement): void => {};
+            return [
+                () => {
+                    mounted?.dispose();
+                    mounted = lifecycle;
+                    const shown = tabs.find(tab => tab.id === first);
+                    if (shown) drawSections(placeholdersOf(shown));
+                    addTree = mountShell(lifecycle);
+                    if (shown) addTree(shown);
+                    initMasonry(lifecycle);
+                },
+                ...tabs.filter(tab => tab.id !== first).map(tab => () => {
+                    drawSections(placeholdersOf(tab));
+                    addTree(tab);
+                }),
+                () => {
+                    drawSections(placeholdersOf(root));
+                    render.inits.splice(0).forEach(init => init(document));
+                    wireMount(lifecycle);
+                },
+            ];
+        },
+        load(config: AdminConfig, only?: ReadonlySet<string> | null) {
+            lists().bound.forEach(field => {
                 const control = controlOf(field.id);
-                if (!control) return;
+                if (!control || (only && !only.has(field.prop))) return;
                 const raw = config[field.prop];
                 const value = field.fromConfig ? field.fromConfig(raw, config) : raw;
                 if (field.type === 'toggle') {
@@ -282,13 +325,15 @@ export function createEngine(): AdminEngine {
             // Manual fields are loaded by the page right after this call; once they have, record their baselines
             // (for the per-user banner) and re-sync collapse.
             window.clearTimeout(loadSettle);
+            filling = true;
             loadSettle = window.setTimeout(() => {
-                allFields(sections).forEach(field => { if (field.manual) base[field.id] = read(field); });
+                filling = false;
+                lists().all.forEach(field => { if (field.manual && (!only || only.has(propOf(field)))) base[field.id] = read(field); });
                 refresh();
             }, 0);
         },
         collect(config: AdminConfig) {
-            boundFields(sections).forEach(field => {
+            lists().bound.forEach(field => {
                 const control = controlOf(field.id);
                 if (!control) return;
                 if (field.type === 'toggle') {
@@ -306,12 +351,19 @@ export function createEngine(): AdminEngine {
         },
         // Call after the overwrite succeeds so the banners clear.
         markApplied() {
-            allFields(sections).forEach(field => { base[field.id] = read(field); });
+            lists().all.forEach(field => { base[field.id] = read(field); });
             refresh();
         },
         setPerUser(properties) {
             properties.forEach(property => perUserProps.add(property));
         },
+        labelOf(property) {
+            return lists().all.find(field => field.label && propOf(field) === property)?.label;
+        },
+        idOf(property) {
+            return lists().all.find(field => field.id && propOf(field) === property)?.id;
+        },
+        sectionTitle,
         setHash,
         openCard,
         // The list comes from the server's own reporting rules, so nothing here names a setting by hand.

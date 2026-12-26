@@ -179,6 +179,7 @@
     "jellyseerr_modal_requesting": "Kérés…",
     "jellyseerr_modal_toast_request_success": "{{icon:tv}} {count} évad kérve a \"{title}\" sorozathoz",
     "jellyseerr_modal_toast_request_fail": "{{icon:error}} Nem sikerült évadot kérni",
+    "jellyseerr_not_requested": "A(z) \"{title}\" kérése nem történt meg.",
     "jellyseerr_modal_title_movie": "Film Kérése",
     "jellyseerr_modal_requested_by": "Kérte",
     "jellyseerr_modal_overview": "Áttekintés",
@@ -1814,5 +1815,7 @@
     "tv_clip_previous": "Előző előzetes",
     "tv_clip_next": "Következő előzetes",
     "tv_clip_auto_next": "Automatikus továbblépés",
-    "tv_clip_other": "Válassz másik előzetest"
+    "tv_clip_other": "Válassz másik előzetest",
+    "requests_pending_badge_label": "{count} függőben lévő kérés",
+    "requests_pending_badge_label_one": "{count} függőben lévő kérés"
 }

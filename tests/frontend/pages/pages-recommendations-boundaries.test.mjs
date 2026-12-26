@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, deferred, englishT, jsonResponse, jsRoot, plain } from '../helpers/harness.mjs';
+import { keptFixture, liveFixture } from '../helpers/live.mjs';
 
 const ORDER = JSON.parse(readFileSync(resolve(jsRoot, 'component-scripts.json'), 'utf8'));
 const FEATURE = ORDER.filter(path => path.startsWith('jellyseerr/recommendations/'));
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
 const ORIGIN = 'http://jellyfin.test';
 const DISCOVER = '/JellyfinEnhanced/jellyseerr/discover';
 const HOME = '<div class="mainAnimatedPages"><div class="page mainAnimatedPage" id="indexPage"><div class="tabContent is-active" id="tab"></div><div class="tabContent" id="other"></div></div></div><div class="jellyfinEnhancedSection"></div>';
@@ -36,7 +37,8 @@ function setup(t, { hash = '#/home', config = {}, routes = [], genres = async ()
   }
   const h = createHarness({
     html, url: `${ORIGIN}/web/index.html${hash}`, expectedConsoleErrors,
-    JE: { internals: {}, pluginConfig: { RecommendationsPageEnabled: true, ...config }, t: englishT, cdn: { selfhst: file => `/cdn/${file}` } },
+    // The page's own modules are being loaded, as when the loader runs their group: they show the page themselves.
+    JE: { internals: {}, loader: { state: () => ({ recommendations: 'loading' }), openPage: async (id, show) => { show()(); return true; }, prefetch() {} }, pluginConfig: { RecommendationsPageEnabled: true, ...config }, t: englishT, cdn: { selfhst: file => `/cdn/${file}` } },
     globals: { ResizeObserver: ResizeObserverFixture },
     apiClient: { getCurrentUserId: () => who.user, serverId: () => who.server, accessToken: () => `token-${who.user}` },
     fetch: async (url, options) => {
@@ -46,17 +48,19 @@ function setup(t, { hash = '#/home', config = {}, routes = [], genres = async ()
       if (answer === undefined) return jsonResponse({ message: `no fixture for ${path}` }, 404);
       const value = typeof answer === 'function' ? await answer(who) : await answer;
       if (value instanceof Error) throw value;
+      if (typeof value?.text === 'function') return value;
       return jsonResponse(value);
     }
   });
   t.after(() => h.close());
+  h.window.scrollTo = () => {};
   // Component order puts native tabs and helpers first; the fixture stands in for the tab strip.
   const tabs = [];
   h.JE.nativeTabs = { register: (...args) => tabs.push(args) };
   for (const file of RUNTIME) h.load(file);
   h.JE.requestManager.CONFIG.retry.maxAttempts = 1;
   const sliders = [];
-  h.JE.jellyseerrAPI = { fetchGenreSlider: async type => { sliders.push({ type, user: who.user }); return genres(type); } };
+  h.JE.jellyseerrAPI = { fetchGenreSlider: async (type, onFresh) => { sliders.push({ type, user: who.user }); return genres(type, onFresh); } };
   h.JE.jellyseerrUI = {
     createJellyseerrCard(item) {
       const card = h.document.createElement('div');
@@ -76,6 +80,8 @@ function setup(t, { hash = '#/home', config = {}, routes = [], genres = async ()
     category: () => h.document.querySelector('#je-recommendations-category-page'),
     categoryCards: () => [...h.document.querySelectorAll('#je-recommendations-category-container .card')].map(card => Number(card.dataset.id)) };
 }
+/** Every row of a page has its answer: nothing says any more that it is loading. */
+const allThere = container => !!container?.querySelector('.je-recommendations-section') && !container.querySelector('.je-reco-rows > [role="status"][aria-label]');
 const sections = root => [...root.querySelectorAll('.je-recommendations-section h2')].map(heading => heading.textContent);
 
 test('the standalone page renders every row, genre row and tile row in order, and skips empty rows', async t => {
@@ -84,10 +90,77 @@ test('the standalone page renders every row, genre row and tile row in order, an
   await until(() => h.page()?.querySelector('.je-recommendations-section'), 'rows');
   const root = h.document.querySelector('#je-recommendations-container');
   assert.deepEqual(sections(root), ['Trending', 'Popular Movies', 'Popular TV Shows', 'Upcoming Movies', 'Movie Genres', 'TV Show Genres', 'Studios', 'Networks']);
-  assert.equal(root.querySelector('h1 span').textContent, 'Seerr Recommendations');
-  assert.equal(root.querySelector('[role="status"]'), null, 'the skeleton is gone');
+  assert.equal(root.querySelector('h1 .je-page-name').textContent, 'Seerr Recommendations');
+  assert.match(root.querySelector('h1 img.je-page-icon').getAttribute('src'), /seerr\.svg/, 'the logo of its link in the menu');
+  assert.equal(root.querySelector('[role="status"]:not([hidden])'), null, 'the skeleton is gone');
   assert.equal(h.document.querySelector('.je-nav-recommendations-item .navMenuOptionText').textContent, 'Seerr Recommendations');
   assert.equal(h.document.querySelector('#indexPage').classList.contains('hide'), true);
+});
+
+test('each row is drawn in its place when its own answer is there, and the page waits for none of them', async t => {
+  const rows = ROW_PATHS.map(() => deferred()), genres = { movie: deferred(), tv: deferred() };
+  const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map((path, i) => [path, () => rows[i].promise]), genres: type => genres[type].promise });
+  h.load();
+  await until(() => h.calls.filter(call => ROW_PATHS.includes(call.path)).length >= 4, 'the rows asked for');
+  const root = h.document.querySelector('.je-reco-rows');
+  const headings = () => [...root.querySelectorAll('h2')].map(heading => heading.textContent);
+  const drawn = () => sections(root);
+  const all = headings();
+  assert.deepEqual(all, ['Trending', 'Popular Movies', 'Popular TV Shows', 'Upcoming Movies', 'Upcoming TV Shows', 'Movie Genres', 'TV Show Genres', 'Studios', 'Networks']);
+  // A failed row and a list of genres alone are not a page yet.
+  rows[1].resolve(new Error('down'));
+  genres.tv.resolve([{ id: 7, name: 'Comedy', backdrops: [] }]);
+  await tick(); await tick();
+  assert.deepEqual(drawn(), []);
+  // The first titles: they are shown, with everything else that is known, while the others still shimmer in their places.
+  rows[2].resolve(feed([33], 'tv'));
+  await until(() => root.querySelector('.card[data-id="33"]'), 'the first row');
+  assert.deepEqual(drawn(), ['Popular Movies', 'Popular TV Shows', 'TV Show Genres', 'Studios', 'Networks']);
+  assert.deepEqual(headings(), all, 'nothing moved');
+  assert.ok(root.querySelector('[role="status"][aria-label]'), 'still said to be loading');
+  const kept = root.querySelector('.card[data-id="33"]');
+  rows[0].resolve(feed([1], 'movie')); rows[3].resolve(feed([4], 'movie')); rows[4].resolve(feed([], 'tv')); genres.movie.resolve([{ id: 8, name: 'Drama', backdrops: [] }]);
+  await until(() => !root.querySelector('[role="status"][aria-label]'), 'everything');
+  assert.deepEqual(drawn(), all.filter(title => title !== 'Upcoming TV Shows'));
+  assert.equal(root.querySelector('.je-skeleton-row'), null);
+  assert.equal(root.querySelector('.card[data-id="33"]'), kept, 'a drawn row is not drawn again');
+});
+
+test('rows answered together come into the page together, and are measured before any of them is changed', async t => {
+  const rows = ROW_PATHS.map(() => deferred());
+  const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map((path, i) => [path, () => rows[i].promise]) });
+  const steps = [];
+  const { HTMLElement: element, DOMTokenList: tokens } = h.window;
+  Object.defineProperty(element.prototype, 'clientWidth', { configurable: true, get() { if (this.classList.contains('emby-scroller')) steps.push('measure'); return 0; } });
+  const toggle = tokens.prototype.toggle;
+  tokens.prototype.toggle = function (name, ...rest) { if (name === 'je-fade-r') steps.push('change'); return toggle.call(this, name, ...rest); };
+  h.load();
+  await until(() => h.calls.filter(call => ROW_PATHS.includes(call.path)).length >= 4, 'the rows asked for');
+  // One delivery of records is one time the page was changed, and laid out by Jellyfin's scrollers.
+  const deliveries = [];
+  const root = h.document.querySelector('.je-reco-rows');
+  new h.window.MutationObserver(records => {
+    const added = records.flatMap(record => [...record.addedNodes]).filter(node => node.querySelector?.('.card[data-id]'));
+    if (added.length) deliveries.push(added.length);
+  }).observe(root, { childList: true });
+  rows.forEach((row, i) => row.resolve(feed([i + 1], 'movie')));
+  await until(() => !root.querySelector('[role="status"][aria-label]') && steps.filter(step => step === 'change').length === 9, 'the page');
+  assert.equal(deliveries.reduce((sum, count) => sum + count, 0), 5);
+  // (The fifth is asked for when one of the first four has its answer.)
+  assert.ok(deliveries.length <= 2, `the five rows came in ${deliveries.length} steps`);
+  const changes = steps.join(' ').match(/measure change/g).length;
+  assert.ok(changes <= deliveries.length + 1, `nine rows were laid out ${changes} times`);
+});
+
+test('a row whose answer comes after another user signed in is not drawn', async t => {
+  const late = deferred();
+  const h = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[0], who => (who.user === 'user-a' ? late.promise : feed([2], 'movie'))]] });
+  h.load();
+  await until(() => h.page()?.querySelector('.je-recommendations-section .card'), 'the first rows');
+  h.switchUser('user-b');
+  late.resolve(feed([666], 'movie'));
+  await tick(); await tick();
+  assert.equal(h.document.querySelector('.card'), null);
 });
 
 test('DISCOVERY-RECOMMENDATIONS-001: an identity change empties every surface and forgets the account', async t => {
@@ -156,7 +229,7 @@ test('DISCOVERY-RECOMMENDATIONS-002: opening the page does not cancel the tab re
   P.hidePage();
   rows.resolve(feed([5], 'movie'));
   await until(() => tab.querySelector('.card[data-id="5"]'), 'the tab finishes its own render');
-  assert.equal(tab.querySelector('[role="status"]'), null, 'no skeleton is left behind');
+  assert.equal(tab.querySelector('[role="status"]:not([hidden])'), null, 'no skeleton is left behind');
 });
 
 test('DISCOVERY-RECOMMENDATIONS-003: hiding the page ends its render, observers and sticky tracking', async t => {
@@ -324,7 +397,6 @@ test('Plugin Pages keep the page link hidden from the sidebar and render through
   const html = `${HOME}<div class="mainDrawer-scrollContainer"><a is="emby-linkbutton" data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"></a></div><div id="host"></div>`;
   const h = setup(t, { html, config: { RecommendationsUsePluginPages: true } });
   const P = h.load();
-  assert.equal(P.pluginPagesExists, true);
   assert.equal(h.document.querySelector('.je-nav-recommendations-item'), null);
   P.showPage();
   assert.equal(h.page(), null, 'the Plugin Page owns this route');
@@ -333,12 +405,11 @@ test('Plugin Pages keep the page link hidden from the sidebar and render through
   await until(() => host.querySelector('.je-recommendations-section'), 'plugin page rows');
 });
 
-test('the sidebar link hides the Plugin Pages link and opens the standalone page', async t => {
+test('the sidebar link opens the standalone page, also beside a Plugin Pages link the settings do not ask for', async t => {
   const html = `${HOME}<div class="mainDrawer-scrollContainer"><a is="emby-linkbutton" data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"></a></div>`;
   const h = setup(t, { html });
+  h.JE.pluginConfig.RecommendationsUsePluginPages = false;
   h.load();
-  const pluginLink = h.document.querySelector('[data-itemid]');
-  assert.equal(pluginLink.style.getPropertyValue('display'), 'none');
   h.document.querySelector('.je-nav-recommendations-item').click();
   assert.equal(h.window.location.hash, '#/recommendations');
   await until(() => h.page()?.querySelector('.je-recommendations-section'), 'rows');
@@ -361,31 +432,83 @@ test('DISCOVERY-RECOMMENDATIONS-013: when every row failed the page offers a ret
   const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map(path => [path, answer]) });
   h.load();
   await until(() => h.page()?.querySelector('.je-recommendations-empty'), 'failure state');
-  assert.equal(h.page().querySelector('.je-recommendations-empty').textContent, 'No recommendations available right now.');
+  assert.equal(h.page().querySelector('.je-recommendations-empty').textContent, "Seerr didn't answer.");
+  assert.equal(h.page().querySelector('.je-retry-row button').textContent, 'Try again');
   failing = false;
   h.page().querySelector('.je-retry-row button').click();
   await until(() => h.page().querySelector('.card[data-id="9"]'), 'retried rows');
   assert.equal(h.page().querySelector('.je-recommendations-empty'), null);
 });
 
-test('an honestly empty catalogue has no retry and one failing row leaves the others', async t => {
+test('a user without a Seerr account is told so, not that Seerr did not answer', async t => {
+  const answer = () => jsonResponse({ error: true, code: 'unlinked', message: 'Current Jellyfin user is not linked to a Jellyseerr user.' }, 404);
+  const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map(path => [path, answer]) });
+  h.load();
+  await until(() => h.page()?.querySelector('.je-recommendations-empty'), 'the message');
+  assert.equal(h.page().querySelector('.je-recommendations-empty').textContent, 'User not found on Seerr');
+});
+
+test('an honestly empty catalogue has no retry, and one failing row keeps its heading with a retry of its own', async t => {
   const empty = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map(path => [path, feed([], 'movie')]) });
   empty.load();
   await until(() => empty.page()?.querySelector('.je-recommendations-empty'), 'empty state');
   assert.equal(empty.page().querySelector('.je-retry-row'), null);
-  const partial = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[1], new Error('one row down')]] });
+  let answer = new Error('one row down');
+  const partial = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[1], () => answer]] });
   partial.load();
   await until(() => partial.page()?.querySelector('.je-recommendations-section'), 'other rows');
-  assert.equal(sections(partial.page()).includes('Popular Movies'), false);
-  assert.ok(sections(partial.page()).includes('Trending'));
+  const titles = sections(partial.page());
+  assert.deepEqual(titles.slice(0, 3), ['Trending', 'Popular Movies', 'Popular TV Shows']);
+  const failed = () => partial.page().querySelectorAll('.je-recommendations-section')[1];
+  assert.equal(failed().querySelector('[role="status"] span').textContent, "Seerr didn't answer.");
+  assert.equal(partial.page().querySelectorAll('.je-retry-row').length, 1);
+  const before = partial.calls.length;
+  const told = []; partial.JE.toast = message => told.push(message);
+  failed().querySelector('.je-retry-row button').click();
+  assert.ok(failed().querySelector('.je-retry-row button .jellyseerr-button-spinner'), 'seen to be asking');
+  await until(() => partial.calls.length === before + 1, 'asked again');
+  await until(() => told.length === 1, 'said to have failed again');
+  assert.equal(failed().querySelector('.jellyseerr-button-spinner'), null);
+  assert.ok(failed().querySelector('.je-retry-row button'), 'still down: still there to press');
+  answer = feed([42], 'movie');
+  failed().querySelector('.je-retry-row button').click();
+  await until(() => failed().querySelector('.card[data-id="42"]'), 'the row');
+  assert.deepEqual(sections(partial.page()), titles, 'in its place');
+  assert.equal(partial.page().querySelector('.je-retry-row'), null);
+  assert.deepEqual(partial.calls.slice(before).map(call => call.path), [ROW_PATHS[1], ROW_PATHS[1]], 'no other row is asked again');
+});
+
+test('the retry of a row whose answer was malformed asks again', async t => {
+  let answer = { results: 'not rows' };
+  const h = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[1], () => answer]] });
+  h.load();
+  await until(() => h.page()?.querySelector('.je-retry-row button'), 'the failed row');
+  answer = feed([42], 'movie');
+  h.page().querySelector('.je-retry-row button').click();
+  await until(() => h.page().querySelector('.card[data-id="42"]'), 'the row');
+  assert.equal(h.calls.filter(call => call.path === ROW_PATHS[1]).length, 2);
+});
+
+test('a genre list that failed keeps its heading with a retry, one that is empty has no row', async t => {
+  let movies = async () => { throw new Error('offline'); };
+  const h = setup(t, { hash: '#/recommendations', genres: type => (type === 'movie' ? movies() : []) });
+  h.load();
+  await until(() => h.page()?.querySelector('.je-recommendations-section'), 'rows');
+  assert.ok(sections(h.page()).includes('Movie Genres'));
+  assert.equal(sections(h.page()).includes('TV Show Genres'), false);
+  movies = async () => [{ id: 1, name: 'Comedy', backdrops: [] }];
+  h.page().querySelector('.je-retry-row button').click();
+  await until(() => h.page().querySelector('.je-genre-tile-title'), 'the tiles');
+  assert.equal(h.page().querySelector('.je-retry-row'), null);
+  assert.equal(sections(h.page()).filter(title => title === 'Movie Genres').length, 1);
 });
 
 test('DISCOVERY-RECOMMENDATIONS-014: a failed slider is retried after a minute, a good one is kept', async t => {
   let answer = async () => { throw new Error('offline'); };
   const h = setup(t, { genres: type => answer(type) });
   const P = h.load();
-  assert.deepEqual(plain(await P.fetchGenreSlider('movie')), []);
-  assert.deepEqual(plain(await P.fetchGenreSlider('movie')), []);
+  assert.equal(await P.fetchGenreSlider('movie'), null, 'a failure is not an empty list');
+  assert.equal(await P.fetchGenreSlider('movie'), null);
   assert.equal(h.sliders.length, 1);
   answer = async () => [{ id: 1, name: 'Comedy', backdrops: ['/a.jpg', 7] }, { id: 'x', name: 'Bad' }, null];
   const realNow = h.window.Date.now;
@@ -468,6 +591,25 @@ test('a two-feed category reads both, interleaves them and offers the filter onc
   assert.deepEqual(h.categoryCards(), [1, 11, 2, 3]);
   assert.equal(h.calls.some(call => call.path.includes('tv/studio/420?page=2')), false, 'the filtered-out feed is not read');
   h.document.querySelector('#je-recommendations-category-filter [data-mode="mixed"]').click();
+});
+
+test('a category batch asks for as many pages as are read at once, and is drawn when those are there', async t => {
+  const pages = new Map();
+  const later = kind => [2, 3, 4, 5, 6, 7].map(page => [`${DISCOVER}/${kind}/studio/420?page=${page}`, () => {
+    const answer = deferred(); pages.set(`${kind} ${page}`, () => answer.resolve(feed([(kind === 'tv' ? 100 : 200) + page], kind === 'tv' ? 'tv' : 'movie', 9))); return answer.promise; }]);
+  const h = setup(t, { config: { TmdbEnabled: true }, routes: [...later('movies'), ...later('tv'),
+    [`${DISCOVER}/movies/studio/420?page=1`, feed([1], 'movie', 9)], [`${DISCOVER}/tv/studio/420?page=1`, feed([11], 'tv', 9)]] });
+  const P = h.load();
+  await P.showCategoryPage('studio-420');
+  h.JE.seamlessScroll.cardsNeeded = () => 120;
+  const loading = h.armed.load({ deficitPx: 3000 });
+  await until(() => pages.size === 4, 'the first four pages');
+  assert.deepEqual([...pages.keys()].sort(), ['movies 2', 'movies 3', 'tv 2', 'tv 3']);
+  [...pages.values()].forEach(answer => answer());
+  await loading; // Seerr has answered nothing that was asked for later.
+  assert.deepEqual(h.categoryCards(), [1, 11, 202, 102, 203, 103]);
+  await until(() => pages.size === 8, 'the pages read ahead');
+  assert.deepEqual([...pages.keys()].slice(4), ['movies 4', 'tv 4', 'movies 5', 'tv 5'], 'the next batch needs the same page of both');
 });
 
 test('a category feed that failed page 1 is retried from page 1 and does not hold the other back', async t => {
@@ -624,6 +766,324 @@ test('DISCOVERY-RECOMMENDATIONS-012: Back from a category returns to the page it
   await until(() => h.page().querySelector('.je-recommendations-section'), 'rows again');
 });
 
+test('Back from a category over Home restores Home\'s tab name and header logo without sending pageshow', async t => {
+  const h = setup(t, {
+    hash: '#/home',
+    html: `<div class="skinHeader"><div class="headerLeft"><h3 class="pageTitle pageTitleWithLogo pageTitleWithDefaultLogo"></h3></div></div>${HOME}`,
+    routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]]
+  });
+  const heading = h.document.querySelector('.headerLeft .pageTitle');
+  const serverName = 'My Server';
+  const libraryMenu = {
+    setDefaultTitle() { heading.classList.add('pageTitleWithLogo', 'pageTitleWithDefaultLogo'); heading.textContent = ''; h.document.title = serverName; },
+    setTitle(title) { if (title == null) { libraryMenu.setDefaultTitle(); return; } heading.classList.remove('pageTitleWithLogo', 'pageTitleWithDefaultLogo'); heading.textContent = title; h.document.title = title || serverName; }
+  };
+  h.window.LibraryMenu = libraryMenu;
+  libraryMenu.setDefaultTitle();
+  h.document.addEventListener('pageshow', event => {
+    const title = event.target.getAttribute?.('data-title');
+    if (title) libraryMenu.setTitle(title);
+  });
+  let homePageshows = 0;
+  h.document.getElementById('indexPage').addEventListener('pageshow', () => { homePageshows++; });
+
+  const P = h.load();
+  await P.showCategoryPage('trending');
+  assert.equal(h.document.title, 'Seerr Recommendations');
+  assert.equal(heading.classList.contains('pageTitleWithLogo'), false);
+
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => !P.state.categoryPageVisible, 'category closed by Back');
+  assert.deepEqual({
+    title: h.document.title,
+    header: heading.textContent,
+    logo: heading.classList.contains('pageTitleWithLogo'),
+    defaultLogo: heading.classList.contains('pageTitleWithDefaultLogo'),
+    pageshows: homePageshows
+  }, { title: serverName, header: '', logo: true, defaultLogo: true, pageshows: 0 });
+});
+
+test('Back from a category shows the rows of the page of its own as they were, and reads them again behind that', async t => {
+  const again = deferred();
+  const reads = [];
+  const h = setup(t, { hash: '#/recommendations', routes: [
+    [ROW_PATHS[2], () => { reads.push('tv'); return reads.length === 1 ? feed([3], 'tv') : again.promise; }],
+    [`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  const P = h.load();
+  await until(() => sections(h.page()).length === 9 && h.page().querySelector('.card[data-id="3"]'), 'rows');
+  const rows = () => [...h.page().querySelectorAll('.je-recommendations-section, .je-recommendations-section .card')];
+  const before = rows(), same = () => rows().length === before.length && rows().every((element, index) => element === before[index]);
+  const scrolled = [];
+  h.window.scrollTo = (_x, y) => { scrolled.push([y, h.page().classList.contains('hide')]); };
+  h.document.addEventListener('pageshow', () => { scrolled.length = 0; }); // (Jellyfin scrolls to the top then.)
+  Object.defineProperty(h.window, 'scrollY', { configurable: true, value: 640 });
+  await P.showCategoryPage('trending');
+  assert.equal(h.page().classList.contains('hide'), true);
+  Object.defineProperty(h.window, 'scrollY', { configurable: true, value: 0 });
+  // (What a category narrows is the category's: the page keeps the filters its own address has.)
+  h.JE.discoveryFilter.setFilterMode('recommendations', 'tv');
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => !P.state.categoryPageVisible, 'category closed by Back');
+  assert.equal(h.page().classList.contains('hide'), false);
+  assert.ok(same(), 'the rows are there with the page, and are the ones that were');
+  assert.deepEqual(scrolled, [[640, false]], 'and it stands where it stood');
+  assert.equal(h.page().querySelector('[role="status"]:not([hidden])'), null, 'nothing says it is loading');
+  await tick();
+  assert.deepEqual([reads.length, same()], [1, true], 'an answer that is fresh is not asked for again');
+  // Back from another one half an hour later: what is new since is put into the rows that are there.
+  await P.showCategoryPage('trending');
+  h.JE.requestManager.clearCache();
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => reads.length === 2, 'read again behind it');
+  assert.ok(same());
+  again.resolve(feed([3, 4], 'tv'));
+  await until(() => h.page().querySelector('.card[data-id="4"]'), 'what is new since');
+  assert.equal(h.page().querySelectorAll('.je-recommendations-section').length, before.filter(element => !element.matches('.card')).length);
+});
+
+test('Back from a category: a row that Seerr does not answer for now stays as it is', async t => {
+  let down = false;
+  const answers = id => () => down ? new Error('Seerr is away') : feed([id], 'movie');
+  const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map((path, index) => [path, answers(index + 1)]) });
+  const P = h.load(), asked = () => h.calls.filter(call => call.path === ROW_PATHS[2]).length;
+  await until(() => allThere(h.document.querySelector('#je-recommendations-container')), 'rows');
+  const all = () => [...h.page().querySelectorAll('.je-recommendations-section, .card')], before = all();
+  await P.showCategoryPage('trending');
+  h.JE.requestManager.clearCache();
+  down = true;
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => asked() === 2, 'read again behind it');
+  await tick();
+  assert.deepEqual(all(), before, 'neither one row nor all of them give way to a message');
+  const line = () => h.page().querySelector('.je-not-updated:not([hidden])');
+  assert.match(line().textContent, /^Seerr didn't answer\./, 'and the page says that they may be old');
+  line().querySelector('button').click();
+  await until(() => asked() === 3, 'asked once more');
+  await tick();
+  assert.deepEqual([all(), !!line()], [before, true], 'Try again takes nothing away either');
+  down = false;
+  line().querySelector('button').click();
+  await until(() => asked() === 4, 'answered now');
+  await tick();
+  assert.deepEqual([all().length, line()], [before.length, null]);
+  assert.equal(h.page().querySelector('.je-recommendations-empty'), null);
+});
+
+for (const [what, status, code, since, says] of [['the account is not linked any more', 404, 'unlinked', 0, /User not found on Seerr/],
+  ['what this person may see is in doubt, and Seerr does not answer', 502, 'unreachable', Infinity, /Seerr didn't answer/]]) {
+  test(`Back from a category: ${what}: the rows go, and come with the next Back once Seerr gives them`, async t => {
+    let refused = false;
+    const rows = () => refused ? jsonResponse({ code }, status) : feed([5], 'movie');
+    const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map(path => [path, rows]) });
+    const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+    await until(() => allThere(container()), 'rows');
+    const back = async () => {
+      await P.showCategoryPage('trending');
+      h.JE.requestManager.clearCache();
+      h.document.querySelector('#je-recommendations-category-back').click();
+      await until(() => P.state.pageVisible, 'page again');
+    };
+    refused = true;
+    const kept = keptFixture();
+    h.JE.live = { ...liveFixture().live, kept };
+    kept.since = since;
+    await back();
+    await until(() => !container().querySelector('.card[data-id]'), 'no title of before');
+    assert.match(container().textContent, says);
+    refused = false;
+    kept.since = 0;
+    await back();
+    await until(() => container().querySelectorAll('.card[data-id="5"]').length === ROW_PATHS.length, 'the rows again');
+  });
+}
+
+for (const how of ['Back', 'Try again']) {
+  test(`${how}: what is refused goes at once, also while another row has no answer yet`, async t => {
+    let answer = () => feed([5], 'movie');
+    const h = setup(t, { hash: '#/recommendations', routes: ROW_PATHS.map((path, index) => [path, () => answer(index)]) });
+    const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+    await until(() => allThere(container()), 'rows');
+    h.JE.live = { ...liveFixture().live, kept: keptFixture() };
+    const back = async () => {
+      await P.showCategoryPage('trending');
+      h.JE.requestManager.clearCache();
+      h.document.querySelector('#je-recommendations-category-back').click();
+      await until(() => P.state.pageVisible, 'page again');
+    };
+    const line = () => container().querySelector('.je-not-updated:not([hidden])');
+    if (how === 'Try again') {
+      answer = () => new Error('Seerr is away');
+      await back();
+      await until(line, 'the rows stay, and the page says so');
+    }
+    const silent = deferred(), refusal = index => index === 4 ? silent.promise : jsonResponse({ code: 'forbidden' }, 403);
+    // (The category itself opens before that.)
+    answer = refusal;
+    if (how === 'Back') await back(); else line().querySelector('button').click();
+    await until(() => container().querySelectorAll('.card[data-id="5"]').length === 1, 'only the row that has no answer yet has its titles');
+    silent.resolve(jsonResponse({ code: 'forbidden' }, 403));
+    await until(() => !container().querySelector('.card[data-id]'), 'nothing of before');
+  });
+}
+
+test('Back from a category: a row that came with its own Retry is brought up to date like the others', async t => {
+  let answer = new Error('Seerr is away');
+  const h = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[2], () => answer], [`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+  await until(() => allThere(container()), 'rows');
+  const back = async next => {
+    await P.showCategoryPage('trending');
+    h.JE.requestManager.clearCache();
+    answer = next;
+    h.document.querySelector('#je-recommendations-category-back').click();
+    await until(() => P.state.pageVisible, 'page again');
+    await tick();
+  };
+  const count = sections(h.page()).length;
+  answer = feed([30], 'tv');
+  h.page().querySelector('.je-retry-row button').click();
+  await until(() => h.page().querySelector('.card[data-id="30"]'), 'the row after its Retry');
+  await back(new Error('Seerr is away'));
+  assert.ok(h.page().querySelector('.card[data-id="30"]'), 'a failure takes nothing away from it either');
+  await back(feed([31], 'tv'));
+  await until(() => h.page().querySelector('.card[data-id="31"]'), 'what is new since');
+  assert.deepEqual([h.page().querySelector('.card[data-id="30"]'), sections(h.page()).length], [null, count]);
+});
+
+test('on a TV Back from a category gives the focus back to what opened it', async t => {
+  const h = setup(t, { hash: '#/recommendations', routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+  await until(() => allThere(container()), 'rows');
+  h.document.body.classList.add('layout-tv');
+  h.document.documentElement.classList.add('layout-tv');
+  const link = h.page().querySelectorAll('.sectionTitleTextButton')[1];
+  link.focus();
+  await P.showCategoryPage('trending');
+  link.blur(); // (As a browser does with what is hidden.)
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => P.state.pageVisible, 'page again');
+  assert.equal(h.document.activeElement, link);
+});
+
+test('Back from a genre keeps the tile that opened it, also when Seerr has other pictures for the genres since', async t => {
+  let down = false;
+  const genre = picture => ({ id: 7, name: 'Comedy', backdrops: [picture] });
+  const h = setup(t, { hash: '#/recommendations', routes: [[`${DISCOVER}/movies/genre/7?page=1`, feed([1], 'movie', 1)]],
+    genres: async (_kind, onFresh) => { if (down) throw new Error('Seerr is away'); onFresh?.([genre('/today.jpg')]); return [genre('/yesterday.jpg')]; } });
+  const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+  await until(() => allThere(container()), 'rows');
+  h.document.documentElement.classList.add('layout-tv');
+  h.document.body.classList.add('layout-tv');
+  const tile = h.page().querySelector('.je-genre-tile-image').closest('.card');
+  const back = async () => {
+    tile.focus();
+    assert.equal(h.document.activeElement, tile);
+    await P.showCategoryPage('genre-movie-7');
+    tile.blur();
+    h.document.querySelector('#je-recommendations-category-back').click();
+    await until(() => P.state.pageVisible, 'page again');
+    await tick(); await tick();
+    assert.equal(h.document.activeElement, tile);
+  };
+  await back();
+  down = true;
+  P.forgetGenres();
+  await back();
+});
+
+test('a genre row that came with its own Retry stays when the genres are read again behind it', async t => {
+  let down = true;
+  const h = setup(t, { hash: '#/recommendations', routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]],
+    genres: async () => { if (down) throw new Error('Seerr is away'); return [{ id: 7, name: 'Comedy', backdrops: ['/b.jpg'] }]; } });
+  const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+  await until(() => allThere(container()), 'rows');
+  const row = () => h.page().querySelectorAll('.je-recommendations-section')[5];
+  down = false;
+  row().querySelector('.je-retry-row button').click();
+  await until(() => row().querySelector('.itemsContainer'), 'the tiles after its Retry');
+  const came = row();
+  await P.showCategoryPage('trending');
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => P.state.pageVisible, 'page again');
+  await tick(); await tick();
+  assert.equal(row(), came);
+});
+
+test('on a TV Back from a category to the Home tab gives the focus back to what opened it', async t => {
+  const h = customTab(t, {}, { routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  await until(() => marker(h).querySelector('.je-recommendations-section'), 'first mount');
+  const P = h.JE.internals.recommendationsPage;
+  h.document.documentElement.classList.add('layout-tv');
+  h.document.body.classList.add('layout-tv');
+  const link = marker(h).querySelectorAll('.sectionTitleTextButton')[1];
+  link.focus();
+  await P.showCategoryPage('trending');
+  link.blur(); // (As a browser does with what is hidden.)
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => !P.state.categoryPageVisible, 'category closed by Back');
+  await settled(h);
+  assert.equal(h.document.activeElement, link);
+});
+
+for (const genresAnswer of [true, false]) {
+  test(`a category opened while ${genresAnswer ? 'a row has' : 'a row and the genres have'} no answer: it goes first, and Back shows the rows that were there where the page stood`, async t => {
+    const silent = deferred(), again = deferred(), asks = [];
+    const h = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[4], () => (asks.push(1), asks.length === 1 ? silent : again).promise], [`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]],
+      ...(genresAnswer ? {} : { genres: () => deferred().promise }) });
+    const P = h.load();
+    const asked = path => h.calls.filter(call => call.path === path);
+    await until(() => asked(ROW_PATHS[4]).length === 1 && h.page()?.querySelectorAll('.card[data-id]').length === 4, 'the other rows');
+    h.document.documentElement.classList.add('layout-tv');
+    h.document.body.classList.add('layout-tv');
+    const before = [...h.page().querySelectorAll('.je-recommendations-section')], link = h.page().querySelectorAll('.sectionTitleTextButton')[1], scrolled = [];
+    link.focus();
+    Object.defineProperty(h.window, 'scrollY', { configurable: true, value: 640 });
+    await P.showCategoryPage('trending');
+    link.blur();
+    assert.equal(asked(ROW_PATHS[4])[0].signal.aborted, true, 'it does not stand in the way of the category');
+    h.window.scrollTo = (_x, y) => { scrolled.push(y); };
+    h.document.querySelector('#je-recommendations-category-back').click();
+    await until(() => P.state.pageVisible, 'page again');
+    assert.deepEqual([scrolled, h.document.activeElement === link], [[640], true]);
+    await until(() => asked(ROW_PATHS[4]).length === 2, 'what is missing is asked for again');
+    assert.ok(before.every(section => section.isConnected), 'the rows are the ones that were there');
+    assert.equal(asked(ROW_PATHS[2]).length, 1, 'and they are not asked for twice');
+    again.resolve(feed([5], 'tv'));
+    await until(() => h.page().querySelector('.card[data-id="5"]'), 'the row that was missing');
+    assert.ok(before.every(section => section.isConnected));
+  });
+}
+
+test('a category opened while the rows are read after a change of the settings: that goes on, and Back shows what counts now', async t => {
+  const now = deferred(), asks = [];
+  const h = setup(t, { hash: '#/recommendations', routes: [[ROW_PATHS[2], () => (asks.push(1), asks.length === 1 ? feed([5], 'tv') : now.promise)], [`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  const P = h.load(), container = () => h.document.querySelector('#je-recommendations-container');
+  await until(() => allThere(container()), 'rows');
+  h.JE.requestManager.clearCache();
+  P.renewRows({ answers: true, words: false });
+  await until(() => asks.length === 2, 'read again');
+  await P.showCategoryPage('trending');
+  assert.equal(h.calls.filter(call => call.path === ROW_PATHS[2])[1].signal.aborted, false);
+  now.resolve(feed([6], 'tv'));
+  await until(() => container().querySelector('.card[data-id="6"]'), 'what counts now, behind the category');
+  h.document.querySelector('#je-recommendations-category-back').click();
+  await until(() => P.state.pageVisible, 'page again');
+  assert.deepEqual([!!container().querySelector('.card[data-id="5"]'), !!container().querySelector('.card[data-id="6"]')], [false, true]);
+});
+
+test('a category left for another page takes the rows behind it along', async t => {
+  const h = setup(t, { hash: '#/recommendations', routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
+  const P = h.load();
+  await until(() => allThere(h.document.querySelector('#je-recommendations-container')), 'rows');
+  await P.showCategoryPage('trending');
+  assert.ok(h.page().querySelector('.card'), 'kept for Back');
+  h.window.location.hash = '#/home';
+  await until(() => !P.state.categoryPageVisible, 'category closed');
+  assert.equal(h.document.querySelector('#je-recommendations-container').children.length, 0);
+  assert.equal(P.state.renders.size, 0);
+  assert.equal(h.observers.filter(observer => observer.connected).length, 0);
+});
+
 test('Back from a category opened on home returns home, and closing it leaves no cards behind', async t => {
   const h = setup(t, { routes: [[`${DISCOVER}/trending?page=1`, feed([1], 'movie', 1)]] });
   const P = h.load();
@@ -733,6 +1193,14 @@ test('the sticky title reads the host header and stops with its page', async t =
   h.JE.helpers.getHeaderBottom = () => 64;
   const stop = P.trackStickyBar(bar);
   assert.equal(bar.style.getPropertyValue('--je-sticky-top'), '64px');
+  // Hidden behind a category every place reads as 0: that is not the top of the page.
+  bar.getBoundingClientRect = () => ({ top: bar.closest('.hide') ? 0 : 200 });
+  h.document.body.classList.add('hide');
+  bar.classList.remove('je-stuck');
+  h.document.dispatchEvent(new h.window.Event('scroll'));
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(bar.classList.contains('je-stuck'), false);
+  h.document.body.classList.remove('hide');
   h.JE.helpers.getHeaderBottom = () => 80;
   stop();
   h.window.dispatchEvent(new h.window.Event('resize'));

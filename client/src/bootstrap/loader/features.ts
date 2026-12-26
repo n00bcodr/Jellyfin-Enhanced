@@ -1,29 +1,6 @@
 import type { JsonRecord, LoaderNamespace } from '../../host/bootstrap-pages-host';
 import { isRecord } from './keys';
 
-const reinitialize = (hook: (() => void) | undefined, enabled: unknown, run: () => void): void => {
-    if (enabled && typeof hook === 'function') run();
-};
-
-/**
- * Per-user tag toggles can differ between users, and the boot-time conditional
- * initialization only ran for the first user. These initializers are idempotent, so
- * re-run whichever the incoming user has enabled; renderers whose toggle is now off
- * stop via their isEnabled gate and the pipeline invalidation removes stale overlays.
- */
-export function reinitializeUserTags(JE: LoaderNamespace): void {
-    const settings = JE.currentSettings;
-    reinitialize(JE.initializeQualityTags, settings?.qualityTagsEnabled, () => JE.initializeQualityTags?.());
-    reinitialize(JE.initializeGenreTags, settings?.genreTagsEnabled, () => JE.initializeGenreTags?.());
-    reinitialize(JE.initializeRatingTags, settings?.ratingTagsEnabled, () => JE.initializeRatingTags?.());
-    reinitialize(JE.initializeAgeRatingTags, settings?.ageRatingTagsEnabled, () => JE.initializeAgeRatingTags?.());
-    reinitialize(JE.initializeStatusTags, settings?.statusTagsEnabled, () => JE.initializeStatusTags?.());
-    reinitialize(JE.initializeAwardsTags, settings?.awardsTagsEnabled && JE.pluginConfig?.AwardsTagsEnabled !== false, () => JE.initializeAwardsTags?.());
-    reinitialize(JE.initializeCustomTags, settings?.customTagsEnabled, () => JE.initializeCustomTags?.());
-    reinitialize(JE.initializeLanguageTags, settings?.languageTagsEnabled, () => JE.initializeLanguageTags?.());
-    reinitialize(JE.initializeLogoTags, settings?.logoTagsEnabled, () => JE.initializeLogoTags?.());
-}
-
 type Condition = (config: JsonRecord, settings: JsonRecord) => unknown;
 
 /**
@@ -50,9 +27,10 @@ export const FEATURE_INITIALIZERS: ReadonlyArray<readonly [group: string, path: 
     ['tags', 'initializeAwardsTags', (c, s) => s.awardsTagsEnabled && c.AwardsTagsEnabled !== false],
     ['tags', 'initializeCustomTags', (_c, s) => s.customTagsEnabled],
     ['tags', 'initializeTagStyles', c => c.TagStyleWebActive],
-    ['tags', 'initializeUserReviewTags', (c, s) => c.ShowUserReviews && c.ShowUserRatingOnPosters && s.ratingTagsEnabled],
     ['arr-links', 'initializeArrLinksScript', c => c.ArrLinksEnabled],
     ['arr-tag-links', 'initializeArrTagLinksScript', c => c.ArrTagsShowAsLinks],
+    // Download ring and arrival pickup: its own gate also checks for an administrator.
+    ['arr-progress', 'initializeArrProgress', c => c.ArrProgressActive === true || c.ArrArrivalActive === true],
     ['seerr', 'initializeSeerrDetailLinkScript', c => c.JellyseerrEnabled && c.JellyseerrShowDetailPageLink],
     ['letterboxd', 'initializeLetterboxdLinksScript', c => c.LetterboxdEnabled],
     ['reviews', 'initializeReviewsScript', c => c.ShowReviews || c.ShowUserReviews || c.ShowAnilistReviews],
@@ -75,9 +53,15 @@ export const FEATURE_INITIALIZERS: ReadonlyArray<readonly [group: string, path: 
     ['dashboard', 'initializeActivityIcons', c => c.ColoredActivityIconsEnabled],
     ['dashboard', 'initializePluginIcons', c => c.PluginIconsEnabled],
     ['active-streams', 'activeStreams.initialize', c => c.ActiveStreamsEnabled],
+    // A page delivered standalone loads when it is opened; until then its entry group adds the sidebar link and
+    // takes over its address, at the moment the page's own start-up did. Each entry does nothing once its page
+    // has loaded. (Bookmarks and Recommendations start from their own modules, as their pages do.)
     ['requests-page', 'initializeDownloadsPage', c => c.DownloadsPageEnabled],
+    ['requests-page-entry', 'internals.requestsPage.initializeEntry', c => c.DownloadsPageEnabled],
     ['calendar-page', 'initializeCalendarPage', c => c.CalendarPageEnabled],
+    ['calendar-page-entry', 'internals.calendarPage.initializeEntry', c => c.CalendarPageEnabled],
     ['hidden-content-page', 'initializeHiddenContentPage', c => c.HiddenContentEnabled],
+    ['hidden-content-page-entry', 'internals.hiddenContentPage.initializeEntry', c => c.HiddenContentEnabled],
     // Seerr search used to make this check as it started, on every page: it caches the user's Seerr
     // status for the session and shows the one-time "not linked / unreachable" notice. Search now loads
     // on its own pages, so the check is made here, at the same moment as before.
@@ -85,7 +69,7 @@ export const FEATURE_INITIALIZERS: ReadonlyArray<readonly [group: string, path: 
 ];
 
 /** A function a lazy export's stand-in replaces until its group has loaded (group-triggers.ts). */
-export const lazyGroupOf = (value: unknown): string | undefined =>
+const lazyGroupOf = (value: unknown): string | undefined =>
     typeof value === 'function' && 'jeLazyGroup' in value && typeof value.jeLazyGroup === 'string' ? value.jeLazyGroup : undefined;
 
 /** Read a dotted path on JE ("jellyseerrIssueReporter.initialize"): the value and the object it sits on. */
@@ -108,17 +92,32 @@ export function groupHasEnabledFeature(JE: LoaderNamespace, id: string): boolean
 }
 
 /**
- * Stage 6 for the given groups, whose modules have just run: their initializers in FEATURE_INITIALIZERS
- * order, each under its condition (read from live state) and only when its module defined it. `known`
- * says whether an id is a group of this page load; an initializer of any other group belongs to "core".
+ * Per-user tag toggles can differ between users, and the boot-time conditional
+ * initialization only ran for the first user. These initializers are idempotent, so
+ * re-run whichever the incoming user has enabled; renderers whose toggle is now off
+ * stop via their isEnabled gate and the pipeline invalidation removes stale overlays.
  */
-export function initializeGroupFeatures(JE: LoaderNamespace, ids: readonly string[], known: (id: string) => boolean): void {
-    const config = JE.pluginConfig || {};
-    const settings = JE.currentSettings || {};
+export function reinitializeUserTags(JE: LoaderNamespace): void {
     for (const [group, path, condition] of FEATURE_INITIALIZERS) {
-        if (!ids.includes(known(group) ? group : 'core')) continue;
-        if (condition && !condition(config, settings)) continue;
         const { owner, value } = readExport(JE, path);
-        if (typeof value === 'function' && !lazyGroupOf(value)) Reflect.apply(value, owner, []);
+        if (group === 'tags' && path.endsWith('Tags') && typeof value === 'function' && condition?.(JE.pluginConfig || {}, JE.currentSettings || {})) Reflect.apply(value, owner, []);
     }
+}
+
+/**
+ * Stage 6 for the given groups, whose modules have just run: the calls of their initializers, in FEATURE_INITIALIZERS
+ * order. Each looks at its turn whether its condition holds and its module defined it: the user may change between two of them. `known`
+ * says whether an id is a group of this page load; an initializer of any other group belongs to "core". `ran` collects
+ * the ones called; with `onlyNew` those already in it are left out (a feature switched on while the page is open, whose
+ * group was loaded for something else).
+ */
+export function featureStarts(JE: LoaderNamespace, ids: readonly string[], known: (id: string) => boolean, ran = new Set<string>(), onlyNew = false): Array<() => void> {
+    return FEATURE_INITIALIZERS.filter(([group]) => ids.includes(known(group) ? group : 'core')).map(([, path, condition]) => () => {
+        if (onlyNew && ran.has(path)) return;
+        if (condition && !condition(JE.pluginConfig || {}, JE.currentSettings || {})) return;
+        const { owner, value } = readExport(JE, path);
+        if (typeof value !== 'function' || lazyGroupOf(value)) return;
+        ran.add(path);
+        Reflect.apply(value, owner, []);
+    });
 }

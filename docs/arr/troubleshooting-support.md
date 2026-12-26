@@ -9,14 +9,13 @@ Start with the symptom you see, then work through the checks. See [*arr settings
 Service links let you open a title in Sonarr, Radarr, or Bazarr. Check your account, connection, and detail page if they are missing.
 
 1. Sign in as a Jellyfin administrator. Sonarr/Radarr/Bazarr links and request-card service icons are administrator-only.
-2. Under **Jellyfin Enhanced** → **\*arr** → [**\*arr UI Links**](../open-in-jellyfin.md?tab=arr&card=arr-ui-links), turn on **Enable \*arr Links on Detail Pages** and click **Save Settings**.
+2. Under **Jellyfin Enhanced** → **\*arr** → [**\*arr UI Links**](../open-in-jellyfin.md?tab=arr&card=arr-ui-links), turn on **Enable \*arr Links on Detail Pages**.
 3. Check that the relevant Sonarr/Radarr card is enabled and has both **URL** and **API Key**. Use **Test** to check the current connection.
 4. Open a movie or series detail page with a visible TMDB external link. Season and episode pages do not get these service links.
 5. Confirm the title exists in that upstream instance. Instances without a matching title are omitted.
-6. Hard-reload the web client after changing connection settings.
 
 ??? note "Matching, browser addresses, and badges"
-    Sonarr needs a TVDB provider ID; Radarr uses the movie's TMDB ID. Detail-link lookups are cached for the session.
+    Sonarr needs a TVDB provider ID; Radarr uses the movie's TMDB ID. An answer counts for five minutes; a page opened after that asks again, and one opened after a failed lookup asks at once.
 
     Bazarr needs **Bazarr URL** and the same detail-page prerequisites, but no API key. Its links open a movie/series overview. Shoko's **Open in Shoko** link appears on anime Calendar events, rather than item detail pages.
 
@@ -37,6 +36,7 @@ Check each connection before investigating individual features. **Test** helps y
 | Authentication failure | Confirm the service API key. Check whether a reverse proxy is rejecting the request before it reaches the service. |
 | Timeout or network error | Check DNS, port, scheme, TLS, and reachability from the Jellyfin server/container. A working browser URL does not establish server connectivity. |
 | Invalid response | Inspect upstream/proxy logs. A public URL may return an HTML login or Cloudflare page instead of JSON, even after an HTTP-success test. |
+| Redirected to another address | The URL, or a login page in front of it, sends requests to another host. The API key never goes there. Enter the final address, or let the Jellyfin server past the login page. A redirect within the same host, such as `http` to `https`, is followed for tags, links, Calendar and Requests, but not by **Test**, Search and Manage. |
 | URL rejected | Use an absolute HTTP(S) service URL. Check the URL limits in the details below. |
 | One source missing, others working | Inspect the named instance error and that card's enable checkbox, URL, and key. Healthy instances can still supply results. |
 
@@ -45,11 +45,11 @@ Check each connection before investigating individual features. **Test** helps y
 
     For services behind interactive login proxies, use an internal API address in **URL**, **Shoko URL**, or the relevant connection field, and put the public address in browser mappings. Loopback addresses are allowed, but `localhost` refers to the Jellyfin server/container, not your browser's machine. LAN addresses are not generally prohibited.
 
-    The URL guard rejects specified cloud-metadata hosts/IPs, unspecified addresses such as `0.0.0.0`, and IPv4 `169.254.0.0/16`. The container aliases `host.containers.internal` and `host.docker.internal` have limited exceptions for host mappings in that range; metadata ranges remain blocked. Use the alias rather than a literal link-local IP where your container runtime provides it.
+    The URL guard rejects specified cloud-metadata hosts/IPs, unspecified addresses such as `0.0.0.0`, IPv4 `169.254.0.0/16`, and IPv6 link-local addresses (`fe80::`). A computer name that leads to a normal address as well is used by the normal one. The container aliases `host.containers.internal` and `host.docker.internal` have limited exceptions for host mappings in that range; metadata ranges remain blocked. Use the alias rather than a literal link-local IP where your container runtime provides it.
 
-    Queue, Calendar, and title-lookup errors identify the affected instance. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.
+    Queue, Calendar, and title-lookup errors identify the affected instance for administrators. Everyone else reads only that some downloads or releases can't be shown right now and that an administrator can see why. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.
 
-If settings show an unreadable Sonarr/Radarr instance list, ordinary **Save Settings** preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.
+If settings show an unreadable Sonarr/Radarr instance list, saving other settings preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.
 
 !!! warning "Reset replaces the unreadable configuration"
     **Reset Sonarr instances (clears stored value)** or **Reset Radarr instances (clears stored value)** asks for confirmation. Saving afterward clears the unreadable entries. Recreate the cards and save only when you are ready to replace that configuration.
@@ -58,7 +58,7 @@ If settings show an unreadable Sonarr/Radarr instance list, ordinary **Save Sett
 
 Tag sync copies source tags into Jellyfin metadata. Check the task first, then distinguish missing metadata from missing tag links.
 
-1. Under [**\*arr** → **Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, configure complete enabled Sonarr/Radarr instances, then click **Save Settings**.
+1. Under [**\*arr** → **Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, configure complete enabled Sonarr/Radarr instances, then click **Apply**.
 2. Run **Sync Tags from \*arr to Jellyfin** from **Scheduled Tasks**. Saving alone does not run it, and the task has no default triggers. Add your own trigger for recurring runs.
 3. Check that source tags exist.
 4. If **Sync to Jellyfin Filter** is set, use comma- or semicolon-separated source names without the prefix. Putting each name on a new line does not work for sync, even though the form suggests it.
@@ -72,7 +72,7 @@ If tags are present in metadata but missing as links:
 
 1. Check **Show synced tags as links**, the exact prefix spelling/case, and **Tag Filters**.
 2. Use one unprefixed name per line for **Show as Links Filter** and **Hide Specific Links Filter**. The hide filter wins.
-3. Reload the web client after updating metadata or filters.
+3. After updating metadata, open the title again. Changed filters apply at once.
 
 Seeing existing tag links does not require administrator status or **Enable Tags Sync**.
 
@@ -85,7 +85,7 @@ Seeing existing tag links does not require administrator status or **Enable Tags
 
 A blank Calendar page and a Calendar with no events need different checks. Start by confirming the page is enabled and opens from the right place.
 
-1. Under [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page), turn on **Enable Calendar Page**, click **Save Settings**, and reload the web client.
+1. Under [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page), turn on **Enable Calendar Page**.
 2. Verify at least one source: a complete enabled Sonarr/Radarr instance, or both **Shoko URL** and **Shoko API Key**. A Shoko-only Calendar needs neither Sonarr nor Radarr. **Enable \*arr Links on Detail Pages** is not required.
 3. Check how you are opening it: standalone, Plugin Pages, native Home tab, or Custom Tabs. Use the matching entry point; see [page placement](arr-settings.md#page-placement).
 4. Distinguish a blank/unready page from **No upcoming releases**. The former points to client injection or placement; the latter can be successful loading with no visible events.
@@ -111,7 +111,7 @@ Filters can hide events even when a source loads successfully. Check the visible
 6. Check [Hidden Content filtering](#hidden-content-filtering) and named source failures.
 
 ??? info "Highlighting, matching, and event times"
-    Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr → Jellyfin: add Seerr watchlist items to Jellyfin** set this flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md). Watched markers reflect whether you have played or started the matched episode or movie; watching other episodes does not mark an upcoming episode.
+    Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** set this flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md). Watched markers reflect whether you have played or started the matched episode or movie; watching other episodes does not mark an upcoming episode.
 
     If an available event does nothing when clicked, confirm Jellyfin has scanned and matched it. The **Available** arrow opens details rather than starting playback. A Shoko event is **Available** when Shoko reports an episode file. Shoko matching needs `Shoko Series`/`Shoko Episode` provider IDs. Unmatched anime may still offer an administrator's **Open in Shoko** link. Event dates use your browser's local time. Shoko air dates are also converted to your browser's local time, so depending on your timezone an event can show a time or appear on the previous day.
 
@@ -135,11 +135,11 @@ There is no independently enabled second Seerr Requests page.
 
 Check the queue source and your access rules if Downloads is empty. Administrators and viewers can get different results.
 
-1. Under [**Pages** → **Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page), enable **Enable Requests Page** and **Show Downloads in Requests Page**, then save and reload.
+1. Under [**Pages** → **Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page), enable **Enable Requests Page** and **Show Downloads in Requests Page**.
 2. Verify complete enabled Sonarr/Radarr cards and use **Test**. Confirm the upstream queue contains records.
 3. Compare administrator and viewer results. With **Filter Downloads by User Requests** on, administrators bypass filtering. Viewers need enabled/configured Seerr, a linked account, and requested titles.
 4. Clear download search/status selections and check Hidden Content filtering.
-5. Inspect named queue errors and server logs. Healthy instances can return data despite another source failing.
+5. As an administrator, inspect named queue errors and server logs; other users aren't told which instance failed. Healthy instances can return data despite another source failing.
 
 Auto-refresh is not required for the initial load. Neither queue nor History requires **Enable \*arr Links on Detail Pages**.
 
@@ -154,7 +154,7 @@ Auto-refresh is not required for the initial load. Neither queue nor History req
 Requests can refresh itself while you follow a download. If its status looks stale, check refresh settings and the upstream service.
 
 1. Check **Enable Auto-Refresh** and **Poll Interval (seconds)**.
-2. Use the refresh icon beside **Downloads** to reload enabled sections.
+2. Use the refresh button at the right of the **Requests** title to reload enabled sections.
 3. If the upstream queue is stale too, investigate the downloader or upstream import.
 
 | Setting | Default | What it does |
@@ -167,7 +167,15 @@ Requests can refresh itself while you follow a download. If its status looks sta
 
     Queue and History have separate shared server caches with a lifetime tied to the interval, clamped to 5–300 seconds internally. A manual refresh may still return cached data.
 
-**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
+**Completed** describes transfer completion; **Importing**, **Warning**, and **Failed** come from upstream tracking. A finished download that Sonarr/Radarr won't import (import blocked) or flags as an error shows as **Warning**, not **Completed**; one they have marked as failed shows **Failed**. **Delayed**, **Download client unavailable** and **Fallback** are shown as Sonarr/Radarr report them. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see [Seerr settings](../seerr/seerr-settings.md) for its library-sync controls.
+
+#### Rows with a message over them
+
+Requests, Calendar, Recommendations, Bookmarks and Leaving Soon open with what they showed you last and update it as soon as the answers are there. When an answer does not come, the rows stay and the usual message, such as **Unable to load requests**, stands above them until it can be read again.
+
+The rows are kept in your browser, for your account only, in the calendar with the marks for what you have watched or put on your watchlist, and shown for up to 36 hours (the download queue for 10 minutes). They are deleted when you sign out, when Jellyfin opens there and asks you to sign in, for example because the device was removed or the password changed, when another user signs in there, and when your rights, a JE setting or the titles you hide or guard change. Otherwise they are deleted when you next open Jellyfin in that browser, signed in, more than 36 hours after you last had one of these pages open. The rows of Requests are kept with who asked for a title, if you may see that. A title that you may no longer see because its own rating or tags were changed can stand there until the current answer has come.
+
+JE cannot delete anything while Jellyfin is closed. If you close the window without signing out and nobody opens Jellyfin there again, the rows stay on that computer. On a computer you share, sign out.
 
 #### History missing or shorter than expected
 
@@ -178,15 +186,62 @@ History shows recent import results, rather than a full archive. Check section a
 3. Check ownership filtering; it also applies to History.
 
 ??? info "History record limits"
-    JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID, and keeps at most 200 merged cards before viewer filtering and pagination. **Imported**, **Import Failed**, and mixed **Partially Imported** groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. Check server logs for History errors; these do not appear as the named instance errors shown for the queue.
+    JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID and season, and keeps at most 200 merged cards before viewer filtering and pagination. **Imported**, **Import Failed**, and mixed **Partially Imported** groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. **Unable to load history** means an instance's history could not be read and there was nothing else to show. When other instances still returned rows, no notice appears. The server logs give the cause.
+
+### Search and Manage not working
+
+The item-menu **Search in Sonarr/Radarr**, **Interactive Search**, and **Manage** rows are administrator tools. Check the switches and the item first if they are missing.
+
+1. Sign in as a Jellyfin administrator.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**. **Manage** also needs **Enable Manage (monitor and add)**.
+3. Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has **URL** and **API Key**.
+4. Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. **Interactive Search** isn't offered for a whole series; open a season or an episode.
+5. On the TV layout, if a card's menu has no rows, open the item's details page and use its **More** button.
+
+| Message or symptom | What to check |
+|---|---|
+| **This item has no TMDB, TVDB or IMDb id…** | Identify the item in Jellyfin. Sonarr matches by TVDB id, then TMDB, then IMDb; since Jellyfin 10.9 TVDB ids need the separate TVDB plugin, so TMDB-only libraries rely on the TMDB or IMDb id. |
+| **This item isn't in any configured Sonarr or Radarr instance yet.** | Add the movie or series with **Manage** → **Add to**, or in the arr. For a season or episode, add its series first. |
+| Interactive Search, **Add**, or a Monitored switch fails after about 60 seconds, often with HTTP 504 (524 behind Cloudflare) | A reverse proxy stopped waiting for Jellyfin. The server gives Interactive Search up to about 2 minutes (indexers alone can take 90 seconds), **Add** up to 60 seconds, which is exactly nginx's default `proxy_read_timeout`, and a monitoring change or **Search** up to 45 seconds. Raise the proxy's read timeout for `/JellyfinEnhanced/arr/search/` to at least 120 seconds (for nginx, `proxy_read_timeout 120s;` in that location). Cloudflare's proxy waits at most 100 seconds on most plans, so a long Interactive Search can still end with 524 there. An add or a monitoring change cut off by the proxy may still have gone through; JE says so instead of reporting a failure. |
+| `redirected (redirects are not followed)` | Search and Manage don't follow HTTP redirects, so the API key never goes to another address. Enter the final address in the instance's **URL**: the right scheme (`https://`), host, port, and base path. Item links and Downloads may still work with the old address because they follow redirects. |
+| `two instances share this name; rename one in the *arr settings` | Give each Sonarr or Radarr instance its own name and save. Instances that share a name are skipped. |
+| **This release list has expired.** | Click **Search again**. Lists expire after 30 minutes, after many newer searches, when JE's settings are saved, or when the arr no longer has the release. |
+| **Couldn't confirm the result. The action may still have gone through…** or **Couldn't confirm the search on {instance}…** | The action may have reached the arr. Check **Downloads** or the arr's queue before trying again. |
+| **Add** or a Sonarr season or episode switch says it **couldn't confirm** the change after an upstream HTTP 500 | JE received an error on the write and could not confirm the result by reading the title or monitoring state back. Check the title or switch directly in Sonarr or Radarr. |
+| **A monitoring change was refused because the instance settings changed** | Manage reloads the tracking check. Review the new instance’s switch before trying again. |
+| **A previous change to this series hasn't settled yet** | JE deferred a series, season or episode monitoring change because Sonarr may still apply the earlier write for that series. Wait about two minutes after the original warning, then check the series and retry if needed. |
+| **Some Sonarr or Radarr instances couldn't be read.** | The named lines below the message identify the incomplete tracking or queue checks. The tracking check has 15 seconds to resolve instances and returns the ones it found by then. Use **Test** on that card. Manage keeps the rows it already read if a later page fails or it reaches the 1,000-record read limit or ten-second budget for an instance. The combined response can show up to 500 matching rows. |
+| Season or episode actions hit the wrong season | Jellyfin's season and episode numbers differ from Sonarr's, for example DVD order against aired order. Episodes with their own TVDB id still match correctly. |
+
+??? info "What Search and Manage read and send"
+    Every action runs on the Jellyfin server with the instance's **URL** and **API Key**; URL mappings only change browser links. Search and Manage answers never contain arr addresses or keys. A search, grab, add, or monitoring change is sent once and not retried; a timeout, a dropped connection, or a proxy's gateway timeout or bad gateway (408, 502, 504, 520, 524) after the request was sent shows the "no answer" message instead of an error. JE’s definite grab and add failures use HTTP 502 with `outcomeUnknown: false`. Manage refreshes the tracking instances’ download queues every 10 seconds for about 10 minutes while the dialog is visible. If the tracking check is incomplete and found no targets, use **Try again** to reload it.
+
+### Download progress or page refresh not working
+
+The download ring and the import pickup are administrator tools that ride on Search and Manage.
+
+1. Sign in as a Jellyfin administrator.
+2. Under [**\*arr** → **Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), check that **Enable Search in the item menu** is on, and **Show download progress on artwork** or **Pick up Sonarr/Radarr imports right away and refresh open pages** is on.
+3. Check that an enabled Sonarr or Radarr card has **URL** and **API Key**, and that the title is in that instance's download queue (**Downloads** page or the arr's **Activity** → **Queue**).
+
+| Symptom | What to check |
+|---|---|
+| No ring on any card or poster | The switches and administrator sign-in above. |
+| The ring shows on both copies of a title (HD and 4K) | Add [Path Mappings](arr-settings.md#path-mappings-per-instance) on each instance so JE can match the download to one copy. |
+| The ring stays after the download finished | It shows **Almost ready** until the arr imports the file and Jellyfin reads it. An import that needs attention in the arr's queue keeps it there. |
+| The file was imported but the open page doesn't change | JE waits while you type, click, have a dialog or menu open, or play something. A season or series page refreshes once per visit; open it again, or come back to it with Back, for later episodes. Check [Path Mappings](arr-settings.md#path-mappings-per-instance) when Jellyfin and the arr use different folders. |
+| A brand-new movie or series doesn't appear | Imports are picked up only for titles already in Jellyfin. New titles wait for Jellyfin's library scan or real-time monitoring. |
+| **Path Mappings** shows a line in red, or **Apply** names a line | Each line needs exactly one `|` and an absolute path on both sides, with no `.` or `..` folder name and no control character such as a tab. The server ignores that line until it is fixed. |
+
+??? info "What the ring and the refresh read"
+    The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until it is switched on again. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.
 
 ### Hidden Content filtering
 
 Hidden Content filters remove matching hidden items from selected parts of Calendar and Requests. You can change your personal filters.
 
 1. Check that the server's **Enable Hidden Content** and your personal **Enable Content Hiding** are both on.
-2. Open your personal **Hidden Content** settings and review **Filter Calendar** and **Filter Requests**.
-3. Reload the relevant page after changing these options.
+2. Open your personal **Hidden Content** settings and review **Filter Calendar** and **Filter Requests**. Open pages follow at once.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -210,15 +265,16 @@ Use the signed-in web client's network panel to inspect responses when the check
     | `GET arr/series-slugs?tvdbId=…` | Administrator; one title across enabled Sonarr instances, with matches/errors. |
     | `GET arr/movie-instances?tmdbId=…` | Administrator; one movie across enabled Radarr instances, with matches/errors. |
     | `GET arr/links?tmdbIds=…&tvdbIds=…` | Administrator; batches comma-separated positive IDs, ignoring malformed/duplicate entries; requires at least one and permits at most 100 distinct parsed IDs combined. |
-    | `GET arr/queue` | Signed-in viewer; applies request-ownership filtering. |
-    | `GET arr/history?take=…&skip=…` | Signed-in viewer; applies History enablement, administrator restriction, and ownership gates. `take` defaults 20, capped at 50; `skip` defaults 0 and cannot be negative. |
-    | `GET arr/requests?take=…&skip=…&filter=…&userOnly=…` | Signed-in linked viewer with configured Seerr for data; `take` defaults 20, capped at 200, `skip` defaults 0/nonnegative, `userOnly` defaults false. See Seerr features for visibility permissions. |
+    | `GET arr/search/context?itemId=…`, `GET arr/search/status?itemId=…` | Administrator, with **Enable Search in the item menu** on (otherwise `404`); what the Search and Manage dialogs read: matched instances with per-instance errors, and the item's queue rows. |
+    | `GET arr/queue` | Signed-in viewer while **Enable Requests Page** is on, administrators always (others get `404`); applies request-ownership filtering. |
+    | `GET arr/history?take=…&skip=…` | As `arr/queue`; applies History enablement, administrator restriction, and ownership gates. `take` defaults 20, capped at 50; `skip` defaults 0 and cannot be negative. |
+    | `GET arr/requests?take=…&skip=…&filter=…&userOnly=…&fields=…` | Signed-in linked viewer with configured Seerr for data; `take` defaults 20, capped at 200, `skip` defaults 0/nonnegative, `userOnly` defaults false; `fields=keys` returns only `type` and `tmdbId` per request (not for `processing`/`comingsoon`). See Seerr features for visibility permissions. |
     | `POST arr/requests/{requestId}/approve`, `POST arr/requests/{requestId}/decline` | Linked Jellyfin administrator or Seerr user with `ADMIN`/`MANAGE_REQUESTS`; missing identity/link/permission can fail separately. |
     | `DELETE arr/requests/{requestId}` | Linked user who made the request, or a linked Jellyfin administrator or Seerr user with `ADMIN`/`MANAGE_REQUESTS`; others get `403`. Deletes only the request record. |
-    | `GET arr/calendar?start=…&end=…` | Signed-in viewer; library filtering applies. Defaults to today UTC through 90 days; invalid dates keep defaults, reversed ranges swap, and ranges over 365 days are capped. |
-    | `POST arr/calendar/user-data` | Signed-in viewer; reads caller-specific watchlist/watched flags for supplied events, without saving preferences. |
+    | `GET arr/calendar?start=…&end=…` | Signed-in viewer; library filtering applies. Defaults to today UTC through 90 days; invalid dates keep defaults, reversed ranges swap, and ranges over 365 days are capped. Releases may be up to a minute old; **Try again** on the page (`anew=true`) asks Sonarr and Radarr anew. |
+    | `POST arr/calendar/user-data` | Signed-in viewer; reads caller-specific watchlist/watched flags for supplied events, without saving preferences. The Calendar page gets them with the events (`GET arr/calendar?states=true`). |
 
-    Enabling or disabling a page controls its display and navigation; it does not turn off every data-reading API. Batch links return per-ID `matches`/`errors`; absent instances yield empty results, while all-disabled or corrupt configuration can report errors. Bazarr has no dedicated integration endpoint; Shoko data is available through Calendar.
+    Enabling or disabling a page controls its display and navigation. With the Calendar or Requests page off, `arr/calendar`, `arr/queue` and `arr/history` answer only administrators; other data-reading APIs stay on. Batch links return per-ID `matches`/`errors`; absent instances yield empty results, while all-disabled or corrupt configuration can report errors. Bazarr has no dedicated integration endpoint; Shoko data is available through Calendar.
 
 ## Support
 

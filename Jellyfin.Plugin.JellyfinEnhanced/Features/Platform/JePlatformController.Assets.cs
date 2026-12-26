@@ -2,15 +2,17 @@ using Microsoft.AspNetCore.Mvc;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 {
     public partial class JePlatformController
     {
         [HttpGet("script")]
-        public ActionResult GetMainScript() => GetScriptResource("js/plugin.js");
+        public ActionResult GetMainScript() => ScriptForOtherBuild(first: true) ?? GetScriptResource("js/plugin.js");
         [HttpGet("js/{**path}")]
-        public ActionResult GetScript(string path) => GetScriptResource($"js/{path}");
+        public ActionResult GetScript(string path)
+            => (path?.EndsWith(".js", StringComparison.OrdinalIgnoreCase) == true ? ScriptForOtherBuild(first: false) : null) ?? GetScriptResource($"js/{path}");
         [HttpGet("Configuration/jeAdmin.css")]
         public ActionResult GetAdminStylesheet() => ServeConcatenated("jeAdmin.css", ".css", "text/css");
 
@@ -36,10 +38,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 sb.Append(reader.ReadToEnd()).Append('\n');
             }
 
-            var devMode = JellyfinEnhanced.Instance?.Configuration?.DevMode == true;
-            Response.Headers["Cache-Control"] = devMode ? "no-store" : "public, max-age=31536000, immutable";
+            KeepAsLongAsTheKey();
             return Content(sb.ToString(), contentType);
         }
+
+        /// <summary>Whether the address carries the cache key of a build that is not the one running (never in dev mode, which sends no key).</summary>
+        private bool AskedByOtherBuild()
+            => JellyfinEnhanced.Instance is { } plugin && plugin.Configuration?.DevMode != true
+               && Features.Platform.Services.OtherBuildScript.IsOther(Request.Query["v"], plugin.ScriptCacheKey);
+
+        /// <summary>For a page from before an update: what brings it up to date in place of a script that does not fit it. Null for everybody else.</summary>
+        private ContentResult? ScriptForOtherBuild(bool first)
+        {
+            if (!AskedByOtherBuild()) return null;
+            Response.Headers["Cache-Control"] = "no-store";
+            return Content(Features.Platform.Services.OtherBuildScript.For(JellyfinEnhanced.Instance!.ScriptCacheKey, first), "application/javascript; charset=utf-8");
+        }
+
+        /// <summary>
+        /// The address carries ?v={version}-{dllTimestamp}, so it changes with every build and its answer can be kept for
+        /// good. Not in dev mode (fetched again after every restart), and not what another build's key was answered with.
+        /// </summary>
+        private void KeepAsLongAsTheKey()
+            => Response.Headers["Cache-Control"] = JellyfinEnhanced.Instance?.Configuration?.DevMode == true || AskedByOtherBuild()
+                ? "no-store" : "public, max-age=31536000, immutable";
 
         /// <summary>
         /// The concatenated component scripts (see Services/ClientScriptBundle):
@@ -53,7 +75,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// response compression, so it is never compressed twice.
         /// </summary>
         [HttpGet("bundle.js")]
-        public ActionResult GetScriptBundle([FromQuery] string? g = null) => GetScriptBundleResource(map: false, g);
+        public ActionResult GetScriptBundle([FromQuery] string? g = null) => ScriptForOtherBuild(first: false) ?? GetScriptBundleResource(map: false, g);
 
         [HttpGet("bundle.js.map")]
         public ActionResult GetScriptBundleMap([FromQuery] string? g = null) => GetScriptBundleResource(map: true, g);
@@ -83,10 +105,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                         return NotFound();
                     }
 
-                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger);
+                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger, CallerBudget.AddressOf(HttpContext));
                 }
 
                 body = (map ? bundle.SourceMap : bundle.Script).Select(Request.Headers.AcceptEncoding.ToString());
+            }
+            catch (Features.Platform.Services.ClientScriptBundle.TooManyCombinationsException)
+            {
+                // As below: the page then loads the scripts one by one.
+                Response.Headers.RetryAfter = "60";
+                return StatusCode(429);
             }
             catch (Exception ex)
             {
@@ -95,7 +123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return StatusCode(500);
             }
 
-            Response.Headers["Cache-Control"] = devMode ? "no-store" : "public, max-age=31536000, immutable";
+            KeepAsLongAsTheKey();
             Response.Headers["Vary"] = "Accept-Encoding";
             Response.Headers["ETag"] = body.ETag;
             if (Features.Platform.Services.ServedFile.NotModified(Request.Headers.IfNoneMatch.ToString(), body))
@@ -148,7 +176,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return NotFound();
             }
 
-            var asset = await _cdnAssetService.GetAsync(source, path ?? string.Empty, forceRefresh: false, cancellationToken).ConfigureAwait(false);
+            var asset = await _cdnAssetService.GetAsync(source, path ?? string.Empty, forceRefresh: false, cancellationToken, CallerBudget.AddressOf(HttpContext)).ConfigureAwait(false);
             if (asset == null)
             {
                 return NotFound();
@@ -212,7 +240,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         {
             var sanitizedLang = Path.GetFileName(lang); // Basic sanitization
             var resourcePath = $"Jellyfin.Plugin.JellyfinEnhanced.js.locales.{sanitizedLang}.json";
-            var stream = PackedResources.Open(Assembly.GetExecutingAssembly(), resourcePath);
+            var stream = OpenForClient(resourcePath);
 
             if (stream == null && sanitizedLang.Contains('-'))
             {
@@ -222,7 +250,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // languages. Without this fallback the user gets English instead of German.
                 var baseLang = sanitizedLang.Split('-')[0];
                 var fallbackPath = $"Jellyfin.Plugin.JellyfinEnhanced.js.locales.{baseLang}.json";
-                stream = PackedResources.Open(Assembly.GetExecutingAssembly(), fallbackPath);
+                stream = OpenForClient(fallbackPath);
                 if (stream != null)
                 {
                     _logger.Info($"Locale file not found for {sanitizedLang}, falling back to base language {baseLang}");
@@ -238,9 +266,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             return new FileStreamResult(stream, "application/json");
         }
 
+        /// <summary>
+        /// An embedded client file, or null when there is none. A packed one goes out as it is embedded to a client that
+        /// takes brotli: nothing is unpacked and compressed again for it, and over HTTPS, where Jellyfin's own response
+        /// compression is off, it is a quarter of the size.
+        /// </summary>
+        private Stream? OpenForClient(string resource)
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            Response.Headers.Vary = "Accept-Encoding";
+            var brotli = Features.Platform.Services.ServedFile.Preferred(Request.Headers.AcceptEncoding.ToString()) == "br" ? PackedResources.OpenBrotli(assembly, resource) : null;
+            if (brotli != null) Response.Headers.ContentEncoding = "br";
+            return brotli ?? PackedResources.Open(assembly, resource);
+        }
+
+        /// <summary>
+        /// What every page loads by its own address in front of Jellyfin's first view goes out as its minified twin
+        /// (scripts/client-build.mjs `startScripts`), with the twin's own map: half the text for a phone to fetch and read.
+        /// In dev mode, and for the component scripts (loaded one by one only when the bundle fails), the readable file.
+        /// </summary>
+        private static bool HasTwin(string resourcePath)
+            => JellyfinEnhanced.Instance?.Configuration?.DevMode != true && StartScripts.Contains(resourcePath.EndsWith(".map", StringComparison.Ordinal) ? resourcePath[..^4] : resourcePath);
+
+        private static readonly HashSet<string> StartScripts = new(StringComparer.Ordinal)
+        {
+            "js/plugin.js", "js/contracts/bootstrap.js", "js/enhanced/translations.js", "js/others/splashscreen.js", "js/extras/login-image.js"
+        };
+
         private ActionResult GetScriptResource(string resourcePath)
         {
-            var stream = PackedResources.Open(Assembly.GetExecutingAssembly(), $"Jellyfin.Plugin.JellyfinEnhanced.{resourcePath.Replace('/', '.')}");
+            var stream = OpenForClient($"Jellyfin.Plugin.JellyfinEnhanced.{(HasTwin(resourcePath) ? "min." : "")}{resourcePath.Replace('/', '.')}");
             if (stream == null) return NotFound();
 
             // Pick a content type that matches the requested file. Defaults to JS for the
@@ -254,12 +309,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             else if (resourcePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
                 contentType = "text/html";
 
-            // DevMode: no-cache so the browser always re-fetches after a server restart,
-            // useful when iterating on JS without bumping the version number.
-            // Production: the script URL includes ?v={version}-{dllTimestamp}, so the URL
-            // changes on every build and immutable caching is safe.
-            var devMode = JellyfinEnhanced.Instance?.Configuration?.DevMode == true;
-            Response.Headers["Cache-Control"] = devMode ? "no-store" : "public, max-age=31536000, immutable";
+            // The scripts name their maps without a key: kept, a developer's browser would go on with those of the build before.
+            if (resourcePath.EndsWith(".map", StringComparison.Ordinal)) Response.Headers.CacheControl = "no-cache";
+            else KeepAsLongAsTheKey();
             // Say it is UTF-8: these files carry characters such as "·" and "★", and a script or stylesheet
             // with no charset is decoded with the page's encoding, which has shown them as "Â·" and "â˜…".
             return new FileStreamResult(stream, contentType + "; charset=utf-8");

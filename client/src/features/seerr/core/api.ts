@@ -1,35 +1,42 @@
 import type { SeerrCoreHost, SeerrFetchOptions } from '../host-core';
 import type { FollowUpOptions, PageOrOptions, ReadOptions, SeerrApiFacade } from './contract';
 import {
-    SeerrDecodeError, decodeAdvancedData, decodeBelongsToCollection, decodeFolders, decodeIssuePage, decodeOverrideRules,
-    decodeProfiles, decodeRelatedPage, decodeRequestSettings, decodeSearchPage, decodeSonarrCandidates, isCollectionRef,
-    isMovieCollection, isNumber, isRecord, isServiceListing, isString, isUserQuota, isUserStatus
+    SeerrDecodeError, decodeAdvancedData, decodeBelongsToCollection, decodeFolders, decodeIssuePage, decodeListing, decodeOverrideRules,
+    decodeProfiles, decodeRelatedPage, decodeRequestSettings, decodeSearchPage, decodeDetailedDefaults, decodeServer, decodeServiceTags, decodeSonarrCandidates,
+    isCollectionRef, isMovieCollection, isNumber, isRecord, isString, isUserQuota, isUserStatus
 } from './decode';
-import { matchOverrideRule, ruleMedia } from './override-rules';
+import { createMovieRequests } from './movie-requests';
+import { matchOverrideRule, ruleKeywordIds, ruleMedia } from './override-rules';
 import {
-    RequestNotSentError, captureOrigin, classifyFailure, errorBody, errorStatus, escapeWith, firstInstall, isAbortError, recordOutcome
+    RequestNotSentError, captureOrigin, classifyFailure, errorBody, errorStatus, firstInstall, isAbortError, recordOutcome,
+    type Origin
 } from './runtime';
+import { createStreamingRegion } from './streaming-region';
 import type {
     AdvancedServer, MovieCollection, OverrideRule, RelatedPage, RequestSettings, RequestSettingsOverride,
     SeerrDetails, SeerrMediaItem, UserStatus
 } from './types';
+import { requestStatePatterns, seerrKey, tmdbKey } from '../cache-keys';
+import { parseHttpUrl } from '../../../core/http-url';
+import { forgetKept } from '../../../core/live';
+import { escapeHtml } from '../../../core/ui/escape-html';
+import { mayHaveGoneThrough, readFailureText } from '../../shared/seerr-failure';
 
 const LOG = '🪼 Jellyfin Enhanced: Seerr API:';
 // Success is sticky for the SPA session; a negative answer expires so a transient outage recovers.
 const NEGATIVE_USER_STATUS_TTL_MS = 60 * 1000;
 const OVERRIDE_RULES_TTL_MS = 5 * 60 * 1000;
+/** For so long Seerr can still be making an issue write that nobody got an answer to: what it says meanwhile is not kept. */
+const ISSUE_WRITE_SETTLES_MS = 2 * 60 * 1000;
+const serverListing = (mediaType: string) => (mediaType === 'movie' ? '/radarr' : '/sonarr');
 const MOVIE_COLLECTIONS_TTL_MS = 30 * 60 * 1000;
 const MOVIE_COLLECTIONS_MAX_ENTRIES = 1000;
 // The server answers up to 100 ids; 40 keep the query string inside strict proxy limits.
 const MOVIE_COLLECTIONS_IDS_PER_REQUEST = 40;
-const BANNER_REASONS: Readonly<Record<string, string>> = {
-    blocked: 'Your administrator has disabled Seerr for your account.',
-    unlinked: 'Your Seerr account isn\'t linked yet. Sign in to Seerr once to enable requests.',
-    unreachable: 'Can\'t reach Seerr right now. Please try again in a moment.',
-    no_user: 'Couldn\'t load your account. Try signing out and back in.'
-};
+/** Reasons with words of their own (`seerr_status_<reason>`); every other one is a Seerr that did not answer. */
+const BANNER_REASONS: readonly string[] = ['blocked', 'unlinked', 'no_user'];
 /** Body keys a caller may set beside mediaType/mediaId/seasons/tvdbId; anything else is not forwarded. */
-const SETTING_KEYS = ['serverId', 'profileId', 'rootFolder', 'languageProfileId', 'tags', 'is4k'] as const;
+const SETTING_KEYS = ['serverId', 'profileId', 'rootFolder', 'languageProfileId', 'tags', 'is4k', 'userId', 'requestedFor'] as const;
 type ForwardedSettings = RequestSettingsOverride & { languageProfileId?: number; is4k?: boolean };
 
 const segment = (value: number | string): string => encodeURIComponent(String(value));
@@ -50,6 +57,9 @@ function forwardedSettings(value: object): ForwardedSettings {
         if (key === 'rootFolder') { if (isString(entry)) out.rootFolder = entry; }
         else if (key === 'is4k') { if (typeof entry === 'boolean') out.is4k = entry; }
         else if (key === 'tags') { if (Array.isArray(entry)) out.tags = entry.filter(isNumber); }
+        else if (key === 'requestedFor') {
+            if (isRecord(entry)) out.requestedFor = { jellyfinUserId: isString(entry.jellyfinUserId) ? entry.jellyfinUserId : null, name: isString(entry.name) ? entry.name : '' };
+        }
         else if (isNumber(entry)) out[key] = entry;
     }
     return out;
@@ -62,15 +72,24 @@ function positiveInteger(value: unknown): number | null {
 export function installApi(host: SeerrCoreHost): void {
     const { JE } = host;
     if (!firstInstall(JE, 'api')) return;
-    const escapeHtml = escapeWith(JE);
 
     let cachedUserStatus: UserStatus | null = null;
     let cachedUserStatusAt = 0;
+    /** The lookup on its way, shared by everything that asks meanwhile. */
+    let userStatusLookup: { origin: Origin; answer: Promise<UserStatus> } | null = null;
     let cachedOverrideRules: OverrideRule[] | null = null;
     let overrideRulesCachedAt = 0;
+    /** When each media type's request defaults were last read ahead. */
+    const requestDefaultsReadAt = new Map<string, number>();
     let lastRequestSettings: RequestSettings | null = null;
-    let streamingRegionPromise: Promise<string | null> | null = null;
     const movieCollections = new Map<number, { collection: MovieCollection | null; at: number }>();
+    /** Moved when all of the above is dropped. */
+    let dropped = 0;
+    /** Taken before something is asked for: whether the answer may be kept, or came from before that. */
+    const mayKeep = (): (() => boolean) => {
+        const origin = captureOrigin(host), before = dropped;
+        return () => before === dropped && origin.current();
+    };
 
     const coreApi = () => {
         const api = JE.core?.api;
@@ -84,19 +103,94 @@ export function installApi(host: SeerrCoreHost): void {
     };
     function get(path: string, options: SeerrFetchOptions = {}): Promise<unknown> {
         const fetchOptions: SeerrFetchOptions = { ...options };
-        if (!options.skipCache) fetchOptions.cacheKey = `jellyseerr:${path}`;
+        if (!options.skipCache) fetchOptions.cacheKey = seerrKey(path);
         return coreApi().fetch(url(`/JellyfinEnhanced/jellyseerr${path}`), fetchOptions);
     }
     function tmdbGet(path: string, options: SeerrFetchOptions = {}): Promise<unknown> {
         const fetchOptions: SeerrFetchOptions = { ...options };
-        if (!options.skipCache) fetchOptions.cacheKey = `tmdb:${path}`;
+        if (!options.skipCache) fetchOptions.cacheKey = tmdbKey(path);
         return coreApi().fetch(url(`/JellyfinEnhanced/tmdb${path}`), fetchOptions);
+    }
+    /**
+     * What an answer says. The core client has kept it by now: one that `decode` throws for, or finds nothing in (null), is
+     * dropped again, so the next look or "Try again" asks Seerr and not the browser.
+     */
+    async function read<T>(path: string, decode: (answer: unknown) => T, options?: SeerrFetchOptions): Promise<T> {
+        const withRequests = answerFromNow(), answer = withRequests(await get(path, options));
+        let readable = false;
+        try {
+            const value = decode(answer);
+            readable = value !== null;
+            return value;
+        } finally { if (!readable) JE.requestManager?.clearCacheMatching?.(seerrKey(path)); }
+    }
+    /** Reads the signed-in user's Seerr account and keeps the answer; a failure is an inactive account with its reason. */
+    async function readUserStatus(): Promise<UserStatus> {
+        // A status resolved after a user switch, or another address of Seerr, is returned to its caller, never cached.
+        const keeps = mayKeep();
+        try {
+            // The page-load bootstrap carries this answer when it needed no lookup; handed out once.
+            const prefetched = JE.takePrefetched?.('SeerrUserStatus');
+            const raw = isUserStatus(prefetched) ? prefetched : await get('/user-status', { skipCache: true });
+            if (!isUserStatus(raw)) throw new SeerrDecodeError('user status');
+            if (keeps()) {
+                cachedUserStatus = raw;
+                cachedUserStatusAt = Date.now();
+                api.surfaceUserStatusBanner(raw);
+            }
+            return raw;
+        } catch (error) {
+            console.warn(`${LOG} Status check failed:`, error);
+            const body = errorBody(error);
+            // A 401 that says nothing is Jellyfin's: the sign-in has ended, which is neither Seerr nor the account in it.
+            const refused = errorStatus(error) === 401, signedOut = refused && !body.code && !body.message;
+            const reason = body.code || (signedOut ? 'signed_out' : refused ? 'no_user' : 'unreachable');
+            const fallback: UserStatus = { active: false, userFound: false, reason };
+            const message = signedOut ? JE.t('error_signed_out') : body.message;
+            if (message) fallback.message = message;
+            if (keeps()) {
+                cachedUserStatus = fallback;
+                cachedUserStatusAt = Date.now();
+                api.surfaceUserStatusBanner(fallback);
+            }
+            return fallback;
+        }
     }
     /** POSTs are not idempotent: one attempt, never retried automatically. */
     function post(path: string, body: object): Promise<unknown> {
         return coreApi().plugin(`/jellyseerr${path}`, { method: 'POST', body, skipRetry: true });
     }
-    const detailsOrNull = (value: unknown): SeerrDetails | null => isRecord(value) ? value : null;
+    const forgetIssues = () => JE.requestManager?.clearCacheMatching?.(seerrKey('/issue'));
+    let issuesSettleAt = 0;
+    const readIssue = <T>(path: string, decode: (answer: unknown) => T): Promise<T> => read(`/issue${path}`, decode, { skipCache: Date.now() < issuesSettleAt });
+    /**
+     * An issue write, then the cached issue reads go so the next one shows it. After a failure too: a lost answer
+     * can belong to a write that was made.
+     */
+    async function postIssue(path: string, body: object): Promise<unknown> {
+        try {
+            return await post(`/issue${path}`, body);
+        } catch (error) {
+            if (mayHaveGoneThrough(error)) issuesSettleAt = Date.now() + ISSUE_WRITE_SETTLES_MS;
+            throw error;
+        } finally {
+            forgetIssues();
+        }
+    }
+    /** A title, season, collection or issue always has its number: an object without one is a proxy's message. */
+    const detailsOrNull = (value: unknown): SeerrDetails | null => isRecord(value) && isNumber(value.id) ? value : null;
+    /** The Seerr users a request can be made for ("Request as"): administrators only, as the user list is theirs alone. */
+    async function requestableUsers(): Promise<unknown> {
+        if (!JE.helpers?.isAdmin?.()) return [];
+        try {
+            const listed = await read('/user?take=1000', answer => isRecord(answer) && Array.isArray(answer.results) ? answer : null);
+            return listed?.results ?? [];
+        } catch (error) {
+            if (isAbortError(error)) throw error;
+            console.debug(`${LOG} Could not list Seerr users for "Request as":`, error);
+            return [];
+        }
+    }
 
     function recallMovieCollection(tmdbId: number): MovieCollection | null | undefined {
         const entry = movieCollections.get(tmdbId);
@@ -113,23 +207,23 @@ export function installApi(host: SeerrCoreHost): void {
         movieCollections.set(tmdbId, { collection, at: Date.now() });
     }
 
-    function invalidateRequestCaches(tmdbId: number, mediaType: string): void {
+    /** After a request that was, or may have been, made. Never throws: the outcome of the request stands. */
+    function invalidateRequestCaches(tmdbId: number, mediaType: 'movie' | 'tv'): void {
         const manager = JE.requestManager;
+        // The rows a page opens with say what is requested as well.
+        forgetKept(JE.live, 'seerr ');
         if (!manager?.clearCacheMatching) return;
-        const id = String(tmdbId);
-        const type = mediaType.toLowerCase();
-        if (!id || (type !== 'movie' && type !== 'tv')) return;
-        const patterns = [`jellyseerr:/${type}/${id}`, 'jellyseerr:/search?', 'jellyseerr:/discover/',
-            'jellyseerr:/request?', 'jellyseerr:/watchlist?', 'jellyseerr:/quota'];
-        // Movie requests can affect collection rendering.
-        if (type === 'movie') patterns.push(`tmdb:/movie/${id}`);
-        for (const pattern of patterns) manager.clearCacheMatching(pattern);
+        try {
+            for (const pattern of requestStatePatterns(mediaType, String(tmdbId))) manager.clearCacheMatching(pattern);
+        } catch (error) { console.warn(`${LOG} Cache invalidation failed:`, error); }
     }
     function emitMediaRequested(tmdbId: number, mediaType: string, is4k: boolean): void {
         const type = mediaType.toLowerCase();
         host.document.dispatchEvent(new CustomEvent('jellyseerr-media-requested', { detail: { tmdbId: String(tmdbId), mediaType: type, is4k } }));
-        if (type === 'tv') host.document.dispatchEvent(new CustomEvent('jellyseerr-tv-requested', { detail: { tmdbId: String(tmdbId), mediaType: 'tv' } }));
+        if (type === 'tv') host.document.dispatchEvent(new CustomEvent('jellyseerr-tv-requested', { detail: { tmdbId: String(tmdbId), mediaType: 'tv', is4k } }));
     }
+
+    const { took, drop: dropMovieRequests, requestsFromNow, answerFromNow } = createMovieRequests(mayKeep);
 
     /**
      * The one write path for media requests. The originating account/server is
@@ -174,18 +268,21 @@ export function installApi(host: SeerrCoreHost): void {
             const failure = classifyFailure(error, true);
             recordOutcome(JE, { ...outcomeBase, kind: failure === 'uncertain' ? 'uncertain' : failure === 'not-sent' ? 'not-sent' : 'rejected', stale: !origin.current(),
                 ...(status === null ? {} : { status }) });
+            // Seerr may have it: what was read before is no longer known to be true.
+            if (failure === 'uncertain') invalidateRequestCaches(tmdbId, mediaType);
             throw error;
         }
         const stale = !origin.current();
         recordOutcome(JE, { ...outcomeBase, kind: 'acknowledged', stale });
         if (result) {
             // Acknowledged by the server: nothing below may turn it into a failure.
-            try { invalidateRequestCaches(tmdbId, mediaType); } catch (error) { console.warn(`${LOG} Cache invalidation failed:`, error); }
+            invalidateRequestCaches(tmdbId, mediaType);
             if (!stale) {
+                if (mediaType === 'movie') took(tmdbId, is4k, result);
                 try { emitMediaRequested(tmdbId, mediaType, is4k); } catch (error) { console.warn(`${LOG} Request event failed:`, error); }
                 try { JE.helpers?.trackUsage?.('seerr.request_submitted'); } catch (error) { console.debug(`${LOG} Usage tracking failed:`, error); }
-                try { await api.addToWatchlist(tmdbId, mediaType); }
-                catch (error) { console.warn(`${LOG} Failed to add to watchlist:`, error); }
+                // (Sent now; the dialog does not stay open for it. It logs its own failure and changes nothing on the page.)
+                void api.addToWatchlist(tmdbId, mediaType);
             }
         }
         return result;
@@ -196,9 +293,9 @@ export function installApi(host: SeerrCoreHost): void {
         const page = typeof pageOrOptions === 'number' ? pageOrOptions : (pageOrOptions.page || 1);
         const options = typeof pageOrOptions === 'object' ? readOptions(pageOrOptions) : {};
         try {
-            return decodeRelatedPage(await get(`/${mediaType}/${segment(tmdbId)}/${relation}?page=${page}`, options));
+            return await read(`/${mediaType}/${segment(tmdbId)}/${relation}?page=${page}`, decodeRelatedPage, options);
         } catch (error) {
-            if (isAbortError(error)) throw error;
+            if (isAbortError(error) || (typeof pageOrOptions === 'object' && pageOrOptions.throwOnError)) throw error;
             console.error(`${LOG} Failed to fetch ${relation} ${mediaType} for TMDB ID ${tmdbId}:`, error);
             return { results: [], page: 1, totalPages: 0, totalResults: 0 };
         }
@@ -211,38 +308,20 @@ export function installApi(host: SeerrCoreHost): void {
             return { skipCache: true, headers: { 'X-JE-Spoiler-Guarded': items.length ? items.join(',') : '1' } };
         },
 
-        async checkUserStatus(): Promise<UserStatus> {
+        async checkUserStatus(options?: { again?: boolean }): Promise<UserStatus> {
+            // Nobody is signed in: Jellyfin refuses the question, and the next person would read that their account could not be loaded.
+            if (!host.apiClient()?.getCurrentUserId?.()) return { active: false, userFound: false };
+            if (options?.again && cachedUserStatus?.reason === 'unreachable') cachedUserStatus = null;
             if (cachedUserStatus !== null) {
                 if (cachedUserStatus.active && cachedUserStatus.userFound) return cachedUserStatus;
                 if (Date.now() - cachedUserStatusAt < NEGATIVE_USER_STATUS_TTL_MS) return cachedUserStatus;
             }
-            // A status resolved after a user switch is returned to its caller, never cached.
-            const origin = captureOrigin(host);
-            try {
-                // The page-load bootstrap carries this answer when it needed no lookup; handed out once.
-                const prefetched = JE.takePrefetched?.('SeerrUserStatus');
-                const raw = isUserStatus(prefetched) ? prefetched : await get('/user-status', { skipCache: true });
-                if (!isUserStatus(raw)) throw new SeerrDecodeError('user status');
-                if (origin.current()) {
-                    cachedUserStatus = raw;
-                    cachedUserStatusAt = Date.now();
-                    api.surfaceUserStatusBanner(raw);
-                }
-                return raw;
-            } catch (error) {
-                console.warn(`${LOG} Status check failed:`, error);
-                const body = errorBody(error);
-                // An authentication failure is the account, not Seerr, being unavailable.
-                const reason = body.code || (errorStatus(error) === 401 ? 'no_user' : 'unreachable');
-                const fallback: UserStatus = { active: false, userFound: false, reason };
-                if (body.message) fallback.message = body.message;
-                if (origin.current()) {
-                    cachedUserStatus = fallback;
-                    cachedUserStatusAt = Date.now();
-                    api.surfaceUserStatusBanner(fallback);
-                }
-                return fallback;
-            }
+            // A page's search, details and discovery all ask as it opens: one lookup answers them.
+            if (userStatusLookup?.origin.current()) return userStatusLookup.answer;
+            const lookup = { origin: captureOrigin(host), answer: readUserStatus() };
+            userStatusLookup = lookup;
+            try { return await lookup.answer; }
+            finally { if (userStatusLookup === lookup) userStatusLookup = null; }
         },
 
         surfaceUserStatusBanner(status: unknown): void {
@@ -254,8 +333,9 @@ export function installApi(host: SeerrCoreHost): void {
                 if (host.window.__JE_userStatusBannerShown === reason) return;
                 host.window.__JE_userStatusBannerShown = reason ?? null;
                 // The server's UserMessage is plain English; it is still escaped (the toast renders HTML).
-                const raw = (isString(status.message) && status.message) || (reason && BANNER_REASONS[reason]) || 'Seerr is unavailable right now.';
-                if (typeof JE.toast === 'function') JE.toast(`Seerr: ${escapeHtml(raw)}`, 6000);
+                const raw = (isString(status.message) && status.message)
+                    || (reason && BANNER_REASONS.includes(reason) ? JE.t(`seerr_status_${reason}`) : readFailureText(null, JE.t, JE.helpers?.isAdmin?.() === true));
+                if (typeof JE.toast === 'function') JE.toast(escapeHtml(raw), 6000, { failed: true });
                 else console.warn(`${LOG} ${raw}`);
             } catch (error) {
                 console.debug(`${LOG} surfaceUserStatusBanner threw:`, error);
@@ -266,9 +346,17 @@ export function installApi(host: SeerrCoreHost): void {
             return !!JE.pluginConfig?.JellyseerrShowAdvanced && cachedUserStatus?.canRequestAdvanced === true;
         },
 
+        willAutoApprove(mediaType: string, is4k?: boolean): boolean {
+            const status = cachedUserStatus?.autoApprove;
+            if (!status) return false;
+            const tv = mediaType === 'tv';
+            return (is4k ? (tv ? status.tv4k : status.movie4k) : (tv ? status.tv : status.movie)) === true;
+        },
+
         clearUserStatusCache(): void {
             cachedUserStatus = null;
             cachedUserStatusAt = 0;
+            userStatusLookup = null;
         },
 
         async search(query, page = 1, options = {}) {
@@ -280,8 +368,7 @@ export function installApi(host: SeerrCoreHost): void {
                 const language = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(browserLanguage) ? browserLanguage : 'en';
                 const fetchOptions: SeerrFetchOptions = { skipCache };
                 if (signal) fetchOptions.signal = signal;
-                const data = await get(`/search?query=${encodeURIComponent(query)}&page=${page}&language=${language}`, fetchOptions);
-                return decodeSearchPage(data);
+                return await read(`/search?query=${encodeURIComponent(query)}&page=${page}&language=${language}`, decodeSearchPage, fetchOptions);
             } catch (error) {
                 // A superseded search is dropped by its caller instead of rendering "no results".
                 if (isAbortError(error) || throwOnError) throw error;
@@ -294,7 +381,7 @@ export function installApi(host: SeerrCoreHost): void {
             const signal = options.signal || undefined;
             const fetchOptions: SeerrFetchOptions = signal ? { signal } : {};
             try {
-                const seerr = await get(`/movie/${segment(tmdbId)}`, fetchOptions);
+                const seerr = await read(`/movie/${segment(tmdbId)}`, detailsOrNull, fetchOptions);
                 const c = isRecord(seerr) && isCollectionRef(seerr.collection) ? seerr.collection : null;
                 if (c?.id) return { id: c.id, name: c.name ?? null, posterPath: c.posterPath ?? null, backdropPath: c.backdropPath ?? null };
                 if (JE.pluginConfig?.TmdbEnabled) return decodeBelongsToCollection(await tmdbGet(`/movie/${segment(tmdbId)}`, fetchOptions));
@@ -317,7 +404,7 @@ export function installApi(host: SeerrCoreHost): void {
             }
             const ids = Array.from(unknownIds);
             // Answers that land after a user switch are used, never kept (permissions, parental gating).
-            const origin = captureOrigin(host);
+            const keeps = mayKeep();
             const answered = new Map<number, MovieCollection | null>();
             try {
                 for (let c = 0; c < ids.length; c += MOVIE_COLLECTIONS_IDS_PER_REQUEST) {
@@ -338,7 +425,7 @@ export function installApi(host: SeerrCoreHost): void {
                 // A superseded search or a failed lookup: unanswered movies get no collection this time.
                 if (!isAbortError(error)) console.debug(`${LOG} Collection lookup failed:`, error);
             }
-            if (origin.current()) answered.forEach((collection, id) => rememberMovieCollection(id, collection));
+            if (keeps()) answered.forEach((collection, id) => rememberMovieCollection(id, collection));
             results.forEach((item: SeerrMediaItem, i) => {
                 if (item.mediaType !== 'movie') return;
                 const id = Number(item.id);
@@ -350,20 +437,21 @@ export function installApi(host: SeerrCoreHost): void {
 
         async fetchTvShowDetails(tmdbId, options) {
             try {
-                return detailsOrNull(await get(`/tv/${segment(tmdbId)}`, readOptions(options)));
+                return await read(`/tv/${segment(tmdbId)}`, detailsOrNull, readOptions(options));
             } catch (error) {
+                if (options?.throwOnError) throw error;
                 console.error(`${LOG} Failed to fetch TV show details for TMDB ID ${tmdbId}:`, error);
                 return null;
             }
         },
 
         async fetchSonarrLookup(tmdbId) {
-            return decodeSonarrCandidates(await get(`/sonarr/lookup/${segment(tmdbId)}`));
+            return read(`/sonarr/lookup/${segment(tmdbId)}`, decodeSonarrCandidates);
         },
 
         async fetchTvSeasonDetails(tmdbId, seasonNumber, options) {
             try {
-                return detailsOrNull(await get(`/tv/${segment(tmdbId)}/season/${segment(seasonNumber)}`, readOptions(options)));
+                return await read(`/tv/${segment(tmdbId)}/season/${segment(seasonNumber)}`, detailsOrNull, readOptions(options));
             } catch (error) {
                 console.debug(`${LOG} Failed to fetch season ${seasonNumber} for TMDB ID ${tmdbId}:`, error);
                 return null;
@@ -381,11 +469,11 @@ export function installApi(host: SeerrCoreHost): void {
 
         async fetchOverrideRules() {
             if (cachedOverrideRules !== null && Date.now() - overrideRulesCachedAt < OVERRIDE_RULES_TTL_MS) return cachedOverrideRules;
-            const origin = captureOrigin(host);
+            const keeps = mayKeep();
             try {
-                const rules = decodeOverrideRules(await get('/overrideRule'));
-                // A result that resolved after a user switch is not cached.
-                if (origin.current()) {
+                const rules = await read('/overrideRule', decodeOverrideRules);
+                if (!rules) return cachedOverrideRules || [];
+                if (keeps()) {
                     cachedOverrideRules = rules;
                     overrideRulesCachedAt = Date.now();
                 }
@@ -407,14 +495,36 @@ export function installApi(host: SeerrCoreHost): void {
             }
         },
 
-        async evaluateOverrideRules(mediaData, mediaType) {
+        readRequestDefaults(mediaType) {
+            // (Once per lifetime of the rules, also when it failed: this is called for every card pointed at.)
+            if (Date.now() - (requestDefaultsReadAt.get(mediaType) ?? -Infinity) < OVERRIDE_RULES_TTL_MS || api.shouldShowAdvanced()) return;
+            requestDefaultsReadAt.set(mediaType, Date.now());
+            void api.fetchOverrideRules().then(rules => (rules.length ? read(serverListing(mediaType), decodeListing) : null)).catch(() => undefined);
+        },
+
+        async evaluateOverrideRules(mediaData, mediaType, is4k = false) {
+            // Seerr applies its own rules to 4K requests (upstream 616ed621).
+            if (is4k || !mediaData) return null;
             try {
                 const rules = await api.fetchOverrideRules();
                 if (!rules || rules.length === 0) {
                     console.debug(`${LOG} No override rules configured`);
                     return null;
                 }
-                const match = await matchOverrideRule(rules, ruleMedia(mediaData), mediaType, () => api.getCurrentJellyseerrUserId());
+                // Seerr only looks at the rules of the default non-4K server of the request's kind.
+                const servers = await read(serverListing(mediaType), decodeListing).catch(() => null);
+                const defaultServer = servers?.find(server => server.isDefault && !server.is4k);
+                if (!defaultServer) return null;
+                const serviceIdKey = mediaType === 'movie' ? 'radarrServiceId' : 'sonarrServiceId';
+                if (!rules.some(rule => rule[serviceIdKey] === defaultServer.id)) return null;
+                const media = ruleMedia(mediaData);
+                // Search and discover results carry no keywords. A series needs them to tell anime (which Seerr
+                // keeps out of most rules) from other shows, so look them up; without them no rule is judged.
+                const id = isRecord(mediaData) ? mediaData.id : undefined;
+                if (mediaType === 'tv' && media.keywordIds === null && (isNumber(id) || isString(id)) && id) {
+                    media.keywordIds = ruleKeywordIds(await api.fetchTvShowDetails(id));
+                }
+                const match = await matchOverrideRule(rules, media, mediaType, defaultServer.id, () => api.getCurrentJellyseerrUserId());
                 if (!match) {
                     console.debug(`${LOG} No matching override rules found`);
                     return null;
@@ -434,6 +544,7 @@ export function installApi(host: SeerrCoreHost): void {
             return submitRequest(tmdbId, mediaType, advancedSettings, !!is4k, mediaData,
                 mediaType === 'tv' ? { seasons: 'all' } : null, positiveInteger(tvdbId));
         },
+        requestsFromNow, answerFromNow,
 
         requestTvSeasons(tmdbId, seasonNumbers, advancedSettings = {}, mediaData = null, is4k = false, tvdbId = null) {
             const seasons = Array.isArray(seasonNumbers) ? seasonNumbers.filter(n => Number.isInteger(n) && n >= 0) : [];
@@ -449,7 +560,7 @@ export function installApi(host: SeerrCoreHost): void {
             const { take = 20, skip = 0, filter = 'open', sort = 'added' } = options;
             // A failed list rejects: "no issues" would hide the failure from the issue dialog.
             const query = new URLSearchParams({ take: String(take), skip: String(skip), filter, sort });
-            const page = decodeIssuePage(await get(`/issue?${query.toString()}`));
+            const page = await readIssue(`?${query.toString()}`, answer => decodeIssuePage(answer, take, skip));
             const results = page.results.filter(issue => {
                 const media = issue.media || {};
                 const tmdbMatch = !!media.tmdbId && Number(media.tmdbId) === Number(tmdbId);
@@ -461,47 +572,46 @@ export function installApi(host: SeerrCoreHost): void {
 
         async fetchIssueById(issueId) {
             try {
-                return detailsOrNull(await get(`/issue/${segment(issueId)}`));
+                return await readIssue(`/${segment(issueId)}`, detailsOrNull);
             } catch (error) {
                 console.warn(`${LOG} Failed to fetch issue ${issueId}:`, error);
                 return null;
             }
         },
 
-        // Upstream 5421beaa: comment on, close or reopen an issue, then drop the cached issue reads so the next one shows it.
+        // Upstream 5421beaa: comment on, close or reopen an issue.
         async replyToIssue(issueId, message) {
-            await post(`/issue/${segment(issueId)}/comment`, { message });
-            JE.requestManager?.clearCacheMatching?.('jellyseerr:/issue');
+            await postIssue(`/${segment(issueId)}/comment`, { message });
         },
 
         async setIssueStatus(issueId, status) {
-            await post(`/issue/${segment(issueId)}/status`, { status });
-            JE.requestManager?.clearCacheMatching?.('jellyseerr:/issue');
+            await postIssue(`/${segment(issueId)}/status`, { status });
         },
 
         async fetchAdvancedRequestData(mediaType) {
             const serverType = mediaType === 'movie' ? 'radarr' : 'sonarr';
-            // A failed listing rejects: "no servers" would leave the callers' error toast unreachable.
-            const listed = await get(`/${serverType}`);
-            const serverList: unknown[] = Array.isArray(listed) ? listed : [listed];
-            const servers = await Promise.all(serverList.filter(isServiceListing).map(async (server): Promise<AdvancedServer> => {
+            const listed = await read(`/${serverType}`, decodeListing);
+            const servers = await Promise.all(listed.map(async (server): Promise<AdvancedServer> => {
                 try {
-                    const details = await get(`/${serverType}/${server.id}`);
-                    const record = isRecord(details) ? details : {};
-                    return { ...server, qualityProfiles: decodeProfiles(record.profiles), rootFolders: decodeFolders(record.rootFolders) };
+                    const record = await read(`/${serverType}/${server.id}`, decodeServer);
+                    return {
+                        ...server, ...decodeDetailedDefaults(record.server), qualityProfiles: decodeProfiles(record.profiles),
+                        rootFolders: decodeFolders(record.rootFolders), tags: decodeServiceTags(record.tags)
+                    };
                 } catch (error) {
                     console.error(`${LOG} Could not fetch details for ${serverType} server ID ${server.id}:`, error);
-                    return { ...server, qualityProfiles: [], rootFolders: [] };
+                    return { ...server, unread: true, qualityProfiles: [], rootFolders: [], tags: [] };
                 }
             }));
-            return decodeAdvancedData({ servers, tags: [] });
+            const currentUserId = positiveInteger(cachedUserStatus?.jellyseerrUserId);
+            return decodeAdvancedData({ servers, users: await requestableUsers(), currentUserId });
         },
 
         async fetchUserQuota(options = {}) {
             if (host.liveBridge()?.pluginConfig?.JellyseerrShowQuotaInfo === false) return null;
             try {
-                const quota = await get('/quota', readOptions(options));
-                if (isUserQuota(quota)) return quota;
+                const quota = await read('/quota', answer => isUserQuota(answer) && ('movie' in answer || 'tv' in answer) ? answer : null, readOptions(options));
+                if (quota) return quota;
                 console.warn(`${LOG} Quota response was not a quota document`);
                 return null;
             } catch (error) {
@@ -514,9 +624,10 @@ export function installApi(host: SeerrCoreHost): void {
         },
 
         async fetchRequestSettings() {
+            const keeps = mayKeep();
             try {
                 const settings = decodeRequestSettings(await get('/settings/partial-requests', { skipCache: true }));
-                lastRequestSettings = settings;
+                if (keeps()) lastRequestSettings = settings;
                 return settings;
             } catch (error) {
                 console.warn(`${LOG} Failed to fetch request settings:`, error);
@@ -524,6 +635,8 @@ export function installApi(host: SeerrCoreHost): void {
                 return lastRequestSettings || { partialRequestsEnabled: false, enableSpecialEpisodes: false };
             }
         },
+
+        knownRequestSettings: () => lastRequestSettings,
 
         async addToWatchlist(tmdbId, mediaType) {
             try {
@@ -559,11 +672,12 @@ export function installApi(host: SeerrCoreHost): void {
                 // A numeric issue type (1 video, 2 audio, 3 subtitles, 4 other) from the form.
                 const issueType = parseInt(String(problemType), 10) || 4;
                 let details: unknown = null;
-                if (mediaType === 'movie') details = await get(`/movie/${segment(mediaId)}`);
-                else if (mediaType === 'tv') details = await get(`/tv/${segment(mediaId)}`);
+                try { if (mediaType === 'movie' || mediaType === 'tv') details = await read(`/${mediaType}/${segment(mediaId)}`, detailsOrNull); }
+                // Nothing was sent yet: this must not be taken for a report that may have gone through.
+                catch (error) { throw new RequestNotSentError('unread', error instanceof Error ? error.message : String(error), errorStatus(error)); }
                 const mediaInfo = isRecord(details) && isRecord(details.mediaInfo) ? details.mediaInfo : null;
                 const internalId = mediaInfo ? positiveInteger(mediaInfo.id) : null;
-                if (!internalId) throw new Error(`Could not find Jellyseerr media id (mediaInfo.id) for TMDB id ${mediaId} (${mediaType})`);
+                if (!internalId) throw new RequestNotSentError('unread', `Could not find Jellyseerr media id (mediaInfo.id) for TMDB id ${mediaId} (${mediaType})`);
                 if (!origin.current()) throw new RequestNotSentError('identity-changed', 'The signed-in account changed before the issue was sent');
                 console.debug(`${LOG} Retrieved internal media id for issue report:`, internalId);
                 const body = {
@@ -574,7 +688,7 @@ export function installApi(host: SeerrCoreHost): void {
                     message: message || ''
                 };
                 console.debug(`${LOG} Sending issue report with body:`, body);
-                const result = await post('/issue', body);
+                const result = await postIssue('', body);
                 console.debug(`${LOG} Issue reported for Seerr media ID ${internalId} (TMDB ${mediaId}, ${mediaType}): ${String(problemType)}`);
                 return result;
             } catch (error) {
@@ -590,54 +704,40 @@ export function installApi(host: SeerrCoreHost): void {
 
         async fetchMovieDetails(tmdbId, options) {
             try {
-                return detailsOrNull(await get(`/movie/${segment(tmdbId)}`, readOptions(options)));
+                return await read(`/movie/${segment(tmdbId)}`, detailsOrNull, readOptions(options));
             } catch (error) {
+                if (options?.throwOnError) throw error;
                 console.error(`${LOG} Failed to fetch movie details for TMDB ID ${tmdbId}:`, error);
                 return null;
             }
         },
 
-        async fetchCollectionDetails(collectionId) {
+        async fetchCollectionDetails(collectionId, options) {
             try {
-                return detailsOrNull(await get(`/collection/${segment(collectionId)}`));
+                return await read(`/collection/${segment(collectionId)}`, detailsOrNull);
             } catch (error) {
+                if (options?.throwOnError) throw error;
                 console.error(`${LOG} Failed to fetch collection details for ID ${collectionId}:`, error);
                 return null;
             }
         },
 
-        async fetchGenreSlider(mediaType) {
+        async fetchGenreSlider(mediaType, onFresh) {
             const type = mediaType === 'movie' ? 'movie' : 'tv';
+            const path = `/discover/genreslider/${type}`, managed = JE.discoveryFilter?.fetchWithManagedRequest;
+            const check = (slider: unknown) => { if (!Array.isArray(slider)) throw new SeerrDecodeError('genre slider'); };
             try {
-                const slider = await get(`/discover/genreslider/${type}`);
-                return Array.isArray(slider) ? slider : [];
+                const slider = onFresh && managed
+                    ? await managed(`/JellyfinEnhanced/jellyseerr${path}`, 'recommendations', { onFresh, check, kept: true }) : await get(path);
+                return Array.isArray(slider) ? slider : null;
             } catch (error) {
                 console.error(`${LOG} Failed to fetch genre slider for ${type}:`, error);
-                return [];
+                return null;
             }
         },
 
         streamingRegion: null,
-        getStreamingRegion(): Promise<string | null> {
-            if (streamingRegionPromise) return streamingRegionPromise;
-            // An answer for a user who has since left is nobody's region.
-            const epoch = JE.session?.getEpoch();
-            const current = () => epoch === undefined || !JE.session || JE.session.isCurrent(epoch);
-            const pending: Promise<string | null> = Promise.resolve()
-                .then(() => coreApi().fetch(url('/JellyfinEnhanced/jellyseerr/streaming-region')))
-                .then(data => {
-                    if (!current()) return null;
-                    const region = isRecord(data) && isString(data.region) && /^[A-Z]{2}$/.test(data.region) ? data.region : null;
-                    api.streamingRegion = region;
-                    return region;
-                }, () => {
-                    // Not read: asked again next time.
-                    if (streamingRegionPromise === pending) streamingRegionPromise = null;
-                    return null;
-                });
-            streamingRegionPromise = pending;
-            return pending;
-        },
+        getStreamingRegion: () => region.getStreamingRegion(),
 
         resolveJellyseerrBaseUrl(): string {
             const config = JE.pluginConfig;
@@ -657,23 +757,35 @@ export function installApi(host: SeerrCoreHost): void {
                 }
             }
             if (!baseUrl && config?.JellyseerrBaseUrl) baseUrl = String(config.JellyseerrBaseUrl).trim().replace(/\/$/, '');
-            return baseUrl;
+            // A path on this server counts too, an address without a scheme does not: it would lead to a page beside
+            // Jellyfin's own. Every link to Seerr starts with this, so nothing else gets through here.
+            const address = baseUrl.startsWith('/') ? parseHttpUrl(baseUrl, host.window.location.href) : parseHttpUrl(baseUrl);
+            return address ? baseUrl : '';
         }
     };
 
-    JE.session?.onUserChange('jellyseerr-movie-collections', () => movieCollections.clear());
-    // Linked user, permissions and override rules are per Jellyfin user (and server).
-    JE.session?.onUserChange('jellyseerr-api', () => {
-        cachedUserStatus = null;
-        cachedUserStatusAt = 0;
+    const region = createStreamingRegion(JE, api, coreApi, url);
+
+    /** The linked user, their permissions and what Seerr is set to belong to one Jellyfin user and one Seerr. */
+    function drop(): void {
+        dropped++;
+        api.clearUserStatusCache();
         cachedOverrideRules = null;
-        overrideRulesCachedAt = 0;
+        requestDefaultsReadAt.clear();
         lastRequestSettings = null;
-        streamingRegionPromise = null;
-        api.streamingRegion = null;
+        issuesSettleAt = 0;
+        region.drop();
+        movieCollections.clear();
+        dropMovieRequests();
+    }
+    JE.session?.onUserChange('jellyseerr-api', () => {
+        drop();
         // The status banner may surface again for the new user.
         host.window.__JE_userStatusBannerShown = null;
     });
+    // Before the features that ask again. Nothing is asked for here, and what the banner said it does not say again:
+    // each save of an administrator who is still typing the address gets here, on every open page.
+    JE.live?.feature({ name: 'seerr-api', first: true, answers: true, config: ['JellyseerrEnabled', 'JellyseerrAutoImportUsers', 'ElsewhereUseSeerrRegion'], apply: drop });
     JE.jellyseerrAPI = api;
     // Read early when the admin option is on, so the poster icons, the More Info
     // modal and the discovery filters have the region when they first render.
