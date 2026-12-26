@@ -68,6 +68,7 @@ Use these selectors to style or hide individual parts of the pause screen.
 | Progress fill | `#pause-screen-progress-bar > span` | Playback snapshot; width is written inline. |
 | Progress labels | `#pause-screen-progress-meta` | `.progress-time`, `.progress-percentage`, `.progress-ends-at`. |
 | Spinning disc | `#pause-screen-disc` | Disc image; a direct child of the overlay. |
+| Plugin slot | `#pause-screen-extensions` | Sections [added by other plugins](pause-screen-extensions.md); empty and hidden otherwise. Replaces the disc while filled. |
 | Backdrop | `#pause-screen-backdrop` | Background artwork layer. |
 | Close button | `#pause-screen-close-btn` | Dismisses the overlay for this pause without resuming. |
 

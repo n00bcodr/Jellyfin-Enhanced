@@ -339,7 +339,7 @@ After you pause and stop interacting, JE can display artwork and media informati
 | **Custom Pause Screen** — personal **Playback Settings** | On | Enables the overlay; reload after changing enablement. |
 | **Delay before showing (seconds):** — personal **Playback Settings** | 5 | Idle delay while paused; accepts integers from 1–60 and updates the running delay. |
 
-The overlay shows the year, official age rating, runtime, description, elapsed/total time, watched percentage, and estimated **Ends at** time. See [CSS Customization](../advanced/css-customization.md) for styling.
+The overlay shows the year, official age rating, runtime, description, elapsed/total time, watched percentage, and estimated **Ends at** time. See [CSS Customization](../advanced/css-customization.md) for styling. Other plugins can [add a section](../advanced/pause-screen-extensions.md) in the disc's place.
 
 ![Custom pause screen in a phone viewport](../images/enhanced/phone-pause.webp)
 

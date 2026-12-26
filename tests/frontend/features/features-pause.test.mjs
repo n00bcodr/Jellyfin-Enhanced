@@ -135,3 +135,50 @@ test('a JE dialog that handles its own keys keeps the pause screen away and its 
  assert.equal(p.overlay.getAttribute('aria-hidden'),'false');
  p.destroy();
 });
+
+test('other plugins hear each opening and closing once, with the item and an empty slot',async t=>{
+ const x=playing(t);const {h,p}=x;const heard=[];h.document.body.append(p.overlay);
+ for(const type of ['je:pause-screen-shown','je:pause-screen-hidden'])h.document.addEventListener(type,e=>{
+  heard.push([type.slice(16),e.detail.itemId,p.overlay.getAttribute('aria-hidden')]);
+  assert.equal(e.detail.container,h.document.getElementById('pause-screen-extensions'));
+  if(type.endsWith('shown')){assert.equal(e.detail.container.childNodes.length,0);e.detail.container.append(h.document.createElement('p'));}
+ });
+ p.checkForVideoChanges();await flush();assert.deepEqual(heard,[],'loading a video closes nothing');
+ await x.pause();assert.deepEqual(heard,[['shown',A,'false']]);
+ // Interaction while it is open restarts the idle timer: no second opening, slot and focus kept.
+ const button=h.document.createElement('button');p.overlayExtensions.append(button);button.focus();
+ p.resetPauseScreenTimer();await flush();
+ assert.equal(heard.length,1);assert.equal(p.overlayExtensions.childNodes.length,2);assert.equal(h.document.activeElement,button);
+ // A source change closes it and still names the title it was open for.
+ x.setSource(src(B));x.video.dispatchEvent(new h.window.Event('loadstart'));
+ assert.deepEqual(heard.slice(1),[['hidden',A,'true']]);
+ p.hideOverlay();assert.equal(heard.length,2,'closing a closed pause screen is not announced');
+ await x.pause();assert.deepEqual(heard.slice(2),[['shown',B,'false']]);
+ p.destroy();assert.deepEqual(heard.slice(3),[['hidden',B,'true']]);
+});
+test('keys and scrolling in the slot reach its controls and never the player',t=>{
+ const h=setup(t);h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance;
+ const player=[],own=[],pressed=[];
+ h.document.addEventListener('keydown',e=>player.push(e.code));h.document.addEventListener('wheel',()=>player.push('wheel'));
+ h.window.addEventListener('pointerdown',e=>pressed.push(e.target.id),true);
+ const press=(target,code)=>{const e=new h.window.KeyboardEvent('keydown',{code,key:code,bubbles:true,composed:true,cancelable:true});target.dispatchEvent(e);return e.defaultPrevented;};
+ p.showOverlay();const slot=p.overlayExtensions;
+ slot.innerHTML='<button id="b"><b>More</b></button><div id="r" role="button" tabindex="0"></div><input id="i"><p>Text</p><div id="host"></div>';
+ const shadow=slot.querySelector('#host').attachShadow({mode:'open'});shadow.innerHTML='<button></button>';
+ slot.addEventListener('pointerdown',()=>own.push('pointerdown'));
+ for(const id of ['b','r','i'])slot.querySelector('#'+id).addEventListener('keydown',e=>own.push(id+e.code));
+ for(const code of ['Space','Enter'])for(const el of [slot.querySelector('b'),slot.querySelector('#r'),slot.querySelector('#i'),shadow.firstChild])assert.equal(press(el,code),false);
+ press(slot.querySelector('#i'),'KeyK');slot.querySelector('p').dispatchEvent(new h.window.Event('wheel',{bubbles:true}));
+ assert.deepEqual(own,['bSpace','rSpace','iSpace','bEnter','rEnter','iEnter','iKeyK'],'the controls get their keys, and not the press shown to Jellyfin');
+ assert.deepEqual(player,[]);
+ // Jellyfin's Firefox guard drops a click unless it saw a press on its target first.
+ let last=null,clicks=0;h.window.addEventListener('pointerdown',e=>{last=e.target;},true);
+ h.document.addEventListener('click',e=>{if(!e.target.contains(last))e.stopPropagation();},true);
+ slot.addEventListener('click',()=>clicks++);
+ slot.querySelector('#b').click();slot.querySelector('#r').click();shadow.firstChild.dispatchEvent(new h.window.MouseEvent('click',{bubbles:true,composed:true}));
+ assert.equal(clicks,3);assert.deepEqual(pressed,['b','r','host']);assert.equal(own.includes('pointerdown'),false);
+ press(slot.querySelector('#b'),'KeyF');assert.deepEqual(player,['KeyF'],'other keys on a button stay player shortcuts');
+ assert.equal(p.overlay.getAttribute('aria-hidden'),'false');
+ assert.equal(press(slot.querySelector('p'),'Space'),true);assert.equal(p.overlay.getAttribute('aria-hidden'),'true');
+ h.document.body.append(slot);p.destroy();h.document.body.append(slot);slot.querySelector('#b').click();assert.equal(pressed.length,3,'teardown stops it');
+});
